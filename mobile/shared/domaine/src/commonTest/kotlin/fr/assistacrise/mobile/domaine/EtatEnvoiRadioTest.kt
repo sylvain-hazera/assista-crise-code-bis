@@ -30,3 +30,22 @@ class EtatEnvoiRadioTest {
         assertEquals("reçu ✓ en 1,2 s", envoye(StatutEnvoiRadio.RECU).copy(delaiMs = 1234).etatEnvoi(0, false, true))
     }
 }
+
+class DoublonsRadioTest {
+    private fun recu(auteur: String, texte: String, heureS: Long = 0, id: Long = 0, relais: List<String> = emptyList()) =
+        MessageConversationRadio(false, auteur, texte, 1_000, horodatageRadio = heureS, idRadio = id,
+            trajets = if (relais.isEmpty()) emptyList() else listOf(TrajetRadio(relais)))
+
+    @Test fun lesTramesRecuesDeuxFoisSontEcartees() {
+        val liste = listOf(
+            recu("Pi@comp", "Moi il a pris de la hauteur", heureS = 1763100000, relais = listOf("3f")),
+            recu("Pi@comp", "Moi il a pris de la hauteur", heureS = 1763100000, relais = listOf("a1")),
+            recu("Pi@comp", "Moi il a pris de la hauteur", heureS = 1763100099),        // renvoyé plus tard : un autre message
+            recu("!0badcafe", "ok", id = 42), recu("!0badcafe", "ok", id = 42),
+            MessageConversationRadio(true, "Moi", "ok", 2_000), MessageConversationRadio(true, "Moi", "ok", 2_000),
+        )
+        val propre = sansDoublons(liste)
+        assertEquals(5, propre.size)
+        assertEquals(listOf(listOf("3f"), listOf("a1")), propre[0].trajets.map { it.relais })
+    }
+}

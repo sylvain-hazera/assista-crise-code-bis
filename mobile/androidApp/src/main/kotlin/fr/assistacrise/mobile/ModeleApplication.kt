@@ -682,6 +682,10 @@ class ModeleApplication(private val app: Application) : ViewModel() {
             ?: app.radio.pretes().firstOrNull() ?: app.radio.pour(protocoleRadio ?: fr.assistacrise.mobile.lien.Protocole.MESHTASTIC)
     val radio get() = liaisonChoisie.etat
     val radioAvance get() = liaisonChoisie.avance
+    /** Les coupures du Bluetooth de la radio choisie (28/11/2026). */
+    val coupuresRadio get() = liaisonChoisie.coupures
+    /** Doublons de trames écartés par la messagerie radio (28/11/2026). */
+    val doublonsRadio = app.messagerieRadio.doublons
     val piloteRadio get() = liaisonChoisie.piloteCourant
     fun piloteDe(protocole: fr.assistacrise.mobile.lien.Protocole) = app.radio.pour(protocole).piloteCourant
     /** Ce que la radio de ce protocole a dit d'elle-même (batterie comprise). */

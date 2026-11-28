@@ -131,6 +131,7 @@ fun EcranRadioAvancee(modele: ModeleApplication) {
             }
         }
         LienRadioEnAttente(modele, pilote, avance)
+        JournalDesCoupures(modele)
         TabRow(selectedTabIndex = onglet) {
             listOf("Canaux", "Contacts", "Réglages", "Outils").forEachIndexed { i, nom ->
                 Tab(selected = onglet == i, onClick = { onglet = i }, text = { Text(nom) })
@@ -1573,5 +1574,35 @@ private fun RegionsDuRepeteur(modele: ModeleApplication, pilote: fr.assistacrise
                 creer = false
             }) { Text("Créer") } },
             dismissButton = { TextButton(onClick = { creer = false }) { Text("Annuler") } })
+    }
+}
+
+
+/**
+ * Les coupures du Bluetooth depuis l'ouverture de l'application (28/11/2026) : combien, la
+ * dernière avec sa cause selon Android, et le temps qu'a mis la liaison à revenir.
+ */
+@Composable
+private fun JournalDesCoupures(modele: ModeleApplication) {
+    val coupures by modele.coupuresRadio.collectAsStateWithLifecycle()
+    val doublons by modele.doublonsRadio.collectAsStateWithLifecycle()
+    var detail by rememberSaveable { mutableStateOf(false) }
+    if (doublons > 0) Text("Messages reçus en double et écartés : $doublons depuis l'ouverture", style = MaterialTheme.typography.bodySmall,
+        modifier = Modifier.padding(horizontal = 16.dp))
+    // Les échecs de reconnexion (liaison jamais prête) ne sont pas des coupures.
+    val vraies = coupures.filter { it.tenueMs != null }
+    if (vraies.isEmpty()) return
+    val heure = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.FRANCE)
+    fun ligne(c: fr.assistacrise.mobile.LiaisonRadio.Coupure) = "${heure.format(java.util.Date(c.heureMs))} · " +
+        fr.assistacrise.mobile.LiaisonRadio.raisonCoupure(c.code) + " (code ${c.code})" +
+        (c.tenueMs?.let { " · liaison tenue " + if (it < 60_000) "${it / 1000} s" else dureeLisible(it / 1000) } ?: "") +
+        (c.repriseMs?.let { " · revenue en ${it / 1000} s" } ?: " · pas encore revenue")
+    Text("Coupures Bluetooth : ${vraies.size} depuis l'ouverture · dernière : ${ligne(vraies.last())}",
+        style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp).clickable { detail = !detail })
+    if (detail) Column(Modifier.padding(horizontal = 16.dp)) {
+        vraies.takeLast(15).reversed().forEach { Text(ligne(it), style = MaterialTheme.typography.labelSmall) }
+        Text("Code 8 : la radio ne répond plus (distance, ou radio occupée). Code 19 : la radio a fermé la liaison (son firmware). " +
+            "Code 22 : le téléphone l'a fermée (économie d'énergie).", style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

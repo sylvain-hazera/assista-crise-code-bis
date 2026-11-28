@@ -83,6 +83,18 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
     private val _etat = MutableStateFlow(Etat())
     val etat: StateFlow<Etat> = _etat
 
+    /**
+     * Une coupure du Bluetooth (28/11/2026, « de micro-déconnexions avec mon T-Deck ») : quand,
+     * le code qu'Android en donne, depuis combien de temps la liaison tenait, et en combien de
+     * temps elle est revenue. De quoi savoir si c'est la radio, le téléphone ou la distance.
+     */
+    data class Coupure(val heureMs: Long, val code: Int, val tenueMs: Long?, val repriseMs: Long? = null)
+
+    private val _coupures = MutableStateFlow<List<Coupure>>(emptyList())
+    val coupures: StateFlow<List<Coupure>> = _coupures
+    /** Depuis quand la liaison est prête (null : elle ne l'est pas). */
+    @Volatile private var preteDepuis: Long? = null
+
     private val portee = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val adaptateur get() = app.getSystemService(BluetoothManager::class.java)?.adapter
 
@@ -189,7 +201,8 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
         gatt = appareil.connectGatt(app, false, ecouteGatt, BluetoothDevice.TRANSPORT_LE)
     }
 
-    private fun fermer(erreur: String?, garderVoulue: Boolean = false) {
+    private fun fermer(erreur: String?, garderVoulue: Boolean = false, rapide: Boolean = false) {
+        preteDepuis = null
         session?.cancel(); session = null
         operations.close()
         attente?.complete(null); attente = null
@@ -208,14 +221,19 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
         // relancer le compte à rebours au début.
         if (!garderVoulue && erreur != null && reconnexion?.isActive != true) voulue?.let { radio ->
             reconnexion = portee.launch {
-                var attenteMs = 10_000L
+                // Après une micro-coupure : 1 s, puis 5 s ; sinon 10 s, 20 s, 40 s… jusqu'à 5 min.
+                var attenteMs = if (rapide) 1_000L else 10_000L
                 while (voulue == radio && gatt == null && prise == null) {
                     delay(attenteMs)
                     if (voulue != radio || gatt != null || prise != null) break
                     ouvrir(radio)
-                    delay(30_000)   // le temps de se connecter, ou d'échouer
+                    // Le temps de se connecter, ou d'échouer : on regarde chaque demi-seconde
+                    // plutôt que d'attendre 30 s pleines.
+                    withTimeoutOrNull(30_000) { while (_etat.value.phase != Phase.PRETE && (gatt != null || prise != null)) delay(500) }
                     if (_etat.value.phase == Phase.PRETE) break
-                    attenteMs = (attenteMs * 2).coerceAtMost(300_000L)
+                    // Échec : on laisse la pile Bluetooth se remettre avant le prochain essai.
+                    if (gatt != null) fermer(null, garderVoulue = true)
+                    attenteMs = if (attenteMs < 5_000L) 5_000L else (attenteMs * 2).coerceAtMost(300_000L)
                 }
             }
         }
@@ -228,7 +246,13 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
                 // MeshCore exige des trames de 155 octets au moins ; on demande large.
                 if (!g.requestMtu(247)) g.discoverServices()
             } else if (etat == BluetoothProfile.STATE_DISCONNECTED) {
-                fermer("La radio n'est plus à portée. Nouvelle tentative dans quelques instants.")
+                val maintenant = System.currentTimeMillis()
+                val tenue = preteDepuis?.let { maintenant - it }
+                _coupures.value = (_coupures.value + Coupure(maintenant, statut, tenue)).takeLast(50)
+                android.util.Log.i("RadioBluetooth", "coupure : code $statut (${raisonCoupure(statut)}), liaison tenue ${tenue?.div(1000)} s")
+                // Une liaison qui marchait et décroche : on y revient tout de suite (1 s), sans
+                // attendre les 10 s d'une radio éteinte ou éloignée.
+                fermer("Liaison Bluetooth coupée (${raisonCoupure(statut)}). Reconnexion…", rapide = tenue != null)
             }
         }
 
@@ -435,6 +459,14 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
     private suspend fun traiter(trame: ByteArray) {
         val p = pilote ?: return
         val reaction = p.recevoir(trame)
+        if (p.prete && preteDepuis == null) {
+            val maintenant = System.currentTimeMillis()
+            preteDepuis = maintenant
+            // La liaison revient après une coupure : on note en combien de temps.
+            _coupures.value.lastOrNull()?.takeIf { it.repriseMs == null && maintenant - it.heureMs < 600_000 }?.let { c ->
+                _coupures.value = _coupures.value.dropLast(1) + c.copy(repriseMs = maintenant - c.heureMs)
+            }
+        }
         _etat.value = _etat.value.copy(
             phase = if (p.prete) Phase.PRETE else Phase.CONNEXION,
             nom = p.identite ?: _etat.value.nom, canaux = p.canaux, erreur = null, reseau = cadrage != null,
@@ -550,6 +582,17 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
     private val FICHIER = "radio-${emplacement.name.lowercase()}"
 
     companion object {
+        /** Ce que dit le code de coupure d'Android (BluetoothGatt, codes HCI). */
+        fun raisonCoupure(code: Int): String = when (code) {
+            0 -> "fermée normalement"
+            8 -> "la radio ne répond plus : distance, obstacle, ou radio occupée ou figée"
+            19 -> "la radio a fermé la liaison"
+            22 -> "le téléphone a fermé la liaison"
+            34 -> "la radio n'a pas répondu à temps"
+            62 -> "connexion impossible à établir"
+            133 -> "erreur Bluetooth du téléphone"
+            else -> "code $code"
+        }
         /** AES-128 ECB de la plate-forme : reconnaître les copies relayées de mes messages de canal MeshCore. */
         private val AES = fr.assistacrise.mobile.lien.meshcore.AesEcb { cle, bloc ->
             javax.crypto.Cipher.getInstance("AES/ECB/NoPadding")

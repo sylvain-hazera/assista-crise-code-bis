@@ -115,3 +115,22 @@ enum class StatutEnvoiRadio(val libelle: String) {
     /** Message direct MeshCore sans accusé à temps : la radio le renvoie (28/11/2026). */
     NOUVEL_ESSAI("nouvel essai"),
 }
+
+/**
+ * Une conversation sans les trames reçues deux fois (28/11/2026) : même auteur, même texte, même
+ * heure d'émission (MeshCore), ou même identifiant de paquet (Meshtastic). Le premier exemplaire
+ * reste, avec les chemins des deux. Mes propres messages ne sont jamais touchés.
+ */
+fun sansDoublons(messages: List<MessageConversationRadio>): List<MessageConversationRadio> {
+    val gardes = ArrayList<MessageConversationRadio>(messages.size)
+    for (m in messages) {
+        val i = if (m.moi) -1 else gardes.indexOfLast { g -> !g.moi && when {
+            m.idRadio != 0L -> g.idRadio == m.idRadio
+            m.horodatageRadio != 0L -> g.horodatageRadio == m.horodatageRadio && g.texte == m.texte && g.auteur == m.auteur
+            else -> false
+        } }
+        if (i < 0) gardes += m
+        else gardes[i] = gardes[i].copy(trajets = (gardes[i].trajets + m.trajets.filter { t -> gardes[i].trajets.none { it.relais == t.relais } }).take(16))
+    }
+    return gardes
+}

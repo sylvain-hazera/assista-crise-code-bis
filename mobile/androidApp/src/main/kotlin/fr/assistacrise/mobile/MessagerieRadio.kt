@@ -46,11 +46,43 @@ class MessagerieRadio(private val app: Application) {
     /** Parmi les non-lus, ceux où l'on me mentionne (« @Léa »), par conversation (23/11/2026). */
     private val _mentions = MutableStateFlow<Map<String, Int>>(emptyMap())
     val mentions: StateFlow<Map<String, Int>> = _mentions
+    /** Doublons écartés depuis l'ouverture (28/11/2026) : la même trame remise deux fois par la radio. */
+    private val _doublons = MutableStateFlow(0)
+    val doublons: StateFlow<Int> = _doublons
+
+    /**
+     * La même trame déjà dans la conversation ? MeshCore : même auteur, même texte, même heure
+     * d'émission (portée par la trame) ; Meshtastic : même identifiant de paquet. Si elle est
+     * arrivée par un autre chemin, ce chemin rejoint le message déjà affiché.
+     */
+    private fun doublon(cle: String, auteur: String, texte: String, horodatageS: Long, id: Long, r: Reception?): Boolean {
+        val liste = _conversations.value[cle] ?: return false
+        val i = liste.indexOfLast { m -> !m.moi && when {
+            id != 0L -> m.idRadio == id
+            horodatageS != 0L -> m.horodatageRadio == horodatageS && m.texte == texte && m.auteur == auteur
+            else -> false
+        } }
+        if (i < 0) return false
+        val m = liste[i]
+        val nouveaux = r?.chemins.orEmpty().map { fr.assistacrise.mobile.domaine.TrajetRadio(it.relais, it.snr, it.rssi) }
+            .filter { t -> m.trajets.none { it.relais == t.relais } }
+        if (nouveaux.isNotEmpty()) {
+            _conversations.value = _conversations.value + (cle to liste.toMutableList().also { it[i] = m.copy(trajets = (m.trajets + nouveaux).take(16)) })
+            sauver()
+        }
+        _doublons.value += 1
+        android.util.Log.i("RadioDoublon", "doublon écarté : $cle, heure d'émission $horodatageS, id $id")
+        return true
+    }
+
     /** La conversation à l'écran : ce qui y arrive n'est pas « non lu ». */
     @Volatile var ouverte: String? = null
 
     suspend fun restaurer() {
-        _conversations.value = app.magasin.lire(FICHIER)?.let { runCatching { json.decodeFromString(FORME, it) }.getOrNull() } ?: emptyMap()
+        val lues = app.magasin.lire(FICHIER)?.let { runCatching { json.decodeFromString(FORME, it) }.getOrNull() } ?: emptyMap()
+        // Les doublons gardés par les versions précédentes disparaissent (28/11/2026).
+        _conversations.value = lues.mapValues { (_, l) -> fr.assistacrise.mobile.domaine.sansDoublons(l) }
+        if (_conversations.value != lues) sauver()
     }
 
     /** Ce que la radio vient d'entendre : messages de canal (tous) et messages directs. */
@@ -66,6 +98,8 @@ class MessagerieRadio(private val app: Application) {
             val auteur = m.de?.let { nomDuContact(cle(pr, "d:$it")) } ?: coupe?.let { m.texte.substring(0, it) } ?: ""
             val texte = coupe?.let { m.texte.substring(it + 2) } ?: m.texte
             val k = cle(pr, "c:${m.canal}")
+            // La même trame remise deux fois (28/11/2026, « les messages s'affichent en double ») : écartée.
+            if (!m.reaction && !m.differe && doublon(k, auteur, texte, m.horodatageS, m.id, m.reception)) continue
             // Une réaction émoji (Meshtastic) se pose sur le message visé, sans faire de bruit.
             if (m.reaction && m.repondA != 0L && reagir(k, m.repondA, texte, auteur)) continue
             // MeshCore (26/11/2026) : la réaction est un texte qui désigne le message par une empreinte.
@@ -98,11 +132,10 @@ class MessagerieRadio(private val app: Application) {
         for (d in directs) {
             val k = cle(pr, "d:${d.de}")
             val nom = nomDuContact(k)
-            // MeshCore (28/11/2026) : l'expéditeur renvoie un message resté sans accusé ; si le
-            // premier essai nous était bien parvenu, le même message (même heure, même texte) revient.
-            if (pr == Protocole.MESHCORE && d.horodatageS != 0L &&
-                _conversations.value[k].orEmpty().any { !it.moi && it.horodatageRadio == d.horodatageS && it.texte == d.texte }) continue
+            // MeshCore : un message renvoyé faute d'accusé, ou la même trame remise deux fois,
+            // revient avec la même heure d'émission et le même texte : écarté plus bas (doublon).
             if (d.differe && dejaRecu(k, d.id)) continue
+            if (!d.reaction && !d.differe && doublon(k, nom, d.texte, d.horodatageS, d.id, d.reception)) continue
             if (d.differe) {
                 ajouter(k, recu(nom, d.texte, if (d.heureS > 0) d.heureS * 1000 else maintenant, d.reception, d.id, d.repondA).copy(differe = true),
                     mention = app.alertes.estUneMention(d.texte))
