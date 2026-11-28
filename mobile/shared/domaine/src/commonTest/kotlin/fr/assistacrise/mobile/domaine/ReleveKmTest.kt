@@ -115,4 +115,16 @@ class ReleveKmTest {
         assertEquals("2026-11-27T13:00:00+01:00", origine.copy(rentreLe = "2026-11-27T13:00:00+01:00").champs(origine)["rentre_le"])
         assertTrue(ligne.retirable.not() && ligne.corrigeable)
     }
+
+    @Test
+    fun jeParsSeulementAUnMomentPrevu() {
+        val json = Json { ignoreUnknownKeys = true }
+        // Des crises où mon association est engagée, mais ni mobilisation ni poste : rien à proposer.
+        val calme = json.decodeFromString(EtatEngagement.serializer(), """{"en_cours": null, "crises": [{"id": "k1", "nom": "Crue"}], "moments": []}""")
+        assertTrue(calme.vide)
+        val poste = json.decodeFromString(EtatEngagement.serializer(), """{"en_cours": null, "crises": [],
+            "moments": [{"cible": "m:m1", "nom": "Course", "raison": "poste", "detail": "Poste : Carrefour", "debut": "2026-11-28T15:00:00+01:00"}]}""")
+        assertTrue(!poste.vide)
+        assertEquals("m:m1", poste.moments.single().cible)
+    }
 }

@@ -45,6 +45,18 @@ data class CibleDepart(
     val debut: String = "",
 )
 
+/** Un moment où « je pars » a un sens (28/11/2026) : une autorité me mobilise sur une crise
+ * (`mobilisation`), ou je tiens un poste qui commence dans moins de trois heures (`poste`). */
+@Serializable
+data class MomentDepart(
+    val cible: String,
+    val nom: String = "",
+    val raison: String = "",
+    val detail: String = "",
+    val debut: String? = null,
+    val fin: String? = null,
+)
+
 @Serializable
 data class EtatEngagement(
     @SerialName("en_cours") val enCours: EngagementEnCours? = null,
@@ -52,9 +64,11 @@ data class EtatEngagement(
     val equipes: List<CibleDepart> = emptyList(),
     val manifestations: List<CibleDepart> = emptyList(),
     val vehicules: List<VehiculePersonnel> = emptyList(),
+    val moments: List<MomentDepart> = emptyList(),
 ) {
-    /** Rien à déclarer : ni départ en cours, ni crise ou manifestation où partir. */
-    val vide: Boolean get() = enCours == null && crises.isEmpty() && manifestations.isEmpty()
+    /** L'application ne montre « je pars / je rentre » que pendant un départ, ou à un moment
+     * prévu : mobilisation demandée, ou poste qui commence dans moins de trois heures. */
+    val vide: Boolean get() = enCours == null && moments.isEmpty()
 }
 
 /** Ce que la personne dit de son déplacement au retour ; tout est facultatif. */

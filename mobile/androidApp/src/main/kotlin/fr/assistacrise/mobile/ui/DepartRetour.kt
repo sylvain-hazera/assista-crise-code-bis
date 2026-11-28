@@ -7,6 +7,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -51,26 +52,44 @@ import java.io.File
 /**
  * « Je pars », « je rentre » en tête de « Mes missions » (28/11/2026), comme le bloc du site :
  * deux gestes, l'heure du serveur, et le déplacement — facultatif — pour le relevé kilométrique.
- * La carte ne s'affiche que s'il y a quelque chose à déclarer.
+ *
+ * Elle ne s'affiche qu'à un moment précis (28/11/2026, demande de Sylvain) : une autorité m'a
+ * demandé de me mobiliser, ou je tiens un poste qui commence dans moins de trois heures — et
+ * bien sûr pendant un départ en cours. Elle se réduit à une ligne, et le reste d'une fois sur
+ * l'autre.
  */
 @Composable
 fun CarteDepartRetour(modele: ModeleApplication) {
-    LaunchedEffect(Unit) { modele.lireEngagement() }
+    val contexte = androidx.compose.ui.platform.LocalContext.current
+    // Relue toutes les cinq minutes : la carte apparaît d'elle-même trois heures avant un poste.
+    LaunchedEffect(Unit) { while (true) { modele.lireEngagement(); kotlinx.coroutines.delay(300_000) } }
     val etat = modele.engagement ?: return
     if (etat.vide) return
     var retourOuvert by rememberSaveable { mutableStateOf(false) }
+    val preferences = remember { contexte.getSharedPreferences("depart-retour", android.content.Context.MODE_PRIVATE) }
+    var reduite by remember { mutableStateOf(preferences.getBoolean("reduite", false)) }
+    val e = etat.enCours
 
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            val e = etat.enCours
-            if (e != null) {
-                Text("Parti sur ${e.nom}" + (e.equipe?.let { " avec $it" } ?: ""), style = MaterialTheme.typography.titleSmall)
-                instantDe(e.partiLe)?.let {
-                    Text("Depuis ${duree(it)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+            Row(Modifier.fillMaxWidth().clickable { reduite = !reduite; preferences.edit().putBoolean("reduite", reduite).apply() },
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(when {
+                    e != null -> "Parti sur ${e.nom}" + (instantDe(e.partiLe)?.let { " · depuis ${duree(it)}" } ?: "")
+                    else -> "Départ : " + etat.moments.joinToString(" · ") { it.nom }
+                }, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f), maxLines = if (reduite) 1 else 3,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Text(if (reduite) "Afficher ▾" else "Réduire ▴", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            }
+            if (reduite) {
+                // Réduite, elle garde le geste du retour : on ne le cherche pas en rentrant.
+                if (e != null) Button(onClick = { modele.preparerRetour(); retourOuvert = true }, enabled = !modele.engagementEnvoi,
+                    modifier = Modifier.fillMaxWidth()) { Text("Je rentre") }
+            } else if (e != null) {
+                e.equipe?.let { Text("Avec $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 Button(onClick = { modele.preparerRetour(); retourOuvert = true }, enabled = !modele.engagementEnvoi,
                     modifier = Modifier.fillMaxWidth()) { Text("Je rentre") }
             } else {
@@ -85,8 +104,10 @@ fun CarteDepartRetour(modele: ModeleApplication) {
 
 @Composable
 private fun FormulaireDepart(modele: ModeleApplication, etat: EtatEngagement) {
-    val cibles = etat.crises.map { "c:${it.id}" to it.nom } + etat.manifestations.map { "m:${it.id}" to it.nom }
+    // Seulement ce que le moment justifie : la crise de ma mobilisation, la manifestation de mon poste.
+    val cibles = etat.moments.map { it.cible to it.nom }
     var cible by rememberSaveable(cibles) { mutableStateOf(cibles.firstOrNull()?.first ?: "") }
+    val moment = etat.moments.firstOrNull { it.cible == cible }
     var equipe by rememberSaveable { mutableStateOf(etat.equipes.singleOrNull()?.id ?: "") }
     val hebergement = etat.crises.firstOrNull { "c:${it.id}" == cible }?.hebergement.orEmpty()
     var depart by rememberSaveable(cible) { mutableStateOf(if (hebergement.isNotBlank()) "HEBERGEMENT" else "DOMICILE") }
@@ -95,6 +116,10 @@ private fun FormulaireDepart(modele: ModeleApplication, etat: EtatEngagement) {
 
     Text("Déclarez votre départ : c'est ce qui compte votre temps et vos kilomètres.", style = MaterialTheme.typography.bodyMedium)
     if (cibles.size > 1) Choix("Pour", cibles, cible) { cible = it }
+    moment?.let { m ->
+        Text(m.detail + (m.debut?.takeIf { m.raison == "poste" }?.let { d -> instantDe(d)?.let { " · à ${java.text.SimpleDateFormat("HH:mm", java.util.Locale.FRENCH).format(java.util.Date(it))}" } } ?: ""),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
     if (etat.equipes.size > 1 && cible.startsWith("c:")) {
         Choix("Avec", listOf("" to "— sans équipe —") + etat.equipes.map { it.id to it.nom }, equipe) { equipe = it }
     }

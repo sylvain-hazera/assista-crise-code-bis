@@ -20,6 +20,10 @@ from .models import (
 
 #: Au-delà, ce n'est plus une journée mais un oubli : la personne coupe en plusieurs lignes.
 DUREE_MAX_H = 24
+#: Un poste de manifestation ouvre « je pars » quelques heures avant son début, et jusqu'à sa
+#: fin (28/11/2026, demande de Sylvain : « un garde-fou, accessible seulement quelques heures
+#: avant »). Ni la veille, ni après coup : un oubli se complète dans le relevé.
+OUVERTURE_AVANT_POSTE = __import__("datetime").timedelta(hours=3)
 
 
 class ErreurEngagement(ValueError):
@@ -48,6 +52,53 @@ def crises_ouvertes_pour(utilisateur, environment):
     crises = ImplicationInstitution.objects.filter(
         institution_id__in=institutions, actif=True).values_list("crise_id", flat=True)
     return Crisis.objects.filter(id__in=crises, end_date__isnull=True, environment=environment).order_by("-start_date")
+
+
+def postes_ouverts(utilisateur, environment, maintenant=None):
+    """Mes inscriptions (inscrit ou présent) sur un poste d'une manifestation publiée, dont le
+    départ est ouvert maintenant : de 3 heures avant le début du poste à sa fin."""
+    from . import manifestations as mf
+    from .models import InscriptionPoste, StatutManifestation
+
+    maintenant = maintenant or timezone.now()
+    return list(InscriptionPoste.objects.filter(
+        utilisateur=utilisateur, statut__in=mf.ACTIVES,
+        poste__manifestation__environment=environment, poste__manifestation__statut=StatutManifestation.PUBLIEE,
+        poste__debut__lte=maintenant + OUVERTURE_AVANT_POSTE, poste__fin__gte=maintenant,
+    ).select_related("poste__manifestation").order_by("poste__debut"))
+
+
+def mobilisations_actives(utilisateur, environment):
+    """Les demandes de mobilisation actives qui me visent personnellement, sur une crise ouverte."""
+    from .models import DemandeMobilisation, StatutDemandeMobilisation
+
+    return list(DemandeMobilisation.objects.filter(
+        cible_utilisateur=utilisateur, environment=environment, statut=StatutDemandeMobilisation.ACTIVE,
+        crise__end_date__isnull=True,
+    ).select_related("crise", "institution_emettrice").order_by("-date_creation"))
+
+
+def moments_de_depart(utilisateur, environment, maintenant=None) -> list:
+    """Quand « je pars » a un sens (28/11/2026) : une autorité m'a demandé de me mobiliser, ou
+    je tiens un poste qui commence dans moins de trois heures. L'application ne propose le
+    départ qu'à ces moments-là."""
+    moments, vus = [], set()
+    for d in mobilisations_actives(utilisateur, environment):
+        cle = f"c:{d.crise_id}"
+        if cle in vus:
+            continue
+        vus.add(cle)
+        moments.append({"cible": cle, "nom": d.crise.name, "raison": "mobilisation",
+                        "detail": f"Mobilisation demandée par {d.institution_emettrice.nom}", "debut": d.date_creation, "fin": None})
+    for i in postes_ouverts(utilisateur, environment, maintenant):
+        p, m = i.poste, i.poste.manifestation
+        cle = f"m:{m.id}"
+        if cle in vus:
+            continue
+        vus.add(cle)
+        moments.append({"cible": cle, "nom": m.titre, "raison": "poste", "detail": f"Poste : {p.intitule}",
+                        "debut": p.debut, "fin": p.fin})
+    return moments
 
 
 def en_cours(utilisateur, environment):
@@ -93,8 +144,10 @@ def partir(utilisateur, environment, crise=None, equipe=None, depart_de=None, ma
             f"Vous êtes déjà parti sur « {ouvert.objet_nom} » : déclarez d'abord votre retour.")
     if manifestation is not None:
         from . import manifestations as mf
-        if not mf.du_jour_pour(utilisateur, environment).filter(id=manifestation.id).exists():
-            raise ErreurEngagement("Vous n'êtes pas inscrit sur un poste de cette manifestation aujourd'hui.")
+        if not any(i.poste.manifestation_id == manifestation.id for i in postes_ouverts(utilisateur, environment)):
+            raise ErreurEngagement(
+                "Le départ s'ouvre trois heures avant le début de votre poste, et jusqu'à sa fin. "
+                "Un oubli se complète ensuite dans votre relevé.")
         return _au_depart(EngagementPersonnel(
             utilisateur=utilisateur, environment=environment, manifestation=manifestation,
             institution=manifestation.institution, parti_le=timezone.now(),

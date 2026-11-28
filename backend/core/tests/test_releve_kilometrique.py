@@ -7,6 +7,7 @@ from decimal import Decimal
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
+from django.contrib.gis.geos import Point
 from django.urls import reverse
 from django.utils import timezone
 
@@ -251,3 +252,47 @@ class TestReleveImprimable:
                                       timezone.localdate())
         import re
         assert len(re.findall(rb"/Type\s*/Page[^s]", pdf)) >= 2
+
+
+
+@pytest.mark.django_db
+class TestMomentsDeDepart:
+    """28/11/2026 : « je pars » seulement quand une autorité me mobilise, ou quelques heures
+    avant mon poste — jamais la veille."""
+
+    def _poste_dans(self, asso, heures):
+        from core.models import InscriptionPoste, PosteManifestation
+        debut = timezone.now() + datetime.timedelta(hours=heures)
+        m = Manifestation.objects.create(institution=asso["fcba"], titre="Course des 10 km", statut="PUBLIEE",
+                                         debut=debut, fin=debut + datetime.timedelta(hours=4))
+        poste = PosteManifestation.objects.create(manifestation=m, intitule="Carrefour D936", places=2, debut=debut,
+                                                  fin=debut + datetime.timedelta(hours=4))
+        InscriptionPoste.objects.create(poste=poste, utilisateur=asso["lea_user"], statut="INSCRIT")
+        return m
+
+    def test_poste_trop_lointain_ni_propose_ni_accepte(self, asso):
+        m = self._poste_dans(asso, 5)
+        etat = asso["lea"].get(reverse("mon_engagement")).data
+        assert etat["moments"] == [] and etat["manifestations"] == []
+        r = asso["lea"].post(reverse("mon_engagement"), {"geste": "partir", "manifestation": str(m.id)}, format="json")
+        assert r.status_code == 400 and "trois heures" in r.data["detail"]
+
+    def test_trois_heures_avant_le_poste(self, asso):
+        m = self._poste_dans(asso, 2)
+        etat = asso["lea"].get(reverse("mon_engagement")).data
+        (moment,) = etat["moments"]
+        assert moment["cible"] == f"m:{m.id}" and moment["raison"] == "poste" and "Carrefour" in moment["detail"]
+        r = asso["lea"].post(reverse("mon_engagement"), {"geste": "partir", "manifestation": str(m.id)}, format="json")
+        assert r.status_code == 200 and r.data["en_cours"]["crise_nom"] == "Course des 10 km"
+
+    def test_une_mobilisation_active_le_propose(self, asso):
+        from core.models import Crisis, DemandeMobilisation
+        crise = Crisis.objects.create(name="Crue (essai)", location=Point(4.39, 45.43), environment="PROD", essai=True)
+        d = DemandeMobilisation.objects.create(crise=crise, institution_emettrice=asso["fcba"], cible_utilisateur=asso["lea_user"],
+                                               type_demande=DemandeMobilisation._meta.get_field("type_demande").choices[0][0])
+        (moment,) = asso["lea"].get(reverse("mon_engagement")).data["moments"]
+        assert moment == {**moment, "cible": f"c:{crise.id}", "raison": "mobilisation"}
+        assert "Radio-club" in moment["detail"]
+        d.statut = "REVOQUEE"
+        d.save()
+        assert asso["lea"].get(reverse("mon_engagement")).data["moments"] == []

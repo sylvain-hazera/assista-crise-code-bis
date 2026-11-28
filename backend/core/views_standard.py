@@ -119,7 +119,6 @@ class EngagementPersonnelView(APIView):
 
     def _etat(self, request):
         from . import engagements_personnels as ep
-        from . import manifestations as mf
 
         environment = get_active_environment(request)
         ouvert = ep.en_cours(request.user, environment)
@@ -142,9 +141,13 @@ class EngagementPersonnelView(APIView):
             "crises": [{"id": str(c.id), "nom": c.name, "hebergement": ep.hebergement_de(request.user, c)}
                        for c in ep.crises_ouvertes_pour(request.user, environment)],
             "equipes": [{"id": str(e.id), "nom": e.name} for e in ep.equipes_de(request.user).order_by("name")],
-            # Les manifestations du jour où je suis inscrit (26/11/2026) : on part aussi pour elles.
-            "manifestations": [{"id": str(m.id), "nom": m.titre, "debut": m.debut, "fin": m.fin}
-                               for m in mf.du_jour_pour(request.user, environment)],
+            # Les manifestations dont mon poste ouvre le départ (de 3 h avant son début à sa fin,
+            # 28/11/2026) : on part aussi pour elles.
+            "manifestations": list({str(i.poste.manifestation_id): {
+                "id": str(i.poste.manifestation_id), "nom": i.poste.manifestation.titre,
+                "debut": i.poste.debut, "fin": i.poste.fin} for i in ep.postes_ouverts(request.user, environment)}.values()),
+            # Quand l'application propose « je pars » (28/11/2026) : mobilisation ou poste.
+            "moments": ep.moments_de_depart(request.user, environment),
         }
 
     def get(self, request):
