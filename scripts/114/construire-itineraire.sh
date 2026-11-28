@@ -2,8 +2,9 @@
 # Cartes d'itineraire du navigateur hors ligne (28/11/2026) : Valhalla 3.9.2 (la version que
 # l'application embarque avec valhalla-mobile 0.6.6), construites depuis OpenStreetMap.
 #
-# A lancer chaque semaine, la nuit (crontab de sylvain) :
-#   30 3 * * 0  /home/sylvain/assista-crise-code-bis/scripts/114/construire-itineraire.sh >> /home/sylvain/itineraire/construction.log 2>&1
+# Chaque dimanche a 5 h (crontab de sylvain, ajoutee par deployer-navigateur.sh), apres les
+# sauvegardes, la purge et les certificats :
+#   0 5 * * 0 /home/sylvain/assista-crise-code-bis/scripts/114/construire-itineraire.sh >> /home/sylvain/itineraire/construction.log 2>&1
 #
 # Construit dans un dossier a part, compresse chaque tuile (gzip), ecrit l'inventaire, puis
 # bascule d'un coup (courante.json) : un telephone ne melange jamais deux versions. Garde les
