@@ -3,6 +3,7 @@ package fr.assistacrise.mobile.ui
 import android.graphics.Bitmap
 import android.util.Base64
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -899,6 +901,7 @@ private fun GestionRepeteur(modele: ModeleApplication, pilote: fr.assistacrise.m
             }) { Text(if (s?.statutDemandeMs != null) "Statut demandé…" else "Statut") }
         }
         s?.statut?.let { st -> Text(libelleStatutRepeteur(st), style = MaterialTheme.typography.bodySmall) }
+        if (s?.etat == PiloteRadio.EtatSession.CONNECTEE && s.admin) RegionsDuRepeteur(modele, pilote, c, s)
         if (s?.etat == PiloteRadio.EtatSession.CONNECTEE) {
             Text("Ligne de commande", style = MaterialTheme.typography.titleSmall)
             s.console.takeLast(20).forEach { l ->
@@ -1231,10 +1234,22 @@ private fun AvanceMeshCore(modele: ModeleApplication, avance: PiloteRadio.Avance
         style = MaterialTheme.typography.bodySmall)
     if (avance.region != null) {
         OutlinedTextField(region, { region = it.take(30) }, label = { Text("Nom de région (vide : aucune)") }, singleLine = true)
-        Text("Expérimental : les envois en inondation portent le code de la région, pour les relais réglés sur elle. " +
-            "Le firmware ne filtre pas encore à la réception. N'en mettez une que si vos relais l'utilisent.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Mes envois en inondation portent le code de cette région. Un répéteur réglé sur des régions (firmware 1.10 et plus) " +
+            "ne les relaie que si elle est autorisée chez lui ; un répéteur sans région relaie tout. Les régions des répéteurs se règlent " +
+            "dans Contacts › Gérer.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (region.trim().removePrefix("#") != avance.region) Button(onClick = { confirmerRegion = true }) { Text("Enregistrer la région") }
+        // Pour cette session seulement (la radio l'oublie à son redémarrage).
+        var session by remember { mutableStateOf("") }
+        Text("Pour cette session : " + when (avance.porteeSession) { null -> "région par défaut"; "*" -> "envois sans région"; else -> "région « ${avance.porteeSession} »" },
+            style = MaterialTheme.typography.bodySmall)
+        Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { modele.envoyerALaRadio(listOf(pilote.porteeSession(null)), "Région par défaut pour la session", relire = false) }) { Text("Par défaut") }
+            TextButton(onClick = { modele.envoyerALaRadio(listOf(pilote.porteeSession("*")), "Envois sans région pour la session", relire = false) }) { Text("Sans région") }
+            OutlinedTextField(session, { session = it.take(30) }, label = { Text("Autre région") }, singleLine = true, modifier = Modifier.width(160.dp))
+            TextButton(enabled = OutilsMeshCore.nomDeRegionValide(session.trim()), onClick = {
+                modele.envoyerALaRadio(listOf(pilote.porteeSession(session.trim())), "Région « ${session.trim()} » pour la session", relire = false); session = ""
+            }) { Text("Utiliser") }
+        }
     }
     if (confirmerRegion) Confirmer("Région de diffusion", if (region.isBlank()) "Retirer la région : les envois redeviennent sans région."
         else "« ${region.trim().removePrefix("#")} » : vos envois en inondation porteront son code.", sensible = true,
@@ -1463,5 +1478,100 @@ private fun MessagesEnDiffere(modele: ModeleApplication, pilote: PiloteMeshtasti
                 choisir = false
             }) { Text("Demander") } },
             dismissButton = { TextButton(onClick = { choisir = false }) { Text("Annuler") } })
+    }
+}
+
+/**
+ * Les régions d'un répéteur MeshCore (28/11/2026, firmware 1.10 et plus) : l'arbre sous « * »
+ * (les messages sans région), la diffusion autorisée ou bloquée par région, la région d'accueil
+ * et celle par défaut. Tout passe par sa ligne de commande ; « Enregistrer » les garde après
+ * un redémarrage.
+ */
+@Composable
+private fun RegionsDuRepeteur(modele: ModeleApplication, pilote: fr.assistacrise.mobile.lien.PiloteMeshCore,
+                              c: AdminMeshCore.Contact, s: PiloteRadio.SessionRepeteur) {
+    var creer by remember(c.pubkeyHex) { mutableStateOf(false) }
+    var choisie by remember(c.pubkeyHex) { mutableStateOf<OutilsMeshCore.RegionRepeteur?>(null) }
+    var retirer by remember(c.pubkeyHex) { mutableStateOf<String?>(null) }
+    val nom = c.nom.ifBlank { c.pubkeyHex.take(8) }
+    fun envoyer(vararg commandes: String, resume: String) {
+        modele.envoyerALaRadio(commandes.map { pilote.commandeRepeteur(c.pubkeyHex, it, System.currentTimeMillis() / 1000) }, resume, relire = false)
+    }
+    Text("Régions", style = MaterialTheme.typography.titleSmall)
+    Text("Le répéteur ne relaie une diffusion que si sa région est autorisée (F). « * » : les messages sans région.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Row(Modifier.horizontalScroll(rememberScrollState())) {
+        TextButton(onClick = { envoyer("region", "region default", resume = "Lecture des régions de $nom") }) { Text(if (s.regions == null) "Lire les régions" else "Relire") }
+        TextButton(onClick = { creer = true }) { Text("Créer une région") }
+        if (s.regionParDefaut?.isNotEmpty() == true) TextButton(onClick = { envoyer("region default <null>", "region", resume = "Région par défaut retirée") }) { Text("Retirer la région par défaut") }
+    }
+    s.regions?.let { arbre ->
+        arbre.forEach { r ->
+            val details = listOfNotNull(if (r.diffusion) "diffusion autorisée" else "bloquée",
+                if (r.accueil || s.regionAccueil == r.nom) "accueil" else null, if (s.regionParDefaut == r.nom) "par défaut" else null)
+            Text("  ".repeat(r.profondeur) + (if (r.nom == "*") "* (sans région)" else r.nom) + " — " + details.joinToString(", "),
+                style = MaterialTheme.typography.bodySmall, color = if (r.diffusion) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
+                modifier = Modifier.fillMaxWidth().clickable { choisie = r }.padding(vertical = 2.dp))
+        }
+        if (s.regionsTronquees) Text("La réponse du répéteur est limitée à 160 caractères : la fin de l'arbre peut manquer.",
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Touchez une région pour la régler.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (s.regionsAEnregistrer) {
+        Button(onClick = { envoyer("region save", resume = "Régions enregistrées sur $nom") }) { Text("Enregistrer les régions (sinon perdues au redémarrage)") }
+    }
+    Text("Limite de sauts des messages sans région (0 à 64) :", style = MaterialTheme.typography.bodySmall)
+    var limite by remember(c.pubkeyHex) { mutableStateOf("") }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = { envoyer("get flood.max.unscoped", resume = "Lecture de la limite") }) { Text("Lire") }
+        OutlinedTextField(limite, { limite = it.filter(Char::isDigit).take(2) }, label = { Text("Sauts") }, singleLine = true, modifier = Modifier.width(100.dp))
+        TextButton(enabled = limite.toIntOrNull()?.let { it in 0..64 } == true, onClick = { envoyer("set flood.max.unscoped $limite", resume = "Limite des messages sans région"); limite = "" }) { Text("Enregistrer") }
+    }
+
+    choisie?.let { r ->
+        val etoile = r.nom == "*"
+        AlertDialog(onDismissRequest = { choisie = null }, title = { Text(if (etoile) "Messages sans région" else "Région « ${r.nom} »") },
+            text = {
+                Column {
+                    Text(if (r.diffusion) "Le répéteur relaie ces diffusions." else "Le répéteur ne relaie pas ces diffusions.")
+                    if (!etoile) {
+                        TextButton(onClick = { envoyer("region home ${r.nom}", "region", resume = "Région d'accueil : ${r.nom}"); choisie = null }) { Text("En faire la région d'accueil") }
+                        TextButton(onClick = { envoyer("region default ${r.nom}", "region", resume = "Région par défaut : ${r.nom}"); choisie = null }) { Text("En faire la région par défaut") }
+                        TextButton(onClick = { retirer = r.nom; choisie = null }) { Text("Retirer cette région") }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = {
+                envoyer(if (r.diffusion) "region denyf ${r.nom}" else "region allowf ${r.nom}", "region",
+                    resume = if (r.diffusion) "Diffusion bloquée : ${r.nom}" else "Diffusion autorisée : ${r.nom}")
+                choisie = null
+            }) { Text(if (r.diffusion) "Bloquer la diffusion" else "Autoriser la diffusion") } },
+            dismissButton = { TextButton(onClick = { choisie = null }) { Text("Fermer") } })
+    }
+    retirer?.let { r ->
+        Confirmer("Retirer « $r » ?", "Ses sous-régions doivent d'abord être retirées. Pensez à enregistrer ensuite.", false,
+            { envoyer("region remove $r", "region", resume = "Région retirée : $r"); retirer = null }, { retirer = null })
+    }
+    if (creer) {
+        var nouveau by remember { mutableStateOf("") }
+        val parents = s.regions?.map { it.nom } ?: listOf("*")
+        var parent by remember { mutableStateOf("*") }
+        AlertDialog(onDismissRequest = { creer = false }, title = { Text("Créer une région") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(nouveau, { nouveau = it.take(30) }, label = { Text("Nom (sans espace)") }, singleLine = true)
+                    if (nouveau.isNotEmpty() && !OutilsMeshCore.nomDeRegionValide(nouveau.trim()))
+                        Text("Lettres, chiffres, « - », 30 caractères au plus, sans espace.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    Liste("Dans", parents.mapIndexed { i, n -> i to (if (n == "*") "* (racine)" else n) }, parents.indexOf(parent).coerceAtLeast(0)) { parent = parents[it] }
+                    Text("Une région publique : sa clé se déduit du nom, toutes les radios qui l'emploient se comprennent. " +
+                        "La diffusion y est autorisée dès sa création.", style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = { TextButton(enabled = OutilsMeshCore.nomDeRegionValide(nouveau.trim()), onClick = {
+                val n = nouveau.trim()
+                envoyer(if (parent == "*") "region put $n" else "region put $n $parent", "region", resume = "Région créée : $n")
+                creer = false
+            }) { Text("Créer") } },
+            dismissButton = { TextButton(onClick = { creer = false }) { Text("Annuler") } })
     }
 }

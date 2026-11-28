@@ -165,6 +165,9 @@ abstract class PiloteRadio(val protocole: Protocole) {
         val cheminsDecouverts: Map<String, OutilsMeshCore.CheminDecouvert> = emptyMap(),
         /** Découverte de chemin demandée : clé du contact → heure. */
         val decouvertesDemandees: Map<String, Long> = emptyMap(),
+        /** MeshCore : région de mes envois pour cette session seulement (null = celle par défaut,
+         * "*" = sans région) ; la radio l'oublie à son redémarrage. */
+        val porteeSession: String? = null,
         /** MeshCore, fonctions avancées (28/11/2026) : fiche de la radio, région de diffusion (""
          * = aucune, null = non lue), dernière signature (texte, signature), clé privée exportée —
          * gardée en mémoire le temps de l'afficher, jamais écrite —, ligne de commande locale. */
@@ -215,6 +218,12 @@ abstract class PiloteRadio(val protocole: Protocole) {
         val etat: EtatSession, val depuisMs: Long, val admin: Boolean = false, val role: Int? = null,
         val statut: AdminMeshCore.StatutRepeteur? = null, val statutDemandeMs: Long? = null,
         val console: List<LigneConsole> = emptyList(), val raison: String? = null,
+        /** Régions du répéteur (28/11/2026), lues par « region » ; `regionsTronquees` : la
+         * réponse a atteint 160 caractères, la fin de l'arbre peut manquer. */
+        val regions: List<OutilsMeshCore.RegionRepeteur>? = null, val regionsTronquees: Boolean = false,
+        val regionParDefaut: String? = null, val regionAccueil: String? = null,
+        /** Une région a été modifiée depuis le dernier « region save » (perdue au redémarrage sinon). */
+        val regionsAEnregistrer: Boolean = false,
     )
 
     enum class EtatSession { CONNEXION, CONNECTEE, REFUSEE, FERMEE }
@@ -362,6 +371,13 @@ class PiloteMeshCore(private val aes: AesEcb? = null, private val horloge: () ->
 
     fun ecrireRegion(nom: String?): List<ByteArray> = listOf(OutilsMeshCore.ecrireRegion(nom), OutilsMeshCore.demanderRegion())
 
+    /** Région de mes envois pour cette session seulement (voir `OutilsMeshCore.porteeSession`). */
+    fun porteeSession(region: String?): ByteArray {
+        val r = region?.trim()?.removePrefix("#")?.takeIf { it.isNotEmpty() }
+        noter { it.copy(porteeSession = r) }
+        return OutilsMeshCore.porteeSession(r)
+    }
+
     fun ecrireModeEmpreinte(mode: Int): List<ByteArray> = listOf(OutilsMeshCore.ecrireModeEmpreinte(mode), OutilsMeshCore.demanderInfos())
 
     /** Favori : la radio ne l'écrase jamais quand le carnet est plein. */
@@ -444,7 +460,12 @@ class PiloteMeshCore(private val aes: AesEcb? = null, private val horloge: () ->
     /** Une commande pour la ligne de commande du répéteur (il faut y être connecté en administrateur). */
     fun commandeRepeteur(pubkeyHex: String, texte: String, secondesUnix: Long): ByteArray {
         marquer(pubkeyHex)
-        session(pubkeyHex) { s -> (s ?: SessionRepeteur(EtatSession.FERMEE, horloge())).let { it.copy(console = (it.console + LigneConsole(true, texte, horloge())).takeLast(100)) } }
+        // Une région modifiée reste à enregistrer jusqu'au prochain « region save ».
+        val mots = texte.trim().split(' ')
+        val modifie = mots.size >= 3 && mots[0] == "region" && mots[1] in setOf("put", "remove", "allowf", "denyf", "home")
+        val enregistre = mots.size >= 2 && mots[0] == "region" && mots[1] == "save"
+        session(pubkeyHex) { s -> (s ?: SessionRepeteur(EtatSession.FERMEE, horloge())).let { it.copy(console = (it.console + LigneConsole(true, texte, horloge())).takeLast(100),
+            regionsAEnregistrer = if (enregistre) false else it.regionsAEnregistrer || modifie) } }
         return MeshCore.envoyerMessage(pubkeyHex, texte, secondesUnix, typeTexte = 1)
     }
 
@@ -621,7 +642,14 @@ class PiloteMeshCore(private val aes: AesEcb? = null, private val horloge: () ->
                 // Réponse de la ligne de commande d'un répéteur : dans sa console, pas dans la messagerie.
                 if (m != null && m.typeTexte == 1) {
                     val cle = parPrefixe(m.prefixeExpediteurHex)
-                    if (cle != null) session(cle) { s -> (s ?: SessionRepeteur(EtatSession.CONNECTEE, horloge())).let { it.copy(console = (it.console + LigneConsole(false, m.texte, horloge())).takeLast(100)) } }
+                    if (cle != null) session(cle) { s -> (s ?: SessionRepeteur(EtatSession.CONNECTEE, horloge())).let {
+                        // Les réponses sur les régions se lisent aussi en clair (28/11/2026).
+                        val arbre = OutilsMeshCore.lireArbreRegions(m.texte)
+                        it.copy(console = (it.console + LigneConsole(false, m.texte, horloge())).takeLast(100),
+                            regions = arbre ?: it.regions, regionsTronquees = if (arbre != null) m.texte.length >= 150 else it.regionsTronquees,
+                            regionParDefaut = OutilsMeshCore.lireRegionParDefaut(m.texte) ?: it.regionParDefaut,
+                            regionAccueil = OutilsMeshCore.lireRegionAccueil(m.texte) ?: arbre?.firstOrNull { r -> r.accueil }?.nom ?: it.regionAccueil)
+                    } }
                     return Reaction(listOf(suivant()))
                 }
                 Reaction(listOf(suivant()), directs = listOfNotNull(m?.let { MessageDirect(it.prefixeExpediteurHex, it.texte,

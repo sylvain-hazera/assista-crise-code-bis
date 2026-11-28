@@ -13,8 +13,8 @@ android {
         targetSdk = 35
         // Chaque APK publié prend un numéro de plus : c'est lui que l'application compare à
         // /mobile/version.json pour proposer la mise à jour (scripts/publier-mobile.sh).
-        versionCode = 66
-        versionName = "0.42.0"
+        versionCode = 67
+        versionName = "0.42.1"
     }
 
     buildFeatures {

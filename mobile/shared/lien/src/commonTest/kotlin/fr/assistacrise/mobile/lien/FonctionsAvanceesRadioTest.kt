@@ -178,3 +178,48 @@ class ClesAdministrationTest {
         assertEquals(listOf(1, 4, 20), lireChamps(AdminMeshtastic.avecClesAdmin(securite, emptyList())).map { it.numero })
     }
 }
+
+/** Régions MeshCore (28/11/2026), d'après RegionMap.cpp et CommonCLI.cpp. */
+class RegionsMeshCoreTest {
+    @Test fun lArbreDesRegionsDUnRepeteurSeLit() {
+        // printChildRegions : « * » d'abord, une espace par niveau, « ^ » accueil, « F » diffusion.
+        val r = OutilsMeshCore.lireArbreRegions("* F\n Europe F\n  France F\n   Gironde^ F\n  UK\n")!!
+        assertEquals(listOf("*", "Europe", "France", "Gironde", "UK"), r.map { it.nom })
+        assertEquals(listOf(null, "*", "Europe", "France", "Europe"), r.map { it.parent })
+        assertEquals(listOf(true, true, true, true, false), r.map { it.diffusion })
+        assertTrue(r.first { it.nom == "Gironde" }.accueil)
+        assertNull(OutilsMeshCore.lireArbreRegions("OK"))
+        assertEquals("Gironde", OutilsMeshCore.lireRegionParDefaut(" default scope is now Gironde"))
+        assertEquals("", OutilsMeshCore.lireRegionParDefaut(" default scope is <null>"))
+        assertEquals("France", OutilsMeshCore.lireRegionAccueil(" home is now France"))
+        assertTrue(OutilsMeshCore.nomDeRegionValide("Gironde-33"))
+        assertTrue(OutilsMeshCore.nomDeRegionValide("#Île-de-France"))
+        assertTrue(!OutilsMeshCore.nomDeRegionValide("Pays basque"))              // pas d'espace
+        assertTrue(!OutilsMeshCore.nomDeRegionValide("a".repeat(31)))
+    }
+
+    @Test fun leRepeteurRetientSesRegionsEtCeQuIlResteAEnregistrer() {
+        val cle = "a1b2c3d4e5f6" + "11".repeat(26)
+        val p = PiloteMeshCore { 1_000L }
+        p.recevoir(fr.assistacrise.mobile.lien.meshcore.OutilsMeshCore.ecrireContact(fr.assistacrise.mobile.lien.meshcore.AdminMeshCore.Contact(cle, 2, 0, -1, "Relais", 0, 0.0, 0.0))
+            .also { it[0] = 3 })
+        p.commandeRepeteur(cle, "region put Gironde France", 1)
+        assertTrue(p.avance.repeteurs[cle]!!.regionsAEnregistrer)
+        // Réponse de la ligne de commande (message direct, type 1) : l'arbre.
+        val reponse = ("10" + "080000" + cle.take(12) + "ff" + "01" + "60c51669").depuisHex() + "* F\n Gironde^ F".encodeToByteArray()
+        p.recevoir(reponse)
+        assertEquals(listOf("*", "Gironde"), p.avance.repeteurs[cle]!!.regions!!.map { it.nom })
+        assertEquals("Gironde", p.avance.repeteurs[cle]!!.regionAccueil)
+        p.commandeRepeteur(cle, "region save", 1)
+        assertTrue(!p.avance.repeteurs[cle]!!.regionsAEnregistrer)
+    }
+
+    @Test fun porteeDeMesEnvoisPourLaSession() {
+        assertEquals("3600", OutilsMeshCore.porteeSession(null).enHex())
+        assertEquals("3601", OutilsMeshCore.porteeSession("*").enHex())
+        assertContentEquals(byteArrayOf(54, 0) + OutilsMeshCore.cleDeRegion("Gironde"), OutilsMeshCore.porteeSession("#Gironde"))
+        val p = PiloteMeshCore { 0L }
+        p.porteeSession("*")
+        assertEquals("*", p.avance.porteeSession)
+    }
+}

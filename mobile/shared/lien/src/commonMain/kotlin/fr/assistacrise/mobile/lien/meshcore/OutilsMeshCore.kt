@@ -383,4 +383,54 @@ object OutilsMeshCore {
 
     fun lireReponseLocale(t: ByteArray): String? =
         if (t.isNotEmpty() && (t[0].toInt() and 0xff) == RepAvancee.CLI_REPLY) t.copyOfRange(1, t.size).decodeToString().trimEnd('\u0000') else null
+
+    // ── Régions (28/11/2026, helpers/RegionMap.cpp, CommonCLI.cpp, docs/cli_commands.md) ─────
+    // Un répéteur (firmware 1.10 et plus) tient une arborescence de régions sous « * » (les
+    // messages sans région) ; il ne relaie une diffusion que si sa région y est autorisée (F).
+    // La clé d'une région se déduit de son nom (« #nom »), sauf les régions privées (« $nom »).
+
+    /** Une région d'un répéteur : nom (sans « # »), profondeur dans l'arbre (0 = « * »), parent,
+     * diffusion autorisée, région d'accueil. */
+    data class RegionRepeteur(val nom: String, val profondeur: Int, val parent: String?, val diffusion: Boolean, val accueil: Boolean)
+
+    /** Ce que la ligne de commande accepte dans un nom de région (RegionMap::is_name_char). */
+    fun nomDeRegionValide(nom: String): Boolean {
+        val o = nom.encodeToByteArray()
+        return o.size in 1..30 && o.all { b -> val c = b.toInt() and 0xff; c == '-'.code || c == '$'.code || c == '#'.code || c in '0'.code..'9'.code || c >= 'A'.code }
+    }
+
+    /** L'arbre rendu par « region » : une ligne par région, indentée d'une espace par niveau,
+     * « ^ » pour la région d'accueil, « F » si la diffusion est autorisée. Null si ce n'en est pas un. */
+    fun lireArbreRegions(texte: String): List<RegionRepeteur>? {
+        val lignes = texte.split('\n').filter { it.isNotBlank() }
+        if (lignes.isEmpty() || !lignes[0].trimStart().startsWith("*")) return null
+        val pile = ArrayList<String>()
+        return lignes.map { l ->
+            val profondeur = l.length - l.trimStart(' ').length
+            val mots = l.trim().split(' ').filter { it.isNotEmpty() }
+            val diffusion = mots.size > 1 && mots.last() == "F"
+            val brut = mots.first()
+            val accueil = brut.endsWith("^")
+            val nom = brut.removeSuffix("^")
+            while (pile.size > profondeur) pile.removeAt(pile.size - 1)
+            val parent = pile.lastOrNull()
+            pile.add(nom)
+            RegionRepeteur(nom, profondeur, parent, diffusion, accueil)
+        }
+    }
+
+    /** « default scope is X » (ou « is now X ») : la région par défaut ; "" si aucune. */
+    fun lireRegionParDefaut(texte: String): String? =
+        Regex("""default scope is (?:now )?(\S+)""").find(texte)?.groupValues?.get(1)?.let { if (it == "<null>") "" else it }
+
+    /** « home is X » (ou « is now X ») : la région d'accueil ; "*" si aucune. */
+    fun lireRegionAccueil(texte: String): String? = Regex("""home is (?:now )?(\S+)""").find(texte)?.groupValues?.get(1)
+
+    /** Pour cette session seulement (`CMD_SET_FLOOD_SCOPE_KEY`, gardé en mémoire vive par la
+     * radio) : `null` = revenir à la région par défaut, "*" = envoyer sans région, sinon une région. */
+    fun porteeSession(region: String?): ByteArray = when (region?.trim()?.removePrefix("#")) {
+        null, "" -> byteArrayOf(54, 0)
+        "*" -> byteArrayOf(54, 1)
+        else -> byteArrayOf(54, 0) + cleDeRegion(region)
+    }
 }
