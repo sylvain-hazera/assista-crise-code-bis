@@ -20,5 +20,8 @@ export const TERRAIN_ROUTES: Routes = [
   { path: 'degats', canActivate: [degatsGuard], loadComponent: () => import('./degats/terrain-degats.component').then(m => m.TerrainDegatsComponent) },
   // Manifestations d'association (26/11/2026) : la page du site, faite pour le téléphone aussi.
   { path: 'manifestations', loadComponent: () => import('../pages/manifestations/manifestations.component').then(m => m.ManifestationsComponent) },
+  // Parité avec l'application Android (28/11/2026) : Mon relevé et la mini veille du territoire.
+  { path: 'releve', loadComponent: () => import('./releve/terrain-releve.component').then(m => m.TerrainReleveComponent) },
+  { path: 'veille', loadComponent: () => import('./veille/terrain-veille.component').then(m => m.TerrainVeilleComponent) },
   { path: 'moi', loadComponent: () => import('./moi/terrain-moi.component').then(m => m.TerrainMoiComponent) },
 ];

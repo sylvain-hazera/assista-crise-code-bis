@@ -15,11 +15,13 @@ import { DegatsService } from '../degats/degats.service';
   template: `
     <h1>{{ prenom() }}</h1>
     <nav class="liste">
+      <!-- Dans l'ordre du parcours d'un bénévole, comme le Compte de l'application Android (28/11/2026) :
+           qui je suis, quand je suis disponible, où je m'inscris, puis ce que j'ai fait (le relevé). -->
+      <a routerLink="/securite-du-compte"><span class="material-icons" aria-hidden="true">lock</span>Mon compte et sa sécurité</a>
       <a routerLink="/ma-fiche-benevole"><span class="material-icons" aria-hidden="true">badge</span>Ma fiche bénévole et mes disponibilités</a>
-      <a routerLink="/mon-releve"><span class="material-icons" aria-hidden="true">schedule</span>Mon relevé d'heures</a>
       <a routerLink="/terrain/manifestations"><span class="material-icons" aria-hidden="true">event</span>Manifestations de mon association</a>
+      <a routerLink="/terrain/releve"><span class="material-icons" aria-hidden="true">schedule</span>Mon relevé : heures et kilomètres</a>
       <a routerLink="/settings"><span class="material-icons" aria-hidden="true">settings</span>Mes réglages</a>
-      <a routerLink="/securite-du-compte"><span class="material-icons" aria-hidden="true">lock</span>Sécurité du compte</a>
     </nav>
     <section class="partage">
       <h2>Partage de position en mission</h2>

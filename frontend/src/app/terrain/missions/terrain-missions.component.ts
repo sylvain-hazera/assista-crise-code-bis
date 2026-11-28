@@ -1,4 +1,4 @@
-import { Component, OnInit, effect, inject, signal } from '@angular/core';
+import { Component, OnDestroy, OnInit, effect, inject, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { AuthService } from '../../auth/services/auth.service';
@@ -7,6 +7,9 @@ import { evalueLesDegats } from '../droits';
 import { Mission } from '../../shared/models/mission.model';
 import { TerrainService } from '../terrain.service';
 import { HorsLigneService } from '../hors-ligne.service';
+import { DepartRetourTerrainComponent } from './depart-retour-terrain.component';
+import { ReleveTerrainService } from '../releve/releve-terrain.service';
+import { VeilleTerrain, alertesVeille, resumeVeille } from '../releve/regles-releve';
 
 const LIBELLES: Record<Mission['statut'], string> = {
   EN_PREPARATION: 'En préparation', EN_COURS: 'En cours', TERMINEE: 'Terminée',
@@ -15,7 +18,7 @@ const LIBELLES: Record<Mission['statut'], string> = {
 /** Les missions de mes équipes, en cours d'abord ; je dis où j'en suis (comme sur Android). */
 @Component({
   selector: 'app-terrain-missions',
-  imports: [DatePipe, RouterLink],
+  imports: [DatePipe, RouterLink, DepartRetourTerrainComponent],
   template: `
     <nav class="outils" aria-label="Outils de terrain">
       <a routerLink="/terrain/dossiers"><span class="material-icons" aria-hidden="true">folder_open</span>Dossiers</a>
@@ -24,6 +27,12 @@ const LIBELLES: Record<Mission['statut'], string> = {
         <a routerLink="/terrain/degats"><span class="material-icons" aria-hidden="true">home_repair_service</span>Dégâts</a>
       }
     </nav>
+    <!-- Mini veille du territoire (28/11/2026, comme Android) : une ligne, relue toutes les cinq minutes. -->
+    @if (veille(); as v) {
+      <a class="veille" routerLink="/terrain/veille" [class.alerte]="alertes(v) > 0">{{ resume(v) }} ›</a>
+    }
+    <!-- « Je pars », « je rentre » et le relevé kilométrique (28/11/2026). -->
+    <app-depart-retour-terrain />
     @if (suivi.engagementEnCours() && !suivi.actif()) {
       <section class="partage">
         @if (!suivi.etat().consentement) {
@@ -82,6 +91,10 @@ const LIBELLES: Record<Mission['statut'], string> = {
                 color: inherit; text-decoration: none; font-size: .82rem; font-weight: 600; }
     .outils a .material-icons { color: var(--brand-primary, #2563eb); }
     .outils a:focus-visible { outline: 2px solid var(--brand-primary, #2563eb); outline-offset: 2px; }
+    .veille { display: block; margin: 0 0 10px; padding: 6px 2px; font-size: .9rem; text-decoration: none;
+              color: var(--ac-text-muted, #6b7280); }
+    .veille.alerte { color: var(--ac-red-text, #b91c1c); font-weight: 600; }
+    .veille:focus-visible { outline: 2px solid var(--brand-primary, #2563eb); outline-offset: 2px; }
     .partage { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; padding: 12px 14px; border-radius: 12px;
                background: var(--ac-blue-bg, #dbeafe); color: var(--ac-blue-text, #1e40af); font-size: .9rem; }
     .partage p { margin: 0; }
@@ -113,7 +126,7 @@ const LIBELLES: Record<Mission['statut'], string> = {
     .principal:disabled { opacity: .6; }
   `],
 })
-export class TerrainMissionsComponent implements OnInit {
+export class TerrainMissionsComponent implements OnInit, OnDestroy {
   private terrain = inject(TerrainService);
   private horsLigne = inject(HorsLigneService);
   readonly suivi = inject(SuiviTerrainService);
@@ -123,6 +136,12 @@ export class TerrainMissionsComponent implements OnInit {
   readonly copieDu = signal<string | null>(null);
   /** Missions dont un changement attend d'être envoyé. */
   readonly enAttente = signal<Set<string>>(new Set());
+  private releve = inject(ReleveTerrainService);
+  /** La mini veille, en une ligne ; sans réseau, la dernière lue. */
+  readonly veille = signal<VeilleTerrain | null>(null);
+  readonly resume = resumeVeille;
+  readonly alertes = alertesVeille;
+  private minuterieVeille?: ReturnType<typeof setInterval>;
 
   constructor() {
     // La file s'est vidée (réseau revenu) : on relit le serveur, qui a maintenant tout.
@@ -136,7 +155,23 @@ export class TerrainMissionsComponent implements OnInit {
 
   libelle(statut: Mission['statut']): string { return LIBELLES[statut] ?? statut; }
 
-  ngOnInit(): void { this.charger(); }
+  ngOnInit(): void {
+    this.charger();
+    this.lireVeille();
+    this.minuterieVeille = setInterval(() => this.lireVeille(), 300_000);
+  }
+
+  ngOnDestroy(): void { clearInterval(this.minuterieVeille); }
+
+  lireVeille(): void {
+    this.releve.veille(null).subscribe({
+      next: (v) => this.veille.set(v),
+      error: async () => {
+        const copie = await this.horsLigne.relire<{ veille: VeilleTerrain }>('veille').catch(() => null);
+        if (copie && !this.veille()) this.veille.set(copie.valeur.veille);
+      },
+    });
+  }
 
   charger(): void {
     this.terrain.missions().subscribe({

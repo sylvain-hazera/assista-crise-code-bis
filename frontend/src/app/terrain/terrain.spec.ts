@@ -31,6 +31,9 @@ describe('Espace terrain', () => {
   it('montre les missions en cours d\'abord, et enregistre « Je commence »', async () => {
     const fixture = TestBed.createComponent(TerrainMissionsComponent);
     fixture.detectChanges();
+    // La carte « je pars » et la ligne de veille se lisent aussi (28/11/2026) : rien de prévu ici.
+    http.expectOne(`${api}/mon-engagement/`).flush({ en_cours: null, crises: [], equipes: [], moments: [] });
+    http.expectOne(r => r.url === `${api}/carte-terrain/veille/`).flush({ zones: [] });
     http.expectOne(`${api}/missions/`).flush([
       { id: 'a', titre: 'Ronde', crise: 'c', equipe_ids: [], statut: 'TERMINEE' },
       { id: 'b', titre: 'Sacs de sable', crise: 'c', equipe_ids: [], statut: 'EN_PREPARATION' },
