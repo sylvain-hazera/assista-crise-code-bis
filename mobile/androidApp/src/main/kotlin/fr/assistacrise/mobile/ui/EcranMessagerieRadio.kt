@@ -295,7 +295,9 @@ private fun DialogueTrajet(m: fr.assistacrise.mobile.domaine.MessageConversation
                         }
                     }
                     m.routeDirecte -> Text("Arrivé par une route directe (chemin déjà connu entre vous) : la radio ne dit pas par quels relais.")
-                    m.trajets.isEmpty() -> Text("Trajet inconnu : le message est arrivé alors que l'application n'écoutait pas la radio." +
+                    m.trajets.isEmpty() -> Text("Trajet inconnu : la radio ne l'a pas transmis (message reçu pendant une coupure, " +
+                        "remis une seconde fois par la radio, ou firmware qui ne transmet pas tout son journal — wadamesh : " +
+                        "Radio avancée › Réglages › journal radio complet)." +
                         (m.sauts?.let { s -> if (s == 0) " Il a été entendu directement, sans relais." else " Il est passé par $s relais." } ?: ""))
                     else -> m.trajets.forEachIndexed { i, t ->
                         Column {

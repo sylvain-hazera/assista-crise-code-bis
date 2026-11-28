@@ -172,6 +172,9 @@ fun EcranCarte(modele: ModeleApplication) {
     var moi by remember { mutableStateOf<Releve?>(null) }
     var carte by remember { mutableStateOf<MapLibreMap?>(null) }
     var cadree by remember { mutableStateOf(false) }
+    /** Le cadrage est refait une fois quand les dossiers arrivent (28/11/2026) : sinon, cadrée sur
+     * ma seule position avant leur chargement, la carte ne les montrait pas. */
+    var cadreeAvecDossiers by remember { mutableStateOf(false) }
     val demande = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { accordees ->
         autorise = accordees.values.any { it }
     }
@@ -443,8 +446,9 @@ fun EcranCarte(modele: ModeleApplication) {
         )
         val points = membres.map { LatLng(it.latitude!!, it.longitude!!) } + listOfNotNull(moi?.let { LatLng(it.latitude, it.longitude) }) +
             situes.map { LatLng(it.latitude!!, it.longitude!!) }
-        if (!cadree && points.isNotEmpty()) {
+        if ((!cadree || (!cadreeAvecDossiers && situes.isNotEmpty())) && points.isNotEmpty()) {
             cadree = true
+            if (situes.isNotEmpty()) cadreeAvecDossiers = true
             if (points.size == 1) m.moveCamera(CameraUpdateFactory.newLatLngZoom(points[0], 14.0))
             else m.moveCamera(CameraUpdateFactory.newLatLngBounds(LatLngBounds.Builder().includes(points).build(), 120))
         }

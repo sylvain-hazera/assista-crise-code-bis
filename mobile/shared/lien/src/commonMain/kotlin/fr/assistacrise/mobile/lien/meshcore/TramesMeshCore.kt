@@ -105,7 +105,9 @@ object MeshCore {
                            /** 0 : texte ; 1 : réponse de la ligne de commande d'un répéteur ; 2 : signé. */
                            val typeTexte: Int = 0,
                            /** `path_len` tel que reçu (0xFF : route directe). */
-                           val octetChemin: Int = 0xff)
+                           val octetChemin: Int = 0xff,
+                           /** Message d'un salon : les 4 premiers octets (hexadécimal) de la clé de l'auteur. */
+                           val prefixeAuteur: String? = null)
 
     /** `path_len` reçu (26/11/2026) : 0xFF = arrivé par une route directe ; sinon les 6 bits bas
      * sont le nombre de sauts (les 2 hauts, la taille des empreintes de chemin). */
@@ -188,9 +190,13 @@ object MeshCore {
         val chemin = charge[i].toInt() and 0xff; i += 1
         val typeTexte = charge[i].toInt() and 0xff; i += 1
         val horodatage = charge.u32(i); i += 4
-        if (typeTexte == 2) i += 4                           // signature
+        // Texte signé (2) : message d'un salon, précédé des 4 premiers octets de la clé de son
+        // auteur (simple_room_server, pushPostToClient).
+        val auteur = if (typeTexte == 2 && charge.size >= i + 4) charge.copyOfRange(i, i + 4).enHex() else null
+        if (typeTexte == 2) i += 4
         if (i > charge.size) return null
-        return MessageRecu(prefixe, charge.copyOfRange(i, charge.size).decodeToString().trimEnd('\u0000'), horodatage, reception(chemin, snr), typeTexte, chemin)
+        return MessageRecu(prefixe, charge.copyOfRange(i, charge.size).decodeToString().trimEnd('\u0000'), horodatage, reception(chemin, snr), typeTexte, chemin,
+            prefixeAuteur = auteur)
     }
 
     /** Nombre d'emplacements de canal d'une radio companion. */

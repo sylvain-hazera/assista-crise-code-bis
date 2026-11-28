@@ -462,6 +462,10 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
         if (p.prete && preteDepuis == null) {
             val maintenant = System.currentTimeMillis()
             preteDepuis = maintenant
+            // wadamesh : le journal radio complet se redemande à chaque connexion (il ne le garde pas).
+            if (p is PiloteMeshCore && app.getSharedPreferences("radio", android.content.Context.MODE_PRIVATE).getBoolean("journal-complet", false)) {
+                ecrire(fr.assistacrise.mobile.lien.meshcore.OutilsMeshCore.journalComplet(true))
+            }
             // La liaison revient après une coupure : on note en combien de temps.
             _coupures.value.lastOrNull()?.takeIf { it.repriseMs == null && maintenant - it.heureMs < 600_000 }?.let { c ->
                 _coupures.value = _coupures.value.dropLast(1) + c.copy(repriseMs = maintenant - c.heureMs)

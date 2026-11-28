@@ -223,3 +223,62 @@ class RegionsMeshCoreTest {
         assertEquals("*", p.avance.porteeSession)
     }
 }
+
+/** 0.43.0 : salons, QR de canal public, ma télémétrie, identité, test de portée, canaux à distance. */
+class FonctionsRestantesTest {
+    private val cle = "a1b2c3d4e5f6" + "11".repeat(26)
+
+    @Test fun unMessageDeSalonGardeSonAuteur() {
+        // V3, texte signé (2) : 4 octets de la clé de l'auteur avant le texte (pushPostToClient).
+        val t = ("10" + "080000" + cle.take(12) + "02" + "02" + "60c51669" + "3fa1b2c4").depuisHex() + "Réunion à 18 h".encodeToByteArray()
+        val m = fr.assistacrise.mobile.lien.meshcore.MeshCore.lireMessageRecu(t)!!
+        assertEquals("3fa1b2c4", m.prefixeAuteur)
+        assertEquals("Réunion à 18 h", m.texte)
+        val p = PiloteMeshCore { 0L }
+        assertEquals("3fa1b2c4", p.recevoir(t).directs.single().auteurSalon)
+    }
+
+    @Test fun seulUnCanalPublicSePartageEnQr() {
+        val public = OutilsMeshCore.SECRET_PUBLIC.depuisHex()
+        assertEquals("meshcore://channel/add?name=Public&secret=${OutilsMeshCore.SECRET_PUBLIC}", OutilsMeshCore.lienCanal("Public", public))
+        val diese = sha256("#alpha".encodeToByteArray()).copyOf(16)
+        assertNotNull(OutilsMeshCore.lienCanal("#alpha", diese))
+        assertNull(OutilsMeshCore.lienCanal("AC-ALPHA", ByteArray(16) { 7 }))          // canal d'équipe : jamais
+        assertNull(OutilsMeshCore.lienCanal("#alpha", ByteArray(16) { 7 }))            // « # » mais clé privée
+        assertEquals("29" + "ble.rxlog:1".encodeToByteArray().enHex(), OutilsMeshCore.journalComplet(true).enHex())
+    }
+
+    @Test fun maTelemetrieMeshCore() {
+        val p = PiloteMeshCore { 5_000L }
+        val moi = ByteArray(58).also { it[0] = 5 } .also { cle.depuisHex().copyInto(it, 4) } + "Moi".encodeToByteArray()
+        p.recevoir(moi)
+        assertEquals("27000000", p.demanderMaTelemetrie()!!.enHex())
+        p.recevoir(("8b00" + cle.take(12) + "01740186").depuisHex())
+        assertEquals(3.9, p.avance.telemetries[cle]!!.mesures.single().valeur, 1e-9)
+    }
+
+    private fun paquet(de: Long, vers: Long, port: Int, charge: ByteArray, snr: Float = 0f): ByteArray {
+        val data = Ecrivain().varint(1, port.toLong()).brut(2, charge)
+        val p = Ecrivain().fixe32(1, de).fixe32(2, vers).message(4, data).fixe32(6, 9).fixe32(8, snr.toRawBits().toLong() and 0xffffffffL)
+        return Ecrivain().message(2, p).fin()
+    }
+
+    @Test fun meshtasticIdentitePorteeEtCanauxADistance() {
+        var n = 10L
+        val p = PiloteMeshtastic(horloge = { 1_000L }) { n++ }
+        p.recevoir(Ecrivain().message(3, Ecrivain().varint(1, 0x22222222)).fin())
+        // Demande d'identité : port 4, réponse demandée, ma fiche (id, noms) sans clé si je ne la connais pas.
+        val d = lireChamps(lireChamps(lireChamps(p.demanderIdentite(0x0badcafe)!!).champ(1)!!.octets!!).champ(4)!!.octets!!)
+        assertEquals(4L, d.champ(1)?.nombre); assertEquals(1L, d.champ(3)?.nombre)
+        assertEquals("!22222222", lireChamps(d.champ(2)!!.octets!!).champ(1)?.octets?.decodeToString())
+        assertNull(lireChamps(d.champ(2)!!.octets!!).champ(8))
+        // Test de portée.
+        p.recevoir(paquet(0x0badcafe, Meshtastic.DIFFUSION, 66, "seq 12".encodeToByteArray(), snr = 4.5f))
+        assertEquals("seq 12", p.avance.portee.single().texte); assertEquals(4.5f, p.avance.portee.single().snr)
+        // Un canal lu à distance va dans la fiche du nœud, pas dans ma radio.
+        val canal = Ecrivain().varint(1, 1).message(2, Ecrivain().brut(3, "Alpha".encodeToByteArray())).varint(3, 2)
+        p.recevoir(paquet(0x0badcafe, 0x22222222, 6, Ecrivain().message(2, canal).fin()))
+        assertEquals("Alpha", p.avance.distants[0x0badcafe]!!.canaux[1]!!.nom)
+        assertTrue(p.avance.canauxMeshtastic.isEmpty())
+    }
+}

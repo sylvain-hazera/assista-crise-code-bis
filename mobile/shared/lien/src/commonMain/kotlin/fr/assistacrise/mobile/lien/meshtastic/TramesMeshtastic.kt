@@ -30,6 +30,8 @@ object Meshtastic {
     const val PORT_VOISINS = 71
     /** Messages en différé (Store & Forward, storeforward.proto ; StoreForwardModule.cpp). */
     const val PORT_DIFFERE = 65
+    /** Test de portée (RangeTestModule.cpp) : « seq N », en direct seulement (hop_limit 0). */
+    const val PORT_PORTEE = 66
     /** Port réservé aux applications privées : c'est là que voyage la trame de position. */
     const val PORT_PRIVE = 256
     const val CHARGE_MAX = 200
@@ -90,6 +92,15 @@ object Meshtastic {
      * et son heure d'origine. */
     fun demanderHistorique(routeur: Long, minutes: Int, canal: Int, identifiant: Long): ByteArray =
         paquet(routeur, PORT_DIFFERE, Ecrivain().varint(1, 65).message(3, Ecrivain().varint(2, minutes.toLong())).fin(), identifiant, canal, accuse = false)
+
+    /** Demande sa fiche (User) à un nœud : la nôtre part avec, comme le font les applications
+     * officielles ; sans notre clé publique, un nœud qui la connaît ignore la mise à jour
+     * (NodeDB::updateUser) sans rien effacer. Il répond au plus toutes les 12 heures au même nœud. */
+    fun demanderIdentite(destinataire: Long, monId: String, nomLong: String, nomCourt: String, clePublique: ByteArray?, identifiant: Long, canal: Int = 0): ByteArray {
+        val u = Ecrivain().brut(1, monId.encodeToByteArray()).brut(2, nomLong.encodeToByteArray()).brut(3, nomCourt.encodeToByteArray())
+            .brut(8, clePublique ?: ByteArray(0))
+        return paquet(destinataire, PORT_IDENTITE, u.fin(), identifiant, canal, accuse = false, veutReponse = true)
+    }
 
     /** Statistiques d'un routeur Store & Forward (CLIENT_STATS). */
     fun demanderStatsRouteur(routeur: Long, canal: Int, identifiant: Long): ByteArray =
@@ -238,6 +249,8 @@ object Meshtastic {
          * (nombre de messages, fenêtre en minutes), statistiques, occupé ou en erreur. */
         data class Routeur(val de: Long, val genre: Int, val periode: Int? = null, val messages: Int? = null, val fenetreMin: Int? = null,
                            val enregistres: Int? = null, val retourMax: Int? = null) : Evenement()
+        /** Un paquet du test de portée : son texte (« seq 12 »), le signal, l'heure. */
+        data class Portee(val de: Long, val texte: String, val snr: Float?, val rssi: Int?, val heure: Long?) : Evenement()
         /** État de la file d'envoi de la radio (FromRadio.queueStatus). */
         data class FileRadio(val resultat: Int, val libres: Int, val taille: Int, val paquet: Long) : Evenement()
         /** Une trame de la poignée de main : elle prouve que la radio parle encore. */
@@ -303,6 +316,8 @@ object Meshtastic {
             PORT_PRIVE -> Evenement.Prive(de, canal, charge)
             PORT_POSITION, PORT_IDENTITE, PORT_TELEMETRIE, PORT_REPERE, PORT_VOISINS -> lireDonnee(p, de, canal, (d.champ(1)?.nombre ?: 0).toInt(), charge)
             PORT_DIFFERE -> lireDiffere(p, d, de, canal, charge)
+            PORT_PORTEE -> Evenement.Portee(de, charge.decodeToString(), p.champ(8)?.nombre?.let { Float.fromBits(it.toInt()) }?.takeIf { it != 0f },
+                p.champ(12)?.nombre?.toInt()?.takeIf { it != 0 }, p.champ(7)?.nombre?.takeIf { it != 0L })
             else -> Evenement.Autre
         }
     }

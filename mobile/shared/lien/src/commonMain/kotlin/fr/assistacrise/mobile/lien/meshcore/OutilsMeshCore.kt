@@ -112,6 +112,23 @@ object OutilsMeshCore {
         }
     }
 
+    /** `meshcore://channel/add?name=…&secret=…` : seulement pour un canal public (clé connue de
+     * tous, ou « #nom » dont la clé se déduit du nom) ; jamais pour un canal d'équipe ou de crise. */
+    fun lienCanal(nom: String, secret: ByteArray): String? =
+        if (!estCanalPublic(nom, secret)) null else "meshcore://channel/add?name=${encoder(nom)}&secret=${secret.enHex()}"
+
+    const val SECRET_PUBLIC = "8b3387e9c5cdea6ac9e5edbaa115cd72"
+
+    fun estCanalPublic(nom: String, secret: ByteArray): Boolean =
+        secret.enHex() == SECRET_PUBLIC || (nom.startsWith("#") && sha256(nom.encodeToByteArray()).copyOf(16).contentEquals(secret))
+
+    /** Ma propre télémétrie (`CMD_SEND_TELEMETRY_REQ` de 4 octets) : batterie, température, capteurs. */
+    fun demanderMaTelemetrie() = byteArrayOf(Cmd.SEND_TELEMETRY_REQ.toByte(), 0, 0, 0)
+
+    /** wadamesh (firmware du T-Deck) : demander, pour cette session, le journal radio complet en
+     * Bluetooth (`CMD_SET_CUSTOM_VAR` « ble.rxlog:1 ») ; par défaut il n'en transmet qu'une partie. */
+    fun journalComplet(oui: Boolean) = byteArrayOf(41) + "ble.rxlog:${if (oui) 1 else 0}".encodeToByteArray()
+
     /** Ajoute le contact d'un lien : chemin inconnu (le premier message partira en inondation). */
     fun ajouterDepuisLien(l: Lien.Contact): ByteArray = ecrireContact(AdminMeshCore.Contact(
         pubkeyHex = l.pubkeyHex, type = l.type, drapeaux = 0, longueurChemin = -1, nom = l.nom,

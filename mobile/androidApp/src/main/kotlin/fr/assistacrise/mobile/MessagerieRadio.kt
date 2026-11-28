@@ -131,7 +131,8 @@ class MessagerieRadio(private val app: Application) {
         }
         for (d in directs) {
             val k = cle(pr, "d:${d.de}")
-            val nom = nomDuContact(k)
+            // Un message de salon MeshCore (28/11/2026) : l'auteur est celui qui l'a posté, pas le salon.
+            val nom = d.auteurSalon?.let { auteurDuSalon(pr, it) } ?: nomDuContact(k)
             // MeshCore : un message renvoyé faute d'accusé, ou la même trame remise deux fois,
             // revient avec la même heure d'émission et le même texte : écarté plus bas (doublon).
             if (d.differe && dejaRecu(k, d.id)) continue
@@ -363,6 +364,11 @@ class MessagerieRadio(private val app: Application) {
     }
 
     suspend fun toutEffacer() { _conversations.value = emptyMap(); _nonLus.value = emptyMap(); _mentions.value = emptyMap(); app.magasin.effacer(FICHIER) }
+
+    /** L'auteur d'un message de salon, d'après le début de sa clé : un contact connu, ou « Membre 3FA1 ». */
+    private fun auteurDuSalon(protocole: Protocole, prefixe: String): String =
+        app.radio.pour(protocole).avance.value.contacts.values.firstOrNull { it.pubkeyHex.startsWith(prefixe, ignoreCase = true) }
+            ?.nom?.ifBlank { null } ?: "Membre ${prefixe.take(4).uppercase()}"
 
     /** Le nom d'un contact, d'après sa clé de conversation directe. */
     fun nomDuContact(cleConversation: String): String {

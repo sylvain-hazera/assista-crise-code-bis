@@ -58,6 +58,8 @@ data class MessageDirect(
     val horodatageS: Long = 0,
     val differe: Boolean = false,
     val heureS: Long = 0,
+    /** MeshCore (28/11/2026) : message d'un salon, posté par l'auteur dont voici le début de clé. */
+    val auteurSalon: String? = null,
 )
 
 /** Ce que devient un message envoyé (26/11/2026). ESSAI (28/11/2026) : pas d'accusé à temps,
@@ -186,7 +188,14 @@ abstract class PiloteRadio(val protocole: Protocole) {
         val routeurs: Map<Long, RouteurDiffere> = emptyMap(),
         /** Nœuds administrés à distance (28/11/2026). */
         val distants: Map<Long, AdminDistant> = emptyMap(),
+        /** Paquets du test de portée reçus (les 100 derniers). */
+        val portee: List<MesurePortee> = emptyList(),
+        /** Fiche (identité) demandée à un nœud : nœud → heure. */
+        val identitesDemandees: Map<Long, Long> = emptyMap(),
     )
+
+    /** Un paquet du test de portée : qui, quoi (« seq 12 »), signal, heure de réception (ms). */
+    data class MesurePortee(val de: Long, val texte: String, val snr: Float?, val rssi: Int?, val recuMs: Long)
 
     /** Un routeur Store & Forward : dernier signe de vie, période de son battement, fenêtre qu'il
      * accepte, messages annoncés pour la dernière demande et messages rejoués reçus. */
@@ -199,6 +208,8 @@ abstract class PiloteRadio(val protocole: Protocole) {
         val reglages: Map<Pair<Conteneur, Int>, ByteArray> = emptyMap(), val proprietaire: Pair<String, String>? = null,
         val cleSession: ByteArray? = null, val cleSessionMs: Long? = null, val demandeMs: Long? = null, val raison: String? = null,
         val reponseMs: Long? = null,
+        /** Ses canaux, lus à distance. */
+        val canaux: Map<Int, CanalMeshtastic> = emptyMap(),
     )
 
     /** MeshCore : la télémétrie demandée à un contact, et ce qu'il a répondu. */
@@ -343,6 +354,13 @@ class PiloteMeshCore(private val aes: AesEcb? = null, private val horloge: () ->
     }
 
     fun demanderStats(): List<ByteArray> = (0..2).map { OutilsMeshCore.demanderStats(it) }
+
+    /** La télémétrie de MA radio (réponse : `avance.telemetries[ma clé]`). */
+    fun demanderMaTelemetrie(): ByteArray? {
+        val moi = avance.moi?.pubkeyHex ?: return null
+        noter { it.copy(telemetries = it.telemetries + (moi to (it.telemetries[moi]?.copy(demandeeMs = horloge()) ?: TelemetrieContact(horloge())))) }
+        return OutilsMeshCore.demanderMaTelemetrie()
+    }
 
     // --- Fonctions avancées (28/11/2026) --------------------------------------------------------
 
@@ -537,7 +555,8 @@ class PiloteMeshCore(private val aes: AesEcb? = null, private val horloge: () ->
             }
             OutilsMeshCore.Rep.TELEMETRY_RESPONSE -> {
                 val (prefixe, mesures) = OutilsMeshCore.lireTelemetrie(trame) ?: return Reaction()
-                val cle = parPrefixe(prefixe) ?: return Reaction()
+                // Ma propre télémétrie revient avec le début de MA clé (28/11/2026).
+                val cle = avance.moi?.pubkeyHex?.takeIf { it.startsWith(prefixe, ignoreCase = true) } ?: parPrefixe(prefixe) ?: return Reaction()
                 noter { it.copy(telemetries = it.telemetries + (cle to TelemetrieContact(it.telemetries[cle]?.demandeeMs ?: horloge(), mesures, horloge()))) }
                 Reaction()
             }
@@ -653,7 +672,8 @@ class PiloteMeshCore(private val aes: AesEcb? = null, private val horloge: () ->
                     return Reaction(listOf(suivant()))
                 }
                 Reaction(listOf(suivant()), directs = listOfNotNull(m?.let { MessageDirect(it.prefixeExpediteurHex, it.texte,
-                    avecChemins(it.reception, MeshCore.CHARGE_TXT_MSG, it.octetChemin, it.prefixeExpediteurHex), horodatageS = it.horodatageS) }))
+                    avecChemins(it.reception, MeshCore.CHARGE_TXT_MSG, it.octetChemin, it.prefixeExpediteurHex), horodatageS = it.horodatageS,
+                    auteurSalon = it.prefixeAuteur) }))
             }
             // Message direct parti : la radio donne le code d'accusé attendu (26/11/2026).
             MeshCore.Rep.MSG_SENT -> {
@@ -781,7 +801,19 @@ class PiloteMeshtastic(private val horloge: () -> Long = { 0L }, private val ide
         return Meshtastic.demanderHistorique(routeur, minutes, canal, identifiant())
     }
 
-    fun demanderStatsRouteur(routeur: Long, canal: Int): ByteArray = Meshtastic.demanderStatsRouteur(routeur, canal, identifiant())
+    fun demanderStatsRouteur(routeur: Long, canal: Int): ByteArray {
+        noter { a -> a.copy(routeurs = a.routeurs + (routeur to ((a.routeurs[routeur] ?: RouteurDiffere(0)).copy(etat = "statistiques demandées")))) }
+        return Meshtastic.demanderStatsRouteur(routeur, canal, identifiant())
+    }
+
+    /** Demande sa fiche à un nœud ; la nôtre part avec (voir `Meshtastic.demanderIdentite`). */
+    fun demanderIdentite(noeud: Long): ByteArray? {
+        val moi = avance.monNoeud ?: return null
+        val (long, court) = avance.proprietaire ?: ("" to "")
+        val cle = avance.reglages[Conteneur.CONFIG to 8]?.let { AdminMeshtastic.clePublique(it) }?.takeIf { it.size == 32 }
+        noter { it.copy(identitesDemandees = it.identitesDemandees + (noeud to horloge())) }
+        return Meshtastic.demanderIdentite(noeud, "!" + moi.toString(16).padStart(8, '0'), long, court, cle, identifiant(), avance.noeuds[noeud]?.canal ?: 0)
+    }
 
     private val adminDistantIds = LinkedHashMap<Long, Long>()
 
@@ -864,6 +896,7 @@ class PiloteMeshtastic(private val horloge: () -> Long = { 0L }, private val ide
                     val maj = when (lu) {
                         is AdminMeshtastic.Lu.Config -> d.copy(reglages = d.reglages + ((lu.conteneur to lu.numero) to lu.contenu))
                         is AdminMeshtastic.Lu.Proprietaire -> d.copy(proprietaire = lu.nomLong to lu.nomCourt)
+                        is AdminMeshtastic.Lu.Canal -> d.copy(canaux = d.canaux + (lu.canal.index to lu.canal))
                         else -> d
                     }
                     a.copy(distants = a.distants + (de to maj.copy(
@@ -923,6 +956,12 @@ class PiloteMeshtastic(private val horloge: () -> Long = { 0L }, private val ide
             is Meshtastic.Evenement.Identite -> {
                 val e = evenement
                 fiche(e.de, e.entendu) { n -> n.copy(nomLong = e.nomLong.ifBlank { n.nomLong }, nomCourt = e.nomCourt.ifBlank { n.nomCourt }) }
+                noter { it.copy(identitesDemandees = it.identitesDemandees - e.de) }
+                Reaction()
+            }
+            is Meshtastic.Evenement.Portee -> {
+                val e = evenement
+                noter { it.copy(portee = (it.portee + MesurePortee(e.de, e.texte.take(40), e.snr, e.rssi, horloge())).takeLast(100)) }
                 Reaction()
             }
             is Meshtastic.Evenement.Telemetrie -> {
