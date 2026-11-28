@@ -277,4 +277,110 @@ object OutilsMeshCore {
         val fin = (5 until clair.size).firstOrNull { clair[it] == 0.toByte() } ?: clair.size
         return clair.u32(0) to clair.copyOfRange(5, fin).decodeToString()
     }
+
+    // ── Fonctions avancées (28/11/2026, examples/companion_radio/MyMesh.cpp) ────────────────
+
+    object CmdAvancee {
+        const val DEVICE_QUERY = 22
+        const val EXPORT_PRIVATE_KEY = 23
+        const val IMPORT_PRIVATE_KEY = 24
+        const val SIGN_START = 33
+        const val SIGN_DATA = 34
+        const val SIGN_FINISH = 35
+        const val SET_DEFAULT_FLOOD_SCOPE = 63
+        const val GET_DEFAULT_FLOOD_SCOPE = 64
+        const val SET_PATH_HASH_MODE = 61
+        const val RUN_CLI_COMMAND = 66
+    }
+
+    object RepAvancee {
+        const val DEVICE_INFO = 13
+        const val PRIVATE_KEY = 14
+        const val DISABLED = 15
+        const val SIGN_START = 19
+        const val SIGNATURE = 20
+        const val DEFAULT_FLOOD_SCOPE = 28
+        const val CLI_REPLY = 29
+    }
+
+    /** `RESP_CODE_DEVICE_INFO` (82 octets) : version du firmware, nombre de contacts et de canaux,
+     * date de construction, fabricant, version, relais, taille des empreintes de chemin. */
+    data class InfosRadio(
+        val codeVersion: Int, val contactsMax: Int, val canauxMax: Int, val dateConstruction: String,
+        val fabricant: String, val version: String, val relaie: Boolean?, val modeEmpreinte: Int?,
+    ) {
+        /** 1, 2 ou 3 octets par relais dans les chemins de mes envois en inondation. */
+        val octetsEmpreinte: Int? get() = modeEmpreinte?.let { it + 1 }
+    }
+
+    fun demanderInfos(versionProtocole: Int = 3) = byteArrayOf(CmdAvancee.DEVICE_QUERY.toByte(), versionProtocole.toByte())
+
+    fun lireInfos(t: ByteArray): InfosRadio? {
+        if (t.size < 60 || (t[0].toInt() and 0xff) != RepAvancee.DEVICE_INFO) return null
+        fun texte(debut: Int, n: Int) = t.copyOfRange(debut, minOf(debut + n, t.size)).let { o -> o.copyOf(o.indexOf(0).let { if (it < 0) o.size else it }) }.decodeToString().trim()
+        return InfosRadio(t[1].toInt() and 0xff, (t[2].toInt() and 0xff) * 2, t[3].toInt() and 0xff, texte(8, 12), texte(20, 40),
+            if (t.size >= 80) texte(60, 20) else "", if (t.size > 80) t[80].toInt() != 0 else null,
+            if (t.size > 81) (t[81].toInt() and 0xff).takeIf { it < 3 } else null)
+    }
+
+    /** `CMD_SET_PATH_HASH_MODE` : 0, 1 ou 2 (empreintes de 1, 2 ou 3 octets). Firmware 1.14 et plus. */
+    fun ecrireModeEmpreinte(mode: Int): ByteArray {
+        require(mode in 0..2) { "Mode d'empreinte : 0, 1 ou 2." }
+        return byteArrayOf(CmdAvancee.SET_PATH_HASH_MODE.toByte(), 0, mode.toByte())
+    }
+
+    /** La clé d'une région publique : SHA-256 de « #nom », 16 premiers octets
+     * (TransportKeyStore::getAutoKeyFor). */
+    fun cleDeRegion(nom: String): ByteArray = sha256(("#" + nom.trim().removePrefix("#")).encodeToByteArray()).copyOf(16)
+
+    fun demanderRegion() = byteArrayOf(CmdAvancee.GET_DEFAULT_FLOOD_SCOPE.toByte())
+
+    /** `CMD_SET_DEFAULT_FLOOD_SCOPE` : nom (31 octets, 30 caractères au plus) et clé (16) ; une
+     * trame courte efface la région. Enregistré dans la radio. */
+    fun ecrireRegion(nom: String?): ByteArray {
+        val n = nom?.trim()?.removePrefix("#")?.takeIf { it.isNotEmpty() } ?: return byteArrayOf(CmdAvancee.SET_DEFAULT_FLOOD_SCOPE.toByte())
+        val octets = n.encodeToByteArray()
+        require(octets.size in 1..30) { "Nom de région : 30 octets au plus." }
+        return byteArrayOf(CmdAvancee.SET_DEFAULT_FLOOD_SCOPE.toByte()) + octets.copyOf(31) + cleDeRegion(n)
+    }
+
+    /** La région par défaut lue ; "" s'il n'y en a pas. */
+    fun lireRegion(t: ByteArray): String? {
+        if (t.isEmpty() || (t[0].toInt() and 0xff) != RepAvancee.DEFAULT_FLOOD_SCOPE) return null
+        if (t.size < 32) return ""
+        val n = t.copyOfRange(1, 32)
+        return n.copyOf(n.indexOf(0).let { if (it < 0) n.size else it }).decodeToString()
+    }
+
+    /** Signer un texte avec la clé de la radio : début, morceaux (8 Ko au plus en tout), fin. */
+    fun signer(donnees: ByteArray, morceau: Int = 160): List<ByteArray> {
+        require(donnees.size <= 8 * 1024) { "8 Ko au plus." }
+        return listOf(byteArrayOf(CmdAvancee.SIGN_START.toByte())) +
+            (0 until donnees.size step morceau).map { byteArrayOf(CmdAvancee.SIGN_DATA.toByte()) + donnees.copyOfRange(it, minOf(it + morceau, donnees.size)) } +
+            listOf(byteArrayOf(CmdAvancee.SIGN_FINISH.toByte()))
+    }
+
+    fun lireSignature(t: ByteArray): ByteArray? =
+        if (t.size > 1 && (t[0].toInt() and 0xff) == RepAvancee.SIGNATURE) t.copyOfRange(1, t.size) else null
+
+    fun exporterClePrivee() = byteArrayOf(CmdAvancee.EXPORT_PRIVATE_KEY.toByte())
+
+    /** Remplace l'identité de la radio (64 octets) : la radio change de clé tout de suite. */
+    fun importerClePrivee(cle: ByteArray): ByteArray {
+        require(cle.size == 64) { "La clé privée MeshCore fait 64 octets (128 caractères hexadécimaux)." }
+        return byteArrayOf(CmdAvancee.IMPORT_PRIVATE_KEY.toByte()) + cle
+    }
+
+    fun lireClePrivee(t: ByteArray): ByteArray? =
+        if (t.size >= 65 && (t[0].toInt() and 0xff) == RepAvancee.PRIVATE_KEY) t.copyOfRange(1, 65) else null
+
+    /** Une commande pour la ligne de commande de MA radio (« ver », « get name », « set tz.offset 1 »…). */
+    fun commandeLocale(texte: String): ByteArray {
+        val t = texte.trim()
+        require(t.length >= 2) { "Commande trop courte." }
+        return byteArrayOf(CmdAvancee.RUN_CLI_COMMAND.toByte()) + t.encodeToByteArray()
+    }
+
+    fun lireReponseLocale(t: ByteArray): String? =
+        if (t.isNotEmpty() && (t[0].toInt() and 0xff) == RepAvancee.CLI_REPLY) t.copyOfRange(1, t.size).decodeToString().trimEnd('\u0000') else null
 }

@@ -48,6 +48,8 @@ data class MessageConversationRadio(
     /** Message direct MeshCore renvoyé faute d'accusé : (essai en cours, nombre d'essais). */
     val essai: Int? = null,
     val essais: Int? = null,
+    /** Meshtastic (28/11/2026) : rejoué par un routeur Store & Forward, à son heure d'origine. */
+    val differe: Boolean = false,
 ) {
     /** Mon message de canal MeshCore : les répéteurs qu'on a entendus le relayer (le dernier relais
      * de chaque copie entendue, sans doublon). */
@@ -93,6 +95,7 @@ data class MessageConversationRadio(
         snr?.let { "SNR " + ((kotlin.math.round(it * 10) / 10.0).toString().removeSuffix(".0").replace('.', ',')) + " dB" },
         rssi?.let { "${it} dBm".replace('-', '−') },
         if (parInternet) "via Internet" else null,
+        if (differe) "en différé, rejoué par un routeur" else null,
     ).joinToString(" · ")
 }
 

@@ -46,6 +46,9 @@ data class MessageRadio(
     val id: Long = 0, val repondA: Long = 0, val reaction: Boolean = false,
     /** MeshCore : heure d'émission (secondes Unix) portée par la trame ; sert aux réactions. */
     val horodatageS: Long = 0,
+    /** Meshtastic (28/11/2026) : rejoué par un routeur Store & Forward ; `heureS` : son heure d'origine. */
+    val differe: Boolean = false,
+    val heureS: Long = 0,
 )
 
 /** Un message direct reçu (22/11/2026). `de` : « !1a2b3c4d » (Meshtastic) ou le préfixe de clé (MeshCore). */
@@ -53,6 +56,8 @@ data class MessageDirect(
     val de: String, val texte: String, val reception: Reception? = null,
     val id: Long = 0, val repondA: Long = 0, val reaction: Boolean = false,
     val horodatageS: Long = 0,
+    val differe: Boolean = false,
+    val heureS: Long = 0,
 )
 
 /** Ce que devient un message envoyé (26/11/2026). ESSAI (28/11/2026) : pas d'accusé à temps,
@@ -160,12 +165,37 @@ abstract class PiloteRadio(val protocole: Protocole) {
         val cheminsDecouverts: Map<String, OutilsMeshCore.CheminDecouvert> = emptyMap(),
         /** Découverte de chemin demandée : clé du contact → heure. */
         val decouvertesDemandees: Map<String, Long> = emptyMap(),
+        /** MeshCore, fonctions avancées (28/11/2026) : fiche de la radio, région de diffusion (""
+         * = aucune, null = non lue), dernière signature (texte, signature), clé privée exportée —
+         * gardée en mémoire le temps de l'afficher, jamais écrite —, ligne de commande locale. */
+        val infosMeshCore: OutilsMeshCore.InfosRadio? = null,
+        val region: String? = null,
+        val signature: Pair<String, ByteArray>? = null,
+        val clePrivee: ByteArray? = null,
+        val consoleLocale: List<LigneConsole> = emptyList(),
         // Meshtastic (28/11/2026)
         val statsLocales: Meshtastic.StatsLocales? = null,
         val reperes: Map<Long, Meshtastic.Repere> = emptyMap(),
         val voisins: Map<Long, Pair<List<Pair<Long, Float?>>, Long>> = emptyMap(),
         /** Position ou télémétrie demandée à un nœud : (nœud, « position »/« telemetrie ») → heure. */
         val demandes: Map<Pair<Long, String>, Long> = emptyMap(),
+        /** Routeurs Store & Forward entendus ou interrogés (28/11/2026). */
+        val routeurs: Map<Long, RouteurDiffere> = emptyMap(),
+        /** Nœuds administrés à distance (28/11/2026). */
+        val distants: Map<Long, AdminDistant> = emptyMap(),
+    )
+
+    /** Un routeur Store & Forward : dernier signe de vie, période de son battement, fenêtre qu'il
+     * accepte, messages annoncés pour la dernière demande et messages rejoués reçus. */
+    data class RouteurDiffere(val vuMs: Long, val periode: Int? = null, val fenetreMin: Int? = null, val annonces: Int? = null,
+                              val rejoues: Int = 0, val demandeMs: Long? = null, val etat: String? = null)
+
+    /** Un nœud Meshtastic administré à distance : ce qu'il a décrit, et la clé de session à
+     * renvoyer avec chaque modification (valable 300 s après la lecture). */
+    data class AdminDistant(
+        val reglages: Map<Pair<Conteneur, Int>, ByteArray> = emptyMap(), val proprietaire: Pair<String, String>? = null,
+        val cleSession: ByteArray? = null, val cleSessionMs: Long? = null, val demandeMs: Long? = null, val raison: String? = null,
+        val reponseMs: Long? = null,
     )
 
     /** MeshCore : la télémétrie demandée à un contact, et ce qu'il a répondu. */
@@ -304,6 +334,35 @@ class PiloteMeshCore(private val aes: AesEcb? = null, private val horloge: () ->
     }
 
     fun demanderStats(): List<ByteArray> = (0..2).map { OutilsMeshCore.demanderStats(it) }
+
+    // --- Fonctions avancées (28/11/2026) --------------------------------------------------------
+
+    private var texteASigner: String? = null
+
+    /** Signe un texte avec la clé de la radio (réponse : `avance.signature`). */
+    fun signer(texte: String): List<ByteArray> {
+        texteASigner = texte
+        noter { it.copy(signature = null) }
+        return OutilsMeshCore.signer(texte.encodeToByteArray())
+    }
+
+    fun exporterClePrivee(): ByteArray = OutilsMeshCore.exporterClePrivee()
+
+    /** Efface de la mémoire la clé privée affichée. */
+    fun oublierClePrivee() { avance.clePrivee?.fill(0); noter { it.copy(clePrivee = null) } }
+
+    fun importerClePrivee(cle: ByteArray): List<ByteArray> =
+        listOf(OutilsMeshCore.importerClePrivee(cle), MeshCore.appStart(), AdminMeshCore.demanderContacts())
+
+    /** Une commande pour la ligne de commande de ma radio (réponse dans `avance.consoleLocale`). */
+    fun commandeLocale(texte: String): ByteArray {
+        noter { it.copy(consoleLocale = (it.consoleLocale + LigneConsole(true, texte.trim(), horloge())).takeLast(100)) }
+        return OutilsMeshCore.commandeLocale(texte)
+    }
+
+    fun ecrireRegion(nom: String?): List<ByteArray> = listOf(OutilsMeshCore.ecrireRegion(nom), OutilsMeshCore.demanderRegion())
+
+    fun ecrireModeEmpreinte(mode: Int): List<ByteArray> = listOf(OutilsMeshCore.ecrireModeEmpreinte(mode), OutilsMeshCore.demanderInfos())
 
     /** Favori : la radio ne l'écrase jamais quand le carnet est plein. */
     fun favori(c: AdminMeshCore.Contact, oui: Boolean): List<ByteArray> = listOf(
@@ -471,6 +530,26 @@ class PiloteMeshCore(private val aes: AesEcb? = null, private val horloge: () ->
                 OutilsMeshCore.lireStats(trame, avance.statsMeshCore, horloge())?.let { st -> noter { it.copy(statsMeshCore = st) } }
                 Reaction()
             }
+            OutilsMeshCore.RepAvancee.DEVICE_INFO -> { OutilsMeshCore.lireInfos(trame)?.let { i -> noter { it.copy(infosMeshCore = i) } }; Reaction() }
+            OutilsMeshCore.RepAvancee.DEFAULT_FLOOD_SCOPE -> { OutilsMeshCore.lireRegion(trame)?.let { r -> noter { it.copy(region = r) } }; Reaction() }
+            OutilsMeshCore.RepAvancee.SIGN_START -> Reaction()
+            OutilsMeshCore.RepAvancee.SIGNATURE -> {
+                OutilsMeshCore.lireSignature(trame)?.let { sig -> noter { it.copy(signature = (texteASigner ?: "") to sig) } }
+                texteASigner = null
+                Reaction()
+            }
+            OutilsMeshCore.RepAvancee.PRIVATE_KEY -> { OutilsMeshCore.lireClePrivee(trame)?.let { k -> noter { it.copy(clePrivee = k) } }; Reaction() }
+            OutilsMeshCore.RepAvancee.DISABLED -> {
+                noter { it.copy(derniereReponse = "Fonction désactivée dans le firmware de cette radio",
+                    avertissement = "Cette radio refuse : la fonction est désactivée dans son firmware (export ou import de clé privée)." to horloge()) }
+                Reaction()
+            }
+            OutilsMeshCore.RepAvancee.CLI_REPLY -> {
+                OutilsMeshCore.lireReponseLocale(trame)?.let { r ->
+                    noter { it.copy(consoleLocale = (it.consoleLocale + LigneConsole(false, r.ifBlank { "(pas de réponse)" }, horloge())).takeLast(100)) }
+                }
+                Reaction()
+            }
             OutilsMeshCore.Rep.AUTOADD_CONFIG -> {
                 OutilsMeshCore.lireAjoutAuto(trame)?.let { a -> noter { it.copy(ajoutAuto = a) } }
                 Reaction()
@@ -607,14 +686,16 @@ class PiloteMeshCore(private val aes: AesEcb? = null, private val horloge: () ->
     /** Les canaux sont connus : on vide ce que la radio a reçu pendant qu'on n'écoutait pas. */
     private fun finDeLecture(): Reaction {
         prete = true
-        return Reaction(listOf(suivant(), AdminMeshCore.demanderContacts(), demanderBatterie(), OutilsMeshCore.demanderAjoutAuto()))
+        return Reaction(listOf(suivant(), AdminMeshCore.demanderContacts(), demanderBatterie(), OutilsMeshCore.demanderAjoutAuto(),
+            OutilsMeshCore.demanderInfos(), OutilsMeshCore.demanderRegion()))
     }
 
     private fun suivant() = MeshCore.commandeSimple(MeshCore.Cmd.SYNC_NEXT_MESSAGE)
 
     /** Relit tout ce que l'écran avancé affiche : identité et réglages, canaux, contacts. */
     fun relireTout(): List<ByteArray> =
-        listOf(MeshCore.appStart(), AdminMeshCore.demanderContacts(), demanderBatterie(), OutilsMeshCore.demanderAjoutAuto()) +
+        listOf(MeshCore.appStart(), AdminMeshCore.demanderContacts(), demanderBatterie(), OutilsMeshCore.demanderAjoutAuto(),
+            OutilsMeshCore.demanderInfos(), OutilsMeshCore.demanderRegion()) +
             (0 until MeshCore.EMPLACEMENTS).map { MeshCore.demanderCanal(it) }
 
     override fun envoyerSurCanal(index: Int, texte: String, secondesUnix: Long): List<ByteArray> =
@@ -658,6 +739,40 @@ class PiloteMeshtastic(private val horloge: () -> Long = { 0L }, private val ide
             icone, de = avance.monNoeud ?: 0, recuMs = horloge())
         noter { it.copy(reperes = it.reperes + (r.id to r)) }
         return Meshtastic.repere(r, identifiant(), canal)
+    }
+
+    // --- Messages en différé (Store & Forward) et administration à distance (28/11/2026) -------
+
+    private var routeurInterroge: Long? = null
+
+    /** Demande à un routeur les messages manqués des `minutes` dernières, pour ce canal. */
+    fun demanderHistorique(routeur: Long, minutes: Int, canal: Int): ByteArray {
+        routeurInterroge = routeur
+        noter { a -> a.copy(routeurs = a.routeurs + (routeur to ((a.routeurs[routeur] ?: RouteurDiffere(0)).copy(
+            demandeMs = horloge(), annonces = null, rejoues = 0, etat = "demande envoyée")))) }
+        return Meshtastic.demanderHistorique(routeur, minutes, canal, identifiant())
+    }
+
+    fun demanderStatsRouteur(routeur: Long, canal: Int): ByteArray = Meshtastic.demanderStatsRouteur(routeur, canal, identifiant())
+
+    private val adminDistantIds = LinkedHashMap<Long, Long>()
+
+    /** La clé de session de ce nœud, si elle vaut encore (marge de 20 s sur les 300 s). */
+    fun cleSession(noeud: Long): ByteArray? = avance.distants[noeud]?.let { d ->
+        d.cleSession?.takeIf { (d.cleSessionMs ?: 0) + 280_000 > horloge() }
+    }
+
+    /**
+     * Un message d'administration pour un autre nœud. Une modification (`modification`) exige une
+     * clé de session valide : null sinon (il faut d'abord relire un réglage du nœud).
+     */
+    fun adminDistant(noeud: Long, message: ByteArray, modification: Boolean): ByteArray? {
+        val cle = if (modification) cleSession(noeud) ?: return null else null
+        val id = identifiant()
+        adminDistantIds[id] = noeud
+        while (adminDistantIds.size > 64) adminDistantIds.remove(adminDistantIds.keys.first())
+        noter { a -> a.copy(distants = a.distants + (noeud to (a.distants[noeud] ?: AdminDistant()).copy(demandeMs = horloge(), raison = null))) }
+        return AdminMeshtastic.paquetDistant(noeud, message, id, cle)
     }
 
     /** Ignorer un nœud (ses messages ne sont plus remis) ; la fiche le montre aussitôt. */
@@ -711,6 +826,25 @@ class PiloteMeshtastic(private val horloge: () -> Long = { 0L }, private val ide
     override fun ouverture(secondesUnix: Long): List<ByteArray> = listOf(Meshtastic.veutConfig(Meshtastic.NONCE_CONFIG))
 
     override fun recevoir(trame: ByteArray): Reaction {
+        // Réponse d'administration d'un AUTRE nœud (28/11/2026) : elle va dans sa fiche distante.
+        AdminMeshtastic.enveloppe(trame)?.let { (de, cle) ->
+            val moi = avance.monNoeud
+            if (de != 0L && moi != null && de != moi) {
+                val lu = AdminMeshtastic.lire(trame)
+                noter { a ->
+                    val d = a.distants[de] ?: AdminDistant()
+                    val maj = when (lu) {
+                        is AdminMeshtastic.Lu.Config -> d.copy(reglages = d.reglages + ((lu.conteneur to lu.numero) to lu.contenu))
+                        is AdminMeshtastic.Lu.Proprietaire -> d.copy(proprietaire = lu.nomLong to lu.nomCourt)
+                        else -> d
+                    }
+                    a.copy(distants = a.distants + (de to maj.copy(
+                        cleSession = cle ?: maj.cleSession, cleSessionMs = if (cle != null) horloge() else maj.cleSessionMs,
+                        reponseMs = horloge(), raison = null)))
+                }
+                return Reaction()
+            }
+        }
         when (val lu = AdminMeshtastic.lire(trame)) {
             is AdminMeshtastic.Lu.Config -> noter { it.copy(reglages = it.reglages + ((lu.conteneur to lu.numero) to lu.contenu)) }
             is AdminMeshtastic.Lu.Canal -> noter { it.copy(canauxMeshtastic = it.canauxMeshtastic + (lu.canal.index to lu.canal)) }
@@ -790,6 +924,30 @@ class PiloteMeshtastic(private val horloge: () -> Long = { 0L }, private val ide
                 noter { it.copy(avertissement = "La radio signale : ${evenement.message.take(200)}" to horloge()) }
                 Reaction()
             }
+            is Meshtastic.Evenement.Differe -> {
+                val e = evenement
+                val de = "!" + e.de.toString(16).padStart(8, '0')
+                routeurInterroge?.let { r -> noter { a -> a.routeurs[r]?.let { a.copy(routeurs = a.routeurs + (r to it.copy(rejoues = it.rejoues + 1))) } ?: a } }
+                val heure = e.heure ?: 0
+                if (e.vers == Meshtastic.DIFFUSION) Reaction(messages = listOf(MessageRadio(e.canal, e.texte, de, Reception(), e.id, e.repondA, e.emoji,
+                    differe = true, heureS = heure)))
+                else Reaction(directs = listOf(MessageDirect(de, e.texte, Reception(), e.id, e.repondA, e.emoji, differe = true, heureS = heure)))
+            }
+            is Meshtastic.Evenement.Routeur -> {
+                val e = evenement
+                noter { a ->
+                    val r = a.routeurs[e.de] ?: RouteurDiffere(horloge())
+                    val maj = when (e.genre) {
+                        2, 4 -> r.copy(periode = e.periode ?: r.periode)
+                        6 -> r.copy(annonces = e.messages, fenetreMin = e.fenetreMin ?: r.fenetreMin, etat = "envoie ${e.messages ?: 0} message(s)")
+                        7 -> r.copy(fenetreMin = e.fenetreMin ?: r.fenetreMin, etat = "${e.enregistres ?: 0} message(s) gardé(s)")
+                        5 -> r.copy(etat = "occupé : réessayer plus tard")
+                        else -> r.copy(etat = "erreur du routeur")
+                    }
+                    a.copy(routeurs = a.routeurs + (e.de to maj.copy(vuMs = horloge())))
+                }
+                Reaction()
+            }
             is Meshtastic.Evenement.FileRadio -> {
                 if (evenement.libres == 0 && evenement.taille > 0) {
                     noter { it.copy(avertissement = "File d'envoi de la radio pleine : les messages attendent qu'elle se vide." to horloge()) }
@@ -800,6 +958,14 @@ class PiloteMeshtastic(private val horloge: () -> Long = { 0L }, private val ide
             // d'un autre nœud sans erreur = relayé dans le réseau ; avec erreur = échec.
             is Meshtastic.Evenement.Accuse -> {
                 val e = evenement
+                // Un refus d'administration à distance : la raison va dans la fiche du nœud.
+                adminDistantIds[e.requete]?.let { noeud ->
+                    if (e.erreur != 0) {
+                        adminDistantIds.remove(e.requete)
+                        noter { a -> a.copy(distants = a.distants + (noeud to (a.distants[noeud] ?: AdminDistant()).copy(raison = Meshtastic.raisonErreur(e.erreur)))) }
+                    }
+                    return Reaction()
+                }
                 // Message de canal : un voisin l'a retransmis (accusé implicite, venu de mon nœud),
                 // ou personne après trois essais (MAX_RETRANSMIT).
                 if (e.requete in canauxEnvoyes) {

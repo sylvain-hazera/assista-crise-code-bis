@@ -28,6 +28,8 @@ object Meshtastic {
     const val PORT_REPERE = 8
     const val PORT_TELEMETRIE = 67
     const val PORT_VOISINS = 71
+    /** Messages en différé (Store & Forward, storeforward.proto ; StoreForwardModule.cpp). */
+    const val PORT_DIFFERE = 65
     /** Port réservé aux applications privées : c'est là que voyage la trame de position. */
     const val PORT_PRIVE = 256
     const val CHARGE_MAX = 200
@@ -81,6 +83,17 @@ object Meshtastic {
             .brut(7, r.description.take(100).encodeToByteArray()).fixe32(8, r.icone)
         return paquet(DIFFUSION, PORT_REPERE, w.fin(), identifiant, canal, accuse = false)
     }
+
+    /** Demande à un routeur Store & Forward les messages des `minutes` dernières (CLIENT_HISTORY,
+     * fenêtre en minutes). Le routeur refuse sur le canal public par défaut, et plafonne la
+     * fenêtre (4 heures par défaut). Il rejoue chaque message avec son expéditeur, son identifiant
+     * et son heure d'origine. */
+    fun demanderHistorique(routeur: Long, minutes: Int, canal: Int, identifiant: Long): ByteArray =
+        paquet(routeur, PORT_DIFFERE, Ecrivain().varint(1, 65).message(3, Ecrivain().varint(2, minutes.toLong())).fin(), identifiant, canal, accuse = false)
+
+    /** Statistiques d'un routeur Store & Forward (CLIENT_STATS). */
+    fun demanderStatsRouteur(routeur: Long, canal: Int, identifiant: Long): ByteArray =
+        paquet(routeur, PORT_DIFFERE, Ecrivain().varint(1, 66).fin(), identifiant, canal, accuse = false)
 
     private fun paquet(destinataire: Long, port: Int, charge: ByteArray, identifiant: Long, canal: Int, accuse: Boolean,
                        repondA: Long = 0, emoji: Boolean = false, veutReponse: Boolean = false): ByteArray {
@@ -149,6 +162,8 @@ object Meshtastic {
         9 -> "temps d'émission légal dépassé : la radio attend avant d'émettre"
         32 -> "demande mal formée"
         33 -> "non autorisé"
+        36 -> "clé de session expirée : relisez les réglages de ce nœud, puis recommencez"
+        37 -> "ma radio n'est pas autorisée à l'administrer (sa clé publique n'est pas dans ses clés d'administration)"
         34, 35, 39 -> "chiffrement direct impossible (clé du destinataire inconnue)"
         38 -> "trop de messages : la radio limite le débit"
         else -> "erreur de routage $code"
@@ -215,6 +230,14 @@ object Meshtastic {
         data class Voisins(val noeud: Long, val voisins: List<Pair<Long, Float?>>) : Evenement()
         /** Un avertissement de la radio (FromRadio.clientNotification). `niveau` : LogRecord.Level. */
         data class Notification(val niveau: Int, val message: String) : Evenement()
+        /** Un message rejoué par un routeur Store & Forward (ROUTER_TEXT_BROADCAST / _DIRECT) :
+         * expéditeur, identifiant et heure d'origine. */
+        data class Differe(val de: Long, val vers: Long, val canal: Int, val texte: String, val id: Long, val repondA: Long,
+                           val emoji: Boolean, val heure: Long?) : Evenement()
+        /** Ce qu'un routeur Store & Forward dit de lui : battement (période), historique annoncé
+         * (nombre de messages, fenêtre en minutes), statistiques, occupé ou en erreur. */
+        data class Routeur(val de: Long, val genre: Int, val periode: Int? = null, val messages: Int? = null, val fenetreMin: Int? = null,
+                           val enregistres: Int? = null, val retourMax: Int? = null) : Evenement()
         /** État de la file d'envoi de la radio (FromRadio.queueStatus). */
         data class FileRadio(val resultat: Int, val libres: Int, val taille: Int, val paquet: Long) : Evenement()
         /** Une trame de la poignée de main : elle prouve que la radio parle encore. */
@@ -279,6 +302,7 @@ object Meshtastic {
             }
             PORT_PRIVE -> Evenement.Prive(de, canal, charge)
             PORT_POSITION, PORT_IDENTITE, PORT_TELEMETRIE, PORT_REPERE, PORT_VOISINS -> lireDonnee(p, de, canal, (d.champ(1)?.nombre ?: 0).toInt(), charge)
+            PORT_DIFFERE -> lireDiffere(p, d, de, canal, charge)
             else -> Evenement.Autre
         }
     }
@@ -325,6 +349,30 @@ object Meshtastic {
             PORT_VOISINS -> Evenement.Voisins(c.champ(1)?.nombre ?: de,
                 c.filter { it.numero == 4 }.mapNotNull { v -> v.octets?.let(::lireChamps) }
                     .map { v -> (v.champ(1)?.nombre ?: 0L) to flottant(v.champ(2)) }.filter { it.first != 0L })
+            else -> Evenement.Autre
+        }
+    }
+
+    /** StoreAndForward : rr (1), stats (2), history (3), heartbeat (4), text (5). */
+    private fun lireDiffere(p: List<Champ>, d: List<Champ>, de: Long, canal: Int, charge: ByteArray): Evenement {
+        val sf = lireChamps(charge)
+        val rr = (sf.champ(1)?.nombre ?: 0).toInt()
+        return when (rr) {
+            8, 9 -> {
+                val texte = sf.champ(5)?.octets?.decodeToString() ?: return Evenement.Autre
+                Evenement.Differe(de, if (rr == 9) DIFFUSION else (p.champ(2)?.nombre ?: 0), canal, texte, p.champ(6)?.nombre ?: 0,
+                    d.champ(7)?.nombre ?: 0, (d.champ(8)?.nombre ?: 0) != 0L, p.champ(7)?.nombre?.takeIf { it != 0L })
+            }
+            1, 2, 4, 5, 6, 7 -> {
+                val h = sf.champ(3)?.octets?.let(::lireChamps)
+                val b = sf.champ(4)?.octets?.let(::lireChamps)
+                val st = sf.champ(2)?.octets?.let(::lireChamps)
+                Evenement.Routeur(de, rr, periode = b?.champ(1)?.nombre?.toInt(),
+                    messages = h?.champ(1)?.nombre?.toInt(),
+                    // ROUTER_HISTORY donne la fenêtre en millisecondes ; les statistiques, en minutes.
+                    fenetreMin = h?.champ(2)?.nombre?.let { (it / 60_000).toInt() } ?: st?.champ(9)?.nombre?.toInt(),
+                    enregistres = st?.champ(2)?.nombre?.toInt(), retourMax = st?.champ(8)?.nombre?.toInt())
+            }
             else -> Evenement.Autre
         }
     }

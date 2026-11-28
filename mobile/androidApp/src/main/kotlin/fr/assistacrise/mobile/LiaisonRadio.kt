@@ -455,11 +455,14 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
             val ancienCanal = equipes.firstOrNull { p.canalNomme(canalDe(it, p.protocole))?.index == canal.index }
             // Rien ne se perd hors de portée des passerelles : ce que la radio a entendu sur un
             // canal de la plateforme (ou EMCOM) est remis au serveur au retour du réseau.
-            if (estCanalDeCrise || ancienCanal != null || PlanRadio.normaliser(canal.nom) == "fr_emcom") {
+            // Un message rejoué par un routeur (28/11/2026) a déjà pu remonter : on ne le renvoie pas.
+            if (!message.differe && (estCanalDeCrise || ancienCanal != null || PlanRadio.normaliser(canal.nom) == "fr_emcom")) {
                 remonter(p.protocole, canal.nom, emetteur, message.texte)
             }
             val (equipe, texte) = parCrise ?: (ancienCanal?.let { it to message.texte } ?: continue)
-            val nouveau = app.equipes.entenduParRadio(equipe.id, texte, System.currentTimeMillis(), emetteur) ?: continue
+            val quand = if (message.differe && message.heureS > 0) message.heureS * 1000 else System.currentTimeMillis()
+            val nouveau = app.equipes.entenduParRadio(equipe.id, texte, quand, emetteur) ?: continue
+            if (message.differe) continue                    // un message manqué ne sonne pas
             // La veille ne fait pas sonner ce que la radio a entendu : c'est ici (23/11/2026).
             // Une notification par équipe, mise à jour à chaque message ; un Danger ou une demande
             // de secours sonne en plus en urgent.

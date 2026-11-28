@@ -59,6 +59,8 @@ class MessagerieRadio(private val app: Application) {
         val maintenant = System.currentTimeMillis()
         val pr = pilote.protocole
         for (m in messages) {
+            // Rejoué par un routeur (28/11/2026) : déjà reçu en direct, on ne le compte pas deux fois.
+            if (m.differe && dejaRecu(cle(pr, "c:${m.canal}"), m.id)) continue
             // MeshCore écrit « Nom: texte » ; Meshtastic donne l'émetteur à part (nœud « !1a2b3c4d »).
             val coupe = if (m.de != null) null else m.texte.indexOf(": ").takeIf { it in 1..32 }
             val auteur = m.de?.let { nomDuContact(cle(pr, "d:$it")) } ?: coupe?.let { m.texte.substring(0, it) } ?: ""
@@ -70,6 +72,12 @@ class MessagerieRadio(private val app: Application) {
             val rMc = if (pr == fr.assistacrise.mobile.lien.Protocole.MESHCORE) ReactionsRadio.lire(texte) else null
             if (rMc != null && (reagirMeshCore(k, rMc, auteur, canal = true, pilote) || rMc.format == ReactionsRadio.Format.OPEN)) continue
             val mention = app.alertes.estUneMention(texte)
+            if (m.differe) {
+                // Un message manqué : à son heure d'origine, compté non lu, sans faire sonner.
+                ajouter(k, recu(auteur, texte, if (m.heureS > 0) m.heureS * 1000 else maintenant, m.reception, m.id, m.repondA, nomRadio = auteur.ifBlank { null })
+                    .copy(differe = true), mention = mention)
+                continue
+            }
             ajouter(k, recu(auteur, texte, maintenant, m.reception, m.id, m.repondA, m.horodatageS, nomRadio = auteur.ifBlank { null }), mention = mention)
             // Un canal d'équipe sonne déjà par la messagerie de l'équipe ; les autres sonnent
             // aussi, sauf ceux qu'on a fait taire (cloche) — 23/11/2026 : « un message reçu
@@ -94,6 +102,12 @@ class MessagerieRadio(private val app: Application) {
             // premier essai nous était bien parvenu, le même message (même heure, même texte) revient.
             if (pr == Protocole.MESHCORE && d.horodatageS != 0L &&
                 _conversations.value[k].orEmpty().any { !it.moi && it.horodatageRadio == d.horodatageS && it.texte == d.texte }) continue
+            if (d.differe && dejaRecu(k, d.id)) continue
+            if (d.differe) {
+                ajouter(k, recu(nom, d.texte, if (d.heureS > 0) d.heureS * 1000 else maintenant, d.reception, d.id, d.repondA).copy(differe = true),
+                    mention = app.alertes.estUneMention(d.texte))
+                continue
+            }
             if (d.reaction && d.repondA != 0L && reagir(k, d.repondA, d.texte, nom)) continue
             val rMc = if (pr == fr.assistacrise.mobile.lien.Protocole.MESHCORE) ReactionsRadio.lire(d.texte) else null
             if (rMc != null && (reagirMeshCore(k, rMc, nom, canal = false, pilote) || rMc.format == ReactionsRadio.Format.OPEN)) continue
@@ -328,8 +342,17 @@ class MessagerieRadio(private val app: Application) {
         }?.ifBlank { null } ?: contact.take(12)
     }
 
+    /** Ce paquet (identifiant Meshtastic) est-il déjà dans la conversation ? */
+    private fun dejaRecu(cle: String, id: Long): Boolean = id != 0L && _conversations.value[cle].orEmpty().any { it.idRadio == id && !it.moi }
+
     private fun ajouter(cle: String, m: Message, compter: Boolean = true, mention: Boolean = false) {
-        _conversations.value = _conversations.value + (cle to ((_conversations.value[cle] ?: emptyList()) + m).takeLast(MAX))
+        val avant = _conversations.value[cle] ?: emptyList()
+        // Un message en différé se range à son heure d'origine, parmi les autres.
+        val liste = if (m.differe && avant.isNotEmpty() && m.horodatage < avant.last().horodatage) {
+            val i = avant.indexOfFirst { it.horodatage > m.horodatage }.let { if (it < 0) avant.size else it }
+            avant.subList(0, i) + m + avant.subList(i, avant.size)
+        } else avant + m
+        _conversations.value = _conversations.value + (cle to liste.takeLast(MAX))
         if (compter && cle != ouverte) _nonLus.value = _nonLus.value + (cle to ((_nonLus.value[cle] ?: 0) + 1))
         if (mention && compter && cle != ouverte) _mentions.value = _mentions.value + (cle to ((_mentions.value[cle] ?: 0) + 1))
         sauver()

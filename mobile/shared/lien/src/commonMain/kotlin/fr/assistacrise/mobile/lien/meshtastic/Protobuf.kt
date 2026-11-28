@@ -110,3 +110,34 @@ internal fun lireChamps(octets: ByteArray): List<Champ> {
 }
 
 internal fun List<Champ>.champ(numero: Int): Champ? = firstOrNull { it.numero == numero }
+
+/** Les octets d'un message sans les occurrences du champ `numero`, tout le reste recopié tel quel
+ * (types de fil compris) : pour réécrire un champ répété sans rien perdre d'autre. */
+internal fun sansChamp(octets: ByteArray, numero: Int): ByteArray {
+    val sortie = ArrayList<Byte>()
+    var i = 0
+    fun varint(): Long {
+        var r = 0L
+        for (n in 0 until 10) {
+            require(i < octets.size) { "protobuf tronqué" }
+            val o = octets[i++].toLong() and 0xff
+            r = r or ((o and 0x7f) shl (7 * n))
+            if (o and 0x80 == 0L) return r
+        }
+        throw IllegalArgumentException("varint trop long")
+    }
+    while (i < octets.size) {
+        val debut = i
+        val cle = varint()
+        when ((cle and 7).toInt()) {
+            Fil.VARINT -> varint()
+            Fil.I32 -> i += 4
+            Fil.I64 -> i += 8
+            Fil.LONGUEUR -> { val n = varint().toInt(); i += n }
+            else -> throw IllegalArgumentException("type de fil protobuf inconnu")
+        }
+        require(i <= octets.size) { "protobuf tronqué" }
+        if ((cle ushr 3).toInt() != numero) for (k in debut until i) sortie.add(octets[k])
+    }
+    return sortie.toByteArray()
+}

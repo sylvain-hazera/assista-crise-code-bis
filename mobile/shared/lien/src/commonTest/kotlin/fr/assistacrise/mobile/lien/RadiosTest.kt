@@ -140,8 +140,8 @@ class PilotesTest {
         // La radio n'a pas d'emplacement 3 : fin de lecture, on vide les messages en attente.
         // Puis les contacts, pour la messagerie radio (22/11/2026).
         // Et la batterie (26/11/2026).
-        // Vider les messages, lire les contacts, la batterie et l'ajout automatique (0x3b, 28/11/2026).
-        assertEquals(listOf("0a", "04", "14", "3b"), pilote.recevoir(byteArrayOf(1)).aEcrire.map { it.enHex() })
+        // Vider les messages, lire les contacts, la batterie, l'ajout automatique (0x3b), la fiche de la radio (0x16) et la région (0x40).
+        assertEquals(listOf("0a", "04", "14", "3b", "1603", "40"), pilote.recevoir(byteArrayOf(1)).aEcrire.map { it.enHex() })
         assertEquals(true, pilote.prete)
         assertEquals(listOf(CanalRadio(0, "Public"), CanalRadio(2, "#alpha")), pilote.canaux)
         assertEquals(2, pilote.canalNomme("Alpha")?.index)

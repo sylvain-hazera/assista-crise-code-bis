@@ -197,6 +197,46 @@ object AdminMeshtastic {
         return Ecrivain().message(1, paquet).fin()
     }
 
+    /**
+     * Un message d'administration pour un AUTRE nœud (28/11/2026, AdminModule.cpp) : il n'est
+     * accepté que si la clé publique de ma radio figure dans ses clés d'administration (la radio
+     * chiffre de bout en bout d'elle-même quand elle connaît la clé du destinataire). Toute
+     * modification porte la clé de session (`session_passkey`, 101) reçue avec une lecture, valable
+     * 300 secondes.
+     */
+    fun paquetDistant(noeud: Long, admin: ByteArray, identifiant: Long, cleSession: ByteArray? = null): ByteArray {
+        val corps = if (cleSession != null) admin + Ecrivain().brut(101, cleSession).fin() else admin
+        val donnees = Ecrivain().varint(1, PORT_ADMIN.toLong()).brut(2, corps).booleen(3, true)
+        val paquet = Ecrivain().fixe32(2, noeud).message(4, donnees).fixe32(6, identifiant).booleen(10, true)
+        return Ecrivain().message(1, paquet).fin()
+    }
+
+    /** Pour une réponse d'administration (port 6) : le nœud qui répond, et la clé de session qu'il donne. */
+    fun enveloppe(trame: ByteArray): Pair<Long, ByteArray?>? {
+        val racine = runCatching { lireChamps(trame) }.getOrNull() ?: return null
+        val p = racine.champ(2)?.octets?.let { runCatching { lireChamps(it) }.getOrNull() } ?: return null
+        val d = p.champ(4)?.octets?.let { runCatching { lireChamps(it) }.getOrNull() } ?: return null
+        if ((d.champ(1)?.nombre ?: 0L).toInt() != PORT_ADMIN) return null
+        val a = d.champ(2)?.octets?.let { runCatching { lireChamps(it) }.getOrNull() } ?: return null
+        return (p.champ(1)?.nombre ?: 0L) to a.champ(101)?.octets
+    }
+
+    /** SecurityConfig (config.proto) : clé publique (1) et clés d'administration (3, répété,
+     * trois au plus) — les clés des radios autorisées à administrer celle-ci à distance. */
+    fun clePublique(securite: ByteArray): ByteArray? = runCatching { lireChamps(securite).champ(1)?.octets }.getOrNull()
+    fun clesAdmin(securite: ByteArray): List<ByteArray> =
+        runCatching { lireChamps(securite).filter { it.numero == 3 }.mapNotNull { it.octets } }.getOrDefault(emptyList())
+
+    /** La section Sécurité avec ces clés d'administration (32 octets chacune, trois au plus), tout
+     * le reste recopié tel que la radio l'a donné. */
+    fun avecClesAdmin(securite: ByteArray, cles: List<ByteArray>): ByteArray {
+        require(cles.size <= 3 && cles.all { it.size == 32 }) { "Trois clés d'administration au plus, de 32 octets chacune." }
+        return cles.fold(sansChamp(securite, 3)) { acc, k -> acc + Ecrivain().brut(3, k).fin() }
+    }
+
+    /** Lire l'identité (get_owner_request) ou une section de réglages d'un nœud. */
+    fun demanderMetadonnees(): ByteArray = admin { it.booleen(12, true) }
+
     private fun forcerVarint(e: Ecrivain, numero: Int, valeur: Long): Ecrivain =
         if (valeur != 0L) e.varint(numero, valeur) else e.zero(numero)
 
