@@ -40,6 +40,7 @@ import org.maplibre.android.maps.MapLibreMap
 @Composable
 fun DialogueHorsLigne(
     modele: ModeleApplication, carte: MapLibreMap?, crises: List<Crise>, dossiers: List<Dossier>, points: List<PointCrise>,
+    moi: fr.assistacrise.mobile.domaine.Releve? = null,
     surFermeture: () -> Unit,
 ) {
     val cartes = modele.cartesHorsLigne
@@ -90,6 +91,8 @@ fun DialogueHorsLigne(
                         }
                     }
                 }
+                // Le navigateur hors ligne (28/11/2026) : ses propres cartes, par la route.
+                SectionItineraire(modele, moi)
             }
         },
         confirmButton = { TextButton(onClick = surFermeture) { Text("Fermer") } },

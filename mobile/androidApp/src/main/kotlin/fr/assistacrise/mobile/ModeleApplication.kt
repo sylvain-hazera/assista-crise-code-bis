@@ -602,6 +602,7 @@ class ModeleApplication(private val app: Application) : ViewModel() {
             app.terrain.toutEffacer()
             app.points.toutEffacer(); app.pointsEau.toutEffacer(); app.carteTerrain.toutEffacer()
             app.messagerieRadio.toutEffacer()
+            app.itineraire.oublier()
             app.citoyen.toutEffacer()
             app.alertes.toutRetirer()
             app.veille.toutEffacer()
@@ -667,6 +668,135 @@ class ModeleApplication(private val app: Application) : ViewModel() {
     /** « Aller vers » a conduit jusqu'au point : on propose d'envoyer « Arrivé sur les lieux ». */
     fun arriveSurLesLieux(dossierId: String?) {
         envoyerMessageTerrain(TypeMessageTerrain.ARRIVE, dossiers.value.firstOrNull { it.id == dossierId })
+    }
+
+    // --- Navigateur hors ligne (28/11/2026) ------------------------------------------------------
+    // Le trajet se calcule sur le téléphone (Navigateur) ; le guidage suit la position que la
+    // carte relève chaque seconde pendant la navigation, annonce les consignes et recalcule en cas
+    // d'écart. Sans carte d'itinéraire pour le départ ou l'arrivée : guidage à vol d'oiseau.
+
+    val itineraire = app.itineraire.etat
+
+    data class EtatNavigation(
+        val destination: fr.assistacrise.mobile.domaine.Destination,
+        val resultat: Navigateur.Resultat? = null,
+        val progression: fr.assistacrise.mobile.domaine.Progression? = null,
+        val calcul: Boolean = false,
+        val erreur: String? = null,
+    )
+
+    var navigation by mutableStateOf<EtatNavigation?>(null); private set
+    private var annonces: Annonces? = null
+    private val annoncees = HashSet<String>()
+    private var horsTrajetFois = 0
+    private var dernierCalculMs = 0L
+    private var derniereVitesse = 0.0
+
+    fun telechargerItineraire(latitude: Double, longitude: Double) = app.itineraire.telecharger(latitude, longitude)
+    fun rafraichirFermetures() = app.itineraire.rafraichirFermetures()
+
+    /** Le départ et l'arrivée sont-ils dans les cartes d'itinéraire téléchargées ? */
+    fun navigationPossible(d: fr.assistacrise.mobile.domaine.Destination, depart: Releve?): Boolean {
+        val e = itineraire.value
+        val c = e.couverture ?: return false
+        return e.pret && depart != null && c.couvre(depart.latitude, depart.longitude) && c.couvre(d.latitude, d.longitude)
+    }
+
+    /** Les crises où je peux prendre le mode véhicule de secours (chef d'une équipe engagée). */
+    fun crisesSecours(): List<fr.assistacrise.mobile.domaine.CriseSecours> = itineraire.value.couverture?.secours.orEmpty()
+
+    /** Les fermetures : celles du serveur, plus les « route coupée » et inondations entendues par la radio. */
+    private fun fermeturesPourLeCalcul(): List<fr.assistacrise.mobile.domaine.Fermeture> {
+        val serveur = itineraire.value.fermetures?.fermetures.orEmpty()
+        val radio = marqueursRadio.value.filter { it.idCentral == null && it.marqueur.emoji in setOf("⛔", "🌊") }.map { r ->
+            fr.assistacrise.mobile.domaine.Fermeture.radio("r-${r.marqueur.latitude}-${r.marqueur.longitude}",
+                "${fr.assistacrise.mobile.domaine.MarqueursRadio.libelleDe(r.marqueur)} (radio, non vérifié)", r.marqueur.latitude, r.marqueur.longitude,
+                if (r.marqueur.emoji == "🌊") 100.0 else 25.0)
+        }
+        return serveur + radio
+    }
+
+    fun naviguerVers(d: fr.assistacrise.mobile.domaine.Destination, depart: Releve, cap: Float?,
+                     secours: fr.assistacrise.mobile.domaine.OptionsSecours? = null) {
+        if (annonces == null) annonces = Annonces(app)
+        annoncees.clear(); horsTrajetFois = 0
+        navigation = EtatNavigation(d, navigation?.resultat?.takeIf { navigation?.destination == d }, calcul = true)
+        calculerTrajet(d, depart, cap, secours, premiere = true)
+    }
+
+    private fun calculerTrajet(d: fr.assistacrise.mobile.domaine.Destination, depart: Releve, cap: Float?,
+                               secours: fr.assistacrise.mobile.domaine.OptionsSecours?, premiere: Boolean) {
+        dernierCalculMs = System.currentTimeMillis()
+        viewModelScope.launch {
+            val r = runCatching {
+                app.navigateur.calculer(fr.assistacrise.mobile.domaine.Point2(depart.latitude, depart.longitude),
+                    fr.assistacrise.mobile.domaine.Point2(d.latitude, d.longitude), fermeturesPourLeCalcul(), secours, cap?.toDouble())
+            }
+            val actuelle = navigation ?: return@launch
+            if (actuelle.destination != d) return@launch
+            r.onSuccess { res ->
+                navigation = actuelle.copy(resultat = res, progression = null, calcul = false, erreur = null)
+                annoncees.clear()
+                if (secours != null) {
+                    app.itineraire.tracerSecours(fr.assistacrise.mobile.domaine.TraceSecours(d.nom, secours.codes, crisesSecours().firstOrNull()?.id,
+                        java.time.Instant.now().toString()))
+                }
+                val premiereConsigne = res.trajet.manoeuvres.firstOrNull()?.avant.orEmpty()
+                annonces?.dire(if (premiere) premiereConsigne else "Nouveau trajet. $premiereConsigne")
+            }.onFailure { e ->
+                navigation = actuelle.copy(calcul = false, erreur = e.message ?: "Calcul impossible.")
+            }
+        }
+    }
+
+    /** Recalcule (après un changement de mode, ou à la demande). */
+    fun recalculer(depart: Releve?, cap: Float?, secours: fr.assistacrise.mobile.domaine.OptionsSecours?) {
+        val n = navigation ?: return
+        if (depart == null) return
+        navigation = n.copy(calcul = true, erreur = null)
+        calculerTrajet(n.destination, depart, cap, secours, premiere = false)
+    }
+
+    /** Chaque position pendant la navigation : progression, annonces, recalcul en cas d'écart. */
+    fun positionNavigation(r: Releve, cap: Float?, vitesse: Float?) {
+        val n = navigation ?: return
+        val res = n.resultat ?: return
+        if (n.calcul) return
+        vitesse?.let { derniereVitesse = it.toDouble() }
+        val p = fr.assistacrise.mobile.domaine.Itineraire.progression(res.trajet,
+            fr.assistacrise.mobile.domaine.Point2(r.latitude, r.longitude), n.progression?.indexForme ?: 0, r.precisionM.toDouble())
+        navigation = n.copy(progression = p)
+        if (p.arrive) {
+            if (annoncees.add("arrivee")) {
+                annonces?.dire(res.trajet.manoeuvres.lastOrNull()?.avant?.ifBlank { null } ?: "Vous êtes arrivé.")
+                if (n.destination.dossier != null) arriveSurLesLieux(n.destination.dossier)
+            }
+            return
+        }
+        if (p.horsTrajet) {
+            horsTrajetFois++
+            if (horsTrajetFois >= 2 && System.currentTimeMillis() - dernierCalculMs > 10_000) {
+                horsTrajetFois = 0
+                navigation = n.copy(progression = p, calcul = true)
+                calculerTrajet(n.destination, r, cap, res.secours, premiere = false)
+            }
+            return
+        }
+        horsTrajetFois = 0
+        val m = res.trajet.manoeuvres.getOrNull(p.manoeuvre) ?: return
+        // À l'approche (plus tôt si l'on roule vite), puis juste avant.
+        val seuilApproche = if (derniereVitesse > 14) 800.0 else 300.0
+        if (p.distanceManoeuvreM in 100.0..seuilApproche && annoncees.add("${p.manoeuvre}-approche") && m.avant.isNotBlank()) {
+            annonces?.dire("Dans ${fr.assistacrise.mobile.domaine.Itineraire.distanceLisible(p.distanceManoeuvreM)}, " +
+                m.avant.replaceFirstChar { it.lowercase() })
+        } else if (p.distanceManoeuvreM < 60 && annoncees.add("${p.manoeuvre}-avant") && m.avant.isNotBlank()) {
+            annonces?.dire(m.avant)
+        }
+    }
+
+    fun arreterNavigation() {
+        navigation = null
+        annonces?.arreter(); annonces = null
     }
 
     // --- Utilisateur radio avancé (22/11/2026) -----------------------------------------------

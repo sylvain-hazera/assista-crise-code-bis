@@ -1250,7 +1250,7 @@ private fun AvanceMeshCore(modele: ModeleApplication, avance: PiloteRadio.Avance
         prefs.edit().putBoolean("journal-complet", oui).apply()
         modele.envoyerALaRadio(listOf(OutilsMeshCore.journalComplet(oui)), if (oui) "Journal radio complet demandé" else "Journal radio réduit", relire = false)
     }
-    Text("wadamesh ne transmet par défaut que la première copie de chaque message. Le journal complet donne tous les chemins entendus, " +
+    Text("wadamesh (beta_107 et plus) ne transmet par défaut que la première copie de chaque message, et avant la beta_107 aucune. Le journal complet donne tous les chemins entendus, " +
         "au prix de plus de trafic Bluetooth. Redemandé à chaque connexion. Sans effet sur un autre firmware.",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     avance.infosMeshCore?.let { i ->

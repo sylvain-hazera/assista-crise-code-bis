@@ -1,4 +1,4 @@
-from django.urls import path, include
+from django.urls import path, include, re_path
 from rest_framework.routers import DefaultRouter
 from rest_framework_simplejwt.views import TokenBlacklistView
 from .views_menu import CompteursMenuView
@@ -171,6 +171,7 @@ from . import views_conversations  # noqa: E402
 from . import views_carte_ouverte, views_manifestations  # noqa: E402
 from . import views_marqueurs  # noqa: E402
 from . import views_carte_terrain  # noqa: E402
+from . import views_itineraire  # noqa: E402
 from . import views_adhesion  # noqa: E402
 from .views_cellule import (  # noqa: E402
     ActionCelluleViewSet, ChronologieViewSet, DecisionCelluleViewSet, PointSituationViewSet, ReleveCelluleViewSet, RetexViewSet,
@@ -650,6 +651,12 @@ urlpatterns = [
     # Manifestations d'association et bénévolat (26/11/2026, core/manifestations.py, core/benevolat.py).
     path('carte-terrain/perimetre/', views_carte_terrain.PerimetreCarteView.as_view(), name='carte_terrain_perimetre'),
     path('carte-terrain/veille/', views_carte_terrain.VeilleTerrainView.as_view(), name='carte_terrain_veille'),
+    # Navigateur hors ligne (28/11/2026) : voir core/itineraire.py.
+    path('itineraire/couverture/', views_itineraire.CouvertureItineraireView.as_view(), name='itineraire_couverture'),
+    path('itineraire/fermetures/', views_itineraire.FermeturesItineraireView.as_view(), name='itineraire_fermetures'),
+    path('itineraire/secours/', views_itineraire.SecoursItineraireView.as_view(), name='itineraire_secours'),
+    re_path(r'^itineraire/tuile/(?P<version>[0-9]{8}(?:-[0-9]{1,4})?)/(?P<chemin>[0-2]/[0-9]{3}/[0-9]{3}(?:/[0-9]{3})?\.gph\.gz)$',
+            views_itineraire.TuileItineraireView.as_view(), name='itineraire_tuile'),
     path('marqueurs-terrain/', views_marqueurs.MarqueursTerrainView.as_view(), name='marqueurs_terrain'),
     path('marqueurs-terrain/<uuid:pk>/', views_marqueurs.MarqueurTerrainView.as_view(), name='marqueur_terrain'),
     path('manifestations/', views_manifestations.ManifestationsView.as_view(), name='manifestations'),

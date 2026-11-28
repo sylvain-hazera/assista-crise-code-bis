@@ -6,16 +6,18 @@ plugins {
 
 android {
     namespace = "fr.assistacrise.mobile"
-    // L'essai du navigateur hors ligne (valhalla-mobile) exige de compiler pour Android 36.
-    compileSdk = if (project.hasProperty("essaiItineraire")) 36 else 35
+    // Le navigateur hors ligne (valhalla-mobile, 28/11/2026) exige de compiler pour Android 36.
+    compileSdk = 36
+    // Pour elaguer le code natif de Valhalla (133 Mo bruts par architecture).
+    ndkVersion = "27.0.12077973"
 
     defaultConfig {
         minSdk = 26
         targetSdk = 35
         // Chaque APK publié prend un numéro de plus : c'est lui que l'application compare à
         // /mobile/version.json pour proposer la mise à jour (scripts/publier-mobile.sh).
-        versionCode = 69
-        versionName = "0.43.0"
+        versionCode = 70
+        versionName = "0.44.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -84,11 +86,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
-        // Essai : les classes de valhalla-mobile sont compilées en Kotlin 2.3.
-        if (project.hasProperty("essaiItineraire")) freeCompilerArgs += "-Xskip-metadata-version-check"
-    }
     packaging {
         resources.excludes += setOf("META-INF/INDEX.LIST", "META-INF/*.kotlin_module", "META-INF/AL2.0", "META-INF/LGPL2.1")
     }
@@ -121,23 +118,14 @@ dependencies {
     implementation(libs.camera.view)
     implementation(libs.zxing)
 
-    // Essai du navigateur hors ligne (28/11/2026) : Valhalla sur le telephone (valhalla-mobile,
-    // MIT). Seulement avec -PessaiItineraire, tant que la decision n'est pas prise : l'APK publie
-    // n'en contient rien.
-    if (project.hasProperty("essaiItineraire")) {
-        implementation("io.github.rallista:valhalla-mobile:0.6.6")
-        implementation("com.squareup.moshi:moshi-kotlin:1.15.1")
-        androidTestImplementation("androidx.test.ext:junit:1.2.1")
-        androidTestImplementation("androidx.test:runner:1.6.2")
-    }
+    // Le navigateur hors ligne (28/11/2026) : Valhalla 3.9.2 sur le telephone (valhalla-mobile,
+    // MIT). Le code natif est elague a l'empaquetage (NDK), environ 8 Mo par architecture.
+    implementation("io.github.rallista:valhalla-mobile:0.6.6")
+    implementation("com.squareup.moshi:moshi-kotlin:1.15.1")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
 }
 
-// Essai : ses dependances tirent kotlin-stdlib 2.3, illisible par notre compilateur 2.1. On
-// garde la 2.1 le temps de l'essai (le test dira si le code natif s'en accommode).
-if (project.hasProperty("essaiItineraire")) {
-    configurations.all {
-        resolutionStrategy.eachDependency {
-            if (requested.group == "org.jetbrains.kotlin" && requested.name.startsWith("kotlin-stdlib")) useVersion("2.1.0")
-        }
-    }
+kotlin {
+    compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
 }

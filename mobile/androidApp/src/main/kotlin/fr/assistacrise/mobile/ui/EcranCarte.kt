@@ -148,6 +148,8 @@ fun EcranCarte(modele: ModeleApplication) {
     var pointEauTouche by remember { mutableStateOf<fr.assistacrise.mobile.domaine.PointEau?>(null) }
     var signalementPei by remember { mutableStateOf<Pair<fr.assistacrise.mobile.domaine.GenreSignalementPei, fr.assistacrise.mobile.domaine.PointEau?>?>(null) }
     var destination by remember { mutableStateOf<Destination?>(null) }
+    /** Guidage à vol d'oiseau demandé depuis le navigateur. */
+    var volDOiseau by remember { mutableStateOf(false) }
     // La radio sur la carte (26/11/2026) : nœuds qui ont donné leur position, marqueurs d'incident.
     val positionsRadio by modele.positionsRadio.collectAsStateWithLifecycle()
     val marqueursRadio by modele.marqueursRadio.collectAsStateWithLifecycle()
@@ -210,6 +212,7 @@ fun EcranCarte(modele: ModeleApplication) {
                 style.addSource(GeoJsonSource("lieu"))
                 style.addSource(GeoJsonSource("membres"))
                 style.addSource(GeoJsonSource("moi"))
+                style.addSource(GeoJsonSource("itineraire"))
                 style.addSource(GeoJsonSource("radio-noeuds"))
                 style.addSource(GeoJsonSource("radio-marqueurs"))
                 style.addSource(GeoJsonSource("manif-points"))
@@ -235,6 +238,11 @@ fun EcranCarte(modele: ModeleApplication) {
                 // Dessous d'abord : les périmètres de crise, puis les dossiers, puis les personnes.
                 style.addLayer(FillLayer("zones-fond", "zones").withProperties(fillColor("#b91c1c"), fillOpacity(0.10f)))
                 style.addLayer(LineLayer("zones-bord", "zones").withProperties(lineColor("#b91c1c"), lineWidth(2f)))
+                // Le trajet du navigateur (28/11/2026), sous les points et les dossiers.
+                style.addLayer(LineLayer("itineraire-ligne", "itineraire").withProperties(lineColor("#1d4ed8"), lineWidth(7f),
+                    org.maplibre.android.style.layers.PropertyFactory.lineOpacity(0.85f),
+                    org.maplibre.android.style.layers.PropertyFactory.lineCap(org.maplibre.android.style.layers.Property.LINE_CAP_ROUND),
+                    org.maplibre.android.style.layers.PropertyFactory.lineJoin(org.maplibre.android.style.layers.Property.LINE_JOIN_ROUND)))
                 // Points d'eau incendie, sous les dossiers : rouge indisponible, orange défaut,
                 // bleu clair OpenStreetMap (indicatif), bleu SDIS ou validé par la commune.
                 style.addLayer(CircleLayer("pei-points", "pei").withProperties(
@@ -327,8 +335,10 @@ fun EcranCarte(modele: ModeleApplication) {
         }
     }
 
-    // Ma position : lue tant que la carte est affichée, et pas une seconde de plus.
-    DisposableEffect(autorise) {
+    // Ma position : lue tant que la carte est affichée, et pas une seconde de plus ; chaque
+    // seconde pendant une navigation (28/11/2026).
+    val enNavigation = modele.navigation != null
+    DisposableEffect(autorise, enNavigation) {
         val positions = contexte.getSystemService(LocationManager::class.java)
         var partagee = false
         val ecouteur = object : LocationListener {
@@ -339,6 +349,7 @@ fun EcranCarte(modele: ModeleApplication) {
                 capGps = if (p.hasBearing() && p.hasSpeed() && p.speed > 1f) p.bearing else null
                 // Partagée une fois par ouverture de la carte : le suivi continu, c'est le service.
                 if (!partagee) { partagee = true; modele.partagerMaPosition(releve) }
+                if (enNavigation) modele.positionNavigation(releve, capGps, if (p.hasSpeed()) p.speed else null)
             }
             @Deprecated("Deprecated in Java")
             override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) = Unit
@@ -349,14 +360,15 @@ fun EcranCarte(modele: ModeleApplication) {
             for (source in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
                 if (positions.allProviders.contains(source)) {
                     positions.getLastKnownLocation(source)?.let(ecouteur::onLocationChanged)
-                    positions.requestLocationUpdates(source, 5_000L, 0f, ecouteur)
+                    positions.requestLocationUpdates(source, if (enNavigation) 1_000L else 5_000L, 0f, ecouteur)
                 }
             }
         }
         onDispose { positions.removeUpdates(ecouteur) }
     }
 
-    LaunchedEffect(Unit) { modele.chargerLesPositions() }
+    // Les fermetures du navigateur relues à chaque ouverture de la carte (si réseau).
+    LaunchedEffect(Unit) { modele.chargerLesPositions(); modele.rafraichirFermetures() }
     // Une couche masquée ne se dessine plus, et ne répond plus au toucher.
     LaunchedEffect(carte, couchesMasquees) {
         val style = carte?.style ?: return@LaunchedEffect
@@ -399,6 +411,22 @@ fun EcranCarte(modele: ModeleApplication) {
         (style.getSource("manif-points") as? GeoJsonSource)?.setGeoJson(FeatureCollection.fromFeatures(pointsManif.mapIndexed { i, p ->
             Feature.fromGeometry(Point.fromLngLat(p.longitude, p.latitude)).apply { addNumberProperty("rang", i); addStringProperty("pc", if (p.pc) "oui" else "non") }
         }))
+    }
+
+    // Le trajet sur la carte, et la carte qui suit la position pendant la navigation.
+    val trajetActif = modele.navigation?.resultat?.trajet
+    LaunchedEffect(carte, trajetActif) {
+        val style = carte?.style ?: return@LaunchedEffect
+        (style.getSource("itineraire") as? GeoJsonSource)?.setGeoJson(FeatureCollection.fromFeatures(listOfNotNull(trajetActif?.let { t ->
+            Feature.fromGeometry(org.maplibre.geojson.LineString.fromLngLats(t.forme.map { Point.fromLngLat(it.longitude, it.latitude) }))
+        })))
+    }
+    LaunchedEffect(moi, enNavigation) {
+        val m = carte ?: return@LaunchedEffect
+        val r = moi ?: return@LaunchedEffect
+        if (!enNavigation) return@LaunchedEffect
+        m.animateCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder().target(LatLng(r.latitude, r.longitude))
+            .zoom(16.5).bearing(capGps?.toDouble() ?: m.cameraPosition.bearing).tilt(30.0).build()), 900)
     }
 
     LaunchedEffect(carte, positionsRadio, marqueursRadio) {
@@ -527,6 +555,11 @@ fun EcranCarte(modele: ModeleApplication) {
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             AndroidView(factory = { vue }, modifier = Modifier.fillMaxSize())
+            // Le guidage par-dessus la carte (28/11/2026).
+            modele.navigation?.let { n ->
+                BandeauNavigation(modele, n, moi, capGps, Modifier.align(Alignment.TopCenter),
+                    surVolDOiseau = { volDOiseau = true; destination = n.destination; modele.arreterNavigation() })
+            }
             if (!autorise) {
                 Surface(shape = MaterialTheme.shapes.medium, shadowElevation = 3.dp, modifier = Modifier.align(Alignment.TopCenter).padding(12.dp)) {
                     Column(Modifier.padding(14.dp)) {
@@ -644,7 +677,7 @@ fun EcranCarte(modele: ModeleApplication) {
             }
         }
     }
-    if (horsLigne) DialogueHorsLigne(modele, carte, crises, situes, points) { horsLigne = false }
+    if (horsLigne) DialogueHorsLigne(modele, carte, crises, situes, points, moi) { horsLigne = false }
     pointEauTouche?.let { p ->
         androidx.compose.ui.window.Dialog(onDismissRequest = { pointEauTouche = null },
             properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
@@ -701,10 +734,24 @@ fun EcranCarte(modele: ModeleApplication) {
             dismissButton = { if (!n.estRepere) TextButton(onClick = { modele.ouvrirConversationRadio(n.cleConversation); noeudTouche = null }) { Text("Message") } },
         )
     }
+    // « Aller » (28/11/2026) : le navigateur par la route quand les cartes d'itinéraire couvrent
+    // le départ et l'arrivée ; sinon, ou à la demande, le guidage à vol d'oiseau.
     destination?.let { d ->
-        androidx.compose.ui.window.Dialog(onDismissRequest = { destination = null },
-            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
-            AllerVers(d, moi, capGps, surArrivee = { modele.arriveSurLesLieux(d.dossier) }, surFermeture = { destination = null })
+        val depart = moi
+        if (!volDOiseau && depart != null && modele.navigationPossible(d, depart)) {
+            LaunchedEffect(d) { modele.naviguerVers(d, depart, capGps); destination = null }
+        } else {
+            androidx.compose.ui.window.Dialog(onDismissRequest = { destination = null; volDOiseau = false },
+                properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+                Column {
+                    if (!volDOiseau) Text(if (modele.itineraire.collectAsStateWithLifecycle().value.pret)
+                            "Hors des cartes d'itinéraire téléchargées : guidage à vol d'oiseau."
+                        else "Pas de carte d'itinéraire sur ce téléphone (Télécharger pour le hors-ligne) : guidage à vol d'oiseau.",
+                        style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+                    AllerVers(d, moi, capGps, surArrivee = { modele.arriveSurLesLieux(d.dossier) },
+                        surFermeture = { destination = null; volDOiseau = false })
+                }
+            }
         }
     }
 }

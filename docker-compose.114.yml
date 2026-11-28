@@ -81,6 +81,9 @@ services:
       # proxy/nginx.conf) : montés, pas copiés dans l'image, pour pouvoir remplacer un document
       # sans reconstruire ni redéployer le proxy.
       - ./proxy/public:/var/www/public:ro
+      # Cartes d'itineraire du navigateur hors ligne (scripts/114/construire-itineraire.sh),
+      # servies apres le controle d'acces de l'API (location internal /itineraire-interne/).
+      - ${ITINERAIRE_HOTE:-/home/sylvain/itineraire}:/var/www/itineraire:ro
     networks: [front, back, grafana-proxy]
     depends_on: [backend, frontend]
 
@@ -157,6 +160,8 @@ services:
       - media_volume:/app/media
       - matrix_bridge_data:/data          # jeton du bot Matrix, partagé avec matrix-bridge
       - mqtt_comptes:/var/lib/assista/mqtt   # lu par ac_mqtt (voir le service mosquitto)
+      # Inventaire des cartes d'itineraire (courante.json), lu par core/itineraire.py.
+      - ${ITINERAIRE_HOTE:-/home/sylvain/itineraire}:/srv/itineraire:ro
     networks: [back, db, front]
     depends_on:
       db: { condition: service_healthy }

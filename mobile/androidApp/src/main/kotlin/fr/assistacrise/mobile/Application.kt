@@ -227,6 +227,9 @@ class Application : android.app.Application() {
         else -> null
     }
     val messagerieRadio by lazy { MessagerieRadio(this) }
+    /** Navigateur hors ligne (28/11/2026) : cartes d'itinéraire, fermetures, calcul sur le téléphone. */
+    val itineraire by lazy { DepotItineraire(this) }
+    val navigateur by lazy { Navigateur(this) }
 
     /** L'application est-elle à l'écran, et quel fil y est ouvert ? Ce qu'on lit déjà ne sonne pas. */
     @Volatile var premierPlan = false
@@ -254,6 +257,7 @@ class Application : android.app.Application() {
         degats.restaurer()
         notifications.restaurer()
         benevole.restaurer()
+        itineraire.restaurer()
         terrain.restaurer()
         points.restaurer()
         pointsEau.restaurer()

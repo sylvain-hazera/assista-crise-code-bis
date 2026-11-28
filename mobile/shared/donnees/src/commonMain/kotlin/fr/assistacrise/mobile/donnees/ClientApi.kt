@@ -487,6 +487,31 @@ class ClientApi(
             json.decodeFromJsonElement(fr.assistacrise.mobile.domaine.VeilleTerrain.serializer(), it)
         }
 
+    // --- Navigateur hors ligne (28/11/2026, backend/core/itineraire.py) ---------------------
+
+    /** Les tuiles d'itinéraire à télécharger pour ma position (arrondie à une centaine de mètres,
+     * le serveur ne la garde pas) : département + crises et manifestations + 30 km. */
+    suspend fun couvertureItineraire(latitude: Double, longitude: Double): Reponse<fr.assistacrise.mobile.domaine.CouvertureItineraire> =
+        authentifie(HttpMethod.Get, "itineraire/couverture/?lat=${kotlin.math.round(latitude * 1000) / 1000}&lon=${kotlin.math.round(longitude * 1000) / 1000}")
+            .transformer { json.decodeFromJsonElement(fr.assistacrise.mobile.domaine.CouvertureItineraire.serializer(), it) }
+
+    /** Une tuile compressée (gzip). */
+    suspend fun tuileItineraire(version: String, chemin: String): Reponse<ByteArray> =
+        octets("itineraire/tuile/$version/$chemin", "Cette carte d'itinéraire n'est plus disponible : relancez le téléchargement.")
+
+    /** Les fermetures connues dans un cadre (ouest, sud, est, nord). */
+    suspend fun fermeturesItineraire(cadre: List<Double>): Reponse<fr.assistacrise.mobile.domaine.FermeturesItineraire> =
+        authentifie(HttpMethod.Get, "itineraire/fermetures/?cadre=" + cadre.joinToString(",") { (kotlin.math.round(it * 10000) / 10000).toString() })
+            .transformer { json.decodeFromJsonElement(fr.assistacrise.mobile.domaine.FermeturesItineraire.serializer(), it) }
+
+    /** Trace un trajet calculé en mode véhicule de secours. */
+    suspend fun tracerSecours(destination: String, options: List<String>, crise: String?, calculeLe: String): Reponse<Unit> =
+        authentifie(HttpMethod.Post, "itineraire/secours/", buildJsonObject {
+            put("destination", destination.take(120)); put("calcule_le", calculeLe)
+            if (crise != null) put("crise", crise)
+            put("options", kotlinx.serialization.json.JsonArray(options.map { kotlinx.serialization.json.JsonPrimitive(it) }))
+        }).sansValeur()
+
     /** Les marqueurs terrain actifs que je vois, toutes crises et manifestations (27/11/2026). */
     suspend fun marqueursTerrain(): Reponse<List<fr.assistacrise.mobile.domaine.MarqueurCentral>> =
         liste("marqueurs-terrain/", fr.assistacrise.mobile.domaine.MarqueurCentral.serializer())

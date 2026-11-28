@@ -155,7 +155,8 @@ fun EcranConversationRadio(modele: ModeleApplication) {
     var trajetDe by androidx.compose.runtime.remember(cle) { mutableStateOf<fr.assistacrise.mobile.domaine.MessageConversationRadio?>(null) }
     trajetDe?.let { m ->
         val contacts = (pilote as? fr.assistacrise.mobile.lien.PiloteMeshCore)?.avance?.contacts?.values.orEmpty()
-        DialogueTrajet(m, contacts) { trajetDe = null }
+        val infos = (pilote as? fr.assistacrise.mobile.lien.PiloteMeshCore)?.avance?.infosMeshCore
+        DialogueTrajet(m, contacts, infos?.let { "${it.version.ifBlank { "version ${it.codeVersion}" }} du ${it.dateConstruction}" }) { trajetDe = null }
     }
     val defilement = rememberLazyListState()
     LaunchedEffect(messages.size) { if (messages.isNotEmpty()) defilement.animateScrollToItem(messages.size - 1) }
@@ -261,7 +262,8 @@ fun EcranConversationRadio(modele: ModeleApplication) {
  */
 @Composable
 private fun DialogueTrajet(m: fr.assistacrise.mobile.domaine.MessageConversationRadio,
-                           contacts: Collection<fr.assistacrise.mobile.lien.meshcore.AdminMeshCore.Contact>, fermer: () -> Unit) {
+                           contacts: Collection<fr.assistacrise.mobile.lien.meshcore.AdminMeshCore.Contact>,
+                           firmware: String? = null, fermer: () -> Unit) {
     fun relais(h: String): String {
         val noms = contacts.filter { it.pubkeyHex.startsWith(h, ignoreCase = true) }.map { it.nom.ifBlank { it.pubkeyHex.take(8) } }
         return when {
@@ -295,10 +297,14 @@ private fun DialogueTrajet(m: fr.assistacrise.mobile.domaine.MessageConversation
                         }
                     }
                     m.routeDirecte -> Text("Arrivé par une route directe (chemin déjà connu entre vous) : la radio ne dit pas par quels relais.")
-                    m.trajets.isEmpty() -> Text("Trajet inconnu : la radio ne l'a pas transmis (message reçu pendant une coupure, " +
-                        "remis une seconde fois par la radio, ou firmware qui ne transmet pas tout son journal — wadamesh : " +
-                        "Radio avancée › Réglages › journal radio complet)." +
-                        (m.sauts?.let { s -> if (s == 0) " Il a été entendu directement, sans relais." else " Il est passé par $s relais." } ?: ""))
+                    // wadamesh ne transmet en Bluetooth la trame d'un message reçu (et donc son chemin)
+                    // que depuis la beta_107 du 25/11/2026 ; avant, seulement avec le journal complet.
+                    m.trajets.isEmpty() -> Text("Trajet inconnu : la radio ne l'a pas transmis." +
+                        (m.sauts?.let { s -> if (s == 0) " Il a été entendu directement, sans relais." else " Il est passé par $s relais." } ?: "") +
+                        "\n\nCauses possibles : message reçu pendant une coupure Bluetooth, ou remis plus tard par la radio ; " +
+                        "T-Deck sous wadamesh antérieur à la beta_107 (25/11/2026) : mettre à jour le firmware, ou activer " +
+                        "Radio avancée › Réglages › journal radio complet." +
+                        (firmware?.let { "\n\nFirmware de cette radio : $it." } ?: ""))
                     else -> m.trajets.forEachIndexed { i, t ->
                         Column {
                             Text(if (i == 0) "Chemin retenu par la radio" else "Entendu aussi par",
