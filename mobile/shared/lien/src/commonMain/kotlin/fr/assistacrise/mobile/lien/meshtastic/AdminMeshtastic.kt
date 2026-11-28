@@ -53,6 +53,22 @@ data class NoeudMeshtastic(
     val occupationCanal: Float? = null,
     /** Entendu par Internet (MQTT) plutôt que par la radio. */
     val parInternet: Boolean = false,
+    // Fiche tenue à jour en direct (28/11/2026) : NodeInfo (mesh.proto) et paquets reçus.
+    val ignore: Boolean = false,
+    val muet: Boolean = false,
+    /** Canal sur lequel la radio l'a entendu (pour lui adresser une demande). */
+    val canal: Int = 0,
+    val tension: Float? = null,
+    val emissionPourcent: Float? = null,
+    val enMarcheS: Long? = null,
+    val altitude: Int? = null,
+    val temperature: Float? = null,
+    val humidite: Float? = null,
+    val pression: Float? = null,
+    /** Dernière télémétrie reçue (ms, heure du téléphone). */
+    val telemetrieMs: Long? = null,
+    /** Dernière position reçue en direct (ms, heure du téléphone). */
+    val positionMs: Long? = null,
 ) {
     val identifiant: String get() = "!" + numero.toString(16).padStart(8, '0')
 }
@@ -165,6 +181,14 @@ object AdminMeshtastic {
     fun redemarrer(secondes: Int = 2): ByteArray = admin { it.varint(97, secondes.toLong()) }
     fun reinitialiserNoeuds(): ByteArray = admin { it.booleen(100, true) }
     fun retourUsine(): ByteArray = admin { it.varint(99, 1) }
+    // 28/11/2026, admin.proto : position fixe (41, Position), la retirer (42), ignorer (47/48),
+    // rendre muet ou non (49, bascule).
+    fun positionFixe(latitude: Double, longitude: Double, altitude: Int = 0): ByteArray = admin { a ->
+        a.message(41, Ecrivain().fixe32(1, kotlin.math.round(latitude * 1e7).toLong()).fixe32(2, kotlin.math.round(longitude * 1e7).toLong()).varint(3, altitude.toLong()))
+    }
+    fun retirerPositionFixe(): ByteArray = admin { it.booleen(42, true) }
+    fun ignorer(numero: Long, oui: Boolean): ByteArray = admin { it.varint(if (oui) 47 else 48, numero) }
+    fun basculerMuet(numero: Long): ByteArray = admin { it.varint(49, numero) }
 
     /** Enveloppe un message d'administration pour le nœud local (`ToRadio.packet`). */
     fun paquet(monNoeud: Long, admin: ByteArray, identifiant: Long): ByteArray {
@@ -239,6 +263,12 @@ object AdminMeshtastic {
             batterie = metriques.champ(1)?.nombre?.toInt(),
             occupationCanal = metriques.champ(3)?.nombre?.let { Float.fromBits(it.toInt()) },
             parInternet = (n.champ(8)?.nombre ?: 0) != 0L,
+            ignore = (n.champ(11)?.nombre ?: 0) != 0L, muet = (n.champ(13)?.nombre ?: 0) != 0L,
+            canal = (n.champ(7)?.nombre ?: 0).toInt(),
+            tension = metriques.champ(2)?.nombre?.let { Float.fromBits(it.toInt()) },
+            emissionPourcent = metriques.champ(4)?.nombre?.let { Float.fromBits(it.toInt()) },
+            enMarcheS = metriques.champ(5)?.nombre,
+            altitude = pos.champ(3)?.nombre?.toInt(),
         )
     }
 

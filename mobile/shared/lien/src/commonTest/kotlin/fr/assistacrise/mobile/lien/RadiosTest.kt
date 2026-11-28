@@ -81,7 +81,8 @@ class MeshtasticTest {
 
     @Test fun ceQuiNEstPasPourNousEstIgnore() {
         assertIs<Meshtastic.Evenement.Autre>(Meshtastic.lire("121d0dfecaad0b15cdab34122a0c9999999999999999999999993506000000".depuisHex()))
-        assertIs<Meshtastic.Evenement.Autre>(Meshtastic.lire("12150dfecaad0b15cdab34122209080312050d00000000".depuisHex()))
+        // Une position sans coordonnées (28/11/2026 : les positions sont lues) ne dit rien du lieu.
+        assertEquals(null, assertIs<Meshtastic.Evenement.Position>(Meshtastic.lire("12150dfecaad0b15cdab34122209080312050d00000000".depuisHex())).latitude)
         assertIs<Meshtastic.Evenement.Progression>(Meshtastic.lire("2a0432023803".depuisHex()))
         assertEquals(Meshtastic.Evenement.Canal(1, "Fr_EMCOM", 2), Meshtastic.lire("52130801120d1201011a0846725f454d434f4d1802".depuisHex()))
     }
@@ -139,7 +140,8 @@ class PilotesTest {
         // La radio n'a pas d'emplacement 3 : fin de lecture, on vide les messages en attente.
         // Puis les contacts, pour la messagerie radio (22/11/2026).
         // Et la batterie (26/11/2026).
-        assertEquals(listOf("0a", "04", "14"), pilote.recevoir(byteArrayOf(1)).aEcrire.map { it.enHex() })
+        // Vider les messages, lire les contacts, la batterie et l'ajout automatique (0x3b, 28/11/2026).
+        assertEquals(listOf("0a", "04", "14", "3b"), pilote.recevoir(byteArrayOf(1)).aEcrire.map { it.enHex() })
         assertEquals(true, pilote.prete)
         assertEquals(listOf(CanalRadio(0, "Public"), CanalRadio(2, "#alpha")), pilote.canaux)
         assertEquals(2, pilote.canalNomme("Alpha")?.index)

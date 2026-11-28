@@ -66,6 +66,7 @@ import fr.assistacrise.mobile.lien.depuisHex
 import fr.assistacrise.mobile.lien.enHex
 import fr.assistacrise.mobile.lien.meshcore.AdminMeshCore
 import fr.assistacrise.mobile.lien.meshcore.MeshCore
+import fr.assistacrise.mobile.lien.meshcore.OutilsMeshCore
 import fr.assistacrise.mobile.lien.meshtastic.AdminMeshtastic
 import fr.assistacrise.mobile.lien.meshtastic.CanalMeshtastic
 import fr.assistacrise.mobile.lien.meshtastic.ChampReglage
@@ -115,6 +116,19 @@ fun EcranRadioAvancee(modele: ModeleApplication) {
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp))
         }
         avance.derniereReponse?.let { Text("Dernière réponse de la radio : $it", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp)) }
+        // Ce que la radio signale (28/11/2026) : carnet plein, file d'envoi pleine, avertissement.
+        var masque by rememberSaveable { mutableStateOf(0L) }
+        avance.avertissement?.takeIf { it.second > masque }?.let { (texte, ms) ->
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("$texte (${ilYA(ms)})", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f),
+                        color = MaterialTheme.colorScheme.onErrorContainer)
+                    TextButton(onClick = { masque = ms }) { Text("Masquer") }
+                }
+            }
+        }
+        LienRadioEnAttente(modele, pilote, avance)
         TabRow(selectedTabIndex = onglet) {
             listOf("Canaux", "Contacts", "Réglages", "Outils").forEachIndexed { i, nom ->
                 Tab(selected = onglet == i, onClick = { onglet = i }, text = { Text(nom) })
@@ -307,6 +321,11 @@ private fun ContactsMeshtastic(modele: ModeleApplication, pilote: PiloteMeshtast
                     n.sauts?.let { if (it == 0) "direct" else "$it saut(s)" }, if (n.parInternet) "via Internet" else null,
                     n.batterie?.let { if (it > 100) "secteur" else "batterie $it %" },
                     n.dernierContact?.let { "vu ${ilYA(it * 1000)}" }, n.latitude?.let { "position connue" }).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+                // Fiche tenue à jour en direct (28/11/2026) : télémétrie, environnement, voisins.
+                libelleFicheMeshtastic(n, avance)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+                if (n.ignore || n.muet) Text(listOfNotNull(if (n.ignore) "ignoré : ses messages ne sont plus remis" else null,
+                    if (n.muet) "muet : ses messages ne sonnent pas" else null).joinToString(" · "), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error)
                 // Route tracée (26/11/2026) : relais à l'aller et au retour, signal à chaque saut.
                 avance.trajets[n.numero]?.let { t ->
                     Text("Route : " + libelleTrajet(avance, n.numero, t), style = MaterialTheme.typography.bodySmall,
@@ -318,6 +337,15 @@ private fun ContactsMeshtastic(modele: ModeleApplication, pilote: PiloteMeshtast
                     TextButton(onClick = { modele.envoyerALaRadio(listOf(pilote.traceroute(n.numero)), "Traceroute vers ${n.nomCourt.ifBlank { n.identifiant }} (la réponse peut prendre une minute)", relire = false) }) { Text("Route") }
                     TextButton(onClick = { modele.envoyerALaRadio(listOfNotNull(pilote.admin(AdminMeshtastic.favori(n.numero, !n.favori))), if (n.favori) "Retrait des favoris" else "Ajout aux favoris") }) {
                         Text(if (n.favori) "Retirer des favoris" else "Favori")
+                    }
+                    val nom = n.nomCourt.ifBlank { n.identifiant }
+                    TextButton(onClick = { modele.envoyerALaRadio(listOf(pilote.demanderPosition(n.numero)), "Position demandée à $nom (il répond au plus une fois toutes les 3 minutes)", relire = false) }) { Text("Position") }
+                    TextButton(onClick = { modele.envoyerALaRadio(listOf(pilote.demanderTelemetrie(n.numero)), "Télémétrie demandée à $nom", relire = false) }) { Text("Télémétrie") }
+                    TextButton(onClick = { modele.envoyerALaRadio(listOfNotNull(pilote.basculerMuet(n.numero)), if (n.muet) "$nom n'est plus muet" else "$nom rendu muet", relire = false) }) {
+                        Text(if (n.muet) "Rétablir le son" else "Muet")
+                    }
+                    TextButton(onClick = { modele.envoyerALaRadio(listOfNotNull(pilote.ignorer(n.numero, !n.ignore)), if (n.ignore) "$nom n'est plus ignoré" else "$nom ignoré", relire = false) }) {
+                        Text(if (n.ignore) "Ne plus ignorer" else "Ignorer")
                     }
                     TextButton(onClick = { retirer = n.numero }) { Text("Oublier") }
                 }
@@ -460,6 +488,14 @@ private fun EditeurChamp(c: ChampReglage, valeur: Any?, surChange: (Any) -> Unit
 private fun OutilsMeshtastic(modele: ModeleApplication, pilote: PiloteMeshtastic) {
     var effacer by remember { mutableStateOf<String?>(null) }
     var redemarrer by remember { mutableStateOf(false) }
+    val avance by modele.radioAvance.collectAsStateWithLifecycle()
+    // Statistiques de la radio (28/11/2026) : la radio les pousse au téléphone toutes les 15 minutes.
+    Text("Statistiques de la radio", style = MaterialTheme.typography.titleSmall)
+    Text(avance.statsLocales?.let { libelleStatsLocales(it) } ?: "Pas encore reçues : la radio les envoie toutes les quinze minutes.",
+        style = MaterialTheme.typography.bodySmall)
+    PointsDeRepere(modele, pilote, avance)
+    PositionFixe(modele, pilote)
+    HorizontalDivider()
     Button(onClick = { redemarrer = true }, modifier = Modifier.fillMaxWidth()) { Text("Redémarrer la radio") }
     OutlinedButton(onClick = { effacer = "noeuds" }, modifier = Modifier.fillMaxWidth()) { Text("Réinitialiser la liste des nœuds") }
     Button(onClick = { effacer = "usine" }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error), modifier = Modifier.fillMaxWidth()) {
@@ -568,11 +604,11 @@ private fun ChampRechercheNoeud(valeur: String, aide: String, surChange: (String
 
 @Composable
 private fun ContactsMeshCore(modele: ModeleApplication, pilote: fr.assistacrise.mobile.lien.PiloteMeshCore, avance: PiloteRadio.Avance) {
-    var message by remember { mutableStateOf<String?>(null) }
     var gerer by remember { mutableStateOf<String?>(null) }
     // L'heure, rafraîchie tant qu'une trace attend sa réponse : passé le délai, « pas de réponse ».
     var maintenant by remember { mutableStateOf(System.currentTimeMillis()) }
-    val enAttente = avance.tracesMeshCore.values.any { it.etat == PiloteRadio.EtatTrace.DEMANDEE || it.etat == PiloteRadio.EtatTrace.PARTIE }
+    val enAttente = avance.tracesMeshCore.values.any { it.etat == PiloteRadio.EtatTrace.DEMANDEE || it.etat == PiloteRadio.EtatTrace.PARTIE } ||
+        avance.decouvertesDemandees.isNotEmpty() || avance.telemetries.values.any { (it.recueMs ?: 0L) < it.demandeeMs }
     androidx.compose.runtime.LaunchedEffect(enAttente) {
         while (enAttente) { maintenant = System.currentTimeMillis(); kotlinx.coroutines.delay(2_000) }
     }
@@ -597,8 +633,14 @@ private fun ContactsMeshCore(modele: ModeleApplication, pilote: fr.assistacrise.
     contacts.forEach { c ->
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp)) {
-                Text(c.nom.ifBlank { c.pubkeyHex.take(12) }, style = MaterialTheme.typography.bodyLarge)
-                Text("${c.genre} · ${c.libelleChemin} · ${c.pubkeyHex.take(12)}…${if (c.latitude != 0.0) " · position connue" else ""}", style = MaterialTheme.typography.bodySmall)
+                val favori = OutilsMeshCore.estFavori(c)
+                Text((if (favori) "★ " else "") + c.nom.ifBlank { c.pubkeyHex.take(12) }, style = MaterialTheme.typography.bodyLarge)
+                Text("${c.genre} · ${c.libelleChemin} · ${c.pubkeyHex.take(12)}…${if (c.latitude != 0.0) " · position connue" else ""}" +
+                    (if (c.derniereAnnonce > 0) " · annonce ${ilYA(c.derniereAnnonce * 1000)}" else ""), style = MaterialTheme.typography.bodySmall)
+                // Télémétrie et chemin découvert (28/11/2026).
+                avance.telemetries[c.pubkeyHex]?.let { t -> Text(libelleTelemetrie(t, maintenant), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary) }
+                libelleDecouverte(avance, c.pubkeyHex, maintenant)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
                 // Trace du chemin (26/11/2026), comme le « Ping » / « Trace » de meshcore-open.
                 avance.tracesMeshCore[c.pubkeyHex]?.let { t ->
                     Text("Route : " + libelleTraceMeshCore(avance, t, maintenant), style = MaterialTheme.typography.bodySmall,
@@ -613,8 +655,13 @@ private fun ContactsMeshCore(modele: ModeleApplication, pilote: fr.assistacrise.
                         val trame = pilote.tracer(c.pubkeyHex)
                         if (trame != null) modele.envoyerALaRadio(listOf(trame), "Trace du chemin vers ${c.nom.ifBlank { c.pubkeyHex.take(8) }}", relire = false)
                     }) { Text("Route") }
-                    if (c.type == 1) TextButton(onClick = { message = c.pubkeyHex }) { Text("Message") }
-                    TextButton(onClick = { modele.envoyerALaRadio(listOf(AdminMeshCore.reinitialiserChemin(c.pubkeyHex)), "Chemin réinitialisé", relire = false) }) { Text("Chemin") }
+                    if (c.type == 1) TextButton(onClick = { modele.ouvrirConversationRadio(fr.assistacrise.mobile.MessagerieRadio.cle(Protocole.MESHCORE, "d:${c.pubkeyHex.take(12)}")) }) { Text("Message") }
+                    TextButton(onClick = { modele.envoyerALaRadio(listOf(pilote.demanderTelemetrie(c.pubkeyHex)), "Télémétrie demandée à ${c.nom.ifBlank { c.pubkeyHex.take(8) }}", relire = false) }) { Text("Télémétrie") }
+                    TextButton(onClick = { modele.envoyerALaRadio(listOf(pilote.decouvrirChemin(c.pubkeyHex)), "Découverte du chemin vers ${c.nom.ifBlank { c.pubkeyHex.take(8) }}", relire = false) }) { Text("Découvrir le chemin") }
+                    TextButton(onClick = { modele.envoyerALaRadio(pilote.favori(c, !favori), if (favori) "Retrait des favoris" else "Ajout aux favoris", relire = false) }) {
+                        Text(if (favori) "Retirer des favoris" else "Favori")
+                    }
+                    TextButton(onClick = { modele.envoyerALaRadio(listOf(AdminMeshCore.reinitialiserChemin(c.pubkeyHex)), "Chemin réinitialisé", relire = false) }) { Text("Oublier le chemin") }
                     TextButton(onClick = { modele.envoyerALaRadio(listOf(AdminMeshCore.partagerContact(c.pubkeyHex)), "Contact partagé sur le réseau", relire = false) }) { Text("Partager") }
                     TextButton(onClick = { modele.envoyerALaRadio(listOf(AdminMeshCore.exporterContact(c.pubkeyHex)), "Export de la carte", relire = false) }) { Text("Exporter") }
                     TextButton(onClick = { supprimer = c.pubkeyHex }) { Text("Supprimer") }
@@ -623,19 +670,18 @@ private fun ContactsMeshCore(modele: ModeleApplication, pilote: fr.assistacrise.
             }
         }
     }
-    message?.let { cle ->
-        SaisieTexte("Message direct", "Texte", surAnnuler = { message = null }) { texte ->
-            modele.envoyerALaRadio(listOf(MeshCore.envoyerMessage(cle, texte, System.currentTimeMillis() / 1000)), "Message direct", relire = false)
-            message = null
-        }
-    }
     supprimer?.let { cle ->
         Confirmer("Supprimer ce contact ?", "La radio l'oubliera jusqu'à sa prochaine annonce.", false,
             { modele.envoyerALaRadio(listOf(AdminMeshCore.retirerContact(cle), AdminMeshCore.demanderContacts()), "Contact supprimé", relire = false); supprimer = null }, { supprimer = null })
     }
-    if (importer) SaisieTexte("Importer une carte de contact", "meshcore://… ou hexadécimal", surAnnuler = { importer = false }) { texte ->
-        val carte = texte.removePrefix("meshcore://").trim().depuisHex()
-        modele.envoyerALaRadio(listOf(AdminMeshCore.importerContact(carte), AdminMeshCore.demanderContacts()), "Import du contact", relire = false)
+    if (importer) SaisieTexte("Importer un contact ou un canal", "meshcore://contact/add?…, meshcore://channel/add?… ou carte hexadécimale", surAnnuler = { importer = false }) { texte ->
+        // Les liens des applications officielles passent par la confirmation (28/11/2026) ; une
+        // carte exportée (hexadécimal) s'importe comme avant.
+        if (OutilsMeshCore.lireLien(texte) != null) modele.lienRadioEnAttente = texte.trim()
+        else {
+            val carte = texte.removePrefix("meshcore://").trim().depuisHex()
+            modele.envoyerALaRadio(listOf(AdminMeshCore.importerContact(carte), AdminMeshCore.demanderContacts()), "Import du contact", relire = false)
+        }
         importer = false
     }
 }
@@ -686,8 +732,9 @@ private fun ReglagesMeshCore(modele: ModeleApplication, avance: PiloteRadio.Avan
     }
     Button(onClick = { confirmerRadio = true }) { Text("Enregistrer les paramètres radio") }
 
+    AjoutDesContacts(modele, moi, avance.ajoutAuto, tBase, tPos, tEnv, politique, multi.toIntOrNull() ?: moi.multiAcks)
+
     Text("Autres réglages", style = MaterialTheme.typography.titleSmall)
-    Interrupteur("Ajout manuel des contacts", manuel) { manuel = it }
     Liste("Télémétrie de base", telemetrie, tBase) { tBase = it }
     Liste("Télémétrie de position", telemetrie, tPos) { tPos = it }
     Liste("Télémétrie d'environnement", telemetrie, tEnv) { tEnv = it }
@@ -716,6 +763,30 @@ private fun ReglagesMeshCore(modele: ModeleApplication, avance: PiloteRadio.Avan
 private fun OutilsMeshCore(modele: ModeleApplication) {
     var effacer by remember { mutableStateOf(false) }
     var redemarrer by remember { mutableStateOf(false) }
+    val avance by modele.radioAvance.collectAsStateWithLifecycle()
+    val pilote = modele.piloteRadio as? fr.assistacrise.mobile.lien.PiloteMeshCore
+    // Ma carte de contact au format des applications officielles (28/11/2026) : à scanner.
+    avance.moi?.let { moi ->
+        var carte by rememberSaveable { mutableStateOf(false) }
+        OutlinedButton(onClick = { carte = !carte }, modifier = Modifier.fillMaxWidth()) { Text(if (carte) "Masquer ma carte de contact" else "Ma carte de contact (QR code)") }
+        if (carte) {
+            val lien = OutilsMeshCore.lienContact(moi.nom, moi.pubkeyHex, moi.typeAnnonce.coerceIn(1, 4))
+            val presse = LocalClipboardManager.current
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                CodeQr(lien)
+                Text("Se scanne avec l'application MeshCore officielle comme avec celle-ci. Il ne contient que votre nom et votre clé publique.",
+                    style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = { presse.setText(AnnotatedString(lien)) }) { Text("Copier le lien") }
+            }
+        }
+    }
+    // Statistiques de la radio (28/11/2026) : bruit de fond, temps d'antenne, paquets.
+    if (pilote != null) {
+        OutlinedButton(onClick = { modele.envoyerALaRadio(pilote.demanderStats(), "Statistiques de la radio", relire = false) }, modifier = Modifier.fillMaxWidth()) {
+            Text("Statistiques de la radio")
+        }
+        avance.statsMeshCore?.let { Text(libelleStatsMeshCore(it), style = MaterialTheme.typography.bodySmall) }
+    }
     Button(onClick = { modele.envoyerALaRadio(listOf(AdminMeshCore.annoncer(false)), "Annonce (voisins)", relire = false) }, modifier = Modifier.fillMaxWidth()) { Text("S'annoncer aux voisins") }
     OutlinedButton(onClick = { modele.envoyerALaRadio(listOf(AdminMeshCore.annoncer(true)), "Annonce (tout le réseau)", relire = false) }, modifier = Modifier.fillMaxWidth()) { Text("S'annoncer à tout le réseau") }
     OutlinedButton(onClick = { modele.envoyerALaRadio(listOf(AdminMeshCore.exporterContact()), "Export de ma carte", relire = false) }, modifier = Modifier.fillMaxWidth()) { Text("Exporter ma carte de contact") }
@@ -896,4 +967,216 @@ private fun libelleTrajet(avance: PiloteRadio.Avance, cible: Long, t: fr.assista
     val sauts = t.aller.size
     val retour = if (t.snrRetour.isNotEmpty() || t.retour.isNotEmpty()) " · retour : " + chemin(cible, t.retour, moi, t.snrRetour) else ""
     return "${if (sauts == 0) "direct" else "$sauts relais"} · $aller$retour"
+}
+
+// ── Petites fonctions des applications officielles (28/11/2026) ──
+
+private fun nombre(x: Double, decimales: Int = 1): String =
+    "%.${decimales}f".format(java.util.Locale.FRANCE, x).removeSuffix(",0").replace('-', '−')
+
+/** Un lien MeshCore lu par le scanner ou collé (contact ou canal) : on confirme avant d'écrire. */
+@Composable
+private fun LienRadioEnAttente(modele: ModeleApplication, pilote: PiloteRadio, avance: PiloteRadio.Avance) {
+    val texte = modele.lienRadioEnAttente ?: return
+    val lien = OutilsMeshCore.lireLien(texte)
+    if (lien == null || pilote.protocole != Protocole.MESHCORE) {
+        AlertDialog(onDismissRequest = { modele.lienRadioEnAttente = null }, title = { Text("Lien MeshCore") },
+            text = { Text(if (lien == null) "Ce lien n'est pas lisible." else "Connectez une radio MeshCore pour l'ajouter.") },
+            confirmButton = { TextButton(onClick = { modele.lienRadioEnAttente = null }) { Text("Fermer") } })
+        return
+    }
+    when (lien) {
+        is OutilsMeshCore.Lien.Contact -> {
+            val genre = when (lien.type) { 2 -> "répéteur"; 3 -> "salon"; 4 -> "capteur"; else -> "compagnon" }
+            val connu = avance.contacts.containsKey(lien.pubkeyHex)
+            Confirmer("Ajouter ce contact ?", "« ${lien.nom.ifBlank { lien.pubkeyHex.take(8) }} » ($genre, clé ${lien.pubkeyHex.take(12)}…)." +
+                (if (connu) " Il est déjà dans le carnet : sa fiche sera remplacée." else "") +
+                " Le premier message partira en inondation, le temps que le chemin soit connu.", sensible = false,
+                surOui = {
+                    modele.envoyerALaRadio(listOf(OutilsMeshCore.ajouterDepuisLien(lien), AdminMeshCore.demanderContacts()), "Contact ajouté", relire = false)
+                    modele.lienRadioEnAttente = null
+                }, surNon = { modele.lienRadioEnAttente = null })
+        }
+        is OutilsMeshCore.Lien.Canal -> {
+            val libre = (0 until MeshCore.EMPLACEMENTS).firstOrNull { it !in avance.canauxMeshCore }
+            if (libre == null) {
+                AlertDialog(onDismissRequest = { modele.lienRadioEnAttente = null }, title = { Text("Canal « ${lien.nom} »") },
+                    text = { Text("La radio n'a plus d'emplacement libre : retirez d'abord un canal.") },
+                    confirmButton = { TextButton(onClick = { modele.lienRadioEnAttente = null }) { Text("Fermer") } })
+            } else Confirmer("Ajouter le canal « ${lien.nom} » ?", "Il sera écrit dans l'emplacement $libre. Tous ceux qui ont ce lien lisent ce canal.", sensible = false,
+                surOui = {
+                    modele.envoyerALaRadio(listOf(AdminMeshCore.ecrireCanal(libre, lien.nom, lien.secret), MeshCore.demanderCanal(libre)), "Canal ajouté", relire = false)
+                    modele.lienRadioEnAttente = null
+                }, surNon = { modele.lienRadioEnAttente = null })
+        }
+    }
+}
+
+/** « Télémétrie (il y a 2 min) : 3,9 V · 21,5 °C · position 44,8378, −0,5792 ». */
+private fun libelleTelemetrie(t: PiloteRadio.TelemetrieContact, maintenant: Long): String {
+    val recue = t.recueMs
+    if (recue == null || recue < t.demandeeMs) {
+        return if (maintenant - t.demandeeMs > 60_000) "Télémétrie : pas de réponse (le contact ne la partage peut-être pas)" else "Télémétrie demandée…"
+    }
+    if (t.mesures.isEmpty()) return "Télémétrie (${ilYA(recue)}) : rien de partagé"
+    val parties = t.mesures.map { m ->
+        when (m.nature) {
+            OutilsMeshCore.Nature.POSITION -> "position ${nombre(m.latitude ?: 0.0, 4)}, ${nombre(m.longitude ?: 0.0, 4)}"
+            OutilsMeshCore.Nature.TENSION -> "${nombre(m.valeur, 2)} V"
+            else -> "${m.nature.libelle.lowercase()} ${nombre(m.valeur)}${if (m.nature.unite.isNotEmpty()) " " + m.nature.unite else ""}"
+        } + if (m.canal > 1) " (capteur ${m.canal - 1})" else ""
+    }
+    return "Télémétrie (${ilYA(recue)}) : " + parties.joinToString(" · ")
+}
+
+/** « Chemin découvert : aller Moi → Relais Haillan → Léa · retour Léa → Moi ». */
+private fun libelleDecouverte(avance: PiloteRadio.Avance, cle: String, maintenant: Long): String? {
+    fun nom(h: String) = avance.contacts.values.filter { it.pubkeyHex.startsWith(h, ignoreCase = true) }
+        .sortedByDescending { it.type == 2 }.firstOrNull()?.nom?.ifBlank { null } ?: h.uppercase()
+    val cible = avance.contacts[cle]?.nom?.ifBlank { null } ?: cle.take(8)
+    avance.decouvertesDemandees[cle]?.let { demandee ->
+        return if (maintenant - demandee > 60_000) "Chemin : pas de réponse du contact" else "Découverte du chemin en cours…"
+    }
+    val c = avance.cheminsDecouverts[cle] ?: return null
+    fun chemin(de: String, relais: List<String>, a: String) = (listOf(de) + relais.map(::nom) + a).joinToString(" → ")
+    return "Chemin découvert (${ilYA(c.ms)}) : aller ${chemin("Moi", c.aller, cible)}" +
+        (if (c.retour.isNotEmpty()) " · retour ${chemin(cible, c.retour, "Moi")}" else "")
+}
+
+/**
+ * Ajout des contacts (28/11/2026) : tous les nœuds entendus, ou seulement certains types ; et que
+ * faire quand le carnet est plein. Les favoris ne sont jamais remplacés.
+ */
+@Composable
+private fun AjoutDesContacts(modele: ModeleApplication, moi: AdminMeshCore.Moi, actuel: OutilsMeshCore.AjoutAuto?,
+                             tBase: Int, tPos: Int, tEnv: Int, politique: Int, multi: Int) {
+    Text("Ajout des contacts", style = MaterialTheme.typography.titleSmall)
+    if (actuel == null) { Text("Réglage non lu (firmware trop ancien, ou touchez « Relire »).", style = MaterialTheme.typography.bodySmall); return }
+    var choisis by remember(moi, actuel) { mutableStateOf(moi.ajoutManuel) }
+    var types by remember(actuel) { mutableStateOf((1..4).filter { actuel.type(it) }.toSet()) }
+    var remplacer by remember(actuel) { mutableStateOf(actuel.remplacerLePlusAncien) }
+    Interrupteur("N'ajouter que certains types de nœuds", choisis) { choisis = it }
+    if (choisis) {
+        listOf(1 to "Compagnons", 2 to "Répéteurs", 3 to "Salons", 4 to "Capteurs").forEach { (t, nom) ->
+            Interrupteur(nom, t in types) { oui -> types = if (oui) types + t else types - t }
+        }
+    } else Text("Tous les nœuds entendus entrent dans le carnet.", style = MaterialTheme.typography.bodySmall)
+    Interrupteur("Carnet plein : remplacer le plus ancien (jamais un favori)", remplacer) { remplacer = it }
+    Button(onClick = {
+        val config = (if (remplacer) 1 else 0) or types.fold(0) { acc, t -> acc or (1 shl t) }
+        modele.envoyerALaRadio(listOf(AdminMeshCore.ecrireAutresReglages(choisis, tBase, tPos, tEnv, politique, multi),
+            OutilsMeshCore.ecrireAjoutAuto(actuel.copy(config = config))), "Ajout des contacts")
+    }) { Text("Enregistrer l'ajout des contacts") }
+}
+
+private fun dureeLisible(s: Long) = when {
+    s >= 86_400 -> "${s / 86_400} j ${(s % 86_400) / 3600} h"
+    s >= 3600 -> "${s / 3600} h ${(s % 3600) / 60} min"
+    else -> "${s / 60} min"
+}
+
+/** « Bruit −118 dBm · dernier signal −91 dBm, SNR 5,5 dB · émission 1 min, réception 10 min · … ». */
+private fun libelleStatsMeshCore(s: OutilsMeshCore.Stats): String = listOfNotNull(
+    s.bruitDbm?.let { "bruit de fond $it dBm".replace('-', '−') },
+    s.dernierRssi?.let { r -> "dernier signal $r dBm".replace('-', '−') + (s.dernierSnr?.let { ", SNR ${nombre(it.toDouble())} dB" } ?: "") },
+    s.emissionS?.let { "temps d'émission ${dureeLisible(it)}" }, s.receptionS?.let { "de réception ${dureeLisible(it)}" },
+    s.recus?.let { "paquets reçus $it (inondation ${s.recusInondation ?: 0}, directs ${s.recusDirect ?: 0}, erreurs ${s.erreursReception ?: 0})" },
+    s.emis?.let { "émis $it (inondation ${s.emisInondation ?: 0}, directs ${s.emisDirect ?: 0})" },
+    s.batterieMv?.let { "batterie ${nombre(it / 1000.0, 2)} V" }, s.enMarcheS?.let { "en marche depuis ${dureeLisible(it)}" },
+    s.fileEmission?.let { "file d'envoi $it" },
+).joinToString(" · ").ifEmpty { "Aucune statistique reçue." } + " (relevé ${ilYA(s.luesMs)})"
+
+/** Meshtastic : batterie, tension, canal, environnement, position et voisins, tenus à jour en direct. */
+private fun libelleFicheMeshtastic(n: fr.assistacrise.mobile.lien.meshtastic.NoeudMeshtastic, avance: PiloteRadio.Avance): String? {
+    fun nom(x: Long) = avance.noeuds[x]?.let { it.nomCourt.ifBlank { it.nomLong } }?.ifBlank { null } ?: "!" + x.toString(16).padStart(8, '0')
+    val demande = listOf("position", "telemetrie").filter { avance.demandes.containsKey(n.numero to it) && System.currentTimeMillis() - avance.demandes[n.numero to it]!! < 180_000 }
+    val parties = listOfNotNull(
+        n.tension?.let { "${nombre(it.toDouble(), 2)} V" }, n.occupationCanal?.let { "canal occupé à ${nombre(it.toDouble())} %" },
+        n.emissionPourcent?.let { "émet ${nombre(it.toDouble())} % du temps" },
+        n.temperature?.let { "${nombre(it.toDouble())} °C" }, n.humidite?.let { "humidité ${nombre(it.toDouble())} %" },
+        n.pression?.let { "${nombre(it.toDouble())} hPa" },
+        n.positionMs?.let { "position reçue ${ilYA(it)}" + (n.altitude?.let { a -> ", altitude $a m" } ?: "") },
+        n.telemetrieMs?.let { "télémétrie ${ilYA(it)}" },
+        avance.voisins[n.numero]?.let { (v, ms) -> "voisins (${ilYA(ms)}) : " + v.joinToString(", ") { (x, snr) -> nom(x) + (snr?.let { " ${nombre(it.toDouble())} dB" } ?: "") } },
+        demande.takeIf { it.isNotEmpty() }?.let { d -> d.joinToString(" et ") { if (it == "position") "position" else "télémétrie" } + " demandée…" },
+    )
+    return parties.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+}
+
+/** « Canal occupé à 8 % · 4 nœuds en ligne sur 37 · bruit −112 dBm · 12 relayés · … ». */
+private fun libelleStatsLocales(s: fr.assistacrise.mobile.lien.meshtastic.Meshtastic.StatsLocales): String = listOfNotNull(
+    s.occupationCanal?.let { "canal occupé à ${nombre(it.toDouble())} %" }, s.emissionPourcent?.let { "émission ${nombre(it.toDouble())} % du temps" },
+    "${s.enLigne} nœud(s) en ligne sur ${s.total}", s.bruitDbm?.let { "bruit de fond $it dBm".replace('-', '−') },
+    "reçus ${s.recus} (erronés ${s.recusErrones}, doublons ${s.doublons})", "émis ${s.emis}",
+    "relayés ${s.relayes} (annulés ${s.relaisAnnules})", if (s.emissionsPerdues > 0) "émissions perdues ${s.emissionsPerdues}" else null,
+    "en marche depuis ${dureeLisible(s.enMarcheS)}",
+).joinToString(" · ") + " (relevé ${ilYA(s.recuesMs)})"
+
+/** Points de repère Meshtastic (Waypoint) : ceux reçus, et en partager un depuis ma position. */
+@Composable
+private fun PointsDeRepere(modele: ModeleApplication, pilote: PiloteMeshtastic, avance: PiloteRadio.Avance) {
+    var partager by remember { mutableStateOf(false) }
+    Text("Points de repère", style = MaterialTheme.typography.titleSmall)
+    val maintenantS = System.currentTimeMillis() / 1000
+    val actifs = avance.reperes.values.filter { it.expire == 0L || it.expire > maintenantS }.sortedByDescending { it.recuMs }
+    if (actifs.isEmpty()) Text("Aucun point reçu. Ceux que partagent les applications Meshtastic apparaissent ici et sur la carte.",
+        style = MaterialTheme.typography.bodySmall)
+    actifs.forEach { r ->
+        val auteur = if (r.de == avance.monNoeud) "moi" else avance.noeuds[r.de]?.let { it.nomCourt.ifBlank { it.nomLong } }?.ifBlank { null } ?: "!" + r.de.toString(16)
+        Text("${r.emoji} ${r.nom.ifBlank { "Point" }} — de $auteur" + (if (r.expire > 0) ", jusqu'à " +
+            java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.FRANCE).format(java.util.Date(r.expire * 1000)) else "") +
+            (if (r.description.isNotBlank()) " · ${r.description}" else ""), style = MaterialTheme.typography.bodySmall)
+    }
+    OutlinedButton(onClick = { partager = true }, modifier = Modifier.fillMaxWidth()) { Text("Partager un point de repère (ma position)") }
+    if (partager) {
+        var nom by remember { mutableStateOf("") }
+        var description by remember { mutableStateOf("") }
+        var heures by remember { mutableStateOf(24) }
+        val ici = modele.positionDuTelephone()
+        val canaux = avance.canauxMeshtastic.values.filter { it.role != 0 }.sortedBy { it.index }
+        var canal by remember { mutableStateOf(canaux.firstOrNull()?.index ?: 0) }
+        AlertDialog(onDismissRequest = { partager = false }, title = { Text("Partager un point de repère") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (ici == null) Text("Position du téléphone inconnue : activez la localisation.", color = MaterialTheme.colorScheme.error)
+                    else Text("À ma position (${nombre(ici.first, 5)}, ${nombre(ici.second, 5)}). Tous ceux qui ont le canal le voient sur leur carte.",
+                        style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(nom, { nom = it.take(30) }, label = { Text("Nom (30 caractères)") }, singleLine = true)
+                    OutlinedTextField(description, { description = it.take(100) }, label = { Text("Description (facultative)") })
+                    Liste("Durée", listOf(2 to "2 heures", 6 to "6 heures", 24 to "24 heures", 72 to "3 jours"), heures) { heures = it }
+                    if (canaux.size > 1) Liste("Canal", canaux.map { it.index to it.nom.ifBlank { "Primaire" } }, canal) { canal = it }
+                }
+            },
+            confirmButton = { TextButton(enabled = ici != null && nom.isNotBlank(), onClick = {
+                val (la, lo) = ici ?: return@TextButton
+                modele.envoyerALaRadio(listOf(pilote.partagerRepere(nom.trim(), description.trim(), la, lo, heures, canal)), "Point de repère partagé", relire = false)
+                partager = false
+            }) { Text("Partager") } },
+            dismissButton = { TextButton(onClick = { partager = false }) { Text("Annuler") } })
+    }
+}
+
+/** Position fixe (admin 41/42) : un relais ou une base sans GPS annonce cette position. */
+@Composable
+private fun PositionFixe(modele: ModeleApplication, pilote: PiloteMeshtastic) {
+    var confirmer by remember { mutableStateOf<String?>(null) }
+    Text("Position fixe de la radio", style = MaterialTheme.typography.titleSmall)
+    Text("Pour un relais ou une base sans GPS : la radio annonce toujours cette position.", style = MaterialTheme.typography.bodySmall)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = { confirmer = "poser" }) { Text("Ma position actuelle") }
+        OutlinedButton(onClick = { confirmer = "retirer" }) { Text("Retirer") }
+    }
+    when (confirmer) {
+        "poser" -> {
+            val ici = modele.positionDuTelephone()
+            if (ici == null) { modele.envoyerALaRadio(emptyList(), "Position du téléphone inconnue", relire = false); confirmer = null }
+            else Confirmer("Fixer la position de la radio ?", "${nombre(ici.first, 5)}, ${nombre(ici.second, 5)} : elle l'annoncera à tout le réseau, " +
+                "même déplacée.", sensible = false,
+                surOui = { modele.envoyerALaRadio(listOfNotNull(pilote.admin(AdminMeshtastic.positionFixe(ici.first, ici.second))), "Position fixe", relire = false); confirmer = null },
+                surNon = { confirmer = null })
+        }
+        "retirer" -> Confirmer("Retirer la position fixe ?", "La radio reprendra la position de son GPS (ou du téléphone).", sensible = false,
+            surOui = { modele.envoyerALaRadio(listOfNotNull(pilote.admin(AdminMeshtastic.retirerPositionFixe())), "Position fixe retirée", relire = false); confirmer = null },
+            surNon = { confirmer = null })
+    }
 }

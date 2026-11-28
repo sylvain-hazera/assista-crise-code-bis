@@ -152,14 +152,16 @@ object MeshCore {
 
     /** Message direct. La radio chiffre ; l'application lui passe le texte en clair.
      * `typeTexte` 1 : commande pour la ligne de commande d'un répéteur où l'on est connecté. */
-    fun envoyerMessage(pubkeyHex: String, texte: String, secondesUnix: Long, typeTexte: Int = 0): ByteArray {
+    fun envoyerMessage(pubkeyHex: String, texte: String, secondesUnix: Long, typeTexte: Int = 0, tentative: Int = 0): ByteArray {
         val destination = pubkeyHex.depuisHex()
         require(destination.size >= 6) { "Clé publique du destinataire trop courte : 6 octets au minimum." }
         val corps = texte.encodeToByteArray()
         return ByteArray(13 + corps.size).also {
             it[0] = Cmd.SEND_TXT_MSG.toByte()
-            // [1] type de texte ; [2] première et unique tentative.
+            // [1] type de texte ; [2] numéro de l'essai (28/11/2026) : il entre dans l'empreinte de
+            // l'accusé attendu, et rend chaque nouvel essai distinct pour les relais.
             it[1] = typeTexte.toByte()
+            it[2] = tentative.toByte()
             it.poserU32(3, secondesUnix)
             destination.copyInto(it, 7, 0, 6)
             corps.copyInto(it, 13)

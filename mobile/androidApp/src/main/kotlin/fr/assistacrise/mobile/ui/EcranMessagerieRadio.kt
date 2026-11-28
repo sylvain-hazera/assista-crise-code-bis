@@ -160,6 +160,10 @@ fun EcranConversationRadio(modele: ModeleApplication) {
     val defilement = rememberLazyListState()
     LaunchedEffect(messages.size) { if (messages.isNotEmpty()) defilement.animateScrollToItem(messages.size - 1) }
     val heure = SimpleDateFormat("dd/MM HH:mm", Locale.FRANCE)
+    // L'heure, relue toutes les cinq secondes : passé 30 s, « aucun relais entendu » (28/11/2026).
+    var maintenant by androidx.compose.runtime.remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(cle) { while (true) { kotlinx.coroutines.delay(5_000); maintenant = System.currentTimeMillis() } }
+    val meshCore = protocole == fr.assistacrise.mobile.lien.Protocole.MESHCORE
 
     Column(Modifier.fillMaxSize().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -184,7 +188,7 @@ fun EcranConversationRadio(modele: ModeleApplication) {
                 Box(Modifier.fillMaxWidth(), contentAlignment = if (m.moi) Alignment.CenterEnd else Alignment.CenterStart) {
                   AvecMenuMessage(m.auteur, m.texte, m.moi, { repondreA = m }, { texte = taguer(texte, m.auteur) },
                       surReagir = if (modele.reactionRadioPossible(cle, m)) { e -> modele.reagirALaRadio(cle, m, e) } else null,
-                      surTrajet = if (protocole == fr.assistacrise.mobile.lien.Protocole.MESHCORE && !m.moi) { { trajetDe = m } } else null) {
+                      surTrajet = if (meshCore && (!m.moi || m.trajets.isNotEmpty())) { { trajetDe = m } } else null) {
                     Column(Modifier.widthIn(max = 300.dp).background(
                         if (m.moi) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp)).padding(10.dp)) {
                         if (!m.moi && m.auteur.isNotBlank()) Text(m.auteur, style = MaterialTheme.typography.labelMedium)
@@ -207,18 +211,20 @@ fun EcranConversationRadio(modele: ModeleApplication) {
                                 style = MaterialTheme.typography.bodyMedium,
                                 modifier = Modifier.semantics { contentDescription = m.reactions.entries.joinToString(" ; ") { (e, qui) -> "$e : ${qui.joinToString(", ")}" } })
                         }
-                        // Reçu : sauts et signal (comme les applications officielles) ; envoyé : ce qu'il est devenu.
-                        val etat = if (m.moi) when {
-                            !m.envoye -> "non parti"
-                            m.statut == fr.assistacrise.mobile.domaine.StatutEnvoiRadio.RECU ->
-                                fr.assistacrise.mobile.domaine.StatutEnvoiRadio.RECU.libelle + (m.delaiMs?.let { " en ${"%.1f".format(it / 1000.0)} s" } ?: "")
-                            m.statut == fr.assistacrise.mobile.domaine.StatutEnvoiRadio.PARTI && m.idRadio != 0L -> "envoyé, accusé attendu"
-                            else -> m.statut?.libelle ?: ""
-                        } else m.reception()
-                        Text(listOf(heure.format(Date(m.horodatage)), etat).filter { it.isNotBlank() }.joinToString(" · "),
+                        // Reçu : sauts et signal (comme les applications officielles) ; envoyé : ce qu'il est
+                        // devenu — « relayé par 3 répéteurs », « nouvel essai 2/4 », « non remis : … » (28/11/2026).
+                        val etat = if (m.moi) m.etatEnvoi(maintenant, canal, meshCore) else m.reception()
+                        val nonRemis = m.moi && (!m.envoye || (m.statut == fr.assistacrise.mobile.domaine.StatutEnvoiRadio.ECHEC &&
+                            !etat.startsWith("envoyé")))
+                        Text(listOf(heure.format(Date(m.horodatage)), etat).filter { it.isNotBlank() }.joinToString(" · ") +
+                                if (m.moi && m.trajets.isNotEmpty()) "  ›" else "",
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (m.statut == fr.assistacrise.mobile.domaine.StatutEnvoiRadio.ECHEC) MaterialTheme.colorScheme.error
-                                    else MaterialTheme.colorScheme.onSurfaceVariant)
+                            color = if (nonRemis) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = if (m.moi && m.trajets.isNotEmpty()) Modifier.clickable { trajetDe = m } else Modifier)
+                        if (nonRemis) {
+                            androidx.compose.material3.TextButton(onClick = { modele.renvoyerALaRadio(cle, m) },
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 0.dp)) { Text("Renvoyer") }
+                        }
                     }
                   }
                 }
@@ -268,13 +274,26 @@ private fun DialogueTrajet(m: fr.assistacrise.mobile.domaine.MessageConversation
     fun signal(t: fr.assistacrise.mobile.domaine.TrajetRadio) = listOfNotNull(
         t.snr?.let { "SNR " + "%.1f".format(it).removeSuffix(",0").replace('-', '−') + " dB" },
         t.rssi?.let { "$it dBm".replace('-', '−') }).joinToString(" · ")
-    val auteur = m.auteur.ifBlank { "Auteur" }
+    val auteur = if (m.moi) "Moi" else m.auteur.ifBlank { "Auteur" }
     androidx.compose.material3.AlertDialog(
         onDismissRequest = fermer,
-        title = { Text("Trajet du message") },
+        title = { Text(if (m.moi) "Relayé par ${m.repeteursEntendus.size} répéteur${if (m.repeteursEntendus.size > 1) "s" else ""}" else "Trajet du message") },
         text = {
             Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 when {
+                    // Mon message (28/11/2026) : chaque copie relayée que ma radio a entendue, et son chemin.
+                    m.moi -> {
+                        Text("Ce que ma radio a entendu après l'envoi : chaque copie relayée, avec les répéteurs qu'elle a traversés. " +
+                            "Le dernier relais est celui que ma radio a entendu.", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        m.trajets.forEach { t ->
+                            Column {
+                                Text((listOf("Moi") + t.relais.map(::relais) + "ma radio").joinToString(" → "), style = MaterialTheme.typography.bodyMedium)
+                                Text("${t.relais.size} relais" + signal(t).takeIf { it.isNotBlank() }?.let { " · entendu à $it" }.orEmpty(),
+                                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
                     m.routeDirecte -> Text("Arrivé par une route directe (chemin déjà connu entre vous) : la radio ne dit pas par quels relais.")
                     m.trajets.isEmpty() -> Text("Trajet inconnu : le message est arrivé alors que l'application n'écoutait pas la radio." +
                         (m.sauts?.let { s -> if (s == 0) " Il a été entendu directement, sans relais." else " Il est passé par $s relais." } ?: ""))

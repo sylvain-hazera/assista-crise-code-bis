@@ -179,8 +179,8 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
         }
         fermer(null, garderVoulue = true)
         pilote = when (radio.protocole) {
-            Protocole.MESHCORE -> PiloteMeshCore { System.currentTimeMillis() }
-            Protocole.MESHTASTIC -> PiloteMeshtastic { Random.nextLong(1, 0xffffffffL) }
+            Protocole.MESHCORE -> PiloteMeshCore(AES) { System.currentTimeMillis() }
+            Protocole.MESHTASTIC -> PiloteMeshtastic(horloge = { System.currentTimeMillis() }) { Random.nextLong(1, 0xffffffffL) }
         }
         operations = Channel(Channel.UNLIMITED)
         val file = operations
@@ -307,7 +307,24 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
         battre(p)
     }
 
+    /** Chaque seconde (28/11/2026) : le pilote renvoie un message direct resté sans accusé, ou
+     * conclut qu'il n'a pas été remis. */
+    private fun tictac(p: PiloteRadio) {
+        val file = operations
+        portee.launch {
+            while (pilote === p) {
+                delay(1_000)
+                file.trySend {
+                    val r = p.tic(System.currentTimeMillis())
+                    app.messagerieRadio.accuser(r.accuses)
+                    r.aEcrire.forEach { ecrire(it) }
+                }
+            }
+        }
+    }
+
     private fun battre(p: PiloteRadio) {
+        tictac(p)
         if (p.periodeBattementMs <= 0) return
         val file = operations
         portee.launch {
@@ -323,8 +340,8 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
         if (adresse == null) { _etat.value = Etat(erreur = "Adresse de radio refusée : ${radio.adresse}."); return }
         fermer(null, garderVoulue = true)
         val p = when (radio.protocole) {
-            Protocole.MESHCORE -> PiloteMeshCore { System.currentTimeMillis() }
-            Protocole.MESHTASTIC -> PiloteMeshtastic { Random.nextLong(1, 0xffffffffL) }
+            Protocole.MESHCORE -> PiloteMeshCore(AES) { System.currentTimeMillis() }
+            Protocole.MESHTASTIC -> PiloteMeshtastic(horloge = { System.currentTimeMillis() }) { Random.nextLong(1, 0xffffffffL) }
         }
         pilote = p
         cadrage = c
@@ -456,6 +473,7 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
         app.messagerieRadio.recevoir(reaction.messages, reaction.directs, p)
         app.messagerieRadio.accuser(reaction.accuses)
         app.messagerieRadio.joindreChemins(reaction.chemins)
+        app.messagerieRadio.joindreEchos(reaction.echos)
         reaction.aEcrire.forEach { ecrire(it) }
     }
 
@@ -529,6 +547,11 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
     private val FICHIER = "radio-${emplacement.name.lowercase()}"
 
     companion object {
+        /** AES-128 ECB de la plate-forme : reconnaître les copies relayées de mes messages de canal MeshCore. */
+        private val AES = fr.assistacrise.mobile.lien.meshcore.AesEcb { cle, bloc ->
+            javax.crypto.Cipher.getInstance("AES/ECB/NoPadding")
+                .apply { init(javax.crypto.Cipher.DECRYPT_MODE, javax.crypto.spec.SecretKeySpec(cle, "AES")) }.doFinal(bloc)
+        }
         fun idNotificationEquipe(equipe: String) = "equipe-radio:$equipe"
         private const val ANCIEN_FICHIER = "radio"
         private const val RESEAU = "reseau"

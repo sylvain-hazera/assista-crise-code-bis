@@ -75,6 +75,9 @@ enum class Ecran {
 /** Les périodes proposées par « Mon relevé » dans l'application (28/11/2026). */
 enum class PeriodeReleve(val libelle: String) { TRENTE_JOURS("30 derniers jours"), CE_MOIS("Ce mois-ci"), MOIS_DERNIER("Le mois dernier"), CETTE_ANNEE("Cette année") }
 
+/** Clé d'un point de repère Meshtastic sur la carte (28/11/2026). */
+const val PREFIXE_REPERE = "repere:"
+
 private const val SANS_RESEAU_ENGAGEMENT =
     "Sans réseau, rien n'est parti : réessayez dès que possible, ou complétez ensuite Mon relevé sur le site."
 
@@ -715,7 +718,10 @@ class ModeleApplication(private val app: Application) : ViewModel() {
     /** Un nœud radio qui a donné sa position (26/11/2026) : contact MeshCore (annonce) ou nœud
      * Meshtastic. `vuS` : dernière nouvelle, en secondes Unix. */
     data class PositionRadio(val cleConversation: String, val nom: String, val genre: String, val latitude: Double, val longitude: Double,
-                             val vuS: Long?, val protocole: fr.assistacrise.mobile.lien.Protocole)
+                             val vuS: Long?, val protocole: fr.assistacrise.mobile.lien.Protocole, val description: String = "") {
+        /** Un point de repère Meshtastic (28/11/2026) : pas de conversation derrière. */
+        val estRepere: Boolean get() = cleConversation.startsWith(PREFIXE_REPERE)
+    }
 
     /** Positions des nœuds entendus par les radios connectées, pour la carte. */
     val positionsRadio: StateFlow<List<PositionRadio>> = combine(app.radio.meshcore.avance, app.radio.meshtastic.avance) { mc, mt ->
@@ -729,7 +735,13 @@ class ModeleApplication(private val app: Application) : ViewModel() {
                 it.nomLong.ifBlank { it.nomCourt.ifBlank { it.identifiant } }, "Nœud", it.latitude!!, it.longitude!!, it.dernierContact,
                 fr.assistacrise.mobile.lien.Protocole.MESHTASTIC)
         }
-        pMc + pMt
+        // Points de repère partagés sur les canaux Meshtastic (28/11/2026), tant qu'ils n'ont pas expiré.
+        val maintenantS = System.currentTimeMillis() / 1000
+        val pRep = mt.reperes.values.filter { it.expire == 0L || it.expire > maintenantS }.map {
+            PositionRadio(PREFIXE_REPERE + it.id, it.nom.ifBlank { "Point de repère" }, "Point de repère ${it.emoji}", it.latitude, it.longitude,
+                it.recuMs / 1000, fr.assistacrise.mobile.lien.Protocole.MESHTASTIC, it.description)
+        }
+        pMc + pMt + pRep
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** Un marqueur d'incident (format MeshCore SAR) : entendu par ma radio, envoyé, ou connu du
@@ -1263,6 +1275,19 @@ class ModeleApplication(private val app: Application) : ViewModel() {
 
     fun reactionRadioPossible(cle: String, m: fr.assistacrise.mobile.domaine.MessageConversationRadio) = app.messagerieRadio.reactionPossible(cle, m)
 
+    /** Renvoie un message radio non remis (28/11/2026). */
+    fun renvoyerALaRadio(cle: String, m: fr.assistacrise.mobile.domaine.MessageConversationRadio) {
+        viewModelScope.launch {
+            if (!app.messagerieRadio.renvoyer(cle, m)) message = "La radio n'a pas pris le message (radio déconnectée, ou contact inconnu)."
+        }
+    }
+
+    /** Un lien MeshCore (contact ou canal) lu par le scanner, à confirmer dans la radio avancée. */
+    var lienRadioEnAttente by mutableStateOf<String?>(null)
+
+    /** La position du téléphone, pour un point de repère ou une position fixe de la radio. */
+    fun positionDuTelephone(): Pair<Double, Double>? = dernierePosition()
+
     /** Réagit d'un émoji à un message radio (26/11/2026). */
     fun reagirALaRadio(cle: String, m: fr.assistacrise.mobile.domaine.MessageConversationRadio, emoji: String) {
         viewModelScope.launch {
@@ -1737,6 +1762,13 @@ class ModeleApplication(private val app: Application) : ViewModel() {
      */
     fun qrLu(texte: String) {
         if (verificationEnCours) return
+        // Une carte de contact ou un canal MeshCore (format des applications officielles, 28/11/2026).
+        if (fr.assistacrise.mobile.lien.meshcore.OutilsMeshCore.lireLien(texte) != null) {
+            lienRadioEnAttente = texte.trim()
+            erreurScanner = null
+            ecran = Ecran.RADIO_AVANCEE
+            return
+        }
         val jeton = jetonDeMobilisation(texte)
         if (jeton == null) {
             // Dit sur l'écran du scanner, qui continue de lire : un autre QR code traînait dans le champ.

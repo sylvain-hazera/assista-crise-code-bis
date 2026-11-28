@@ -65,7 +65,7 @@ class ReceptionEtAccusesTest {
 
     @Test fun meshtasticRepondEtReagitNativement() {
         val p = PiloteMeshtastic { 9 }
-        val trame = p.envoyerSurCanal(1, "bien reçu", repondA = 77).single()
+        val trame = p.envoyerSurCanal(1, "bien reçu", repondA = 77).second.single()
         val relu = p.recevoir(trame.copyOf().also { it[0] = 0x12 }).messages.single()
         assertEquals(77, relu.repondA)
         assertEquals(false, relu.reaction)

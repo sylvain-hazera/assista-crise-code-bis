@@ -1,7 +1,9 @@
 package fr.assistacrise.mobile.lien
 
 import fr.assistacrise.mobile.lien.meshcore.AdminMeshCore
+import fr.assistacrise.mobile.lien.meshcore.AesEcb
 import fr.assistacrise.mobile.lien.meshcore.MeshCore
+import fr.assistacrise.mobile.lien.meshcore.OutilsMeshCore
 import fr.assistacrise.mobile.lien.meshtastic.AdminMeshtastic
 import fr.assistacrise.mobile.lien.meshtastic.CanalMeshtastic
 import fr.assistacrise.mobile.lien.meshtastic.Conteneur
@@ -53,12 +55,14 @@ data class MessageDirect(
     val horodatageS: Long = 0,
 )
 
-/** Ce que devient un message envoyé (26/11/2026). */
-enum class StatutAccuse { RELAYE, RECU, ECHEC }
+/** Ce que devient un message envoyé (26/11/2026). ESSAI (28/11/2026) : pas d'accusé à temps,
+ * la radio le renvoie (`tentative` : numéro de l'essai, à partir de 1). */
+enum class StatutAccuse { RELAYE, RECU, ECHEC, ESSAI }
 
 /** Un accusé pour un message envoyé : `id` est celui donné à l'envoi (paquet Meshtastic, ou
  * identifiant local d'un message direct MeshCore). `delaiMs` : aller-retour, quand la radio le dit. */
-data class Accuse(val id: Long, val statut: StatutAccuse, val delaiMs: Long? = null, val raison: String? = null)
+data class Accuse(val id: Long, val statut: StatutAccuse, val delaiMs: Long? = null, val raison: String? = null,
+                  val tentative: Int? = null, val tentatives: Int? = null)
 
 enum class Protocole(val libelle: String) { MESHCORE("MeshCore"), MESHTASTIC("Meshtastic") }
 
@@ -88,6 +92,9 @@ abstract class PiloteRadio(val protocole: Protocole) {
     /** Une trame arrive : ce qu'il faut répondre, et les messages de canal qu'elle porte. */
     abstract fun recevoir(trame: ByteArray): Reaction
 
+    /** Appelé chaque seconde par la liaison (28/11/2026) : nouveaux essais et délais dépassés. */
+    open fun tic(maintenant: Long): Reaction = Reaction()
+
     /** À écrire toutes les `periodeBattementMs`, ou rien si le protocole n'en veut pas. */
     open fun battement(): ByteArray? = null
     open val periodeBattementMs: Long get() = 0
@@ -108,6 +115,9 @@ abstract class PiloteRadio(val protocole: Protocole) {
         val accuses: List<Accuse> = emptyList(),
         /** MeshCore : une copie relayée d'un message déjà reçu (signature, chemin). */
         val chemins: List<Pair<String, CheminEntendu>> = emptyList(),
+        /** MeshCore (28/11/2026) : une copie de MON message de canal, relayée par un répéteur et
+         * entendue par ma radio (id local du message, chemin). */
+        val echos: List<Pair<Long, CheminEntendu>> = emptyList(),
     )
 
     /**
@@ -140,7 +150,26 @@ abstract class PiloteRadio(val protocole: Protocole) {
         val repeteurs: Map<String, SessionRepeteur> = emptyMap(),
         /** Dernière réponse à une commande (« OK », « refusée par la radio »). */
         val derniereReponse: String? = null,
+        /** Ce que la radio signale (carnet plein, file pleine, avertissement) : texte et heure. */
+        val avertissement: Pair<String, Long>? = null,
+        // MeshCore (28/11/2026)
+        val carnetPlein: Boolean = false,
+        val ajoutAuto: OutilsMeshCore.AjoutAuto? = null,
+        val statsMeshCore: OutilsMeshCore.Stats? = null,
+        val telemetries: Map<String, TelemetrieContact> = emptyMap(),
+        val cheminsDecouverts: Map<String, OutilsMeshCore.CheminDecouvert> = emptyMap(),
+        /** Découverte de chemin demandée : clé du contact → heure. */
+        val decouvertesDemandees: Map<String, Long> = emptyMap(),
+        // Meshtastic (28/11/2026)
+        val statsLocales: Meshtastic.StatsLocales? = null,
+        val reperes: Map<Long, Meshtastic.Repere> = emptyMap(),
+        val voisins: Map<Long, Pair<List<Pair<Long, Float?>>, Long>> = emptyMap(),
+        /** Position ou télémétrie demandée à un nœud : (nœud, « position »/« telemetrie ») → heure. */
+        val demandes: Map<Pair<Long, String>, Long> = emptyMap(),
     )
+
+    /** MeshCore : la télémétrie demandée à un contact, et ce qu'il a répondu. */
+    data class TelemetrieContact(val demandeeMs: Long, val mesures: List<OutilsMeshCore.Mesure> = emptyList(), val recueMs: Long? = null)
 
     /** Une trace MeshCore demandée : où elle en est, et ce qu'elle a rapporté. `jusquALaCible` :
      * faux pour un compagnon (il ne relaie pas) — la trace s'arrête alors à son dernier relais. */
@@ -168,15 +197,118 @@ abstract class PiloteRadio(val protocole: Protocole) {
     protected fun noter(maj: (Avance) -> Avance) { avance = maj(avance).let { it.copy(version = it.version + 1) } }
 }
 
-class PiloteMeshCore(private val horloge: () -> Long = { 0L }) : PiloteRadio(Protocole.MESHCORE) {
+/**
+ * `aes` (28/11/2026) : de quoi déchiffrer un bloc AES-128 (fourni par la plate-forme), pour
+ * reconnaître dans le journal radio les copies de mes messages de canal relayées par les
+ * répéteurs. Sans lui, ces copies ne sont pas comptées.
+ */
+class PiloteMeshCore(private val aes: AesEcb? = null, private val horloge: () -> Long = { 0L }) : PiloteRadio(Protocole.MESHCORE) {
     /** Messages directs envoyés, dans l'ordre, en attente de leur `MSG_SENT` : (id local, heure). */
     private val directsEnAttente = ArrayDeque<Pair<Long, Long>>()
-    /** Code d'accusé attendu → id local du message direct. */
+    /** Code d'accusé attendu → id local du message direct. Chaque essai a son code : un accusé
+     * tardif d'un essai précédent compte encore. */
     private val accusesAttendus = LinkedHashMap<Long, Long>()
 
+    /**
+     * Un message direct qui attend son accusé (28/11/2026). Comme l'application officielle (FAQ
+     * MeshCore § 5.3) : sans accusé dans le délai que la radio estime, il repart ; au dernier essai,
+     * le chemin connu est oublié et il part en inondation. Le firmware ne réessaie pas de lui-même.
+     */
+    private data class EnvoiDirect(val id: Long, val pubkeyHex: String, val texte: String, val secondes: Long,
+                                   val tentative: Int, val envoyeMs: Long, val echeanceMs: Long? = null, val inondation: Boolean = false)
+    private val envoisDirects = LinkedHashMap<Long, EnvoiDirect>()
+
     /** Un message direct : la trame, et l'id local qu'on retrouvera dans l'accusé de réception. */
-    fun envoyerDirect(pubkeyHex: String, texte: String, secondesUnix: Long, idLocal: Long): ByteArray =
-        MeshCore.envoyerMessage(pubkeyHex, texte, secondesUnix).also { directsEnAttente.addLast(idLocal to horloge()) }
+    fun envoyerDirect(pubkeyHex: String, texte: String, secondesUnix: Long, idLocal: Long): ByteArray {
+        directsEnAttente.addLast(idLocal to horloge())
+        envoisDirects[idLocal] = EnvoiDirect(idLocal, pubkeyHex, texte, secondesUnix, 0, horloge())
+        while (envoisDirects.size > 32) envoisDirects.remove(envoisDirects.keys.first())
+        return MeshCore.envoyerMessage(pubkeyHex, texte, secondesUnix)
+    }
+
+    override fun tic(maintenant: Long): Reaction {
+        val ecrire = ArrayList<ByteArray>()
+        val accuses = ArrayList<Accuse>()
+        for (e in envoisDirects.values.toList()) {
+            // Sans `MSG_SENT` (radio muette), on attend quinze secondes avant de conclure.
+            if (maintenant < (e.echeanceMs ?: (e.envoyeMs + 15_000))) continue
+            val suivante = e.tentative + 1
+            if (suivante >= TENTATIVES) {
+                envoisDirects.remove(e.id)
+                accuses += Accuse(e.id, StatutAccuse.ECHEC, raison = "pas d'accusé de réception après $TENTATIVES essais")
+                continue
+            }
+            if (suivante == TENTATIVES - 1 && !e.inondation) ecrire += AdminMeshCore.reinitialiserChemin(e.pubkeyHex)
+            ecrire += MeshCore.envoyerMessage(e.pubkeyHex, e.texte, e.secondes, tentative = suivante)
+            directsEnAttente.addLast(e.id to maintenant)
+            envoisDirects[e.id] = e.copy(tentative = suivante, envoyeMs = maintenant, echeanceMs = null)
+            accuses += Accuse(e.id, StatutAccuse.ESSAI, tentative = suivante + 1, tentatives = TENTATIVES)
+        }
+        while (envoisCanal.isNotEmpty() && maintenant - envoisCanal.first().ms > 120_000) envoisCanal.removeFirst()
+        return if (ecrire.isEmpty() && accuses.isEmpty()) Reaction() else Reaction(ecrire, accuses = accuses)
+    }
+
+    // --- Copies relayées de mes messages de canal (28/11/2026) --------------------------------
+    // Le firmware journalise (0x88) chaque trame reçue avant d'écarter les doublons
+    // (Dispatcher::checkRecv) : les copies de mon message, relayées par les répéteurs, y passent.
+    // On les reconnaît en déchiffrant la trame avec le secret du canal : même heure d'émission,
+    // même texte. Toutes les copies portent ensuite la même charge (signature).
+
+    private class EnvoiCanal(val id: Long, val index: Int, val texte: String, val secondes: Long, val ms: Long) {
+        var signature: String? = null
+    }
+    private val envoisCanal = ArrayDeque<EnvoiCanal>()
+
+    /** Comme `envoyerSurCanal`, en retenant le message pour reconnaître ses copies relayées. */
+    fun envoyerSurCanalSuivi(index: Int, texte: String, secondesUnix: Long, idLocal: Long): List<ByteArray> {
+        val m = morceaux(texte)
+        m.firstOrNull()?.let { envoisCanal.addLast(EnvoiCanal(idLocal, index, it, secondesUnix, horloge())) }
+        while (envoisCanal.size > 16) envoisCanal.removeFirst()
+        return m.map { MeshCore.envoyerSurCanal(index, it, secondesUnix) }
+    }
+
+    private fun echo(t: MeshCore.TrameEntendue): Pair<Long, CheminEntendu>? {
+        if (!t.inondation || t.typeCharge != MeshCore.CHARGE_GRP_TXT || t.relais.isEmpty() || envoisCanal.isEmpty()) return null
+        val sig = t.signature
+        val chemin = CheminEntendu(t.relais, t.snr, t.rssi)
+        envoisCanal.firstOrNull { it.signature == sig }?.let { return it.id to chemin }
+        val a = aes ?: return null
+        for (e in envoisCanal) {
+            if (e.signature != null) continue
+            val secret = avance.canauxMeshCore[e.index]?.secret?.takeIf { it.size == 16 } ?: continue
+            val (secondes, texte) = OutilsMeshCore.dechiffrerCanal(t.charge, secret, a) ?: continue
+            if (secondes != e.secondes || !texte.endsWith(": " + e.texte)) continue
+            e.signature = sig
+            // Cette charge est la mienne : elle ne sera pas prise pour celle d'un message reçu.
+            signaturesAttribuees[sig] = horloge()
+            while (signaturesAttribuees.size > 64) signaturesAttribuees.remove(signaturesAttribuees.keys.first())
+            return e.id to chemin
+        }
+        return null
+    }
+
+    // --- Télémétrie, découverte de chemin, statistiques, favoris (28/11/2026) -----------------
+
+    /** La télémétrie d'un contact (réponse : `avance.telemetries[clé]`). */
+    fun demanderTelemetrie(pubkeyHex: String): ByteArray {
+        marquer(pubkeyHex, GENRE_TELEMETRIE)
+        noter { it.copy(telemetries = it.telemetries + (pubkeyHex to (it.telemetries[pubkeyHex]?.copy(demandeeMs = horloge()) ?: TelemetrieContact(horloge())))) }
+        return OutilsMeshCore.demanderTelemetrie(pubkeyHex)
+    }
+
+    /** Découvre le chemin aller et retour vers un contact (réponse : `avance.cheminsDecouverts[clé]`). */
+    fun decouvrirChemin(pubkeyHex: String): ByteArray {
+        marquer(pubkeyHex, GENRE_DECOUVERTE)
+        noter { it.copy(decouvertesDemandees = it.decouvertesDemandees + (pubkeyHex to horloge())) }
+        return OutilsMeshCore.decouvrirChemin(pubkeyHex)
+    }
+
+    fun demanderStats(): List<ByteArray> = (0..2).map { OutilsMeshCore.demanderStats(it) }
+
+    /** Favori : la radio ne l'écrase jamais quand le carnet est plein. */
+    fun favori(c: AdminMeshCore.Contact, oui: Boolean): List<ByteArray> = listOf(
+        OutilsMeshCore.ecrireContact(c, if (oui) c.drapeaux or OutilsMeshCore.FAVORI else c.drapeaux and OutilsMeshCore.FAVORI.inv()),
+        OutilsMeshCore.contactParCle(c.pubkeyHex))
 
     /** Tension de la batterie de la radio (réponse : `batterieMv`). */
     fun demanderBatterie() = MeshCore.commandeSimple(MeshCore.Cmd.GET_BATT_AND_STORAGE)
@@ -184,11 +316,14 @@ class PiloteMeshCore(private val horloge: () -> Long = { 0L }) : PiloteRadio(Pro
     /** Repères dans la file des envois en attente de `RESP_CODE_SENT` : ces commandes y répondent
      * comme un message direct, mais n'attendent pas d'accusé. (marque, clé du contact). */
     private val marques = LinkedHashMap<Long, String>()
+    private val genres = LinkedHashMap<Long, String>()
     private var prochaineMarque = -1L
-    private fun marquer(pubkeyHex: String): Long {
+    private fun marquer(pubkeyHex: String, genre: String = GENRE_SESSION): Long {
         val m = prochaineMarque--
         if (prochaineMarque < -1_000_000) prochaineMarque = -1
         marques[m] = pubkeyHex
+        genres[m] = genre
+        while (genres.size > 32) genres.remove(genres.keys.first())
         while (marques.size > 32) marques.remove(marques.keys.first())
         directsEnAttente.addLast(m to horloge())
         return m
@@ -206,6 +341,7 @@ class PiloteMeshCore(private val horloge: () -> Long = { 0L }) : PiloteRadio(Pro
     private val signaturesAttribuees = LinkedHashMap<String, Long>()
 
     private fun entendre(t: MeshCore.TrameEntendue): Reaction {
+        echo(t)?.let { return Reaction(echos = listOf(it)) }
         entendues.addLast(t)
         while (entendues.size > 64 || (entendues.isNotEmpty() && t.heureMs - entendues.first().heureMs > 120_000)) entendues.removeFirst()
         val sig = t.signature
@@ -297,7 +433,46 @@ class PiloteMeshCore(private val horloge: () -> Long = { 0L }) : PiloteRadio(Pro
             }
             AdminMeshCore.Rep.CONTACT_START -> { noter { it.copy(contacts = emptyMap()) }; Reaction() }
             AdminMeshCore.Rep.CONTACT, AdminMeshCore.Rep.NEW_ADVERT -> {
-                AdminMeshCore.lireContact(trame)?.let { c -> noter { it.copy(contacts = it.contacts + (c.pubkeyHex to c)) } }
+                val nouveau = (trame[0].toInt() and 0xff) == AdminMeshCore.Rep.NEW_ADVERT
+                AdminMeshCore.lireContact(trame)?.let { c ->
+                    // Un nouveau contact a trouvé sa place : le carnet n'est plus plein.
+                    noter { it.copy(contacts = it.contacts + (c.pubkeyHex to c), carnetPlein = it.carnetPlein && !nouveau) }
+                }
+                Reaction()
+            }
+            // Un contact connu s'annonce de nouveau, ou son chemin change : on relit sa fiche (28/11/2026).
+            OutilsMeshCore.Rep.ADVERT, OutilsMeshCore.Rep.PATH_UPDATED ->
+                OutilsMeshCore.lireCle(trame)?.takeIf { prete }?.let { Reaction(listOf(OutilsMeshCore.contactParCle(it))) } ?: Reaction()
+            OutilsMeshCore.Rep.CONTACT_DELETED -> {
+                val cle = OutilsMeshCore.lireCle(trame) ?: return Reaction()
+                val nom = avance.contacts[cle]?.nom?.ifBlank { null } ?: cle.take(8)
+                noter { it.copy(contacts = it.contacts - cle,
+                    avertissement = "Carnet de contacts plein : « $nom » a été remplacé par un nouveau contact." to horloge()) }
+                Reaction()
+            }
+            OutilsMeshCore.Rep.CONTACTS_FULL -> {
+                noter { it.copy(carnetPlein = true, avertissement = ("Carnet de contacts plein : les nouveaux nœuds ne sont plus ajoutés. " +
+                    "Retirez des contacts, ou autorisez le remplacement du plus ancien (Réglages).") to horloge()) }
+                Reaction()
+            }
+            OutilsMeshCore.Rep.TELEMETRY_RESPONSE -> {
+                val (prefixe, mesures) = OutilsMeshCore.lireTelemetrie(trame) ?: return Reaction()
+                val cle = parPrefixe(prefixe) ?: return Reaction()
+                noter { it.copy(telemetries = it.telemetries + (cle to TelemetrieContact(it.telemetries[cle]?.demandeeMs ?: horloge(), mesures, horloge()))) }
+                Reaction()
+            }
+            OutilsMeshCore.Rep.PATH_DISCOVERY_RESPONSE -> {
+                val (prefixe, chemin) = OutilsMeshCore.lireCheminDecouvert(trame, horloge()) ?: return Reaction()
+                val cle = parPrefixe(prefixe) ?: return Reaction()
+                noter { it.copy(cheminsDecouverts = it.cheminsDecouverts + (cle to chemin), decouvertesDemandees = it.decouvertesDemandees - cle) }
+                Reaction()
+            }
+            OutilsMeshCore.Rep.STATS -> {
+                OutilsMeshCore.lireStats(trame, avance.statsMeshCore, horloge())?.let { st -> noter { it.copy(statsMeshCore = st) } }
+                Reaction()
+            }
+            OutilsMeshCore.Rep.AUTOADD_CONFIG -> {
+                OutilsMeshCore.lireAjoutAuto(trame)?.let { a -> noter { it.copy(ajoutAuto = a) } }
                 Reaction()
             }
             AdminMeshCore.Rep.CONTACT_URI -> { AdminMeshCore.lireCarte(trame)?.let { c -> noter { it.copy(carte = c) } }; Reaction() }
@@ -328,8 +503,18 @@ class PiloteMeshCore(private val horloge: () -> Long = { 0L }) : PiloteRadio(Pro
                 }
                 // Un refus juste après un message direct le concerne (contact inconnu, file pleine).
                 val envoi = directsEnAttente.firstOrNull()?.takeIf { horloge() - it.second < 5_000 }
-                if (envoi != null && envoi.first < 0) {
+                if (envoi != null && envoi.first < 0 && genres[envoi.first].let { it != null && it != GENRE_SESSION }) {
                     directsEnAttente.removeFirst()
+                    val cle = marques.remove(envoi.first)
+                    when (genres.remove(envoi.first)) {
+                        GENRE_TELEMETRIE -> if (cle != null) noter { it.copy(telemetries = it.telemetries - cle) }
+                        GENRE_DECOUVERTE -> if (cle != null) noter { it.copy(decouvertesDemandees = it.decouvertesDemandees - cle) }
+                    }
+                    Reaction()
+                }
+                else if (envoi != null && envoi.first < 0) {
+                    directsEnAttente.removeFirst()
+                    genres.remove(envoi.first)
                     marques.remove(envoi.first)?.let { cle ->
                         session(cle) { s -> (s ?: SessionRepeteur(EtatSession.FERMEE, horloge())).let {
                             if (it.etat == EtatSession.CONNEXION) it.copy(etat = EtatSession.REFUSEE, raison = "refusée par la radio (contact inconnu ou file pleine)")
@@ -337,7 +522,11 @@ class PiloteMeshCore(private val horloge: () -> Long = { 0L }) : PiloteRadio(Pro
                     }
                     Reaction()
                 }
-                else if (envoi != null) { directsEnAttente.removeFirst(); Reaction(accuses = listOf(Accuse(envoi.first, StatutAccuse.ECHEC, raison = "refusé par la radio"))) }
+                else if (envoi != null) {
+                    directsEnAttente.removeFirst()
+                    envoisDirects.remove(envoi.first)
+                    Reaction(accuses = listOf(Accuse(envoi.first, StatutAccuse.ECHEC, raison = "refusé par la radio")))
+                }
                 else Reaction()
             }
             MeshCore.Rep.MESSAGES_WAITING -> Reaction(listOf(suivant()))
@@ -370,8 +559,13 @@ class PiloteMeshCore(private val horloge: () -> Long = { 0L }) : PiloteRadio(Pro
                 }
                 val envoi = directsEnAttente.removeFirstOrNull() ?: return Reaction()
                 // Connexion, statut, commande : partis, rien d'autre à attendre ici.
-                if (envoi.first < 0) { marques.remove(envoi.first); return Reaction() }
-                MeshCore.lireEnvoi(trame)?.let { e -> if (e.codeAccuse != 0L) accusesAttendus[e.codeAccuse] = envoi.first }
+                if (envoi.first < 0) { marques.remove(envoi.first); genres.remove(envoi.first); return Reaction() }
+                MeshCore.lireEnvoi(trame)?.let { e ->
+                    if (e.codeAccuse != 0L) accusesAttendus[e.codeAccuse] = envoi.first
+                    envoisDirects[envoi.first]?.let { d ->
+                        envoisDirects[envoi.first] = d.copy(echeanceMs = horloge() + maxOf(e.delaiEstimeMs, 3_000) + 2_000, inondation = e.inondation)
+                    }
+                }
                 if (accusesAttendus.size > 64) accusesAttendus.remove(accusesAttendus.keys.first())
                 Reaction()
             }
@@ -379,6 +573,8 @@ class PiloteMeshCore(private val horloge: () -> Long = { 0L }) : PiloteRadio(Pro
             MeshCore.Rep.SEND_CONFIRMED -> {
                 val (code, delai) = MeshCore.lireConfirmation(trame) ?: return Reaction()
                 val id = accusesAttendus.remove(code) ?: return Reaction()
+                envoisDirects.remove(id)
+                accusesAttendus.entries.removeAll { it.value == id }
                 Reaction(accuses = listOf(Accuse(id, StatutAccuse.RECU, delai)))
             }
             AdminMeshCore.Rep.LOGIN_SUCCESS, AdminMeshCore.Rep.LOGIN_FAIL -> {
@@ -409,25 +605,81 @@ class PiloteMeshCore(private val horloge: () -> Long = { 0L }) : PiloteRadio(Pro
     }
 
     /** Les canaux sont connus : on vide ce que la radio a reçu pendant qu'on n'écoutait pas. */
-    private fun finDeLecture(): Reaction { prete = true; return Reaction(listOf(suivant(), AdminMeshCore.demanderContacts(), demanderBatterie())) }
+    private fun finDeLecture(): Reaction {
+        prete = true
+        return Reaction(listOf(suivant(), AdminMeshCore.demanderContacts(), demanderBatterie(), OutilsMeshCore.demanderAjoutAuto()))
+    }
 
     private fun suivant() = MeshCore.commandeSimple(MeshCore.Cmd.SYNC_NEXT_MESSAGE)
 
     /** Relit tout ce que l'écran avancé affiche : identité et réglages, canaux, contacts. */
     fun relireTout(): List<ByteArray> =
-        listOf(MeshCore.appStart(), AdminMeshCore.demanderContacts(), demanderBatterie()) + (0 until MeshCore.EMPLACEMENTS).map { MeshCore.demanderCanal(it) }
+        listOf(MeshCore.appStart(), AdminMeshCore.demanderContacts(), demanderBatterie(), OutilsMeshCore.demanderAjoutAuto()) +
+            (0 until MeshCore.EMPLACEMENTS).map { MeshCore.demanderCanal(it) }
 
     override fun envoyerSurCanal(index: Int, texte: String, secondesUnix: Long): List<ByteArray> =
         morceaux(texte).map { MeshCore.envoyerSurCanal(index, it, secondesUnix) }
 
     /** Les morceaux d'un texte de canal : 7 octets d'en-tête, et de la marge pour le nom que la radio ajoute. */
     fun morceaux(texte: String): List<String> = Meshtastic.decouper(texte, MeshCore.TRAME_MAX - 7 - 40)
+
+    companion object {
+        /** Un essai puis trois nouveaux essais, le dernier en inondation (FAQ MeshCore § 5.3). */
+        const val TENTATIVES = 4
+        private const val GENRE_SESSION = "session"
+        private const val GENRE_TELEMETRIE = "telemetrie"
+        private const val GENRE_DECOUVERTE = "decouverte"
+    }
 }
 
-class PiloteMeshtastic(private val identifiant: () -> Long) : PiloteRadio(Protocole.MESHTASTIC) {
+class PiloteMeshtastic(private val horloge: () -> Long = { 0L }, private val identifiant: () -> Long) : PiloteRadio(Protocole.MESHTASTIC) {
     private var nonce = Meshtastic.PREMIER_NONCE_BATTEMENT
     /** Paquets de messages directs envoyés avec accusé : id → destinataire (26/11/2026). */
     private val directsEnvoyes = LinkedHashMap<Long, Long>()
+    /** Paquets de messages de canal envoyés avec accusé (28/11/2026) : la radio dit quand un
+     * voisin les a retransmis (accusé implicite), ou qu'aucun ne l'a fait après trois essais. */
+    private val canauxEnvoyes = LinkedHashSet<Long>()
+
+    /** Demande sa position à un nœud ; la réponse met sa fiche à jour (`avance.noeuds`). */
+    fun demanderPosition(noeud: Long): ByteArray {
+        noter { it.copy(demandes = it.demandes + ((noeud to "position") to horloge())) }
+        return Meshtastic.demanderPosition(noeud, identifiant(), horloge() / 1000, avance.noeuds[noeud]?.canal ?: 0)
+    }
+
+    /** Demande sa télémétrie (batterie, tension, occupation du canal) à un nœud. */
+    fun demanderTelemetrie(noeud: Long): ByteArray {
+        noter { it.copy(demandes = it.demandes + ((noeud to "telemetrie") to horloge())) }
+        return Meshtastic.demanderTelemetrie(noeud, identifiant(), avance.noeuds[noeud]?.canal ?: 0)
+    }
+
+    /** Partage un point de repère sur un canal ; il apparaît aussitôt dans `avance.reperes`. */
+    fun partagerRepere(nom: String, description: String, latitude: Double, longitude: Double, heures: Int, canal: Int = 0, icone: Long = 0x1F4CD): ByteArray {
+        val r = Meshtastic.Repere((1L..0x7fffffffL).random(), latitude, longitude, horloge() / 1000 + heures * 3600L, nom, description,
+            icone, de = avance.monNoeud ?: 0, recuMs = horloge())
+        noter { it.copy(reperes = it.reperes + (r.id to r)) }
+        return Meshtastic.repere(r, identifiant(), canal)
+    }
+
+    /** Ignorer un nœud (ses messages ne sont plus remis) ; la fiche le montre aussitôt. */
+    fun ignorer(noeud: Long, oui: Boolean): ByteArray? {
+        noter { a -> a.noeuds[noeud]?.let { a.copy(noeuds = a.noeuds + (noeud to it.copy(ignore = oui))) } ?: a }
+        return admin(AdminMeshtastic.ignorer(noeud, oui))
+    }
+
+    /** Rendre muet un nœud, ou lui rendre la parole (bascule). */
+    fun basculerMuet(noeud: Long): ByteArray? {
+        noter { a -> a.noeuds[noeud]?.let { a.copy(noeuds = a.noeuds + (noeud to it.copy(muet = !it.muet))) } ?: a }
+        return admin(AdminMeshtastic.basculerMuet(noeud))
+    }
+
+    /** Met à jour (ou crée) la fiche d'un nœud d'après un paquet reçu en direct. */
+    private fun fiche(de: Long, entendu: Meshtastic.Entendu?, maj: (NoeudMeshtastic) -> NoeudMeshtastic) = noter { a ->
+        val avant = a.noeuds[de] ?: NoeudMeshtastic(de, "", "")
+        val vu = entendu?.let { e -> avant.copy(dernierContact = e.heure ?: avant.dernierContact, snr = e.snr ?: avant.snr,
+            sauts = e.sauts ?: avant.sauts, parInternet = e.parInternet, canal = e.canal) } ?: avant
+        val n = maj(vu)
+        a.copy(noeuds = a.noeuds + (de to n), batteriePourcent = if (de == a.monNoeud) n.batterie ?: a.batteriePourcent else a.batteriePourcent)
+    }
 
     /** Un message direct avec accusé ; `repondA` : id du message auquel on répond (réponse
      * native, affichée comme telle par l'application Meshtastic). Rend (id, trames). */
@@ -443,12 +695,18 @@ class PiloteMeshtastic(private val identifiant: () -> Long) : PiloteRadio(Protoc
     /** Trace la route vers un nœud (réponse : `avance.trajets[noeud]`). */
     fun traceroute(noeud: Long): ByteArray = Meshtastic.traceroute(noeud, identifiant())
 
-    /** Sur un canal, en réponse à un message (`repondA`) ou en réaction émoji (`reaction`). */
-    fun envoyerSurCanal(index: Int, texte: String, repondA: Long, reaction: Boolean = false): List<ByteArray> =
-        Meshtastic.decouper(texte).mapIndexed { i, m ->
-            Meshtastic.texte(Meshtastic.DIFFUSION, m, identifiant(), canal = index, accuse = false,
+    /** Sur un canal, en réponse à un message (`repondA`) ou en réaction émoji (`reaction`). Rend
+     * (id suivi, trames) : un message (pas une réaction) part avec accusé, comme dans les
+     * applications officielles, et l'id du dernier morceau en reçoit le sort. */
+    fun envoyerSurCanal(index: Int, texte: String, repondA: Long, reaction: Boolean = false): Pair<Long, List<ByteArray>> {
+        val morceaux = Meshtastic.decouper(texte)
+        val ids = morceaux.map { identifiant() }
+        if (!reaction) { canauxEnvoyes.addAll(ids); while (canauxEnvoyes.size > 64) canauxEnvoyes.remove(canauxEnvoyes.first()) }
+        return ids.last() to morceaux.mapIndexed { i, m ->
+            Meshtastic.texte(Meshtastic.DIFFUSION, m, ids[i], canal = index, accuse = !reaction,
                              repondA = if (i == 0) repondA else 0, emoji = reaction && i == 0)
         }
+    }
 
     override fun ouverture(secondesUnix: Long): List<ByteArray> = listOf(Meshtastic.veutConfig(Meshtastic.NONCE_CONFIG))
 
@@ -492,10 +750,66 @@ class PiloteMeshtastic(private val identifiant: () -> Long) : PiloteRadio(Protoc
                 else Reaction()
             }
             is Meshtastic.Evenement.Trajet -> { noter { it.copy(trajets = it.trajets + (evenement.de to evenement)) }; Reaction() }
+            // La liste des nœuds tenue à jour en direct (28/11/2026).
+            is Meshtastic.Evenement.Position -> {
+                val e = evenement
+                fiche(e.de, e.entendu) { n -> if (e.latitude == null || e.longitude == null) n
+                    else n.copy(latitude = e.latitude, longitude = e.longitude, altitude = e.altitude ?: n.altitude, positionMs = horloge()) }
+                noter { it.copy(demandes = it.demandes - (e.de to "position")) }
+                Reaction()
+            }
+            is Meshtastic.Evenement.Identite -> {
+                val e = evenement
+                fiche(e.de, e.entendu) { n -> n.copy(nomLong = e.nomLong.ifBlank { n.nomLong }, nomCourt = e.nomCourt.ifBlank { n.nomCourt }) }
+                Reaction()
+            }
+            is Meshtastic.Evenement.Telemetrie -> {
+                val e = evenement
+                e.locales?.let { l -> noter { it.copy(statsLocales = l.copy(recuesMs = horloge())) }; return Reaction() }
+                fiche(e.de, e.entendu) { n -> n.copy(
+                    batterie = e.batterie ?: n.batterie, tension = e.tension ?: n.tension, occupationCanal = e.occupationCanal ?: n.occupationCanal,
+                    emissionPourcent = e.emissionPourcent ?: n.emissionPourcent, enMarcheS = e.enMarcheS ?: n.enMarcheS,
+                    temperature = e.temperature ?: n.temperature, humidite = e.humidite ?: n.humidite, pression = e.pression ?: n.pression,
+                    telemetrieMs = horloge()) }
+                noter { it.copy(demandes = it.demandes - (e.de to "telemetrie")) }
+                Reaction()
+            }
+            is Meshtastic.Evenement.RepereRecu -> {
+                val r = evenement.repere.copy(recuMs = horloge())
+                // Un point expiré (ou effacé par son auteur, qui le renvoie déjà expiré) disparaît.
+                val expire = r.expire != 0L && r.expire < horloge() / 1000
+                noter { it.copy(reperes = if (expire) it.reperes - r.id else it.reperes + (r.id to r)) }
+                Reaction()
+            }
+            is Meshtastic.Evenement.Voisins -> {
+                val e = evenement
+                noter { it.copy(voisins = it.voisins + (e.noeud to (e.voisins to horloge()))) }
+                Reaction()
+            }
+            is Meshtastic.Evenement.Notification -> {
+                noter { it.copy(avertissement = "La radio signale : ${evenement.message.take(200)}" to horloge()) }
+                Reaction()
+            }
+            is Meshtastic.Evenement.FileRadio -> {
+                if (evenement.libres == 0 && evenement.taille > 0) {
+                    noter { it.copy(avertissement = "File d'envoi de la radio pleine : les messages attendent qu'elle se vide." to horloge()) }
+                }
+                Reaction()
+            }
             // Accusé d'un paquet envoyé avec accusé (message direct) : du destinataire = reçu ;
             // d'un autre nœud sans erreur = relayé dans le réseau ; avec erreur = échec.
             is Meshtastic.Evenement.Accuse -> {
                 val e = evenement
+                // Message de canal : un voisin l'a retransmis (accusé implicite, venu de mon nœud),
+                // ou personne après trois essais (MAX_RETRANSMIT).
+                if (e.requete in canauxEnvoyes) {
+                    canauxEnvoyes.remove(e.requete)
+                    return Reaction(accuses = listOf(when (e.erreur) {
+                        0 -> Accuse(e.requete, StatutAccuse.RELAYE)
+                        5 -> Accuse(e.requete, StatutAccuse.ECHEC, raison = "aucun voisin ne l'a retransmis (trois essais)")
+                        else -> Accuse(e.requete, StatutAccuse.ECHEC, raison = Meshtastic.raisonErreur(e.erreur))
+                    }))
+                }
                 val destinataire = directsEnvoyes[e.requete] ?: return Reaction()
                 val statut = when {
                     e.erreur != 0 -> StatutAccuse.ECHEC

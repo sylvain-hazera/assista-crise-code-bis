@@ -690,9 +690,11 @@ fun EcranCarte(modele: ModeleApplication) {
     noeudTouche?.let { n ->
         androidx.compose.material3.AlertDialog(onDismissRequest = { noeudTouche = null },
             title = { Text(n.nom) },
-            text = { Text("${n.genre} ${n.protocole.libelle} · position ${n.vuS?.let { ilYA(it * 1000) } ?: "d'âge inconnu"}", style = MaterialTheme.typography.bodyMedium) },
+            text = { Text(if (n.estRepere) "${n.genre} ${n.protocole.libelle}, reçu ${n.vuS?.let { ilYA(it * 1000) } ?: ""}" +
+                    (if (n.description.isNotBlank()) "\n${n.description}" else "")
+                else "${n.genre} ${n.protocole.libelle} · position ${n.vuS?.let { ilYA(it * 1000) } ?: "d'âge inconnu"}", style = MaterialTheme.typography.bodyMedium) },
             confirmButton = { TextButton(onClick = { destination = Destination(n.nom, n.latitude, n.longitude, "Radio"); noeudTouche = null }) { Text("Aller") } },
-            dismissButton = { TextButton(onClick = { modele.ouvrirConversationRadio(n.cleConversation); noeudTouche = null }) { Text("Message") } },
+            dismissButton = { if (!n.estRepere) TextButton(onClick = { modele.ouvrirConversationRadio(n.cleConversation); noeudTouche = null }) { Text("Message") } },
         )
     }
     destination?.let { d ->

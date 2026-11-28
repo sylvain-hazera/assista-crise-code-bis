@@ -90,6 +90,10 @@ class MessagerieRadio(private val app: Application) {
         for (d in directs) {
             val k = cle(pr, "d:${d.de}")
             val nom = nomDuContact(k)
+            // MeshCore (28/11/2026) : l'expéditeur renvoie un message resté sans accusé ; si le
+            // premier essai nous était bien parvenu, le même message (même heure, même texte) revient.
+            if (pr == Protocole.MESHCORE && d.horodatageS != 0L &&
+                _conversations.value[k].orEmpty().any { !it.moi && it.horodatageRadio == d.horodatageS && it.texte == d.texte }) continue
             if (d.reaction && d.repondA != 0L && reagir(k, d.repondA, d.texte, nom)) continue
             val rMc = if (pr == fr.assistacrise.mobile.lien.Protocole.MESHCORE) ReactionsRadio.lire(d.texte) else null
             if (rMc != null && (reagirMeshCore(k, rMc, nom, canal = false, pilote) || rMc.format == ReactionsRadio.Format.OPEN)) continue
@@ -111,8 +115,14 @@ class MessagerieRadio(private val app: Application) {
         val direct = reste.startsWith("d:")
         val secondes = maintenant / 1000
         val trames = when {
+            // Sur un canal (28/11/2026) : Meshtastic demande l'accusé implicite (un voisin l'a
+            // retransmis) ; MeshCore retient le message pour reconnaître ses copies relayées.
             reste.startsWith("c:") -> reste.removePrefix("c:").toIntOrNull()?.let { index ->
-                if (p is PiloteMeshtastic) p.envoyerSurCanal(index, propre, repondA) else p.envoyerSurCanal(index, propre, maintenant / 1000)
+                when (p) {
+                    is PiloteMeshtastic -> p.envoyerSurCanal(index, propre, repondA = repondA).let { (i, t) -> id = i; t }
+                    is PiloteMeshCore -> { id = (1L..Long.MAX_VALUE).random(); p.envoyerSurCanalSuivi(index, propre, secondes, id) }
+                    else -> p.envoyerSurCanal(index, propre, secondes)
+                }
             }
             p is PiloteMeshtastic -> reste.removePrefix("d:").removePrefix("!").toLongOrNull(16)?.let { num ->
                 p.envoyerDirect(num, propre, repondA).let { (i, t) -> id = i; t }
@@ -133,7 +143,7 @@ class MessagerieRadio(private val app: Application) {
             direct -> propre
             else -> p.morceaux(propre).firstOrNull()
         }
-        ajouter(cle, Message(true, "Moi", texte, maintenant, ok, idRadio = if (direct) id else 0, repondA = repondA, statut = statut,
+        ajouter(cle, Message(true, "Moi", texte, maintenant, ok, idRadio = id, repondA = repondA, statut = statut,
             horodatageRadio = if (p is PiloteMeshCore) secondes else 0, nomRadio = if (p is PiloteMeshCore && !direct) p.identite else null,
             texteEmis = emis?.takeIf { it != texte }), compter = false)
         return ok
@@ -157,7 +167,7 @@ class MessagerieRadio(private val app: Application) {
         val canal = reste.startsWith("c:")
         val trames = when (p) {
             is PiloteMeshtastic ->
-                if (canal) reste.removePrefix("c:").toIntOrNull()?.let { p.envoyerSurCanal(it, emoji, m.idRadio, reaction = true) }
+                if (canal) reste.removePrefix("c:").toIntOrNull()?.let { p.envoyerSurCanal(it, emoji, m.idRadio, reaction = true).second }
                 else reste.removePrefix("d:").removePrefix("!").toLongOrNull(16)?.let { p.envoyerDirect(it, emoji, m.idRadio, reaction = true).second }
             is PiloteMeshCore -> {
                 val texte = ReactionsRadio.ecrire(emoji, m.texteRadio, m.horodatageRadio,
@@ -185,11 +195,15 @@ class MessagerieRadio(private val app: Application) {
         val maj = _conversations.value.mapValues { (_, liste) ->
             liste.map { m ->
                 val a = accuses.firstOrNull { it.id == m.idRadio && m.moi && m.idRadio != 0L } ?: return@map m
-                val statut = when (a.statut) { StatutAccuse.RECU -> StatutEnvoiRadio.RECU; StatutAccuse.RELAYE -> StatutEnvoiRadio.RELAYE; StatutAccuse.ECHEC -> StatutEnvoiRadio.ECHEC }
+                val statut = when (a.statut) {
+                    StatutAccuse.RECU -> StatutEnvoiRadio.RECU; StatutAccuse.RELAYE -> StatutEnvoiRadio.RELAYE
+                    StatutAccuse.ECHEC -> StatutEnvoiRadio.ECHEC; StatutAccuse.ESSAI -> StatutEnvoiRadio.NOUVEL_ESSAI
+                }
                 // Un accusé de relais arrivé après la réception ne la défait pas.
                 if (m.statut == StatutEnvoiRadio.RECU && statut != StatutEnvoiRadio.RECU) return@map m
                 change = true
-                m.copy(statut = statut, delaiMs = a.delaiMs ?: m.delaiMs)
+                m.copy(statut = statut, delaiMs = a.delaiMs ?: m.delaiMs, raison = if (statut == StatutEnvoiRadio.ECHEC) a.raison else null,
+                    essai = a.tentative ?: m.essai, essais = a.tentatives ?: m.essais)
             }
         }
         if (change) { _conversations.value = maj; sauver() }
@@ -217,6 +231,31 @@ class MessagerieRadio(private val app: Application) {
             }
         }
         if (change) { _conversations.value = maj; sauver() }
+    }
+
+    /** MeshCore (28/11/2026) : une copie de mon message de canal, relayée par un répéteur. */
+    fun joindreEchos(echos: List<Pair<Long, fr.assistacrise.mobile.lien.CheminEntendu>>) {
+        if (echos.isEmpty()) return
+        var change = false
+        val maj = _conversations.value.mapValues { (_, liste) ->
+            liste.map { m ->
+                if (!m.moi || m.idRadio == 0L) return@map m
+                val nouveaux = echos.filter { it.first == m.idRadio }
+                    .map { (_, c) -> fr.assistacrise.mobile.domaine.TrajetRadio(c.relais, c.snr, c.rssi) }
+                    .filter { t -> m.trajets.none { it.relais == t.relais } }
+                if (nouveaux.isEmpty()) m else { change = true; m.copy(trajets = (m.trajets + nouveaux).take(24)) }
+            }
+        }
+        if (change) { _conversations.value = maj; sauver() }
+    }
+
+    /** Renvoie un message non remis (28/11/2026) : l'ancien disparaît, le nouveau part. */
+    suspend fun renvoyer(cle: String, m: Message): Boolean {
+        val liste = _conversations.value[cle] ?: return false
+        if (!m.moi) return false
+        _conversations.value = _conversations.value + (cle to liste.filterNot { it === m || it == m })
+        sauver()
+        return envoyer(cle, m.texte, m.repondA)
     }
 
     /** Pose une réaction sur le message `id` de la conversation ; faux si le message n'y est plus. */

@@ -1,0 +1,280 @@
+package fr.assistacrise.mobile.lien.meshcore
+
+import fr.assistacrise.mobile.domaine.sha256
+import fr.assistacrise.mobile.lien.depuisHex
+import fr.assistacrise.mobile.lien.enHex
+import fr.assistacrise.mobile.lien.poserU32
+import fr.assistacrise.mobile.lien.u32
+
+/** Déchiffre un bloc AES-128 en mode ECB (16 octets). Fourni par la plate-forme (javax.crypto sur
+ * Android) : le code commun n'embarque pas d'AES. */
+fun interface AesEcb {
+    fun dechiffrer(cle: ByteArray, bloc: ByteArray): ByteArray
+}
+
+/**
+ * Les petites fonctions des applications MeshCore (28/11/2026), d'après le firmware
+ * (meshcore-dev/MeshCore : examples/companion_radio/MyMesh.cpp, src/helpers/BaseChatMesh.cpp,
+ * src/Utils.cpp, src/helpers/SensorManager.h) et la bibliothèque CayenneLPP 1.6.1 qu'il utilise.
+ */
+object OutilsMeshCore {
+    object Cmd {
+        const val GET_CONTACT_BY_KEY = 30
+        const val SEND_TELEMETRY_REQ = 39
+        const val SEND_PATH_DISCOVERY_REQ = 52
+        const val GET_STATS = 56
+        const val SET_AUTOADD_CONFIG = 58
+        const val GET_AUTOADD_CONFIG = 59
+    }
+
+    object Rep {
+        const val STATS = 24
+        const val AUTOADD_CONFIG = 25
+        /** Un contact connu s'est annoncé de nouveau : clé (32). */
+        const val ADVERT = 0x80
+        /** Le chemin vers un contact a changé : clé (32). */
+        const val PATH_UPDATED = 0x81
+        const val TELEMETRY_RESPONSE = 0x8B
+        const val PATH_DISCOVERY_RESPONSE = 0x8D
+        /** Carnet plein : le plus ancien contact (non favori) a été remplacé — clé (32). */
+        const val CONTACT_DELETED = 0x8F
+        /** Carnet plein, rien n'a pu être remplacé. */
+        const val CONTACTS_FULL = 0x90
+    }
+
+    // ── Contacts ──────────────────────────────────────────────────────────────────────────
+
+    fun contactParCle(pubkeyHex: String): ByteArray = byteArrayOf(Cmd.GET_CONTACT_BY_KEY.toByte()) + pubkeyHex.depuisHex().copyOf(32)
+
+    /** La clé (32 octets) que portent ADVERT, PATH_UPDATED et CONTACT_DELETED. */
+    fun lireCle(t: ByteArray): String? = if (t.size >= 33) t.copyOfRange(1, 33).enHex() else null
+
+    /** `CMD_ADD_UPDATE_CONTACT` : clé, type, drapeaux (bit 0 = favori), longueur et chemin (64),
+     * nom (32), dernière annonce, latitude et longitude (micro-degrés). */
+    fun ecrireContact(c: AdminMeshCore.Contact, drapeaux: Int = c.drapeaux): ByteArray {
+        val t = ByteArray(1 + 32 + 3 + 64 + 32 + 12)
+        t[0] = AdminMeshCore.Cmd.ADD_UPDATE_CONTACT.toByte()
+        c.pubkeyHex.depuisHex().copyOf(32).copyInto(t, 1)
+        t[33] = c.type.toByte()
+        t[34] = drapeaux.toByte()
+        t[35] = (if (c.longueurChemin < 0) 0xff else ((c.largeurChemin - 1).coerceIn(0, 3) shl 6) or (c.longueurChemin and 0x3f)).toByte()
+        c.chemin.copyOf(minOf(c.chemin.size, 64)).copyInto(t, 36)
+        c.nom.encodeToByteArray().copyOf(31).copyInto(t, 100)
+        t.poserU32(132, c.derniereAnnonce)
+        t.poserU32(136, kotlin.math.round(c.latitude * 1e6).toLong() and 0xffffffffL)
+        t.poserU32(140, kotlin.math.round(c.longitude * 1e6).toLong() and 0xffffffffL)
+        return t
+    }
+
+    const val FAVORI = 0x01
+    fun estFavori(c: AdminMeshCore.Contact) = c.drapeaux and FAVORI != 0
+
+    /** Ajout automatique des contacts (`autoadd_config`) : bit 0 remplacer le plus ancien non
+     * favori quand le carnet est plein ; bits 1 à 4 compagnons, répéteurs, salons, capteurs. Les
+     * types ne comptent qu'en ajout manuel (sinon tout est ajouté). */
+    data class AjoutAuto(val config: Int, val sautsMax: Int) {
+        val remplacerLePlusAncien: Boolean get() = config and 0x01 != 0
+        fun type(t: Int): Boolean = config and (1 shl t) != 0
+    }
+
+    fun demanderAjoutAuto() = byteArrayOf(Cmd.GET_AUTOADD_CONFIG.toByte())
+    fun ecrireAjoutAuto(a: AjoutAuto) = byteArrayOf(Cmd.SET_AUTOADD_CONFIG.toByte(), a.config.toByte(), a.sautsMax.coerceIn(0, 64).toByte())
+    fun lireAjoutAuto(t: ByteArray): AjoutAuto? =
+        if (t.size >= 3 && (t[0].toInt() and 0xff) == Rep.AUTOADD_CONFIG) AjoutAuto(t[1].toInt() and 0xff, t[2].toInt() and 0xff) else null
+
+    // ── Carte de contact au format des applications officielles ────────────────────────────
+
+    /** `meshcore://contact/add?name=…&public_key=…&type=…` (FAQ MeshCore § 7.5). */
+    fun lienContact(nom: String, pubkeyHex: String, type: Int): String =
+        "meshcore://contact/add?name=${encoder(nom)}&public_key=${pubkeyHex.lowercase()}&type=$type"
+
+    sealed class Lien {
+        data class Contact(val nom: String, val pubkeyHex: String, val type: Int) : Lien()
+        data class Canal(val nom: String, val secret: ByteArray) : Lien()
+    }
+
+    /** Lit un lien `meshcore://contact/add?…` ou `meshcore://channel/add?…` ; null sinon. */
+    fun lireLien(texte: String): Lien? {
+        val t = texte.trim()
+        val (chemin, requete) = t.removePrefix("meshcore://").split("?", limit = 2).takeIf { it.size == 2 } ?: return null
+        val p = requete.split("&").mapNotNull { it.split("=", limit = 2).takeIf { kv -> kv.size == 2 } }
+            .associate { (k, v) -> k to decoder(v) }
+        return when (chemin.trimEnd('/')) {
+            "contact/add" -> {
+                val cle = p["public_key"]?.takeIf { it.length == 64 && it.all { c -> c.isDigit() || c.lowercaseChar() in 'a'..'f' } } ?: return null
+                Lien.Contact(p["name"].orEmpty().take(31), cle.lowercase(), p["type"]?.toIntOrNull()?.takeIf { it in 1..4 } ?: 1)
+            }
+            "channel/add" -> {
+                val secret = p["secret"]?.takeIf { it.length == 32 }?.depuisHex()?.takeIf { it.size == 16 } ?: return null
+                Lien.Canal(p["name"].orEmpty().take(31), secret)
+            }
+            else -> null
+        }
+    }
+
+    /** Ajoute le contact d'un lien : chemin inconnu (le premier message partira en inondation). */
+    fun ajouterDepuisLien(l: Lien.Contact): ByteArray = ecrireContact(AdminMeshCore.Contact(
+        pubkeyHex = l.pubkeyHex, type = l.type, drapeaux = 0, longueurChemin = -1, nom = l.nom,
+        derniereAnnonce = 0, latitude = 0.0, longitude = 0.0))
+
+    private fun encoder(s: String): String = buildString {
+        for (b in s.encodeToByteArray()) {
+            val c = b.toInt() and 0xff
+            if (c.toChar().let { it.isLetterOrDigit() && c < 128 } || c.toChar() in "-_.~") append(c.toChar())
+            else append('%').append(c.toString(16).uppercase().padStart(2, '0'))
+        }
+    }
+
+    private fun decoder(s: String): String {
+        val octets = ArrayList<Byte>()
+        var i = 0
+        fun hex(c: Char) = c.isDigit() || c.lowercaseChar() in 'a'..'f'
+        while (i < s.length) {
+            val c = s[i]
+            if (c == '%' && i + 2 <= s.lastIndex && hex(s[i + 1]) && hex(s[i + 2])) {
+                octets.add(s.substring(i + 1, i + 3).toInt(16).toByte()); i += 3
+            } else if (c == '+') {
+                octets.add(' '.code.toByte()); i++
+            } else {
+                octets.addAll(c.toString().encodeToByteArray().toList()); i++
+            }
+        }
+        return octets.toByteArray().decodeToString()
+    }
+
+    // ── Télémétrie d'un contact ────────────────────────────────────────────────────────────
+
+    /** `CMD_SEND_TELEMETRY_REQ` vers un contact : code, trois octets réservés, clé (32). */
+    fun demanderTelemetrie(pubkeyHex: String): ByteArray = byteArrayOf(Cmd.SEND_TELEMETRY_REQ.toByte(), 0, 0, 0) + pubkeyHex.depuisHex().copyOf(32)
+
+    /** Une mesure Cayenne LPP : canal (1 = l'appareil lui-même, 2 et plus = capteurs), nature, valeur. */
+    data class Mesure(val canal: Int, val nature: Nature, val valeur: Double, val latitude: Double? = null, val longitude: Double? = null)
+
+    enum class Nature(val libelle: String, val unite: String) {
+        TENSION("Tension", "V"), TEMPERATURE("Température", "°C"), HUMIDITE("Humidité", "%"), PRESSION("Pression", "hPa"),
+        POSITION("Position", ""), ALTITUDE("Altitude", "m"), COURANT("Courant", "A"), PUISSANCE("Puissance", "W"),
+        POURCENTAGE("Pourcentage", "%"), LUMINOSITE("Luminosité", "lx"), ANALOGIQUE("Valeur", ""),
+    }
+
+    /** `PUSH_CODE_TELEMETRY_RESPONSE` : code, réservé, préfixe de clé (6), puis la charge LPP. */
+    fun lireTelemetrie(t: ByteArray): Pair<String, List<Mesure>>? {
+        if (t.size < 8 || (t[0].toInt() and 0xff) != Rep.TELEMETRY_RESPONSE) return null
+        return t.copyOfRange(2, 8).enHex() to lireLpp(t.copyOfRange(8, t.size))
+    }
+
+    /** Cayenne LPP (ElectronicCats 1.6.1) : canal, type, puis la valeur en grand-boutiste. Un type
+     * inconnu arrête la lecture (sa taille n'est pas connue). */
+    fun lireLpp(o: ByteArray): List<Mesure> {
+        val mesures = ArrayList<Mesure>()
+        fun ent(debut: Int, n: Int, signe: Boolean): Long {
+            var v = 0L
+            for (k in 0 until n) v = (v shl 8) or (o[debut + k].toLong() and 0xff)
+            if (signe && (v and (1L shl (8 * n - 1))) != 0L) v -= (1L shl (8 * n))
+            return v
+        }
+        var i = 0
+        while (i + 2 <= o.size) {
+            val canal = o[i].toInt() and 0xff
+            val type = o[i + 1].toInt() and 0xff
+            val d = i + 2
+            val taille = when (type) { 104, 120 -> 1; 136 -> 9; 116, 103, 115, 121, 117, 128, 101, 2 -> 2; else -> return mesures }
+            if (d + taille > o.size) return mesures
+            mesures += when (type) {
+                116 -> Mesure(canal, Nature.TENSION, ent(d, 2, false) / 100.0)
+                103 -> Mesure(canal, Nature.TEMPERATURE, ent(d, 2, true) / 10.0)
+                104 -> Mesure(canal, Nature.HUMIDITE, ent(d, 1, false) / 2.0)
+                115 -> Mesure(canal, Nature.PRESSION, ent(d, 2, false) / 10.0)
+                121 -> Mesure(canal, Nature.ALTITUDE, ent(d, 2, true).toDouble())
+                117 -> Mesure(canal, Nature.COURANT, ent(d, 2, false) / 1000.0)
+                128 -> Mesure(canal, Nature.PUISSANCE, ent(d, 2, false).toDouble())
+                120 -> Mesure(canal, Nature.POURCENTAGE, ent(d, 1, false).toDouble())
+                101 -> Mesure(canal, Nature.LUMINOSITE, ent(d, 2, false).toDouble())
+                2 -> Mesure(canal, Nature.ANALOGIQUE, ent(d, 2, true) / 100.0)
+                // GPS : latitude et longitude (1e-4 degré), altitude (1e-2 m), trois octets signés chacune.
+                else -> Mesure(canal, Nature.POSITION, ent(d + 6, 3, true) / 100.0, ent(d, 3, true) / 10_000.0, ent(d + 3, 3, true) / 10_000.0)
+            }
+            i = d + taille
+        }
+        return mesures
+    }
+
+    // ── Statistiques de la radio connectée ─────────────────────────────────────────────────
+
+    fun demanderStats(type: Int) = byteArrayOf(Cmd.GET_STATS.toByte(), type.toByte())
+
+    data class Stats(
+        val batterieMv: Int? = null, val enMarcheS: Long? = null, val fileEmission: Int? = null,
+        val bruitDbm: Int? = null, val dernierRssi: Int? = null, val dernierSnr: Float? = null,
+        val emissionS: Long? = null, val receptionS: Long? = null,
+        val recus: Long? = null, val emis: Long? = null, val emisInondation: Long? = null, val emisDirect: Long? = null,
+        val recusInondation: Long? = null, val recusDirect: Long? = null, val erreursReception: Long? = null,
+        val luesMs: Long = 0,
+    )
+
+    /** `RESP_CODE_STATS` (24) : sous-type 0 (cœur), 1 (radio), 2 (paquets), petit-boutiste. */
+    fun lireStats(t: ByteArray, avant: Stats?, maintenant: Long): Stats? {
+        if (t.size < 2 || (t[0].toInt() and 0xff) != Rep.STATS) return null
+        val s = avant ?: Stats()
+        fun u16(i: Int) = (t[i].toInt() and 0xff) or ((t[i + 1].toInt() and 0xff) shl 8)
+        return when (t[1].toInt()) {
+            0 -> if (t.size < 11) null else s.copy(batterieMv = u16(2), enMarcheS = t.u32(4), fileEmission = t[10].toInt() and 0xff, luesMs = maintenant)
+            1 -> if (t.size < 14) null else s.copy(bruitDbm = u16(2).toShort().toInt(), dernierRssi = t[4].toInt(), dernierSnr = t[5] / 4f,
+                emissionS = t.u32(6), receptionS = t.u32(10), luesMs = maintenant)
+            2 -> if (t.size < 30) null else s.copy(recus = t.u32(2), emis = t.u32(6), emisInondation = t.u32(10), emisDirect = t.u32(14),
+                recusInondation = t.u32(18), recusDirect = t.u32(22), erreursReception = t.u32(26), luesMs = maintenant)
+            else -> null
+        }
+    }
+
+    // ── Découverte du chemin vers un contact ───────────────────────────────────────────────
+
+    /** `CMD_SEND_PATH_DISCOVERY_REQ` : code, 0, clé (32). La radio interroge le contact en
+     * inondation ; sa réponse rapporte le chemin aller et le chemin retour. */
+    fun decouvrirChemin(pubkeyHex: String) = byteArrayOf(Cmd.SEND_PATH_DISCOVERY_REQ.toByte(), 0) + pubkeyHex.depuisHex().copyOf(32)
+
+    data class CheminDecouvert(val aller: List<String>, val retour: List<String>, val ms: Long)
+
+    /** `PUSH_CODE_PATH_DISCOVERY_RESPONSE` : code, réservé, préfixe (6), puis deux chemins, chacun
+     * précédé de son octet de longueur (6 bits bas : nombre de relais ; 2 hauts : largeur − 1). */
+    fun lireCheminDecouvert(t: ByteArray, maintenant: Long): Pair<String, CheminDecouvert>? {
+        if (t.size < 10 || (t[0].toInt() and 0xff) != Rep.PATH_DISCOVERY_RESPONSE) return null
+        var i = 8
+        fun chemin(): List<String>? {
+            if (i >= t.size) return null
+            val octet = t[i++].toInt() and 0xff
+            if (octet == 0xff) return emptyList()
+            val largeur = (octet shr 6) + 1
+            val n = octet and 0x3f
+            if (i + n * largeur > t.size) return null
+            return (0 until n).map { k -> t.copyOfRange(i + k * largeur, i + (k + 1) * largeur).enHex() }.also { i += n * largeur }
+        }
+        val aller = chemin() ?: return null
+        val retour = chemin() ?: emptyList()
+        return t.copyOfRange(2, 8).enHex() to CheminDecouvert(aller, retour, maintenant)
+    }
+
+    // ── Copies relayées de mes messages de canal ───────────────────────────────────────────
+
+    /** L'empreinte d'un canal (premier octet de SHA-256 du secret), en tête de chaque trame. */
+    fun empreinteCanal(secret: ByteArray): Int = sha256(secret).first().toInt() and 0xff
+
+    /**
+     * Le texte d'une trame de canal entendue, si elle est chiffrée avec ce secret : charge =
+     * [empreinte][MAC (2)][chiffré, blocs de 16] ; clair = horodatage (4, petit-boutiste), type,
+     * « Nom: texte », zéros de bourrage. Rend (horodatage, texte), ou null.
+     */
+    fun dechiffrerCanal(charge: ByteArray, secret: ByteArray, aes: AesEcb): Pair<Long, String>? {
+        if (charge.size < 3 + 16 || (charge.size - 3) % 16 != 0) return null
+        if ((charge[0].toInt() and 0xff) != empreinteCanal(secret)) return null
+        val cle = secret.copyOf(16)
+        val clair = ByteArray(charge.size - 3)
+        for (b in 0 until clair.size / 16) {
+            val bloc = runCatching { aes.dechiffrer(cle, charge.copyOfRange(3 + b * 16, 3 + (b + 1) * 16)) }.getOrNull() ?: return null
+            if (bloc.size != 16) return null
+            bloc.copyInto(clair, b * 16)
+        }
+        if ((clair[4].toInt() and 0xff) shr 2 != 0) return null
+        val fin = (5 until clair.size).firstOrNull { clair[it] == 0.toByte() } ?: clair.size
+        return clair.u32(0) to clair.copyOfRange(5, fin).decodeToString()
+    }
+}

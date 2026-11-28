@@ -43,7 +43,42 @@ data class MessageConversationRadio(
     val trajets: List<TrajetRadio> = emptyList(),
     /** MeshCore : désigne la charge du message, pour y joindre les copies relayées entendues ensuite. */
     val signatureRadio: String? = null,
+    /** Message envoyé (28/11/2026) : pourquoi il n'a pas été remis, en clair. */
+    val raison: String? = null,
+    /** Message direct MeshCore renvoyé faute d'accusé : (essai en cours, nombre d'essais). */
+    val essai: Int? = null,
+    val essais: Int? = null,
 ) {
+    /** Mon message de canal MeshCore : les répéteurs qu'on a entendus le relayer (le dernier relais
+     * de chaque copie entendue, sans doublon). */
+    val repeteursEntendus: List<String> get() = trajets.mapNotNull { it.relais.lastOrNull() }.distinct()
+
+    /**
+     * Ce qu'est devenu un message que j'ai envoyé, comme les applications officielles :
+     * « relayé par 3 répéteurs », « reçu ✓ en 1,2 s », « nouvel essai 2/4 », « non remis : … ».
+     * `maintenant` : passé 30 s sans copie relayée, un message de canal MeshCore n'a été entendu
+     * relayé par personne. `canal` : conversation de canal (sinon message direct).
+     */
+    fun etatEnvoi(maintenant: Long, canal: Boolean, meshCore: Boolean): String {
+        if (!moi) return ""
+        if (!envoye) return "non parti"
+        val n = repeteursEntendus.size
+        return when (statut) {
+            StatutEnvoiRadio.RECU -> StatutEnvoiRadio.RECU.libelle + (delaiMs?.let { " en " + ((kotlin.math.round(it / 100.0) / 10.0).toString().replace('.', ',')) + " s" } ?: "")
+            // Meshtastic, canal : personne n'a retransmis — des voisins muets l'ont peut-être entendu.
+            StatutEnvoiRadio.ECHEC -> if (canal && raison?.startsWith("aucun voisin") == true) "envoyé · $raison"
+                                      else "non remis" + (raison?.let { " : $it" } ?: "")
+            StatutEnvoiRadio.NOUVEL_ESSAI -> "pas d'accusé, nouvel essai" + (if (essai != null && essais != null) " $essai/$essais" else "")
+            StatutEnvoiRadio.RELAYE -> if (canal) "relayé dans le réseau" else "relayé, accusé du destinataire attendu"
+            else -> when {
+                canal && meshCore && n > 0 -> "relayé par $n répéteur" + (if (n > 1) "s" else "")
+                canal && meshCore && maintenant - horodatage > 30_000 -> "envoyé · aucun relais entendu"
+                !canal && idRadio != 0L -> "envoyé, accusé attendu"
+                else -> StatutEnvoiRadio.PARTI.libelle
+            }
+        }
+    }
+
     /** Le texte qui a circulé sur la radio. */
     val texteRadio: String get() = texteEmis ?: texte
 
@@ -74,4 +109,6 @@ enum class StatutEnvoiRadio(val libelle: String) {
     RELAYE("relayé"),
     RECU("reçu ✓"),
     ECHEC("non remis"),
+    /** Message direct MeshCore sans accusé à temps : la radio le renvoie (28/11/2026). */
+    NOUVEL_ESSAI("nouvel essai"),
 }
