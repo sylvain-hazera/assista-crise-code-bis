@@ -1,5 +1,5 @@
 diff --git a/examples/companion_radio/MyMesh.cpp b/examples/companion_radio/MyMesh.cpp
-index f32ea67..abedf39 100644
+index f32ea67a..abedf39f 100644
 --- a/examples/companion_radio/MyMesh.cpp
 +++ b/examples/companion_radio/MyMesh.cpp
 @@ -932,7 +932,11 @@ MyMesh::MyMesh(mesh::Radio &radio, mesh::RNG &rng, mesh::RTCClock &rtc, SimpleMe
@@ -15,10 +15,10 @@ index f32ea67..abedf39 100644
  #ifdef SX126X_RX_BOOSTED_GAIN
    _prefs.rx_boosted_gain = SX126X_RX_BOOSTED_GAIN;
 diff --git a/variants/heltec_v3/platformio.ini b/variants/heltec_v3/platformio.ini
-index 06c0285..38725d9 100644
+index 06c02856..63603df9 100644
 --- a/variants/heltec_v3/platformio.ini
 +++ b/variants/heltec_v3/platformio.ini
-@@ -383,3 +383,12 @@ lib_deps =
+@@ -383,3 +383,43 @@ lib_deps =
  extends = Heltec_lora32_v3
  build_src_filter = ${Heltec_lora32_v3.build_src_filter}
    +<../examples/kiss_modem/>
@@ -31,3 +31,34 @@ index 06c0285..38725d9 100644
 +  -D LORA_CR=8
 +  -D CLIENT_REPEAT_ON_BY_DEFAULT=1
 +  -D 'ALLOWED_REPEAT_FREQ_RANGE={ 869618, 869618 },'
++
++; Hybride Wi-Fi + USB (29/11/2026) : memes ecarts, avec l'interface Wi-Fi (TCP 5000) en plus de
++; l'USB. Aucun identifiant Wi-Fi dans le firmware : `set wifi.ssid` / `set wifi.pwd` par l'USB
++; (CMD_RUN_CLI_COMMAND). Pas de WIFI_DEBUG_LOGGING : il ecrit sur le port USB et casserait le
++; protocole binaire.
++[env:Heltec_v3_companion_radio_wifi_usb_hybride]
++extends = Heltec_lora32_v3
++build_flags =
++  ${Heltec_lora32_v3.build_flags}
++  -I examples/companion_radio/ui-new
++  -D ENABLE_WIFI_INTERFACE
++  -D ENABLE_USB_INTERFACE
++  -D MAX_CONTACTS=350
++  -D MAX_GROUP_CHANNELS=40
++  -D DISPLAY_CLASS=SSD1306Display
++  -D WIFI_SSID='""'
++  -D WIFI_PWD='""'
++  -D OFFLINE_QUEUE_SIZE=256
++  -D LORA_CR=8
++  -D CLIENT_REPEAT_ON_BY_DEFAULT=1
++  -D 'ALLOWED_REPEAT_FREQ_RANGE={ 869618, 869618 },'
++build_src_filter = ${Heltec_lora32_v3.build_src_filter}
++  +<helpers/ui/SSD1306Display.cpp>
++  +<helpers/ui/MomentaryButton.cpp>
++  +<helpers/esp32/*.cpp>
++  +<helpers/wifi/*.cpp>
++  +<../examples/companion_radio/*.cpp>
++  +<../examples/companion_radio/ui-new/*.cpp>
++lib_deps =
++  ${Heltec_lora32_v3.lib_deps}
++  densaugeo/base64 @ ~1.4.0

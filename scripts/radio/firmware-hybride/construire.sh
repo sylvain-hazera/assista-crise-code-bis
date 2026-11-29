@@ -4,7 +4,8 @@
 # de repeteur sur la frequence du reseau. Deux ecarts au code officiel, rien d'autre :
 #  - la repetition est permise sur 869,618 MHz (le code officiel la limite a 433 / 869,495 / 918) ;
 #  - elle est active par defaut, et CR8 comme nos autres noeuds (869,618 / 62,5 / SF8 / CR8 / 22 dBm).
-# Compile dans un conteneur jetable, sortie dans ./sortie (firmware.bin + image complete).
+# Deux variantes : USB seul, et Wi-Fi + USB (identifiants Wi-Fi reglees apres coup par l'USB).
+# Compile dans un conteneur jetable, sortie dans ./sortie.
 #   scripts/radio/firmware-hybride/construire.sh
 set -euo pipefail
 ICI="$(cd "$(dirname "$0")" && pwd)"
@@ -19,8 +20,10 @@ nice -n 15 docker run --rm --name firmware-hybride --memory 3g --cpus 2 --user "
   -e HOME=/travail -v "$TRAVAIL":/travail -w /travail/MeshCore python:3.12 sh -c '
     export PATH=/travail/.local/bin:$PATH
     command -v pio >/dev/null || pip install -q --user --disable-pip-version-check platformio==6.1.18
-    pio run -e Heltec_v3_companion_radio_usb_hybride 2>&1 | tail -15'
-B=.pio/build/Heltec_v3_companion_radio_usb_hybride
-cp "$B/firmware.bin" "$ICI/sortie/heltec_v3_hybride-$COMMIT.bin"
-[ -f "$B/firmware-merged.bin" ] && cp "$B/firmware-merged.bin" "$ICI/sortie/heltec_v3_hybride-$COMMIT-complet.bin"
+    pio run -e Heltec_v3_companion_radio_usb_hybride -e Heltec_v3_companion_radio_wifi_usb_hybride 2>&1 | tail -15'
+for e in usb wifi_usb; do
+  B=.pio/build/Heltec_v3_companion_radio_${e}_hybride
+  cp "$B/firmware.bin" "$ICI/sortie/heltec_v3_${e}_hybride-$COMMIT.bin"
+  cp "$B/bootloader.bin" "$B/partitions.bin" "$ICI/sortie/"
+done
 ls -l "$ICI/sortie"; sha256sum "$ICI"/sortie/*.bin
