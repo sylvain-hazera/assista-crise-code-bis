@@ -13820,6 +13820,35 @@ class EtatObservateurMeshCore(EnvironmentScopedModel):
         constraints = [models.UniqueConstraint(fields=["pubkey_hex", "environment"], name="etat_observateur_unique")]
 
 
+class MesureRadioMeshCore(EnvironmentScopedModel):
+    """Santé radio d'un nœud MeshCore dans le temps (29/11/2026) : nos companions (statistiques
+    lues par le pont, `get_stats_*`) et les observateurs MQTT (leurs messages d'état). Sert le
+    bilan par nœud du tableau radio, comme la télémétrie côté Meshtastic. Les compteurs
+    (`antenne_tx_s`, `paquets_recus`…) sont cumulés depuis le démarrage du nœud ; l'écran en tire
+    des écarts. Un état de matériel radio, aucune donnée personnelle ; purgé à 30 jours."""
+
+    class Source(models.TextChoices):
+        COMPAGNON = "COMPAGNON", "Companion (pont)"
+        OBSERVATEUR = "OBSERVATEUR", "Observateur MQTT"
+
+    pubkey_hex = models.CharField(max_length=64)
+    source = models.CharField(max_length=12, choices=Source.choices)
+    horodatage = models.DateTimeField()
+    batterie_mv = models.IntegerField(null=True, blank=True)
+    bruit_de_fond = models.IntegerField(null=True, blank=True, help_text="dBm")
+    en_marche_s = models.BigIntegerField(null=True, blank=True)
+    antenne_tx_s = models.BigIntegerField(null=True, blank=True)
+    antenne_rx_s = models.BigIntegerField(null=True, blank=True)
+    paquets_recus = models.BigIntegerField(null=True, blank=True)
+    paquets_emis = models.BigIntegerField(null=True, blank=True)
+    erreurs_reception = models.BigIntegerField(null=True, blank=True)
+    dernier_rssi = models.IntegerField(null=True, blank=True)
+    dernier_snr = models.FloatField(null=True, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["environment", "pubkey_hex", "horodatage"], name="mesure_radio_mc_idx")]
+
+
 class RevueDroits(EnvironmentScopedModel):
     """Une décision de revue des droits sur la fiche de contact d'une personne dans une
     institution (23/11/2026, core/revue_droits.py) : confirmé, ou tel droit retiré.

@@ -1,0 +1,156 @@
+@if (erreur) { <div class="message erreur" role="alert"><span class="material-icons">error_outline</span> {{ erreur }}</div> }
+@if (chargement && !bilan) { <p class="attente">Chargement…</p> }
+
+@if (bilan; as b) {
+  <section class="bloc identite">
+    <div class="titre">
+      <h2>{{ b.noeud.nom }}</h2>
+      <span class="code">{{ b.noeud.pubkey.slice(0, 16) }}</span>
+    </div>
+    <div class="roles">
+      @if (b.noeud.passerelle; as p) {
+        <span class="role" [ngClass]="p.etat === 'CONNECTE' ? 'bon' : 'faible'">
+          <span class="material-icons">router</span>
+          Passerelle {{ p.connexion }} · {{ p.etat === 'CONNECTE' ? 'connectée' : (p.etat === 'DECONNECTE' ? 'déconnectée' : (p.etat === 'ERREUR' ? 'en erreur' : 'état inconnu')) }}
+          @if (p.derniere_connexion) { <span class="discret">depuis {{ p.derniere_connexion | date:'dd/MM HH:mm' }}</span> }
+        </span>
+      }
+      @if (b.noeud.observateur; as o) {
+        <span class="role" [ngClass]="o.silencieux ? 'moyen' : 'bon'">
+          <span class="material-icons">sensors</span>
+          Observateur MQTT{{ o.iata ? ' ' + o.iata : '' }} · {{ o.silencieux ? 'silencieux' : 'publie' }}
+          <span class="discret">dernier état {{ depuis(o.recu_le) }}</span>
+        </span>
+      }
+    </div>
+    @if (b.noeud.passerelle?.erreur && b.noeud.passerelle?.etat !== 'CONNECTE') {
+      <p class="message erreur">{{ b.noeud.passerelle?.erreur }}</p>
+    }
+    <dl class="fiche">
+      <div><dt>Batterie</dt><dd>{{ tension(b.noeud.derniere_mesure?.batterie_mv) }}</dd></div>
+      <div><dt>Bruit de fond</dt><dd>{{ b.noeud.derniere_mesure?.bruit_de_fond != null ? b.noeud.derniere_mesure?.bruit_de_fond + ' dBm' : '—' }}</dd></div>
+      <div><dt>En marche depuis</dt><dd>{{ duree(b.noeud.derniere_mesure?.en_marche_s) }}</dd></div>
+      <div><dt>Erreurs de réception</dt><dd>{{ b.noeud.derniere_mesure?.erreurs_reception ?? '—' }}</dd></div>
+      <div><dt>Nœuds entendus en direct</dt><dd>{{ directs }}</dd></div>
+      <div><dt>Trames décodées</dt><dd>{{ totalTrames.toLocaleString('fr-FR') }}</dd></div>
+    </dl>
+  </section>
+
+  <section class="bloc">
+    <h2>Santé radio</h2>
+    @if (!b.nombre_mesures) {
+      <p class="attente">
+        Aucune mesure sur la période.
+        @if (b.noeud.passerelle) { Le pont relève les statistiques du companion toutes les cinq minutes (firmware 1.12 ou plus récent). }
+        @else { Cet observateur ne publie pas de valeurs de santé dans ses messages d'état. }
+      </p>
+    }
+    <div class="series">
+      <app-serie-compacte libelle="Batterie" unite="V" [points]="b.series.batterie" [debut]="b.debut" [pasS]="b.pas_s"
+        [dureeS]="dureeS" [min]="3.3" [max]="4.2" mode="valeur"></app-serie-compacte>
+      <app-serie-compacte libelle="Bruit de fond" unite="dBm" [points]="b.series.bruit_de_fond" [debut]="b.debut" [pasS]="b.pas_s"
+        [dureeS]="dureeS" [min]="-125" [max]="-90" couleur="#b45309"></app-serie-compacte>
+      <app-serie-compacte libelle="Temps d'antenne en émission" unite="%" [points]="b.series.antenne_tx" [debut]="b.debut"
+        [pasS]="b.pas_s" [dureeS]="dureeS" [max]="10" couleur="#7c3aed"></app-serie-compacte>
+      <app-serie-compacte libelle="Temps d'antenne en réception" unite="%" [points]="b.series.antenne_rx" [debut]="b.debut"
+        [pasS]="b.pas_s" [dureeS]="dureeS" [max]="25" couleur="#0e7490"></app-serie-compacte>
+      <app-serie-compacte libelle="Paquets reçus" unite="" [points]="b.series.paquets_recus" [debut]="b.debut" [pasS]="b.pas_s"
+        [dureeS]="dureeS" couleur="#047857"></app-serie-compacte>
+      <app-serie-compacte libelle="Paquets émis" unite="" [points]="b.series.paquets_emis" [debut]="b.debut" [pasS]="b.pas_s"
+        [dureeS]="dureeS" couleur="#1d4ed8"></app-serie-compacte>
+      <app-serie-compacte libelle="Trames décodées, par heure" unite="" [points]="b.series.trames_par_heure" [debut]="b.debut"
+        [pasS]="3600" [dureeS]="dureeS" couleur="#2563eb"></app-serie-compacte>
+    </div>
+    <p class="note">
+      Le bruit de fond monte quand le site est brouillé (au-dessus de -100 dBm, la portée chute). Le temps de réception
+      dit l'occupation du canal autour du nœud ; au-delà de 25 %, les collisions font perdre des messages.
+    </p>
+  </section>
+
+  <section class="bloc">
+    <h2>Nature du trafic</h2>
+    @if (!b.types.length) { <p class="attente">Aucune trame décodée sur la période.</p> }
+    @else {
+      <table>
+        @for (ty of b.types; track ty.type) {
+          <tr><td>{{ libelleType(ty.type) }} <span class="code">{{ ty.type }}</span></td>
+              <td class="nombre">{{ ty.trames.toLocaleString('fr-FR') }}</td><td class="nombre discret">{{ part(ty.trames) }} %</td></tr>
+        }
+      </table>
+    }
+  </section>
+
+  <section class="bloc">
+    <div class="titre-outils">
+      <h2>Nœuds entendus <span class="compte">{{ b.entendus.length }}</span></h2>
+      <div class="outils">
+        <input type="search" name="filtre-mc" [(ngModel)]="filtre" placeholder="Filtrer par nom ou clé" aria-label="Filtrer les nœuds">
+        <label>Trier par
+          <select name="tri-mc" [(ngModel)]="tri">
+            <option value="dernier_entendu">dernière écoute</option>
+            <option value="nom">nom</option>
+            <option value="snr">meilleur SNR</option>
+            <option value="sauts">sauts</option>
+          </select>
+        </label>
+      </div>
+    </div>
+    <div class="defile">
+      <table>
+        <thead><tr><th>Nœud</th><th>Rôle</th><th>SNR reçu</th><th>Réceptions</th><th>Sauts</th><th>Entendu</th></tr></thead>
+        <tbody>
+          @for (n of entendusAffiches; track n.prefixe) {
+            <tr>
+              <td><strong>{{ n.nom || 'inconnu' }}</strong> <span class="code">{{ n.prefixe.slice(0, 8) }}</span>
+                @if (n.tension !== null) { <span class="discret">· {{ n.tension.toFixed(2) }} V</span> }</td>
+              <td class="discret">{{ role(n.role) }}</td>
+              <td>@if (n.snr !== null) { <span class="pastille" [ngClass]="classeSnr(n.snr)">{{ snrLisible(n.snr) }}</span> }
+                  @else { <span class="discret" title="connu par relais seulement">relayé</span> }</td>
+              <td class="nombre">{{ n.receptions ?? '—' }}</td>
+              <td class="nombre">{{ n.sauts ?? '—' }}</td>
+              <td class="discret">{{ depuis(n.dernier_entendu) }}</td>
+            </tr>
+          } @empty {
+            <tr><td colspan="6" class="discret">Aucun nœud entendu sur les sept derniers jours.</td></tr>
+          }
+        </tbody>
+      </table>
+    </div>
+    <p class="note">
+      SNR reçu : le meilleur relevé par ce nœud en réception directe (sept jours). « Relayé » : contact du companion
+      connu seulement par des relais. Un nom manque quand le préfixe de clé est partagé par plusieurs nœuds connus.
+    </p>
+  </section>
+
+  @if (b.noeud.passerelle) {
+    <section class="bloc">
+      <div class="titre-outils">
+        <h2>Traceroutes</h2>
+        <button type="button" class="secondaire" (click)="lancerTraceroute()" [disabled]="tracerouteDemande">
+          {{ tracerouteDemande ? 'demandé' : 'Lancer un traceroute' }}
+        </button>
+      </div>
+      @if (messageTraceroute) { <p class="message info" role="status">{{ messageTraceroute }}</p> }
+      @for (tr of b.traceroutes; track tr.date) {
+        <div class="traceroute">
+          <div class="tr-entete">
+            <span class="discret">{{ tr.date | date:'dd/MM HH:mm' }}</span>
+            @if (tr.statut === 'ECHEC') { <span class="pastille faible">échec</span> <span class="discret">{{ tr.erreur }}</span> }
+          </div>
+          @if (tr.sauts.length) {
+            <div class="chemin">
+              <span class="noeud-chemin">{{ b.noeud.nom }}</span>
+              @for (s of tr.sauts; track $index; let dernier = $last) {
+                <span class="fleche" [ngClass]="classeSnr(s.snr)">→ {{ snrLisible(s.snr) }} →</span>
+                <span class="noeud-chemin">{{ dernier && !s.hash ? b.noeud.nom : (s.nom || s.hash || '?') }}</span>
+              }
+            </div>
+          }
+        </div>
+      } @empty {
+        <p class="discret">Aucun traceroute pour l'instant.</p>
+      }
+    </section>
+  }
+  <p class="note">Calculé le {{ b.calcule_le | date:'dd/MM/yyyy à HH:mm' }}.</p>
+}

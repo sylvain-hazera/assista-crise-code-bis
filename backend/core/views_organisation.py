@@ -147,6 +147,27 @@ class TableauRadioMeshCoreView(APIView):
         return Response(tableau_meshcore.construire(get_active_environment(request), request.query_params.get("fenetre", "24h")))
 
 
+class TableauRadioMeshCoreNoeudView(APIView):
+    """GET /api/tableau-radio-meshcore/noeud/?pubkey=<clé>&fenetre=6h|24h|7j : bilan d'UN nœud
+    MeshCore, companion ou observateur MQTT (29/11/2026, core/tableau_meshcore.bilan_noeud)."""
+
+    def get_permissions(self):
+        from .permissions import PeutAccederRadio
+        return [permissions.IsAuthenticated(), PeutAccederRadio()]
+
+    def get(self, request):
+        from . import tableau_meshcore
+        from .permissions import get_active_environment
+        pubkey = (request.query_params.get("pubkey") or "").strip().lower()
+        if not pubkey or len(pubkey) > 64 or any(c not in "0123456789abcdef" for c in pubkey):
+            raise ValidationError({"pubkey": "Clé publique hexadécimale attendue."})
+        bilan = tableau_meshcore.bilan_noeud(get_active_environment(request), pubkey,
+                                             request.query_params.get("fenetre", "24h"))
+        if bilan is None:
+            return Response({"detail": "Nœud inconnu."}, status=404)
+        return Response(bilan)
+
+
 class CentresPilotageView(APIView):
     """GET /api/pilotage/centres/?crise= : centres d'accueil, de transit et de regroupement des
     moyens de la crise (23/11/2026, core/pilotage_centres.py)."""

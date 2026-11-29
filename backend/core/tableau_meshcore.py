@@ -101,6 +101,7 @@ def construire(environment, fenetre="24h", maintenant=None):
     return {
         "fenetre": fenetre if fenetre in FENETRES else "24h",
         "calcule_le": maintenant.isoformat(),
+        "noeuds_bilan": noeuds_a_bilan(environment),
         "trafic": {
             "total": sum(par_type.values()),
             "par_type": sorted(({"type": t or "INCONNU", "trames": n} for t, n in par_type.items()), key=lambda x: -x["trames"]),
@@ -138,4 +139,227 @@ def construire(environment, fenetre="24h", maintenant=None):
             "nom": s.nom, "type": s.type_source, "actif": s.actif, "etat": s.dernier_etat,
             "derniere_connexion": s.derniere_connexion.isoformat() if s.derniere_connexion else None,
         } for s in SourceObservateurMeshCore.objects.filter(environment=environment).order_by("nom")],
+    }
+
+
+# ── Bilan d'UN nœud (29/11/2026) ────────────────────────────────────────────────────────────
+# Comme le tableau d'une passerelle Meshtastic (core/tableau_radio.py), pour un companion ou un
+# observateur MQTT : sa santé dans le temps (MesureRadioMeshCore), son trafic, ce qu'il entend,
+# et ses traceroutes s'il est l'un de nos companions.
+
+#: fenêtre -> pas de regroupement des séries
+PAS_NOEUD = {"6h": datetime.timedelta(minutes=10), "24h": datetime.timedelta(minutes=30),
+             "7j": datetime.timedelta(hours=3)}
+
+
+def _seau(instant, debut, pas):
+    return debut + ((instant - debut) // pas) * pas
+
+
+def _moyennes(points, debut, pas, facteur=1.0):
+    seaux = {}
+    for instant, valeur in points:
+        if valeur is not None and instant >= debut:
+            seaux.setdefault(_seau(instant, debut, pas), []).append(valeur * facteur)
+    return [{"t": t.isoformat(), "v": round(sum(v) / len(v), 2)} for t, v in sorted(seaux.items())]
+
+
+def _ecarts(points, debut, pas):
+    """Compteurs cumulés -> quantité par pas. Un compteur qui redescend = redémarrage."""
+    seaux, precedent = {}, None
+    for instant, valeur in points:
+        if valeur is None:
+            continue
+        if precedent is not None and instant >= debut:
+            cle = _seau(instant, debut, pas)
+            seaux[cle] = seaux.get(cle, 0) + (valeur - precedent if valeur >= precedent else valeur)
+        precedent = valeur
+    return [{"t": t.isoformat(), "v": v} for t, v in sorted(seaux.items())]
+
+
+def _taux(points, debut, pas):
+    """Secondes d'antenne cumulées -> pourcentage du temps, moyenné par pas."""
+    taux, precedent = [], None
+    for instant, valeur in points:
+        if valeur is None:
+            continue
+        if precedent is not None:
+            duree = (instant - precedent[0]).total_seconds()
+            if duree > 0 and valeur >= precedent[1]:
+                taux.append((instant, min(100.0, (valeur - precedent[1]) / duree * 100)))
+        precedent = (instant, valeur)
+    return _moyennes(taux, debut, pas)
+
+
+def _identites(prefixes, environment):
+    """préfixe -> {nom, role} quand UN seul nœud connu porte ce préfixe ; sinon absent (on ne
+    choisit pas au hasard entre deux homonymes de préfixe)."""
+    from django.db.models import Q
+
+    from .models import CompagnonMeshCore, ContactMeshCore, EtatObservateurMeshCore, NoeudPublicMeshCore
+
+    prefixes = sorted({p.lower() for p in prefixes if p})[:400]
+    if not prefixes:
+        return {}
+    filtre = Q()
+    for p in prefixes:
+        filtre |= Q(pubkey_hex__startswith=p)
+    connus = {}  # clé complète -> (nom, rôle)
+    for cle, nom, role in NoeudPublicMeshCore.objects.filter(filtre, environment=environment).values_list(
+            "pubkey_hex", "nom", "role"):
+        connus.setdefault(cle.lower(), (nom, (role or "").upper()))
+    for c in ContactMeshCore.objects.filter(filtre, environment=environment).only("pubkey_hex", "nom", "type_contact"):
+        ancien = connus.get(c.pubkey_hex.lower())
+        if ancien is None or not ancien[0]:
+            connus[c.pubkey_hex.lower()] = (c.nom, c.type_contact)
+    for cle, nom in EtatObservateurMeshCore.objects.filter(filtre, environment=environment).values_list("pubkey_hex", "origine"):
+        connus.setdefault(cle.lower(), (nom, "OBSERVATEUR"))
+    for cle, nom in CompagnonMeshCore.objects.filter(filtre).values_list("pubkey_hex", "nom"):
+        connus[cle.lower()] = (nom, "PASSERELLE")
+    resultat = {}
+    for p in prefixes:
+        candidats = [v for cle, v in connus.items() if cle.startswith(p)]
+        if len(candidats) == 1:
+            resultat[p] = {"nom": candidats[0][0] or "", "role": candidats[0][1] or ""}
+    return resultat
+
+
+def noeuds_a_bilan(environment):
+    """Les nœuds dont on peut faire le bilan : nos companions (clé connue) et les observateurs
+    qui publient leur état, réunis par clé (un companion peut aussi être observateur)."""
+    from .models import CompagnonMeshCore, EtatObservateurMeshCore
+
+    noeuds = {}
+    for c in CompagnonMeshCore.objects.filter(environment=environment, actif=True).exclude(pubkey_hex=None).exclude(pubkey_hex=""):
+        noeuds[c.pubkey_hex.lower()] = {"pubkey": c.pubkey_hex.lower(), "nom": c.nom, "passerelle": True,
+                                        "observateur": False, "etat": c.dernier_etat}
+    for e in EtatObservateurMeshCore.objects.filter(environment=environment).order_by("-recu_le")[:100]:
+        n = noeuds.setdefault(e.pubkey_hex, {"pubkey": e.pubkey_hex, "nom": e.origine or e.pubkey_hex[:12],
+                                             "passerelle": False, "observateur": False, "etat": None})
+        n["observateur"] = True
+    return sorted(noeuds.values(), key=lambda n: (not n["passerelle"], n["nom"].lower()))
+
+
+def bilan_noeud(environment, pubkey, fenetre="24h", maintenant=None):
+    from .models import (
+        CompagnonMeshCore, CompteurPaquetsMeshCore, ContactMeshCore, EtatObservateurMeshCore, LiaisonMeshCore,
+        MesureRadioMeshCore, SourceLiaisonMeshtastic, StatutTraceroute, TracerouteMeshCore,
+    )
+
+    cle = (pubkey or "").lower()[:64]
+    maintenant = maintenant or timezone.now()
+    fenetre = fenetre if fenetre in FENETRES else "24h"
+    duree, pas = FENETRES[fenetre], PAS_NOEUD[fenetre]
+    debut = maintenant - duree
+
+    compagnon = CompagnonMeshCore.objects.filter(environment=environment, pubkey_hex__iexact=cle).first()
+    etat = EtatObservateurMeshCore.objects.filter(environment=environment, pubkey_hex=cle).first()
+    if compagnon is None and etat is None:
+        return None
+
+    # ── Santé dans le temps ──
+    # Un nœud à la fois companion et observateur : les mesures du pont, plus fréquentes et
+    # complètes, priment ; à défaut, celles de l'observateur.
+    mesures = MesureRadioMeshCore.objects.filter(environment=environment, pubkey_hex=cle,
+                                                 horodatage__gte=debut - pas).order_by("horodatage")
+    if compagnon is not None and mesures.filter(source=MesureRadioMeshCore.Source.COMPAGNON).exists():
+        mesures = mesures.filter(source=MesureRadioMeshCore.Source.COMPAGNON)
+    lignes = list(mesures.values("horodatage", "batterie_mv", "bruit_de_fond", "antenne_tx_s", "antenne_rx_s",
+                                 "paquets_recus", "paquets_emis", "erreurs_reception", "en_marche_s"))
+    serie = lambda champ: [(m["horodatage"], m[champ]) for m in lignes]  # noqa: E731
+    derniere = lignes[-1] if lignes else None
+
+    compteurs = CompteurPaquetsMeshCore.objects.filter(environment=environment, recepteur_pubkey_hex=cle,
+                                                       heure__gte=debut - datetime.timedelta(hours=1))
+    par_type, par_heure = defaultdict(int), defaultdict(int)
+    for c in compteurs.values("type_paquet", "nombre", "heure"):
+        par_type[c["type_paquet"] or "INCONNU"] += c["nombre"]
+        par_heure[c["heure"]] += c["nombre"]
+
+    series = {
+        "batterie": _moyennes(serie("batterie_mv"), debut, pas, 0.001),
+        "bruit_de_fond": _moyennes(serie("bruit_de_fond"), debut, pas),
+        "antenne_tx": _taux(serie("antenne_tx_s"), debut, pas),
+        "antenne_rx": _taux(serie("antenne_rx_s"), debut, pas),
+        "paquets_recus": _ecarts(serie("paquets_recus"), debut, pas),
+        "paquets_emis": _ecarts(serie("paquets_emis"), debut, pas),
+        "trames_par_heure": [{"t": h.isoformat(), "v": n} for h, n in sorted(par_heure.items())],
+    }
+
+    # ── Ce qu'il entend en direct (SNR mesuré) ──
+    liaisons = list(LiaisonMeshCore.objects.filter(
+        environment=environment, recepteur_pubkey_hex=cle, source=SourceLiaisonMeshtastic.RF,
+        dernier_vu__gte=maintenant - datetime.timedelta(days=7)).order_by("-dernier_vu")[:300])
+    contacts = {}
+    if compagnon is not None:
+        for c in ContactMeshCore.objects.filter(compagnon=compagnon).only(
+                "pubkey_hex", "nom", "type_contact", "nombre_sauts", "dernier_advert", "tension_batterie_v"):
+            contacts[c.pubkey_hex.lower()] = c
+    identites = _identites([l.emetteur_prefixe_hex for l in liaisons], environment)
+    entendus, vus = [], set()
+    for l in liaisons:
+        p = l.emetteur_prefixe_hex.lower()
+        contact = next((c for k, c in contacts.items() if k.startswith(p)), None)
+        ident = identites.get(p, {})
+        if contact is not None:
+            vus.add(contact.pubkey_hex.lower())
+        entendus.append({
+            "prefixe": p, "nom": (contact.nom if contact else ident.get("nom")) or "",
+            "role": (contact.type_contact if contact else ident.get("role")) or "",
+            "snr": l.snr, "receptions": l.nombre, "dernier_entendu": l.dernier_vu.isoformat(),
+            "sauts": contact.nombre_sauts if contact else None,
+            "tension": contact.tension_batterie_v if contact else None,
+        })
+    # Les contacts du companion jamais entendus en direct : connus par relais seulement.
+    for k, c in contacts.items():
+        if k in vus or c.dernier_advert is None or c.dernier_advert < maintenant - datetime.timedelta(days=7):
+            continue
+        entendus.append({"prefixe": k[:8], "nom": c.nom or "", "role": c.type_contact, "snr": None, "receptions": None,
+                         "dernier_entendu": c.dernier_advert.isoformat(), "sauts": c.nombre_sauts,
+                         "tension": c.tension_batterie_v})
+
+    # ── Traceroutes (nos companions seulement) ──
+    traceroutes = []
+    if compagnon is not None:
+        hashes = set()
+        traces = list(TracerouteMeshCore.objects.filter(compagnon=compagnon).exclude(
+            statut=StatutTraceroute.EN_ATTENTE).order_by("-date_creation")[:15])
+        for t in traces:
+            for saut in t.chemin or []:
+                if isinstance(saut, dict) and saut.get("hash"):
+                    hashes.add(str(saut["hash"]).lower())
+        noms_hash = _identites(hashes, environment)
+        for t in traces:
+            sauts = [{"hash": str(s.get("hash") or "").lower(), "snr": s.get("snr"),
+                      "nom": noms_hash.get(str(s.get("hash") or "").lower(), {}).get("nom", "")}
+                     for s in (t.chemin or []) if isinstance(s, dict)]
+            traceroutes.append({"date": (t.date_reponse or t.date_creation).isoformat(), "statut": t.statut,
+                                "erreur": t.erreur or "", "sauts": sauts})
+
+    return {
+        "fenetre": fenetre, "pas_s": int(pas.total_seconds()), "debut": debut.isoformat(),
+        "calcule_le": maintenant.isoformat(),
+        "noeud": {
+            "pubkey": cle,
+            "nom": compagnon.nom if compagnon else (etat.origine or cle[:12]),
+            "passerelle": None if compagnon is None else {
+                "id": str(compagnon.id), "connexion": compagnon.connexion_type, "etat": compagnon.dernier_etat,
+                "derniere_connexion": compagnon.derniere_connexion.isoformat() if compagnon.derniere_connexion else None,
+                "erreur": compagnon.derniere_erreur or "",
+            },
+            "observateur": None if etat is None else {
+                "iata": etat.iata, "nom": etat.origine, "recu_le": etat.recu_le.isoformat(),
+                "silencieux": maintenant - etat.recu_le > SILENCE,
+            },
+            "derniere_mesure": None if derniere is None else {
+                "horodatage": derniere["horodatage"].isoformat(), "batterie_mv": derniere["batterie_mv"],
+                "bruit_de_fond": derniere["bruit_de_fond"], "en_marche_s": derniere["en_marche_s"],
+                "erreurs_reception": derniere["erreurs_reception"],
+            },
+        },
+        "nombre_mesures": len(lignes),
+        "series": series,
+        "types": sorted(({"type": t, "trames": n} for t, n in par_type.items()), key=lambda x: -x["trames"]),
+        "entendus": entendus,
+        "traceroutes": traceroutes,
     }

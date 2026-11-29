@@ -1,7 +1,9 @@
 import { Component, OnInit } from '@angular/core';
 import { DatePipe } from '@angular/common';
+import { FormsModule } from '@angular/forms';
 
-import { FenetreMeshCore, TableauMeshCore, TableauMeshCoreService } from './tableau-meshcore.service';
+import { BilanNoeudMeshCoreComponent } from './bilan-noeud-meshcore.component';
+import { FenetreMeshCore, NoeudBilanMeshCore, TableauMeshCore, TableauMeshCoreService } from './tableau-meshcore.service';
 
 /** Ce que veut dire chaque type de trame MeshCore, pour qui ne lit pas le protocole. */
 const TYPES: Record<string, string> = {
@@ -18,7 +20,7 @@ const TYPES: Record<string, string> = {
 @Component({
   selector: 'app-tableau-meshcore',
   standalone: true,
-  imports: [DatePipe],
+  imports: [DatePipe, FormsModule, BilanNoeudMeshCoreComponent],
   templateUrl: './tableau-meshcore.component.html',
   styleUrl: './tableau-meshcore.component.scss',
 })
@@ -27,6 +29,8 @@ export class TableauMeshCoreComponent implements OnInit {
     { valeur: '6h', libelle: '6 h' }, { valeur: '24h', libelle: '24 h' }, { valeur: '7j', libelle: '7 jours' },
   ];
   fenetre: FenetreMeshCore = '24h';
+  /** Clé du nœud dont on affiche le bilan ; vide = tout le réseau (29/11/2026). */
+  noeud = '';
   tableau: TableauMeshCore | null = null;
   chargement = false;
   erreur: string | null = null;
@@ -55,6 +59,11 @@ export class TableauMeshCoreComponent implements OnInit {
   nb(n: number): string { return (n ?? 0).toLocaleString('fr-FR'); }
 
   libelleType(t: string): string { return TYPES[t] ?? t.toLowerCase(); }
+
+  etiquette(n: NoeudBilanMeshCore): string {
+    const roles = [n.passerelle ? 'passerelle' : '', n.observateur ? 'observateur MQTT' : ''].filter(Boolean).join(' + ');
+    return n.passerelle && n.etat && n.etat !== 'CONNECTE' ? `${roles} (${n.etat.toLowerCase()})` : roles;
+  }
 
   /** Hauteur relative d'une barre de la courbe (le plus haut = 100 %). */
   hauteur(n: number): number {

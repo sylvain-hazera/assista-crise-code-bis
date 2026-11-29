@@ -84,8 +84,9 @@ def message_paquet(log_data, origine, cle, maintenant=None):
     return message
 
 
-def message_etat(origine, cle, statut="online", modele=None, firmware=None, radio=None, maintenant=None):
-    return {
+def message_etat(origine, cle, statut="online", modele=None, firmware=None, radio=None, maintenant=None,
+                 stats=None):
+    message = {
         "status": statut,
         "timestamp": _horodatage(maintenant),
         "origin": origine,
@@ -95,6 +96,15 @@ def message_etat(origine, cle, statut="online", modele=None, firmware=None, radi
         "radio": radio or "unknown",
         "client_version": VERSION_CLIENT,
     }
+    # Noms lus par CoreScope dans `stats` (battery_mv, uptime_secs, noise_floor, tx_air_secs,
+    # rx_air_secs, packets_sent, packets_recv, recv_errors) : ceux du companion, renommés là où
+    # ils diffèrent (recv, sent).
+    if stats:
+        renommes = {"recv": "packets_recv", "sent": "packets_sent"}
+        message["stats"] = {renommes.get(k, k): v for k, v in stats.items()
+                            if k in ("battery_mv", "uptime_secs", "noise_floor", "tx_air_secs", "rx_air_secs",
+                                     "recv", "sent", "recv_errors", "last_rssi", "last_snr")}
+    return message
 
 
 def radio_depuis_self_info(self_info):
@@ -122,6 +132,7 @@ class PublieurObservateur:
         self.cle = None
         self.origine = None
         self.modele = self.firmware = self.radio = None
+        self.stats = None
 
     def identifier(self, cle, origine, modele=None, firmware=None, radio=None):
         if not cle:
@@ -173,8 +184,8 @@ class PublieurObservateur:
     def publier_etat(self, statut="online"):
         if self.cle is None:
             return False
-        return self._publier("status", message_etat(self.origine, self.cle, statut,
-                                                    self.modele, self.firmware, self.radio))
+        return self._publier("status", message_etat(self.origine, self.cle, statut, self.modele, self.firmware,
+                                                    self.radio, stats=self.stats if statut == "online" else None))
 
     def arreter(self):
         if self.client is None:

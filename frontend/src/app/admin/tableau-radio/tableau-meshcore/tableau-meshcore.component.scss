@@ -29,3 +29,6 @@ tr.silencieux td { color: var(--ac-text-muted, #6b7280); }
 .puce { margin-left: .3rem; font-size: .72rem; padding: .05rem .4rem; border-radius: 999px; background: #ffedd5; color: #9a3412; }
 .liaisons, .sources { margin: 0; padding-left: 1.1rem; font-size: .9rem; display: flex; flex-direction: column; gap: .2rem; }
 .message.erreur { display: flex; gap: .4rem; align-items: center; padding: .6rem .8rem; border-radius: 6px; background: #fef2f2; color: #b91c1c; }
+.vue { display: inline-flex; align-items: center; gap: .5rem; font-size: .9rem;
+  select { font: inherit; padding: .35rem .5rem; border: 1px solid var(--ac-border, #d1d5db); border-radius: 6px;
+           background: var(--ac-surface, #fff); color: inherit; max-width: 100%; } }

@@ -1,8 +1,13 @@
 <div class="barre">
-  <p class="explication">
-    Ce que rapportent les observateurs MQTT, le flux et la cartographie CoreScope (meshstats) et vos companions :
-    trames décodées, liaisons, relais publics, état des observateurs.
-  </p>
+  <label class="vue">
+    Bilan
+    <select name="noeud-mc" [(ngModel)]="noeud" aria-label="Réseau entier ou un nœud">
+      <option value="">Tout le réseau</option>
+      @for (n of tableau?.noeuds_bilan ?? []; track n.pubkey) {
+        <option [value]="n.pubkey">{{ n.nom }} — {{ etiquette(n) }}</option>
+      }
+    </select>
+  </label>
   <div class="fenetres" role="group" aria-label="Période">
     @for (f of fenetres; track f.valeur) {
       <button type="button" [class.actif]="fenetre === f.valeur" [attr.aria-pressed]="fenetre === f.valeur" (click)="choisir(f.valeur)">{{ f.libelle }}</button>
@@ -10,10 +15,20 @@
   </div>
 </div>
 
+@if (!noeud) {
+  <p class="explication">
+    Ce que rapportent les observateurs MQTT, le flux et la cartographie CoreScope (meshstats) et vos companions :
+    trames décodées, liaisons, relais publics, état des observateurs. Choisissez une passerelle ou un observateur
+    pour son bilan détaillé.
+  </p>
+}
+@if (noeud) {
+  <app-bilan-noeud-meshcore [pubkey]="noeud" [fenetre]="fenetre" />
+}
 @if (erreur) { <div class="message erreur" role="alert"><span class="material-icons">error_outline</span> {{ erreur }}</div> }
 @if (chargement && !tableau) { <p class="attente">Chargement…</p> }
 
-@if (tableau; as t) {
+@if (tableau; as t) { @if (!noeud) {
   <div class="chiffres">
     <div class="chiffre"><strong>{{ nb(t.trafic.total) }}</strong><span>trames décodées</span></div>
     <div class="chiffre"><strong>{{ nb(t.liaisons.emetteurs_entendus) }}</strong><span>émetteurs entendus</span></div>
@@ -122,4 +137,5 @@
     }
   </section>
   <p class="note">Calculé le {{ t.calcule_le | date:'dd/MM/yyyy à HH:mm' }}.</p>
+}
 }

@@ -7,6 +7,7 @@ import { TableauMeshCore } from './tableau-meshcore.service';
 
 const TABLEAU: TableauMeshCore = {
   fenetre: '24h', calcule_le: '2026-11-23T14:00:00Z',
+  noeuds_bilan: [{ pubkey: '8e'.repeat(32), nom: 'FR40SAUG-SH3', passerelle: true, observateur: false, etat: 'CONNECTE' }],
   trafic: {
     total: 12345, pas_heures: 1,
     par_type: [{ type: 'REQ', trames: 10000 }, { type: 'ADVERT', trames: 2345 }],
@@ -37,6 +38,24 @@ describe('TableauMeshCoreComponent', () => {
     expect(fixture.componentInstance.hauteur(7345)).toBe(100);
     fixture.componentInstance.choisir('7j');
     http.expectOne(r => r.params.get('fenetre') === '7j').flush(TABLEAU);
+    http.verify();
+  });
+
+  it('propose le bilan de chaque passerelle et le charge à la demande', () => {
+    TestBed.configureTestingModule({ imports: [TableauMeshCoreComponent], providers: [provideHttpClient(), provideHttpClientTesting()] });
+    const http = TestBed.inject(HttpTestingController);
+    const fixture = TestBed.createComponent(TableauMeshCoreComponent);
+    fixture.detectChanges();
+    http.expectOne(r => r.url.endsWith('/tableau-radio-meshcore/')).flush(TABLEAU);
+    fixture.detectChanges();
+    const options = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('select[name="noeud-mc"] option'))
+      .map(o => o.textContent?.trim());
+    expect(options).toEqual(['Tout le réseau', 'FR40SAUG-SH3 — passerelle']);
+    fixture.componentInstance.noeud = '8e'.repeat(32);
+    fixture.detectChanges();
+    http.expectOne(r => r.url.endsWith('/tableau-radio-meshcore/noeud/') && r.params.get('pubkey') === '8e'.repeat(32));
+    // Le bilan remplace la vue du réseau.
+    expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('Relais publics');
     http.verify();
   });
 });

@@ -21179,8 +21179,9 @@ class CompagnonMeshCoreViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelView
         # aux ponts, pas à tout compte authentifié (voir EstComptePont).
         # 19/11/2026 : les trames observées et les traceroutes deviennent des liaisons sur la
         # carte radio. Un compte quelconque pourrait y fabriquer un réseau : pont seulement.
+        # 29/11/2026 : les statistiques radio du companion alimentent son bilan : pont seulement.
         if self.action in ('canaux_a_provisionner', 'canaux_pour_decodage_logiciel',
-                           'rapporter_observations', 'rapporter_traceroute'):
+                           'rapporter_observations', 'rapporter_traceroute', 'rapporter_statistiques'):
             return [EstComptePont()]
         # `rapporter_etat`, `signaler_canaux_detectes`, `canaux_a_liberer`,
         # `rapporter_canal_libere`, `rapporter_batterie`, `traceroutes_a_executer`,
@@ -21423,6 +21424,23 @@ class CompagnonMeshCoreViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelView
             liaisons = liaisons_d_un_traceroute(trace.chemin, compagnon.pubkey_hex, compagnon.environment,
                                                 trace.date_reponse)
         return Response({"ok": True, "liaisons": liaisons})
+
+    @action(detail=True, methods=['post'], url_path='rapporter-statistiques')
+    def rapporter_statistiques(self, request, pk=None):
+        """Santé radio du companion (29/11/2026) : ce que le pont lit par get_stats_core,
+        get_stats_radio et get_stats_packets, toutes les cinq minutes -- bruit de fond, temps
+        d'antenne, paquets reçus et émis. Historique du bilan par nœud (core/mesures_meshcore.py)."""
+        from .mesures_meshcore import enregistrer_mesure
+        from .models import MesureRadioMeshCore
+
+        compagnon = self.get_object()
+        if not compagnon.pubkey_hex:
+            return Response({"detail": "Clé publique du companion encore inconnue."}, status=status.HTTP_409_CONFLICT)
+        if not isinstance(request.data, dict):
+            return Response({"detail": "Un objet est attendu."}, status=status.HTTP_400_BAD_REQUEST)
+        mesure = enregistrer_mesure(compagnon.pubkey_hex, MesureRadioMeshCore.Source.COMPAGNON, request.data,
+                                    compagnon.environment)
+        return Response({"enregistree": mesure is not None})
 
     @action(detail=True, methods=['post'], url_path='rapporter-observations')
     def rapporter_observations(self, request, pk=None):

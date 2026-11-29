@@ -61,6 +61,11 @@ class TestMessages(unittest.TestCase):
         # Jamais le texte qu'un canal connu permet de déchiffrer.
         self.assertNotIn("texte dechiffre", json.dumps(m))
 
+    def test_etat_avec_stats_au_format_corescope(self):
+        m = om.message_etat("x", CLE, stats={"battery_mv": 4157, "recv": 5, "sent": 2, "queue_len": 0})
+        self.assertEqual(m["stats"], {"battery_mv": 4157, "packets_recv": 5, "packets_sent": 2})
+        self.assertNotIn("stats", om.message_etat("x", CLE))
+
     def test_paquet_sans_trame_valable(self):
         for log in (None, {}, {"payload": ""}, {"payload": "abc"}, {"payload": "zz"}):
             self.assertIsNone(om.message_paquet(log, "x", CLE))

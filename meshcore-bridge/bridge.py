@@ -384,6 +384,12 @@ class DjangoClient:
             "POST", f"/compagnons-meshcore/{compagnon_id}/rapporter-traceroute/", json=payload,
         )
 
+    async def rapporter_statistiques(self, compagnon_id, statistiques):
+        """Santé radio du companion (29/11/2026) : bruit de fond, temps d'antenne, paquets --
+        historique du bilan par nœud du tableau radio. Central seulement, comme les trames."""
+        await self._request_central("POST", f"/compagnons-meshcore/{compagnon_id}/rapporter-statistiques/",
+                                    json=statistiques)
+
     async def rapporter_observations(self, compagnon_id, observations):
         """Trames radio entendues par le companion, avec leur SNR (19/11/2026) : le serveur en
         tire les liaisons (dernier relais -> nous), les chemins et la répartition du trafic."""
@@ -1056,6 +1062,48 @@ async def boucle_batterie_compagnon(meshcore, django, compagnon_id):
             logger.exception("Échec du cycle de lecture de la batterie du companion.")
 
 
+STATISTIQUES_INTERVAL_SECONDS = int(os.environ.get("STATISTIQUES_INTERVAL_SECONDS", "300"))
+
+
+async def lire_statistiques(meshcore):
+    """Statistiques du companion (get_stats_core / _radio / _packets, firmware 1.12+), réunies
+    à plat : battery_mv, uptime_secs, noise_floor, last_rssi, last_snr, tx_air_secs,
+    rx_air_secs, recv, sent, recv_errors... Un firmware trop ancien répond par une erreur : on
+    rend ce qu'on a eu, ou None."""
+    reunies = {}
+    for nom in ("get_stats_core", "get_stats_radio", "get_stats_packets"):
+        commande = getattr(meshcore.commands, nom, None)
+        if commande is None:
+            continue
+        try:
+            resultat = await commande()
+        except Exception:
+            logger.debug("%s indisponible.", nom, exc_info=True)
+            continue
+        if resultat is None or resultat.type == EventType.ERROR or not isinstance(resultat.payload, dict):
+            continue
+        for cle, valeur in resultat.payload.items():
+            if isinstance(valeur, (int, float)) and not isinstance(valeur, bool):
+                reunies.setdefault(cle, valeur)
+    return reunies or None
+
+
+async def boucle_statistiques(meshcore, django, compagnon_id, observateur=None):
+    """Toutes les cinq minutes : les statistiques radio du companion vers le serveur (bilan par
+    nœud) et, s'il est observateur, dans son état MQTT (`stats`, que CoreScope lit)."""
+    while True:
+        try:
+            statistiques = await lire_statistiques(meshcore)
+            if statistiques:
+                if observateur is not None:
+                    observateur.stats = statistiques
+                await django.rapporter_statistiques(compagnon_id, statistiques)
+        except Exception as erreur:
+            if not isinstance(erreur, CentralInjoignable):
+                logger.exception("Échec du cycle des statistiques du companion.")
+        await asyncio.sleep(STATISTIQUES_INTERVAL_SECONDS)
+
+
 async def boucle_traceroutes(meshcore, django, compagnon_id):
     """Exécute les diagnostics traceroute demandés depuis l'interface (voir
     CompagnonMeshCoreViewSet.lancer_traceroute) -- un paquet de trace en diffusion
@@ -1240,6 +1288,7 @@ async def executer_une_session(django, observateur=None):
     tache_admin = asyncio.create_task(boucle_taches_admin(meshcore, django, COMPAGNON_ID))
     tache_observations = asyncio.create_task(boucle_rapport_observations(django, COMPAGNON_ID, observations))
     tache_etat_observateur = asyncio.create_task(boucle_etat_observateur(observateur)) if observateur is not None else None
+    tache_statistiques = asyncio.create_task(boucle_statistiques(meshcore, django, COMPAGNON_ID, observateur))
     try:
         await deconnecte.wait()
     finally:
@@ -1258,6 +1307,7 @@ async def executer_une_session(django, observateur=None):
         tache_observations.cancel()
         if tache_etat_observateur is not None:
             tache_etat_observateur.cancel()
+        tache_statistiques.cancel()
         try:
             await django.rapporter_etat(COMPAGNON_ID, "DECONNECTE")
         except Exception:

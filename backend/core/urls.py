@@ -400,7 +400,7 @@ router.register(r'candidatures-association', CandidatureAssociationViewSet)
 
 from .views_organisation import (  # noqa: E402
     CentrePilotageView, CentresPilotageView, EtatCentreView, OrganisationView, RevueDroitsDecisionView, RevueDroitsExportView,
-    RevueDroitsView, SituationPilotageView, TableauRadioMeshCoreView,
+    RevueDroitsView, SituationPilotageView, TableauRadioMeshCoreView, TableauRadioMeshCoreNoeudView,
 )
 
 urlpatterns = [
@@ -499,6 +499,7 @@ urlpatterns = [
     path('revue-droits/decision/', RevueDroitsDecisionView.as_view(), name='revue-droits-decision'),
     path('revue-droits/export/', RevueDroitsExportView.as_view(), name='revue-droits-export'),
     path('tableau-radio-meshcore/', TableauRadioMeshCoreView.as_view(), name='tableau-radio-meshcore'),
+    path('tableau-radio-meshcore/noeud/', TableauRadioMeshCoreNoeudView.as_view(), name='tableau-radio-meshcore-noeud'),
     # Messagerie interne (23/11/2026, core/views_conversations.py) : remplace Matrix.
     path('conversations/', views_conversations.ConversationsView.as_view(), name='conversations'),
     path('conversations/<uuid:ident>/messages/', views_conversations.MessagesConversationView.as_view(), name='conversation-messages'),

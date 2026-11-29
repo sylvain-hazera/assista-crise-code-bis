@@ -236,4 +236,9 @@ def enregistrer_etat(message, environment=Environment.PROD, maintenant=None):
         defaults={"iata": (message.iata or "")[:10], "origine": str(origine)[:60] if isinstance(origine, str) else "",
                   "mesures": mesures, "recu_le": maintenant or timezone.now()},
     )
+    # Historique pour le bilan par nœud du tableau radio (29/11/2026).
+    from .mesures_meshcore import enregistrer_mesure
+    from .models import MesureRadioMeshCore
+    enregistrer_mesure(etat.pubkey_hex, MesureRadioMeshCore.Source.OBSERVATEUR, message.donnees, environment,
+                       etat.recu_le)
     return etat

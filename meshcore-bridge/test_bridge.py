@@ -86,3 +86,30 @@ class TestDoublonsRadio(unittest.TestCase):
             asyncio.run(ecouteurs[bridge.EventType.RX_LOG_DATA](Evenement(chemin)))
         self.assertEqual(len(envoyes), 1)
         self.assertEqual(envoyes[0][2], bridge.cle_radio(1764000000, "Léa: route coupée"))
+
+
+class TestStatistiques(unittest.TestCase):
+    """29/11/2026 : les trois lectures de statistiques réunies à plat, erreurs ignorées."""
+
+    def test_reunion_et_firmware_ancien(self):
+        import asyncio
+        from types import SimpleNamespace
+        from meshcore import EventType
+
+        def rep(payload, type_=EventType.OK):
+            async def f():
+                return SimpleNamespace(type=type_, payload=payload)
+            return f
+
+        async def panne():
+            raise RuntimeError("non supporté")
+
+        commandes = SimpleNamespace(
+            get_stats_core=rep({"battery_mv": 4157, "uptime_secs": 870, "drapeau": True}),
+            get_stats_radio=rep({"noise_floor": -116, "tx_air_secs": 3}),
+            get_stats_packets=panne,
+        )
+        stats = asyncio.run(bridge.lire_statistiques(SimpleNamespace(commands=commandes)))
+        self.assertEqual(stats, {"battery_mv": 4157, "uptime_secs": 870, "noise_floor": -116, "tx_air_secs": 3})
+        rien = SimpleNamespace(commands=SimpleNamespace(get_stats_core=rep({}, EventType.ERROR)))
+        self.assertIsNone(asyncio.run(bridge.lire_statistiques(rien)))

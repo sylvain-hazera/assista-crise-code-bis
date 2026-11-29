@@ -56,6 +56,9 @@ export class SerieCompacteComponent implements OnChanges {
   @Input() mode: 'uni' | 'valeur' = 'uni';
   /** Valeur pleine hauteur ; absente, c'est le maximum observé. */
   @Input() max: number | null = null;
+  /** Valeur au ras du fond (0 par défaut) : -125 pour un bruit de fond en dBm, 3,3 V pour une
+   *  batterie lithium. */
+  @Input() min: number | null = null;
 
   readonly largeur = 600;
   readonly hauteur = 34;
@@ -66,11 +69,12 @@ export class SerieCompacteComponent implements OnChanges {
     const debut = Date.parse(this.debut);
     const nb = Math.max(1, Math.round(this.dureeS / this.pasS));
     const l = this.largeur / nb;
-    const plafond = this.max ?? Math.max(1, ...this.points.map(p => p.v));
+    const plancher = this.min ?? 0;
+    const plafond = this.max ?? Math.max(plancher + 1, ...this.points.map(p => p.v));
     this.derniere = this.points.length ? this.points[this.points.length - 1].v : null;
     this.barres = this.points.map(p => {
       const rang = Math.min(nb - 1, Math.max(0, Math.floor((Date.parse(p.t) - debut) / 1000 / this.pasS)));
-      const part = Math.max(0, Math.min(1, p.v / plafond));
+      const part = Math.max(0, Math.min(1, (p.v - plancher) / (plafond - plancher || 1)));
       return {
         x: rang * l + 0.5, l: Math.max(1, l - 1), h: Math.max(1.5, part * this.hauteur),
         couleur: this.mode === 'valeur' ? SerieCompacteComponent.rougeAuVert(part) : this.couleur,
