@@ -28,6 +28,7 @@ import httpx
 from meshcore import EventType, MeshCore
 
 import admin_meshcore
+import observateur_mqtt
 
 logger = logging.getLogger("meshcore-bridge")
 
@@ -555,7 +556,7 @@ class DejaVus:
 
 
 def enregistrer_ecouteurs(meshcore, django, compagnon_id, sur_deconnexion, canaux_idx_map, canaux_detectes_compteur, canaux_virtuels_par_hash,
-                          observations=None):
+                          observations=None, observateur=None):
     """`canaux_idx_map` (dict canal_idx -> canal_id, partagé avec boucle_provisionnement_canaux)
     permet de rattacher un message de canal entrant au bon CanalMeshCore — un canal n'a pas
     d'identité serveur à ce niveau protocolaire, seulement un index local (voir
@@ -627,6 +628,11 @@ def enregistrer_ecouteurs(meshcore, django, compagnon_id, sur_deconnexion, canau
         physiquement ni virtuellement) d'un canal déjà reconnu (évite de le compter deux fois)."""
         if observations is not None:
             noter_observation(observations, event.payload)
+        if observateur is not None:
+            try:
+                observateur.publier_paquet(event.payload)
+            except Exception:
+                logger.exception("Publication MQTT de l'observateur.")
         if event.attributes.get("payload_type") != 5:
             return
         payload = event.payload or {}
@@ -1143,7 +1149,34 @@ async def boucle_nettoyage_canaux(meshcore, django, compagnon_id):
         await asyncio.sleep(NETTOYAGE_CANAUX_POLL_INTERVAL_SECONDS)
 
 
-async def executer_une_session(django):
+async def identifier_observateur(meshcore, observateur, pubkey):
+    """Démarre (ou garde) la publication MQTT, avec le nom, le modèle, le firmware et les
+    réglages radio du companion -- lus à chaque session, ils changent après un flash."""
+    self_info = getattr(meshcore, "self_info", None) or {}
+    modele = firmware = None
+    try:
+        info = await meshcore.commands.send_device_query()
+        if info and info.type == EventType.DEVICE_INFO:
+            modele = (info.payload or {}).get("model")
+            firmware = (info.payload or {}).get("ver")
+    except Exception:
+        logger.exception("Requête d'appareil pour l'observateur (non bloquant).")
+    # L'état « online » part de lui-même à la connexion au broker (PublieurObservateur).
+    observateur.identifier(pubkey, self_info.get("name"), modele, firmware,
+                           observateur_mqtt.radio_depuis_self_info(self_info))
+
+
+async def boucle_etat_observateur(observateur):
+    """Signe de vie régulier : CoreScope ne compte que les états non retenus."""
+    while True:
+        await asyncio.sleep(observateur.config["intervalle_etat"])
+        try:
+            observateur.publier_etat("online")
+        except Exception:
+            logger.exception("Publication de l'état de l'observateur.")
+
+
+async def executer_une_session(django, observateur=None):
     try:
         meshcore = await connecter_meshcore()
     except Exception as exc:
@@ -1183,8 +1216,10 @@ async def executer_une_session(django):
     meshcore.set_decrypt_channel_logs(True)
     # Trames entendues, rapportées chaque minute (19/11/2026) : voir noter_observation.
     observations = []
+    if observateur is not None:
+        await identifier_observateur(meshcore, observateur, pubkey)
     enregistrer_ecouteurs(meshcore, django, COMPAGNON_ID, deconnecte, canaux_idx_map, canaux_detectes_compteur, canaux_virtuels_par_hash,
-                          observations=observations)
+                          observations=observations, observateur=observateur)
     # Le firmware ne pousse jamais un message reçu de lui-même : il émet juste un événement
     # MESSAGES_WAITING, et CONTACT_MSG_RECV/CHANNEL_MSG_RECV ne sont émis qu'en réponse à une
     # commande explicite get_msg(). Sans cet appel, les écouteurs ci-dessus ne se déclenchent
@@ -1204,6 +1239,7 @@ async def executer_une_session(django):
     tache_traceroutes = asyncio.create_task(boucle_traceroutes(meshcore, django, COMPAGNON_ID))
     tache_admin = asyncio.create_task(boucle_taches_admin(meshcore, django, COMPAGNON_ID))
     tache_observations = asyncio.create_task(boucle_rapport_observations(django, COMPAGNON_ID, observations))
+    tache_etat_observateur = asyncio.create_task(boucle_etat_observateur(observateur)) if observateur is not None else None
     try:
         await deconnecte.wait()
     finally:
@@ -1220,6 +1256,8 @@ async def executer_une_session(django):
         tache_traceroutes.cancel()
         tache_admin.cancel()
         tache_observations.cancel()
+        if tache_etat_observateur is not None:
+            tache_etat_observateur.cancel()
         try:
             await django.rapporter_etat(COMPAGNON_ID, "DECONNECTE")
         except Exception:
@@ -1236,12 +1274,16 @@ async def main():
         "Démarrage du service-pont MeshCore — companion %s, connexion %s.",
         COMPAGNON_ID, CONNEXION_TYPE,
     )
+    config_observateur = observateur_mqtt.config_depuis_env()
+    observateur = observateur_mqtt.PublieurObservateur(config_observateur) if config_observateur else None
     try:
         while True:
-            await executer_une_session(django)
+            await executer_une_session(django, observateur)
             logger.warning("Nouvelle tentative de connexion dans %ds...", RECONNECT_DELAY_SECONDS)
             await asyncio.sleep(RECONNECT_DELAY_SECONDS)
     finally:
+        if observateur is not None:
+            observateur.arreter()
         await django.aclose()
 
 

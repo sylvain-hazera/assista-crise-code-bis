@@ -2,3 +2,4 @@ meshcore
 httpx>=0.27
 zeroconf
 pyserial-asyncio-fast
+paho-mqtt>=2.0

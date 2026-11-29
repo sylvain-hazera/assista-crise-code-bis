@@ -368,6 +368,27 @@ services:
     networks: [back]
     depends_on: [backend]
 
+  # Deuxième passerelle (29/11/2026) : FR40SAUG-SH3, Heltec V3 au firmware hybride
+  # (scripts/radio/firmware-hybride), branché sur le NAS de Saugnac-et-Muret et joint par son
+  # Wi-Fi (adresse à réserver dans la box). Un pont par companion : même image et même compte que
+  # le pont Bureau, seuls le companion et sa connexion changent. Il publie aussi ce qu'il entend
+  # vers la carte communautaire (observateur MQTT, meshcore-bridge/observateur_mqtt.py) ; les
+  # identifiants du broker sont dans meshcore-observateur-sh3.env, jamais dans le dépôt.
+  meshcore-bridge-sh3:
+    <<: *service
+    image: assista-crise-meshcore-bridge:prod
+    container_name: ac_meshcore_bridge_sh3
+    env_file:
+      - { path: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/meshcore-bridge.env", format: raw }
+      - { path: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/meshcore-observateur-sh3.env", format: raw }
+    environment:
+      - COMPAGNON_ID=f8ae810d-57b4-4946-9a1f-64e43be187a9
+      - MESHCORE_CONNEXION_TYPE=TCP
+      - MESHCORE_TCP_HOST=10.255.255.42
+      - MESHCORE_TCP_PORT=5000
+    networks: [back]
+    depends_on: [backend]
+
   meshcore-proxy:                       # partage le compagnon MeshCore (un seul client TCP à la fois)
     <<: *service
     image: assista-crise-meshcore-proxy:prod

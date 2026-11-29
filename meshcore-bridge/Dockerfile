@@ -9,6 +9,6 @@ RUN pip install --no-cache-dir -r requirements.txt
 # fichiers de test ni les caches. Conséquence à ne pas oublier -- un module AJOUTÉ ici doit
 # être ajouté à cette ligne, sinon le pont plante au démarrage sur son import, et seulement
 # une fois déployé.
-COPY bridge.py proxy.py admin_meshcore.py .
+COPY bridge.py proxy.py admin_meshcore.py observateur_mqtt.py .
 
 CMD ["python", "-u", "bridge.py"]
