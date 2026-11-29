@@ -1,4 +1,4 @@
-import { Component, OnDestroy, OnInit, computed, effect, inject, signal } from '@angular/core';
+import { Component, OnDestroy, OnInit, ViewChild, computed, effect, inject, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
@@ -10,7 +10,8 @@ import { JournalCollectiviteService } from '../../services/journal-collectivite.
 import { CelluleCrise } from '../../shared/models/cellule-crise.model';
 import { Dossier } from '../../shared/models/dossier.model';
 import { Team } from '../../shared/models/team.model';
-import { JournalCollectivite } from '../../shared/models/journal-collectivite.model';
+import { JournalCollectivite, NouvelleEntree } from '../../shared/models/journal-collectivite.model';
+import { SaisieMainCouranteComponent } from '../../shared/components/common/saisie-main-courante/saisie-main-courante.component';
 import { pollWhileVisible } from '../../shared/utils/polling.util';
 import { dureeDepuis } from '../../shared/utils/duree.util';
 import { PilotageService, TableauxSituation } from '../pilotage.service';
@@ -37,7 +38,7 @@ export function dossiersPrioritaires(dossiers: Dossier[], criseId: string): Doss
  */
 @Component({
   selector: 'app-pilotage-situation',
-  imports: [DatePipe, FormsModule, RouterLink],
+  imports: [DatePipe, FormsModule, RouterLink, SaisieMainCouranteComponent],
   templateUrl: './pilotage-situation.component.html',
   styleUrl: './pilotage-situation.component.scss',
 })
@@ -56,7 +57,6 @@ export class PilotageSituationComponent implements OnInit, OnDestroy {
   readonly erreur = signal<string | null>(null);
   readonly misAJourLe = signal<Date | null>(null);
   readonly ecranAllume = signal(false);
-  nouvelleEntree = '';
   readonly ecriture = signal(false);
   readonly dureeDepuis = dureeDepuis;
 
@@ -132,15 +132,17 @@ export class PilotageSituationComponent implements OnInit, OnDestroy {
     });
   }
 
-  ecrire(): void {
-    const texte = this.nouvelleEntree.trim();
+  @ViewChild(SaisieMainCouranteComponent) saisie?: SaisieMainCouranteComponent;
+
+  ecrire(entree: NouvelleEntree): void {
     const criseId = this.pilotage.criseId();
-    if (!texte || !criseId || this.ecriture()) return;
+    if (!entree.contenu || !criseId || this.ecriture()) return;
     this.ecriture.set(true);
-    this.journalService.create(texte, criseId).subscribe({
-      next: (entree) => {
-        this.journal.update(j => [entree, ...j].slice(0, 8));
-        this.nouvelleEntree = '';
+    this.journalService.create(entree.contenu, criseId,
+      { categorie: entree.categorie, importance: entree.importance, origine: entree.origine }).subscribe({
+      next: (e) => {
+        this.journal.update(j => [e, ...j].slice(0, 8));
+        this.saisie?.vider();
         this.ecriture.set(false);
       },
       error: () => {

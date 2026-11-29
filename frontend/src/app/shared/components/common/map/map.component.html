@@ -386,6 +386,14 @@
       <!-- Pour tous les acteurs institutionnels (pas le public) : des cercles, jamais des points.
            On sait qu'il y a quelqu'un à aller voir par ici, pas qui ni à quelle porte. -->
       @if (isInstitutional) {
+        <label class="layer-toggle-item" title="La grille par laquelle les sapeurs-pompiers désignent un lieu, importée du fichier du SDIS.">
+          <input type="checkbox" [(ngModel)]="layerVisibility.carroyage" (ngModelChange)="onLayerToggle()">
+          <span class="layer-dot" style="background:#7c3aed"></span>
+          Carroyage des pompiers
+          @if (layerVisibility.carroyage && noteCarroyage) { <small class="layer-note">{{ noteCarroyage }}</small> }
+        </label>
+      }
+      @if (isInstitutional) {
         <label class="layer-toggle-item" title="Un cercle par personne du registre des personnes vulnérables. Le centre n'est pas son domicile, et le cercle s'élargit là où l'habitat est isolé. Aucune information au clic.">
           <input type="checkbox" [(ngModel)]="layerVisibility.secteursVulnerables" (ngModelChange)="onLayerToggle()">
           <span class="layer-dot secteur-vulnerable-dot"></span>

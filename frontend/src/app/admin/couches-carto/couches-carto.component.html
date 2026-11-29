@@ -96,5 +96,25 @@
           Retrouvez-les dans <a routerLink="/admin/zones">Zones</a>.</p>
       }
     </section>
+
+    <!-- Carroyage des sapeurs-pompiers (guide PCS 2024, annexe 8), 29/11/2026 -->
+    <section class="bloc">
+      <h2>Carroyage des sapeurs-pompiers</h2>
+      <p class="note">La carte opérationnelle du plan doit reprendre le carroyage du SDIS : c'est la grille par laquelle les pompiers
+        désignent un lieu. Chaque SDIS a le sien : demandez-lui le fichier (GeoJSON, en WGS 84 ou en Lambert 93). Il s'affiche ensuite
+        sur la carte de crise, avec le nom de chaque carré. Un nouvel import remplace l'ancien.</p>
+      <label>Fichier du SDIS
+        <input type="file" accept=".geojson,.json,application/geo+json,application/json" (change)="choisirCarroyage($event)"></label>
+      @if (erreurCarroyage) { <p class="message erreur" role="alert">{{ erreurCarroyage }}</p> }
+      @if (apercuCarroyage; as a) {
+        @if (!a.enregistre) {
+          <p class="message" role="status"><strong>Aperçu — rien n'est encore enregistré.</strong> {{ a.carres }} carré(s) lu(s), par exemple : {{ a.exemples.join(', ') }}.</p>
+          <button type="button" class="btn-primary" [disabled]="importEnCours" (click)="envoyerCarroyage(true)">Importer ce carroyage</button>
+        } @else {
+          <p class="message" role="status"><strong>Carroyage importé :</strong> {{ a.carres }} carré(s). Il apparaît sur la carte de crise.</p>
+        }
+      }
+      <button type="button" class="lien" (click)="retirerCarroyage()">Retirer le carroyage</button>
+    </section>
   }
 </div>

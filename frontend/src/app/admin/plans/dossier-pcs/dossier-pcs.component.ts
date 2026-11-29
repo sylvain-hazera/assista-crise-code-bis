@@ -33,7 +33,7 @@ export class DossierPcsComponent implements OnInit {
   message = '';
 
   saisie: PartieAdministrative = {
-    arrete_numero: '', arrete_date: null, lieu_pcc: '', lieu_pcc_repli: '', modalites_activation: '',
+    arrete_numero: '', arrete_date: null, lieu_pcc: '', lieu_pcc_repli: '', modalites_activation: '', astreinte_transmise_prefecture_le: null,
   };
   formulaireOuvert = false;
   enregistrement = false;
@@ -59,6 +59,7 @@ export class DossierPcsComponent implements OnInit {
     this.saisie = {
       arrete_numero: dossier.arrete_numero, arrete_date: dossier.arrete_date, lieu_pcc: dossier.lieu_pcc,
       lieu_pcc_repli: dossier.lieu_pcc_repli, modalites_activation: dossier.modalites_activation,
+      astreinte_transmise_prefecture_le: dossier.astreinte_transmise_prefecture_le,
     };
   }
 
@@ -107,6 +108,12 @@ export class DossierPcsComponent implements OnInit {
 
   editer(): void {
     this.telecharger(this.service.document(this.fondIgn), 'plan-communal-de-sauvegarde');
+  }
+
+  /** Le kit papier du poste de commandement : main courante, tableau de suivi, compte rendu,
+   * recueil des faits et demande FR-Alert vierges, à imprimer à l'avance (mode dégradé). */
+  editerKitPapier(): void {
+    this.telecharger(this.service.kitPapier(), 'kit-papier-pcc');
   }
 
   /** Le DICRIM : ce que les habitants doivent savoir des risques. Public, sans aucun nom. */

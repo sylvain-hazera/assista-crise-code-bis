@@ -22,11 +22,20 @@ from .models import (
     ActionCellule, Crisis, DecisionCellule, ImplicationInstitution, MessageTerrain, ReleveCellule,
     StatutImplication, Team, TypeImplication, UserRole,
 )
+from .main_courante_cellule import ecrire as ecrire_main_courante
 from .permissions import INSTITUTIONAL_TYPES, get_active_environment, get_effective_role
 
 
 def _nom(u):
     return (f"{u.first_name} {u.last_name}".strip() or u.username) if u else ""
+
+
+def _mc(request, institution, crise, contenu, categorie="INFORMATION", importance="NORMALE", origine="", lien=None):
+    """Une écriture automatique à la main courante de la cellule (29/11/2026) : chaque geste de
+    la cellule y laisse une entrée numérotée, reliée à son objet (voir core/main_courante_cellule.py)."""
+    return ecrire_main_courante(institution, crise, request.user, contenu, categorie=categorie, importance=importance,
+                                origine=origine or _nom(request.user), lien=lien,
+                                environment=get_active_environment(request))
 
 
 def institution_de_la_cellule(request, crise):
@@ -61,12 +70,14 @@ class ActionCelluleSerializer(serializers.ModelSerializer):
     statut_libelle = serializers.CharField(source="get_statut_display", read_only=True)
     en_retard = serializers.BooleanField(read_only=True)
     decision_texte = serializers.SerializerMethodField()
+    priorite_libelle = serializers.CharField(source="get_priorite_display", read_only=True)
+    poste_libelle = serializers.CharField(source="get_poste_display", read_only=True)
 
     class Meta:
         model = ActionCellule
         fields = ["id", "crise", "decision", "decision_texte", "intitule", "responsable", "responsable_nom", "responsable_libre",
                   "equipe", "equipe_nom", "echeance", "statut", "statut_libelle", "faite_le", "commentaire", "en_retard",
-                  "cree_le", "maj_le"]
+                  "cree_le", "maj_le", "priorite", "priorite_libelle", "moyens", "poste", "poste_libelle"]
         read_only_fields = ["id", "crise", "faite_le", "cree_le", "maj_le"]
 
     def get_responsable_nom(self, obj):
@@ -82,8 +93,8 @@ class DecisionCelluleSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = DecisionCellule
-        fields = ["id", "crise", "texte", "auteur_nom", "decidee_le", "actions"]
-        read_only_fields = ["id", "crise", "auteur_nom", "actions"]
+        fields = ["id", "crise", "texte", "auteur_nom", "decidee_le", "actions", "point"]
+        read_only_fields = ["id", "crise", "auteur_nom", "actions", "point"]
 
     def get_auteur_nom(self, obj):
         return _nom(obj.auteur)
@@ -131,12 +142,24 @@ class DecisionCelluleViewSet(viewsets.GenericViewSet):
             _valider_responsable(institution, s.validated_data)
             validees.append(s)
         env = get_active_environment(request)
+        point = None
+        if request.data.get("point"):
+            from .models import PointSituation
+            point = PointSituation.objects.filter(pk=request.data["point"], crise=crise, institution=institution).first()
+            if point is None:
+                raise ValidationError({"error": "Ce point de situation n'est pas de votre cellule."})
         decision = DecisionCellule.objects.create(crise=crise, institution=institution, auteur=request.user,
-                                                  texte=texte[:4000], decidee_le=decidee, environment=env)
-        for s in validees:
-            s.save(crise=crise, institution=institution, decision=decision, cree_par=request.user, environment=env)
+                                                  texte=texte[:4000], decidee_le=decidee, environment=env, point=point)
+        actions_creees = [s.save(crise=crise, institution=institution, decision=decision, cree_par=request.user, environment=env)
+                          for s in validees]
         audit_log(request=request, action_code="CREATION", objet_type="DecisionCellule", objet_id=decision.id, crise=crise,
                   commentaire=f"Décision de cellule ({institution.nom}), {len(validees)} action(s)")
+        detail = "".join(f"\n– {a.intitule} ({a.get_priorite_display()}"
+                         + (f", {_nom(a.responsable) if a.responsable_id else a.responsable_libre}" if (a.responsable_id or a.responsable_libre) else "")
+                         + (f", pour le {timezone.localtime(a.echeance):%d/%m %H:%M}" if a.echeance else "") + ")"
+                         for a in actions_creees)
+        _mc(request, institution, crise, f"Décision : {decision.texte}{detail}", categorie="DECISION",
+            importance="IMPORTANTE", lien=decision)
         return Response(DecisionCelluleSerializer(decision).data, status=status.HTTP_201_CREATED)
 
 
@@ -167,6 +190,8 @@ class ActionCelluleViewSet(viewsets.GenericViewSet):
         action_ = s.save(crise=crise, institution=institution, cree_par=request.user, environment=get_active_environment(request))
         audit_log(request=request, action_code="CREATION", objet_type="ActionCellule", objet_id=action_.id, crise=crise,
                   commentaire=f"Action de cellule ({institution.nom})")
+        _mc(request, institution, crise, f"Action engagée : {action_.intitule} ({action_.get_priorite_display()})",
+            categorie="ACTION", lien=action_)
         return Response(ActionCelluleSerializer(action_).data, status=status.HTTP_201_CREATED)
 
     def partial_update(self, request, pk=None):
@@ -189,12 +214,16 @@ class ActionCelluleViewSet(viewsets.GenericViewSet):
             action_.save(update_fields=["faite_le"])
         audit_log(request=request, action_code="MODIFICATION", objet_type="ActionCellule", objet_id=action_.id, crise=action_.crise,
                   commentaire=f"Action de cellule : {action_.get_statut_display()}" + ("" if ancien == action_.statut else f" (était : {ActionCellule.Statut(ancien).label})"))
+        if ancien != action_.statut:
+            _mc(request, institution, action_.crise, f"Action « {action_.intitule} » : {action_.get_statut_display()}",
+                categorie="ACTION", lien=action_)
         return Response(ActionCelluleSerializer(action_).data)
 
 
-def instantane(crise, institution, environment, depuis=None):
+def instantane(crise, institution, environment, depuis=None, poste=""):
     """L'état de la cellule à passer à la relève : chiffres, décisions depuis la dernière relève
-    (ou 12 h), actions ouvertes, alertes du terrain non prises en compte."""
+    (ou 12 h), actions ouvertes, alertes du terrain non prises en compte. Pour la relève d'un
+    poste, seules les actions de ce poste (ou sans poste) sont reprises."""
     from datetime import timedelta
 
     from .models import Dossier
@@ -204,6 +233,8 @@ def instantane(crise, institution, environment, depuis=None):
     actions = ActionCellule.objects.filter(crise=crise, institution=institution, environment=environment,
                                            statut__in=[ActionCellule.Statut.A_FAIRE, ActionCellule.Statut.EN_COURS]) \
         .select_related("responsable", "equipe")
+    if poste:
+        actions = actions.filter(Q(poste=poste) | Q(poste=""))
     decisions = DecisionCellule.objects.filter(crise=crise, institution=institution, environment=environment, decidee_le__gte=depuis)
     alertes = MessageTerrain.objects.filter(crise=crise, environment=environment, type__in=["DANGER", "PREMIERS_SECOURS"],
                                             pris_en_compte_le__isnull=True).select_related("auteur")
@@ -231,8 +262,11 @@ class ReleveCelluleSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ReleveCellule
-        fields = ["id", "crise", "redigee_par_nom", "redigee_le", "instantane", "points_vigilance", "reprise_par_nom", "reprise_le"]
+        fields = ["id", "crise", "redigee_par_nom", "redigee_le", "instantane", "points_vigilance", "reprise_par_nom", "reprise_le",
+                  "poste", "poste_libelle"]
         read_only_fields = fields
+
+    poste_libelle = serializers.CharField(source="get_poste_display", read_only=True)
 
     def get_redigee_par_nom(self, obj):
         return _nom(obj.redigee_par)
@@ -278,13 +312,19 @@ class ReleveCelluleViewSet(viewsets.GenericViewSet):
         crise = _crise(request, request.data.get("crise"))
         institution = institution_de_la_cellule(request, crise)
         env = get_active_environment(request)
-        derniere = ReleveCellule.objects.filter(crise=crise, institution=institution, environment=env).first()
+        from .models import PosteCellule
+        poste = request.data.get("poste") or ""
+        if poste and poste not in PosteCellule.values:
+            raise ValidationError({"error": "Poste inconnu."})
+        derniere = ReleveCellule.objects.filter(crise=crise, institution=institution, environment=env, poste=poste).first()
         releve = ReleveCellule.objects.create(
-            crise=crise, institution=institution, redigee_par=request.user, environment=env,
-            instantane=instantane(crise, institution, env, depuis=derniere.redigee_le if derniere else None),
+            crise=crise, institution=institution, redigee_par=request.user, environment=env, poste=poste,
+            instantane=instantane(crise, institution, env, depuis=derniere.redigee_le if derniere else None, poste=poste),
             points_vigilance=(request.data.get("points_vigilance") or "").strip()[:4000])
         audit_log(request=request, action_code="CREATION", objet_type="ReleveCellule", objet_id=releve.id, crise=crise,
-                  commentaire=f"Relève de la cellule rédigée ({institution.nom})")
+                  commentaire=f"Relève de la cellule rédigée ({institution.nom})" + (f", poste {releve.get_poste_display()}" if poste else ""))
+        _mc(request, institution, crise, "Relève préparée" + (f" pour le poste {releve.get_poste_display()}" if poste else " pour la cellule")
+            + " : elle attend d'être reprise.", lien=releve)
         return Response(ReleveCelluleSerializer(releve).data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=["post"])
@@ -304,6 +344,15 @@ class ReleveCelluleViewSet(viewsets.GenericViewSet):
         releve.save(update_fields=["reprise_par", "reprise_le"])
         audit_log(request=request, action_code="MODIFICATION", objet_type="ReleveCellule", objet_id=releve.id, crise=releve.crise,
                   commentaire=f"Relève de la cellule reprise ({institution.nom})")
+        if releve.poste:
+            # La relève d'un poste passe le poste : celui qui reprend le tient, celui qui part le quitte.
+            from .postes_cellule import prendre, quitter
+            quitter(request, institution, releve.crise, releve.poste, releve.redigee_par, ecrire=False)
+            prendre(request, institution, releve.crise, releve.poste, request.user, ecrire=False)
+        _mc(request, institution, releve.crise,
+            f"Relève reprise par {_nom(request.user)} (préparée par {_nom(releve.redigee_par)})"
+            + (f" : {_nom(request.user)} tient désormais le poste {releve.get_poste_display()}" if releve.poste else "") + ".",
+            importance="IMPORTANTE", lien=releve)
         return Response(ReleveCelluleSerializer(releve).data)
 
 
@@ -318,6 +367,11 @@ def _json(valeur):
         except ValueError:
             return {}
     return valeur or {}
+
+
+#: Type d'objet lié à une entrée de main courante -> genre de jalon dans la chronologie.
+GENRE_DU_LIEN = {"EtatCellule": "POSTURE", "RecueilFaits": "RECUEIL", "FRAlert": "FR_ALERTE", "MesureRetex": "MESURE",
+                 "InjectExercice": "INJECT", "TenuePoste": "POSTE", "SituationEnvisageable": "ANTICIPATION"}
 
 
 class ChronologieViewSet(viewsets.GenericViewSet):
@@ -351,7 +405,17 @@ class ChronologieViewSet(viewsets.GenericViewSet):
         for p in PointSituation.objects.filter(crise=crise, institution=institution, environment=env):
             jalons.append({"le": p.diffuse_le.isoformat(), "genre": "POINT", "libelle": "Point de situation diffusé"})
         for r in ReleveCellule.objects.filter(crise=crise, institution=institution, environment=env):
-            jalons.append({"le": r.redigee_le.isoformat(), "genre": "RELEVE", "libelle": "Relève de la cellule"})
+            jalons.append({"le": r.redigee_le.isoformat(), "genre": "RELEVE",
+                           "libelle": "Relève " + (f"du poste {r.get_poste_display()}" if r.poste else "de la cellule")})
+        # Les gestes de la cellule tracés à la main courante (29/11/2026) : posture, direction des
+        # opérations, recueils des faits, demandes FR-Alert, mesures de RETEX, injections, postes.
+        from .models import JournalCollectivite
+        for j in JournalCollectivite.objects.filter(crise=crise, institution=institution, environment=env,
+                                                    lien_type__in=list(GENRE_DU_LIEN)).select_related("auteur"):
+            genre = GENRE_DU_LIEN[j.lien_type]
+            if j.lien_type == "EtatCellule" and "direction des opérations" in (j.contenu or ""):
+                genre = "DOS"
+            jalons.append({"le": j.date_creation.isoformat(), "genre": genre, "libelle": j.contenu, "par": _nom(j.auteur)})
         jalons.sort(key=lambda j: j["le"], reverse=True)
         return Response(jalons)
 
@@ -377,13 +441,36 @@ class ChronologieViewSet(viewsets.GenericViewSet):
         return Response({"id": str(jalon.id), "le": jalon.survenu_le.isoformat(), "libelle": jalon.libelle}, status=status.HTTP_201_CREATED)
 
 
+#: Les sections du compte rendu d'actions communales (guide PCS 2024, annexe 8), le relevé de
+#: décision (instruction Justice : participants, contexte) et les éléments de langage.
+CHAMPS_POINT = ("participants", "contexte", "bilan", "situation", "evolution", "actions_en_cours", "actions_a_prevoir",
+                "difficultes", "besoins", "communication", "texte")
+
+
+def point_en_dict(p) -> dict:
+    return {"id": str(p.id), "numero": p.numero, "diffuse_le": p.diffuse_le.isoformat(), "redige_par": _nom(p.redige_par),
+            "instantane": _json(p.instantane), **{c: getattr(p, c) or "" for c in CHAMPS_POINT},
+            "decisions": [{"id": str(d.id), "texte": d.texte} for d in p.decisions.all()]}
+
+
 def _chiffres_du_point(crise, institution, env):
     """Les chiffres du moment pour un point de situation : ceux de la relève et des tableaux."""
     from . import pilotage_situation
     base = instantane(crise, institution, env)
     tableaux = pilotage_situation.situation(crise, env)
+    from .models import PointSituation
+    precedent = PointSituation.objects.filter(crise=crise, institution=institution, environment=env).first()
+    suivi = []
+    if precedent:
+        # Suivi des actions décidées depuis le point précédent (annexe 3 de l'instruction Justice :
+        # « état d'avancement des actions précédentes »).
+        for a in ActionCellule.objects.filter(crise=crise, institution=institution, environment=env,
+                                              cree_le__gte=precedent.diffuse_le).select_related("responsable"):
+            suivi.append({"intitule": a.intitule, "responsable": _nom(a.responsable) if a.responsable_id else a.responsable_libre,
+                          "statut": a.get_statut_display(), "en_retard": a.en_retard})
     return {
-        "le": base["le"], "chiffres": base["chiffres"],
+        "le": base["le"], "chiffres": base["chiffres"], "suivi_actions": suivi,
+        "actions_ouvertes_detail": base["actions_ouvertes"],
         "accueil": {k: tableaux["accueil"].get(k) for k in ("places", "presents", "mises_en_securite", "relogement")}
                    if "erreur" not in tableaux["accueil"] else None,
         "degats": {k: tableaux["degats"].get(k) for k in ("par_statut", "evalues", "part_evaluee")}
@@ -407,15 +494,14 @@ class PointSituationViewSet(viewsets.GenericViewSet):
         crise = _crise(request, request.query_params.get("crise"))
         institution = institution_de_la_cellule(request, crise)
         points = list(PointSituation.objects.filter(crise=crise, institution=institution, environment=get_active_environment(request))
-                      .select_related("redige_par")[:50])
+                      .select_related("redige_par").prefetch_related("decisions")[:50])
         dernier = points[0].diffuse_le if points else crise.start_date
         echeance = (dernier + timedelta(hours=crise.cadence_points_h)) if (crise.cadence_points_h and dernier) else None
         return Response({
             "cadence_h": crise.cadence_points_h,
             "prochain": echeance.isoformat() if echeance else None,
             "du": bool(echeance and echeance <= timezone.now()),
-            "points": [{"id": str(p.id), "diffuse_le": p.diffuse_le.isoformat(), "redige_par": _nom(p.redige_par), "texte": p.texte,
-                        "instantane": _json(p.instantane)} for p in points],
+            "points": [point_en_dict(p) for p in points],
         })
 
     @action(detail=False, methods=["get"])
@@ -430,13 +516,23 @@ class PointSituationViewSet(viewsets.GenericViewSet):
         crise = _crise(request, request.data.get("crise"))
         institution = institution_de_la_cellule(request, crise)
         env = get_active_environment(request)
+        from django.db.models import Max
+        champs = {c: (request.data.get(c) or "").strip()[:8000] for c in CHAMPS_POINT}
+        if not any(champs.values()):
+            raise ValidationError({"error": "Le compte rendu est vide : renseignez au moins la situation."})
+        numero = (PointSituation.objects.filter(crise=crise, institution=institution).aggregate(m=Max("numero"))["m"] or 0) + 1
         point = PointSituation.objects.create(crise=crise, institution=institution, redige_par=request.user, environment=env,
-                                              texte=(request.data.get("texte") or "").strip()[:8000],
-                                              instantane=_chiffres_du_point(crise, institution, env))
+                                              numero=numero, instantane=_chiffres_du_point(crise, institution, env), **champs)
+        # Les décisions prises pendant la réunion y sont rattachées (relevé de décision).
+        ids = [i for i in (request.data.get("decisions") or []) if i]
+        if ids:
+            DecisionCellule.objects.filter(pk__in=ids, crise=crise, institution=institution, point__isnull=True).update(point=point)
         audit_log(request=request, action_code="CREATION", objet_type="PointSituation", objet_id=point.id, crise=crise,
-                  commentaire=f"Point de situation diffusé ({institution.nom})")
-        return Response({"id": str(point.id), "diffuse_le": point.diffuse_le.isoformat(), "redige_par": _nom(request.user),
-                         "texte": point.texte, "instantane": _json(point.instantane)}, status=status.HTTP_201_CREATED)
+                  commentaire=f"Compte rendu d'actions communales n° {numero} diffusé ({institution.nom})")
+        _mc(request, institution, crise, f"Compte rendu d'actions communales n° {numero}"
+            + (f" — situation : {point.situation}" if point.situation else "")
+            + (f" — besoins : {point.besoins}" if point.besoins else ""), categorie="POINT", importance="IMPORTANTE", lien=point)
+        return Response(point_en_dict(point), status=status.HTTP_201_CREATED)
 
     @action(detail=False, methods=["post"])
     def cadence(self, request):
@@ -482,6 +578,10 @@ def delais_intervention(crise, environment):
     }
 
 
+#: Le débriefing à chaud (guide PCS 2024 fiche 30 ; instruction Justice § 4.5).
+CHAMPS_RETEX_CHAUD = ("chaud_le", "chaud_participants", "chaud_appreciation", "chaud_observations", "vecu_equipe")
+
+
 class RetexViewSet(viewsets.GenericViewSet):
     """GET ?crise= : le RETEX de ma cellule et le rapport de clôture (chronologie, décisions et
     actions, délais d'intervention). PUT/POST {crise, ce_qui_a_marche, ce_qui_a_manque,
@@ -501,8 +601,11 @@ class RetexViewSet(viewsets.GenericViewSet):
             "crise": {"nom": crise.name, "debut": crise.start_date.isoformat() if crise.start_date else None,
                       "fin": crise.end_date.isoformat() if crise.end_date else None},
             "retex": {"ce_qui_a_marche": retex.ce_qui_a_marche, "ce_qui_a_manque": retex.ce_qui_a_manque,
-                      "ameliorations": retex.ameliorations, "maj_par": _nom(retex.maj_par), "maj_le": retex.maj_le.isoformat()}
+                      "ameliorations": retex.ameliorations, "maj_par": _nom(retex.maj_par), "maj_le": retex.maj_le.isoformat(),
+                      **{c: getattr(retex, c) or "" for c in CHAMPS_RETEX_CHAUD if c != "chaud_le"},
+                      "chaud_le": retex.chaud_le.isoformat() if retex.chaud_le else None}
                      if retex else None,
+            "essai": crise.essai,
             "decisions": DecisionCellule.objects.filter(crise=crise, institution=institution, environment=env).count(),
             "actions": {"total": actions.count(), "faites": len(faites),
                         "faites_en_retard": sum(1 for a in faites if a.echeance and a.faite_le > a.echeance),
@@ -517,11 +620,22 @@ class RetexViewSet(viewsets.GenericViewSet):
         institution = institution_de_la_cellule(request, crise)
         env = get_active_environment(request)
         retex, _ = RetexCrise.objects.get_or_create(crise=crise, institution=institution, environment=env)
-        for champ in ("ce_qui_a_marche", "ce_qui_a_manque", "ameliorations"):
+        etait_chaud = bool(retex.chaud_le)
+        for champ in ("ce_qui_a_marche", "ce_qui_a_manque", "ameliorations") + CHAMPS_RETEX_CHAUD:
+            if champ == "chaud_le":
+                continue
             if champ in request.data:
                 setattr(retex, champ, (request.data.get(champ) or "").strip()[:8000])
+        if any(request.data.get(c) for c in CHAMPS_RETEX_CHAUD if c != "chaud_le") and not retex.chaud_le:
+            retex.chaud_le = parse_datetime(request.data.get("chaud_le") or "") or timezone.now()
         retex.maj_par = request.user
         retex.save()
         audit_log(request=request, action_code="MODIFICATION", objet_type="RetexCrise", objet_id=retex.id, crise=crise,
                   commentaire=f"Retour d'expérience mis à jour ({institution.nom})")
+        if retex.chaud_le and not etait_chaud:
+            _mc(request, institution, crise, "Débriefing à chaud de la cellule tenu (retour d'expérience à chaud).", lien=retex)
+        # Une crise d'essai : le RETEX nourrit l'exercice du plan qui s'y rattache (guide PCS fiche 29).
+        if crise.essai:
+            from .views_cellule_guides import reporter_retex_sur_exercice
+            reporter_retex_sur_exercice(retex, institution, crise, env)
         return Response({"ok": True, "maj_le": retex.maj_le.isoformat()})

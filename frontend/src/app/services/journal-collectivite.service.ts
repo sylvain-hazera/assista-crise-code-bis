@@ -2,7 +2,7 @@ import { Injectable } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import { environment } from '../../environments/environment';
-import { JournalCollectivite } from '../shared/models/journal-collectivite.model';
+import { JournalCollectivite, NouvelleEntree } from '../shared/models/journal-collectivite.model';
 
 @Injectable({ providedIn: 'root' })
 export class JournalCollectiviteService {
@@ -23,7 +23,7 @@ export class JournalCollectiviteService {
   // Aucune route update/delete : une entrée est immuable une fois créée (voir
   // JournalCollectiviteViewSet, volontairement pas un ModelViewSet). `crise` obligatoire côté
   // backend (voir perform_create : l'institution doit y être effectivement impliquée).
-  create(contenu: string, crise: string): Observable<JournalCollectivite> {
-    return this.http.post<JournalCollectivite>(`${this.url}/`, { contenu, crise });
+  create(contenu: string, crise: string, details: Partial<Omit<NouvelleEntree, 'contenu'>> = {}): Observable<JournalCollectivite> {
+    return this.http.post<JournalCollectivite>(`${this.url}/`, { contenu, crise, ...details });
   }
 }

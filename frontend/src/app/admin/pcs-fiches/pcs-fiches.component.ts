@@ -46,7 +46,7 @@ export class PcsFichesComponent implements OnInit {
 
   readonly FONCTIONS: { code: string; libelle: string }[] = [
     { code: 'DOS', libelle: 'Maire — directeur des opérations' },
-    { code: 'COORDINATION', libelle: 'Coordinateur des moyens et des actions' },
+    { code: 'COORDINATION', libelle: 'Responsable des actions communales (RAC)' },
     { code: 'ALERTE', libelle: "Responsable de l'alerte" },
     { code: 'SOUTIEN', libelle: 'Responsable du soutien des populations' },
     { code: 'LOGISTIQUE', libelle: 'Responsable logistique' },

@@ -1,376 +1,351 @@
 <div class="cellule-page">
 
   <div class="entete">
-    <h1>Cellule de crise</h1>
-    <div class="select-wrapper">
-      <select [(ngModel)]="criseId" (change)="onCriseChange()">
+    <h1>Cellule</h1>
+    @if (!dansPilotage) {
+      <select class="choix-crise" [(ngModel)]="criseId" (change)="onCriseChange()" aria-label="Crise">
         <option value="">Choisissez une crise</option>
-        @for (crise of crises; track crise.id) {
-          <option [value]="crise.id">{{ crise.name }}</option>
-        }
+        @for (crise of crises; track crise.id) { <option [value]="crise.id">{{ crise.name }}</option> }
       </select>
-    </div>
+    }
   </div>
 
   @if (!criseId) {
     <p class="hint">Choisissez une crise pour ouvrir sa cellule.</p>
   } @else {
 
-    <!-- Barre "Messages" -- chat interne de la cellule (les 3 rôles entre eux) -->
-    @if (cellule) {
-      <div class="barre-repliable">
-        <button type="button" class="barre-entete" (click)="messagesOuvert = !messagesOuvert">
-          <span class="material-icons">forum</span>
-          Messages de la cellule
-          <span class="material-icons chevron">{{ messagesOuvert ? 'expand_less' : 'expand_more' }}</span>
-        </button>
-        @if (messagesOuvert && cellule.equipe_id) {
-          <app-matrix-salon-chat
-            [cle]="'cellule-' + cellule.equipe_id"
-            titre="Cellule de crise"
-            [journal]="true"
-            (versJournal)="porterAuJournal($event, 'cellule de crise')"
-            [autoriserUrgent]="true"
-            [cadre]="true"
-            [chargerMessages]="chargerMessagesEquipe(cellule.equipe_id)"
-            [envoyerMessage]="envoyerMessageEquipe(cellule.equipe_id)"
-            [reagir]="reagirMessageEquipe(cellule.equipe_id)">
-          </app-matrix-salon-chat>
-        }
-      </div>
-
-      <!-- Barre "Urgences" -- messages marqués urgents, tous salons de la crise confondus -->
-      <div class="barre-repliable">
-        <button type="button" class="barre-entete" (click)="urgencesOuvert = !urgencesOuvert">
-          <span class="material-icons">priority_high</span>
-          Urgences
-          @if (nombreUrgences > 0) { <span class="badge badge-urgent">{{ nombreUrgences }}</span> }
-          <span class="material-icons chevron">{{ urgencesOuvert ? 'expand_less' : 'expand_more' }}</span>
-        </button>
-        @if (urgencesOuvert) {
-          <div class="liste-urgences">
-            @for (item of messagesUrgents; track item.message.event_id) {
-              <div class="urgence-item">
-                <strong>{{ item.equipeNom }}</strong> — {{ item.message.expediteur_nom }} :
-                {{ item.message.texte }}
-                @if (item.message.vu_par.length > 0) {
-                  <span class="vu">✅ Vu par {{ item.message.vu_par.join(', ') }}</span>
-                }
-              </div>
-            } @empty {
-              <p class="hint">Aucun message urgent actuellement.</p>
-            }
+    <!-- Posture, direction des opérations, astreinte (guides PCS 2024 et ORSEC G1) -->
+    @if (etat) {
+      <div class="bandeau-posture" [attr.data-posture]="etat.posture">
+        <div class="posture">
+          <label for="posture" class="masque">Posture de la cellule</label>
+          <select id="posture" [ngModel]="etat.posture" (ngModelChange)="changerPosture($event)">
+            <option value="VIGILANCE">Vigilance (pré-alerte)</option>
+            <option value="ACTIVE">PCS activé</option>
+            <option value="POST_URGENCE">Post-urgence</option>
+          </select>
+          <span class="dos">Direction des opérations : <strong>{{ etat.dos === 'PREFET' ? 'le préfet' : 'le maire' }}</strong>
+            <button type="button" class="lien" (click)="changerDos(etat.dos === 'PREFET' ? 'MAIRE' : 'PREFET')">
+              {{ etat.dos === 'PREFET' ? 'Le maire la reprend' : 'Le préfet la prend' }}</button>
+          </span>
+        </div>
+        @if (etat.rappel_prefecture) {
+          <div class="rappel">
+            <span class="material-icons" aria-hidden="true">campaign</span>
+            Plan activé : informez la préfecture (CGCT, art. L2212-4).
+            <button type="button" (click)="prefectureInformee()">C'est fait</button>
           </div>
+        }
+        @if (etat.astreinte) {
+          <span class="astreinte">D'astreinte : {{ etat.astreinte.personne }}@if (etat.astreinte.telephone) { · <a [href]="'tel:' + etat.astreinte.telephone">{{ etat.astreinte.telephone }}</a> }</span>
         }
       </div>
     }
 
-    <!-- ─── Panneau RESSOURCE ─────────────────────────────────────────── -->
-    <div class="panneau">
-      <button type="button" class="panneau-entete" (click)="basculerPanneau('ressource')">
-        <span class="material-icons">groups</span>
-        <h2>Ressource</h2>
-        @if (cellule) {
-          <span class="badge">{{ cellule.compteurs.dossiers_ressource_en_attente }}</span>
-        }
-        <span class="material-icons chevron">{{ panneaux.ressource ? 'expand_less' : 'expand_more' }}</span>
-      </button>
-
-      @if (panneaux.ressource) {
-        <div class="panneau-corps panneau-technique">
-          <div class="onglets">
-            <button type="button" [class.actif]="ongletRessource === 'demandes'" (click)="changerOngletRessource('demandes')">
-              Demandes <span class="badge-onglet">{{ dossiersNonAffectesFiltres.length }}</span>
-            </button>
-            <button type="button" [class.actif]="ongletRessource === 'offres'" (click)="changerOngletRessource('offres')">
-              Offres <span class="badge-onglet">{{ offresDisponibles.length }}</span>
-            </button>
-            <button type="button" [class.actif]="ongletRessource === 'disponibilites'" (click)="changerOngletRessource('disponibilites')">
-              Disponibilités <span class="badge-onglet">{{ disponibilites.length }}</span>
-            </button>
-            <button type="button" [class.actif]="ongletRessource === 'signalements'" (click)="changerOngletRessource('signalements')">
-              Signalements <span class="badge-onglet">{{ signalementsNonAffectesFiltres.length }}</span>
-            </button>
-            <button type="button" [class.actif]="ongletRessource === 'retours'" (click)="changerOngletRessource('retours')">
-              Retours externes <span class="badge-onglet">{{ retoursExternes.length }}</span>
-            </button>
-          </div>
-
-          @if (chargementRessource) {
-            <p class="hint">Chargement…</p>
-          } @else {
-
-            @if (ongletRessource === 'demandes') {
-              <ng-container *ngTemplateOutlet="tableDossiers; context: { $implicit: dossiersNonAffectesFiltres, vide: 'Aucune demande en attente.' }"></ng-container>
-            }
-
-            @if (ongletRessource === 'offres') {
-              <!-- Bénévoles spontanés → une équipe, en un geste (23/11/2026). -->
-              <div class="barre-benevoles">
-                <label class="case"><input type="checkbox" [(ngModel)]="seulementBenevoles"> Bénévoles seulement</label>
-                @if (selectionBenevoles.size) {
-                  <span>{{ selectionBenevoles.size }} bénévole(s) sélectionné(s)</span>
-                  <button type="button" class="btn-equipe" (click)="ouvrirEquipeBenevoles()">
-                    <span class="material-icons" aria-hidden="true">group_add</span> Créer une équipe avec la sélection
-                  </button>
-                  <button type="button" class="lien" (click)="selectionBenevoles.clear()">Vider</button>
-                } @else {
-                  <span class="hint-petit">Cochez des bénévoles pour constituer une équipe.</span>
-                }
-              </div>
-              <table class="table-dense table-fiches">
-                <thead><tr><th></th><th>Offre</th><th>Compétences</th><th>Distance</th><th>Affecter à</th></tr></thead>
-                <tbody>
-                  @for (o of offresAffichees; track o.id) {
-                    <tr class="ligne-fiche genre-offre" [class.ouverte]="estOuvert('o:' + o.id)">
-                      <td>
-                        @if (estBenevolat(o)) {
-                          <input type="checkbox" [checked]="selectionBenevoles.has(o.id!)" (change)="basculerBenevole(o)"
-                                 [attr.aria-label]="'Sélectionner ' + o.title">
-                        } @else {
-                          <span class="genre-badge"><span class="material-icons">{{ iconeGenre('offre') }}</span></span>
-                        }
-                      </td>
-                      <td class="cellule-titre" (click)="basculerApercu('o:' + o.id, 'offre', o.id, o.has_photo)" title="Voir l'aperçu">
-                        <span class="titre">{{ o.title }}</span>
-                        @if (o.has_photo) { <span class="material-icons icone-photo" title="Photo">photo_camera</span> }
-                        <span class="sous-titre">{{ o.offer_type_nom || 'Offre' }} · {{ o.commune || '—' }} · {{ o.created_at | date:'dd/MM HH:mm' }}</span>
-                        @if (equipeDeLOffre(o)) { <span class="deja-affectee">dans {{ equipeDeLOffre(o) }}</span> }
-                      </td>
-                      <td>{{ (o.competences_libelles || []).join(', ') || '—' }}</td>
-                      <td>{{ o.distance_from_crisis_km != null ? (o.distance_from_crisis_km | number:'1.0-1') + ' km' : '—' }}</td>
-                      <td class="cellule-affecter">
-                        <select [(ngModel)]="equipeOffre[o.id]">
-                          <option [ngValue]="undefined">— Choisir —</option>
-                          @for (e of equipes; track e.team.id) {
-                            <option [ngValue]="e.team.id">{{ teamDisplayName(e.team) }}</option>
-                          }
-                        </select>
-                        @if (nomEquipeOffre(equipeOffre[o.id])) { <span class="equipe-choisie">{{ nomEquipeOffre(equipeOffre[o.id]) }}</span> }
-                        <button type="button" [disabled]="!equipeOffre[o.id] || affectationEnCours" (click)="affecterOffre(o)">Affecter</button>
-                      </td>
-                    </tr>
-                    @if (estOuvert('o:' + o.id)) {
-                      <tr class="ligne-apercu genre-offre"><td colspan="5">
-                        <ng-container *ngTemplateOutlet="apercu; context: {
-                          photo: photos[o.id], aPhoto: o.has_photo, description: o.description,
-                          contact: (o.first_name_offer || '') + ' ' + (o.last_name_offer || ''), commune: o.commune,
-                          date: o.created_at, lat: o.latitude, lng: o.longitude, idFiche: o.id
-                        }"></ng-container>
-                      </td></tr>
-                    }
-                  } @empty {
-                    <tr><td colspan="5" class="hint">Aucune offre disponible.</td></tr>
-                  }
-                </tbody>
-              </table>
-            }
-
-            @if (ongletRessource === 'disponibilites') {
-              <table class="table-dense">
-                <thead><tr><th>Offre</th><th>Date</th><th>Créneau</th></tr></thead>
-                <tbody>
-                  @for (dispo of disponibilites; track dispo.id) {
-                    <tr><td>{{ dispo.offer }}</td><td>{{ dispo.date }}</td><td>{{ dispo.creneau }}</td></tr>
-                  } @empty {
-                    <tr><td colspan="3" class="hint">Aucune disponibilité déclarée.</td></tr>
-                  }
-                </tbody>
-              </table>
-            }
-
-            @if (ongletRessource === 'signalements') {
-              <ng-container *ngTemplateOutlet="tableDossiers; context: { $implicit: signalementsNonAffectesFiltres, vide: 'Aucun signalement en attente.' }"></ng-container>
-            }
-
-            @if (ongletRessource === 'retours') {
-              <table class="table-dense">
-                <thead><tr><th>Offre</th><th>Propriétaire</th></tr></thead>
-                <tbody>
-                  @for (o of retoursExternes; track o.id) {
-                    <tr><td>{{ o.title }}</td><td>{{ o.email_offer }}</td></tr>
-                  } @empty {
-                    <tr><td colspan="2" class="hint">Aucun retour externe non lu.</td></tr>
-                  }
-                </tbody>
-              </table>
-            }
-          }
-        </div>
+    <!-- À traiter maintenant : une pastille par chose qui attend, filtrée sur mes postes -->
+    <nav class="a-traiter" aria-label="À traiter maintenant">
+      @for (p of pastilles; track p.cle) {
+        <button type="button" class="pastille" [attr.data-etat]="p.etat" (click)="allerA(p)">
+          <strong>{{ p.nombre }}</strong> {{ p.libelle }}
+        </button>
+      } @empty {
+        <span class="rien">@if (aTraiter) { Rien en attente. } @else { Chargement… }</span>
       }
-    </div>
+      @if (nouveauxEnAttente.length) {
+        <button type="button" class="pastille nouveaux" (click)="afficherNouveaux()">
+          {{ nouveauxEnAttente.length }} nouveau(x) — afficher
+        </button>
+      }
+    </nav>
 
-    <!-- ─── Panneau MOYEN ─────────────────────────────────────────────── -->
-    <div class="panneau">
-      <button type="button" class="panneau-entete" (click)="basculerPanneau('moyen')">
-        <span class="material-icons">inventory_2</span>
-        <h2>Moyen</h2>
-        @if (cellule) {
-          <span class="badge">{{ cellule.compteurs.dossiers_moyen_en_attente }}</span>
+    <!-- Messages de la cellule (les trois postes entre eux) -->
+    @if (cellule) {
+      <div class="barre-repliable">
+        <button type="button" class="barre-entete" (click)="messagesOuvert = !messagesOuvert" [attr.aria-expanded]="messagesOuvert">
+          <span class="material-icons">forum</span> Messages de la cellule
+          <span class="material-icons chevron">{{ messagesOuvert ? 'expand_less' : 'expand_more' }}</span>
+        </button>
+        @if (messagesOuvert && cellule.equipe_id) {
+          <app-matrix-salon-chat
+            [cle]="'cellule-' + cellule.equipe_id" titre="Cellule de crise" [journal]="true"
+            (versJournal)="porterAuJournal($event, 'cellule de crise')" [autoriserUrgent]="true" [cadre]="true"
+            [chargerMessages]="chargerMessagesEquipe(cellule.equipe_id)" [envoyerMessage]="envoyerMessageEquipe(cellule.equipe_id)"
+            [reagir]="reagirMessageEquipe(cellule.equipe_id)">
+          </app-matrix-salon-chat>
         }
-        <span class="material-icons chevron">{{ panneaux.moyen ? 'expand_less' : 'expand_more' }}</span>
-      </button>
+      </div>
+    }
 
-      @if (panneaux.moyen) {
-        <div class="panneau-corps">
-          @if (dossiersMateriel.length) {
-            <h4>Demandes de matériel en attente</h4>
-            <ng-container *ngTemplateOutlet="tableDossiers; context: { $implicit: dossiersMateriel, vide: '' }"></ng-container>
+    @for (poste of POSTES; track poste.code) {
+      <section class="panneau" [id]="'poste-' + poste.code" [attr.data-poste]="poste.code">
+        <div class="panneau-entete" role="button" tabindex="0" [attr.aria-expanded]="panneaux[poste.code]"
+             (click)="basculerPanneau(poste.code)" (keydown.enter)="basculerPanneau(poste.code)">
+          <span class="material-icons" aria-hidden="true">{{ poste.icone }}</span>
+          <h2>{{ poste.libelle }}</h2>
+          @if (badge(poste.code)) { <span class="badge">{{ badge(poste.code) }}</span> }
+          <span class="titulaires">
+            @if (titulaires(poste.code)) { {{ titulaires(poste.code) }} }
+            @else if (posteEtat(poste.code)?.propose) { <em>prévu : {{ posteEtat(poste.code)?.propose }}</em> }
+          </span>
+          @if (posteEtat(poste.code); as pe) {
+            <button type="button" class="tenir" [class.tenu]="pe.je_tiens" (click)="basculerTenue(poste.code, $event)">
+              {{ pe.je_tiens ? 'Je quitte' : 'Je tiens ce poste' }}
+            </button>
           }
-          @for (equipe of equipes; track equipe.team.id) {
-            <div class="carte-equipe">
-              <button type="button" class="carte-equipe-entete" (click)="basculerEquipe(equipe.team.id!)">
-                <strong>{{ teamDisplayName(equipe.team) }}</strong>
-                <span class="resume-equipe">
-                  {{ equipe.nbPersonnes }} pers.
-                  @if (materielAffiche(equipe).texte) {
-                    · {{ materielAffiche(equipe).texte }}
-                    @if (materielAffiche(equipe).reste > 0) { et {{ materielAffiche(equipe).reste }} autres }
+          <span class="material-icons chevron" aria-hidden="true">{{ panneaux[poste.code] ? 'expand_less' : 'expand_more' }}</span>
+        </div>
+
+        @if (panneaux[poste.code]) {
+          <div class="panneau-corps">
+            @if (actionsDuPoste(poste.code).length) {
+              <div class="actions-decidees">
+                <h3>Actions décidées</h3>
+                <ul>
+                  @for (a of actionsDuPoste(poste.code); track a.id) {
+                    <li [class.retard]="a.en_retard">
+                      <span class="prio" [attr.data-prio]="a.priorite">{{ a.priorite || 'P2' }}</span>
+                      <span class="intitule">{{ a.intitule }}</span>
+                      <span class="qui">{{ a.responsable_nom || '—' }}@if (a.echeance) { · {{ a.echeance | date:'dd/MM HH:mm' }} }@if (a.en_retard) { · <strong>en retard</strong> }</span>
+                      <select [ngModel]="a.statut" (ngModelChange)="changerStatutAction(a, $event)" aria-label="État de l'action">
+                        @for (s of statutsAction; track s.valeur) { <option [value]="s.valeur">{{ s.libelle }}</option> }
+                      </select>
+                    </li>
                   }
-                </span>
-                <span class="badge-engagement" [class.au-repos]="!equipe.team.engagement_debut">
-                  {{ dureeDepuis(equipe.team.engagement_debut) }}
-                </span>
-                <span class="material-icons chevron">{{ estDepliee(equipe.team.id!) ? 'expand_less' : 'expand_more' }}</span>
-              </button>
+                </ul>
+              </div>
+            }
 
-              @if (estDepliee(equipe.team.id!)) {
-                <div class="carte-equipe-corps">
-                  <div class="ligne-actions">
-                    @if (equipe.team.engagement_debut) {
-                      <button type="button" (click)="mettreAuRepos(equipe.team)">Mettre au repos</button>
-                    } @else {
-                      <button type="button" (click)="demarrerEngagement(equipe.team)">Démarrer l'engagement</button>
-                    }
-                    <a [routerLink]="['/admin/equipes']" [queryParams]="{ openTeam: equipe.team.id }" class="lien-fiche">Voir la fiche complète →</a>
-                  </div>
+            @switch (poste.code) {
+              @case ('COORDINATION') {
+                <div class="raccourcis">
+                  <a [routerLink]="['/pilotage/decisions']" [queryParams]="{ onglet: 'decisions' }">Nouvelle décision</a>
+                  <a [routerLink]="['/pilotage/decisions']" [queryParams]="{ onglet: 'points' }">
+                    Point de situation @if (aTraiter?.point_du) { <span class="pastille-mini">dû</span> }</a>
+                  <a [routerLink]="['/pilotage/decisions']" [queryParams]="{ onglet: 'releve' }">Relève</a>
+                  <a [routerLink]="['/pilotage/decisions']" [queryParams]="{ onglet: 'alerte' }">Recueil des faits</a>
+                </div>
 
-                  @if (equipe.team.commune_centre?.latitude != null) {
-                    <app-minimap
-                      [latitude]="equipe.team.commune_centre!.latitude!"
-                      [longitude]="equipe.team.commune_centre!.longitude!"
-                      [zoneGeojson]="equipe.team.zone_precise_geojson || null"
-                      [zoom]="11">
-                    </app-minimap>
-                  } @else {
-                    <p class="hint-petit">Zone non définie pour cette équipe.</p>
+                <h3 id="bloc-a-confirmer">Affectations à confirmer
+                  @if (dossiersAValider.length > 1) {
+                    <button type="button" class="secondaire" [disabled]="affectationEnCours" (click)="toutConfirmer()">Tout confirmer</button>
                   }
+                </h3>
+                <ul class="liste-simple">
+                  @for (d of dossiersAValider; track d.id) {
+                    <li>
+                      <span>{{ d.titre }} → <strong>{{ d.equipe_nom || 'équipe suggérée' }}</strong></span>
+                      <button type="button" [disabled]="affectationEnCours" (click)="confirmerAffectation(d)">Confirmer</button>
+                    </li>
+                  } @empty { <li class="hint">Rien à confirmer.</li> }
+                </ul>
 
-                  <h4>Dossiers</h4>
+                <h3 id="bloc-urgences">Messages urgents (24 h)</h3>
+                <div class="liste-urgences">
+                  @for (m of messagesUrgents; track m.event_id) {
+                    <div class="urgence-item"><strong>{{ m.equipe_nom }}</strong> — {{ m.expediteur_nom }}
+                      <span class="hint-petit">{{ m.horodatage | date:'HH:mm' }}</span> : {{ m.texte }}</div>
+                  } @empty { <p class="hint">Aucun message urgent.</p> }
+                </div>
+                @if (aTraiter?.postes?.COORDINATION?.alertes_terrain) {
+                  <p class="alerte-terrain"><a routerLink="/pilotage/terrain">{{ aTraiter?.postes?.COORDINATION?.alertes_terrain }} alerte(s) du terrain non prise(s) en compte →</a></p>
+                }
+
+                <h3 id="bloc-signalements">Signalements à évaluer</h3>
+                <ng-container *ngTemplateOutlet="tableDossiers; context: { $implicit: signalementsAEvaluer, cle: 'signalements', vide: 'Aucun signalement en attente.' }"></ng-container>
+
+                @if (implicationsEnAttente.length) {
+                  <h3>Institutions à valider (acteur)</h3>
                   <ul class="liste-simple">
-                    @for (d of (dossiersParEquipe[equipe.team.id!] || []); track d.id) {
-                      <li>{{ d.titre }} — {{ d.statut }}</li>
-                    } @empty {
-                      <li class="hint">Aucun dossier.</li>
+                    @for (i of implicationsEnAttente; track i.id) {
+                      <li>
+                        <span>{{ i.institution_nom }} — {{ (i.themes_libelles || []).join(', ') }}</span>
+                        @if (i.peut_valider) {
+                          <span class="boutons-ligne">
+                            <button type="button" (click)="validerImplication(i)">Valider</button>
+                            <button type="button" class="btn-secondaire" (click)="refuserImplication(i)">Refuser</button>
+                          </span>
+                        } @else { <span class="hint-petit">à valider par un régulateur d'une autorité locale impliquée</span> }
+                      </li>
                     }
                   </ul>
-
-                  <!-- Messagerie unifiée (Matrix + MeshCore + Meshtastic), comme la page Équipes :
-                       affichée même sans salon Matrix, la radio ne doit pas en dépendre. -->
-                  <app-matrix-salon-chat
-                    [cle]="equipe.team.id!"
-                    [titre]="'Messagerie — ' + teamDisplayName(equipe.team)"
-                    [journal]="true"
-                    (versJournal)="porterAuJournal($event, teamDisplayName(equipe.team))"
-                    [pretACharger]="estDepliee(equipe.team.id!)"
-                    [autoriserUrgent]="true"
-                    [cadre]="estCadreEquipe(equipe.team)"
-                    [chargerMessages]="chargerMessagesEquipe(equipe.team.id!)"
-                    [envoyerMessage]="envoyerMessageEquipe(equipe.team.id!)"
-                    [reagir]="reagirMessageEquipe(equipe.team.id!)">
-                  </app-matrix-salon-chat>
-                </div>
-              }
-            </div>
-          } @empty {
-            <p class="hint">Aucune équipe rattachée à cette crise.</p>
-          }
-        </div>
-      }
-    </div>
-
-    <!-- ─── Panneau COORDINATION ──────────────────────────────────────── -->
-    <div class="panneau">
-      <button type="button" class="panneau-entete" (click)="basculerPanneau('coordination')">
-        <span class="material-icons">hub</span>
-        <h2>Coordination</h2>
-        <span class="material-icons chevron">{{ panneaux.coordination ? 'expand_less' : 'expand_more' }}</span>
-      </button>
-
-      @if (panneaux.coordination) {
-        <div class="panneau-corps">
-
-          @if (cellule) {
-            <div class="bandeau-compteurs">
-              <div><strong>{{ cellule.compteurs.dossiers_ressource_en_attente }}</strong><span>Ressource</span></div>
-              <div><strong>{{ cellule.compteurs.dossiers_moyen_en_attente }}</strong><span>Moyen</span></div>
-              <div><strong>{{ cellule.compteurs.dossiers_non_qualifies_en_attente }}</strong><span>Non qualifiés</span></div>
-              <div><strong>{{ cellule.compteurs.retours_externes_non_lus }}</strong><span>Retours externes</span></div>
-              <div><strong>{{ cellule.compteurs.institutions_acteur_en_attente }}</strong><span>Institutions à valider</span></div>
-            </div>
-          }
-
-          <h4>Affectations à confirmer</h4>
-          <ul class="liste-simple">
-            @for (d of dossiersAValider; track d.id) {
-              <li>
-                {{ d.titre }} → <strong>{{ d.equipe_nom }}</strong>
-                <button type="button" (click)="confirmerAffectation(d)">Confirmer</button>
-              </li>
-            } @empty {
-              <li class="hint">Rien à valider.</li>
-            }
-          </ul>
-
-          <h4>Institutions à valider (acteur)</h4>
-          <ul class="liste-simple">
-            @for (i of implicationsEnAttente; track i.id) {
-              <li>
-                {{ i.institution_nom }} — {{ (i.themes_libelles || []).join(', ') }}
-                @if (i.peut_valider) {
-                  <button type="button" (click)="validerImplication(i)">Valider</button>
-                  <button type="button" class="btn-secondaire" (click)="refuserImplication(i)">Refuser</button>
-                } @else {
-                  <span class="hint-petit">à valider par un régulateur d'une autorité locale impliquée</span>
                 }
-              </li>
-            } @empty {
-              <li class="hint">Rien à valider.</li>
-            }
-          </ul>
 
-          <h4>Journal de bord</h4>
-          <div class="form-journal">
-            <textarea [(ngModel)]="nouvelleEntreeJournal" placeholder="Nouvelle entrée…" rows="2"></textarea>
-            <button type="button" [disabled]="!nouvelleEntreeJournal.trim()" (click)="envoyerEntreeJournal()">Ajouter</button>
-          </div>
-          <div class="fil-journal">
-            @for (entree of journal; track entree.id) {
-              <div class="entree-journal">
-                <span class="meta">{{ entree.auteur_nom }} · {{ entree.date_creation | date:'short' }}</span>
-                <p>{{ entree.contenu }}</p>
-              </div>
-            } @empty {
-              <p class="hint">Aucune entrée pour l'instant.</p>
+                <h3>Main courante</h3>
+                <app-saisie-main-courante [enCours]="ecritureJournal" (envoyer)="ecrireJournal($event)"></app-saisie-main-courante>
+                <ol class="fil-journal">
+                  @for (entree of journalAffiche; track entree.id) {
+                    <li class="entree-journal" [attr.data-importance]="entree.importance" [attr.data-categorie]="entree.categorie">
+                      <span class="meta">
+                        @if (entree.numero) { <span class="num">n° {{ entree.numero }}</span> }
+                        <span class="cat">{{ entree.categorie_libelle || 'Information' }}</span>
+                        {{ entree.date_creation | date:'dd/MM HH:mm' }} · {{ entree.auteur_nom }}
+                        @if (entree.origine) { · origine : {{ entree.origine }} }
+                        @if (entree.action_statut) { · <strong>{{ entree.action_statut }}</strong> }
+                      </span>
+                      <p>{{ entree.contenu }}</p>
+                    </li>
+                  } @empty { <li class="hint">Aucune entrée pour l'instant.</li> }
+                </ol>
+                @if (journal.length > 10) {
+                  <button type="button" class="lien" (click)="journalComplet = !journalComplet">
+                    {{ journalComplet ? 'Les 10 dernières' : 'Tout voir (' + journal.length + ')' }}</button>
+                }
+              }
+
+              @case ('SOUTIEN') {
+                @if (chargementRessource) { <p class="hint">Chargement…</p> }
+                @else {
+                  <ng-container *ngTemplateOutlet="tableDossiers; context: { $implicit: demandesSoutien, cle: 'soutien', vide: 'Aucune demande en attente.' }"></ng-container>
+                }
+              }
+
+              @case ('LOGISTIQUE') {
+                <div class="onglets" role="tablist">
+                  <button type="button" role="tab" [class.actif]="ongletLogistique === 'equipes'" (click)="ongletLogistique = 'equipes'">Équipes <span class="badge-onglet">{{ equipes.length }}</span></button>
+                  <button type="button" role="tab" [class.actif]="ongletLogistique === 'materiel'" (click)="ongletLogistique = 'materiel'">Matériel <span class="badge-onglet">{{ demandesMateriel.length }}</span></button>
+                  <button type="button" role="tab" [class.actif]="ongletLogistique === 'offres'" (click)="ongletLogistique = 'offres'">Offres et bénévoles <span class="badge-onglet">{{ offresDisponibles.length }}</span></button>
+                  <button type="button" role="tab" [class.actif]="ongletLogistique === 'disponibilites'" (click)="ongletLogistique = 'disponibilites'">Disponibilités <span class="badge-onglet">{{ disponibilites.length }}</span></button>
+                  <button type="button" role="tab" [class.actif]="ongletLogistique === 'retours'" (click)="ongletLogistique = 'retours'">Retours externes <span class="badge-onglet">{{ retoursExternes.length }}</span></button>
+                </div>
+
+                @switch (ongletLogistique) {
+                  @case ('equipes') {
+                    @for (equipe of equipes; track equipe.team.id) {
+                      <div class="carte-equipe">
+                        <button type="button" class="carte-equipe-entete" (click)="basculerEquipe(equipe.team.id!)">
+                          <strong>{{ teamDisplayName(equipe.team) }}</strong>
+                          <span class="resume-equipe">{{ equipe.nbPersonnes }} pers.
+                            @if (materielAffiche(equipe).texte) { · {{ materielAffiche(equipe).texte }}
+                              @if (materielAffiche(equipe).reste > 0) { et {{ materielAffiche(equipe).reste }} autres } }
+                          </span>
+                          <span class="badge-engagement" [class.au-repos]="!equipe.team.engagement_debut">{{ dureeDepuis(equipe.team.engagement_debut) }}</span>
+                          <span class="material-icons chevron">{{ estDepliee(equipe.team.id!) ? 'expand_less' : 'expand_more' }}</span>
+                        </button>
+                        @if (estDepliee(equipe.team.id!)) {
+                          <div class="carte-equipe-corps">
+                            <div class="ligne-actions">
+                              @if (equipe.team.engagement_debut) {
+                                <button type="button" (click)="mettreAuRepos(equipe.team)">Mettre au repos</button>
+                              } @else {
+                                <button type="button" (click)="demarrerEngagement(equipe.team)">Démarrer l'engagement</button>
+                              }
+                              <a [routerLink]="['/admin/equipes']" [queryParams]="{ openTeam: equipe.team.id }" class="lien-fiche">Voir la fiche complète →</a>
+                            </div>
+                            @if (equipe.team.commune_centre?.latitude != null) {
+                              <app-minimap [latitude]="equipe.team.commune_centre!.latitude!" [longitude]="equipe.team.commune_centre!.longitude!"
+                                           [zoneGeojson]="equipe.team.zone_precise_geojson || null" [zoom]="11"></app-minimap>
+                            } @else { <p class="hint-petit">Zone non définie pour cette équipe.</p> }
+                            <h4>Dossiers</h4>
+                            <ul class="liste-simple">
+                              @for (d of (dossiersParEquipe[equipe.team.id!] || []); track d.id) {
+                                <li>{{ d.titre }} — {{ d.statut }}</li>
+                              } @empty { <li class="hint">Aucun dossier.</li> }
+                            </ul>
+                            <app-matrix-salon-chat
+                              [cle]="equipe.team.id!" [titre]="'Messagerie — ' + teamDisplayName(equipe.team)" [journal]="true"
+                              (versJournal)="porterAuJournal($event, teamDisplayName(equipe.team))" [pretACharger]="estDepliee(equipe.team.id!)"
+                              [autoriserUrgent]="true" [cadre]="estCadreEquipe(equipe.team)"
+                              [chargerMessages]="chargerMessagesEquipe(equipe.team.id!)" [envoyerMessage]="envoyerMessageEquipe(equipe.team.id!)"
+                              [reagir]="reagirMessageEquipe(equipe.team.id!)">
+                            </app-matrix-salon-chat>
+                          </div>
+                        }
+                      </div>
+                    } @empty { <p class="hint">Aucune équipe rattachée à cette crise.</p> }
+                  }
+                  @case ('materiel') {
+                    <ng-container *ngTemplateOutlet="tableDossiers; context: { $implicit: demandesMateriel, cle: 'materiel', vide: 'Aucune demande de matériel en attente.' }"></ng-container>
+                  }
+                  @case ('offres') {
+                    <!-- Bénévoles spontanés → une équipe, en un geste (23/11/2026). -->
+                    <div class="barre-benevoles">
+                      <label class="case"><input type="checkbox" [(ngModel)]="seulementBenevoles"> Bénévoles seulement</label>
+                      @if (selectionBenevoles.size) {
+                        <span>{{ selectionBenevoles.size }} bénévole(s) sélectionné(s)</span>
+                        <button type="button" class="btn-equipe" (click)="ouvrirEquipeBenevoles()">
+                          <span class="material-icons" aria-hidden="true">group_add</span> Créer une équipe avec la sélection
+                        </button>
+                        <button type="button" class="lien" (click)="selectionBenevoles.clear()">Vider</button>
+                      } @else { <span class="hint-petit">Cochez des bénévoles pour constituer une équipe.</span> }
+                    </div>
+                    <table class="table-dense table-fiches">
+                      <thead><tr><th></th><th>Offre</th><th>Compétences</th><th>Distance</th><th>Affecter à</th></tr></thead>
+                      <tbody>
+                        @for (o of offresAffichees; track o.id) {
+                          <tr class="ligne-fiche genre-offre" [class.ouverte]="estOuvert('o:' + o.id)">
+                            <td class="cellule-case">
+                              @if (estBenevolat(o)) {
+                                <input type="checkbox" [checked]="selectionBenevoles.has(o.id!)" (change)="basculerBenevole(o)" [attr.aria-label]="'Sélectionner ' + o.title">
+                              } @else { <span class="genre-badge"><span class="material-icons">{{ iconeGenre('offre') }}</span></span> }
+                            </td>
+                            <td class="cellule-titre" (click)="basculerApercu('o:' + o.id, 'offre', o.id, o.has_photo)" title="Voir l'aperçu">
+                              <span class="titre">{{ o.title }}</span>
+                              @if (o.has_photo) { <span class="material-icons icone-photo" title="Photo">photo_camera</span> }
+                              <span class="sous-titre">{{ o.offer_type_nom || 'Offre' }} · {{ o.commune || '—' }} · {{ o.created_at | date:'dd/MM HH:mm' }}</span>
+                              @if (equipeDeLOffre(o)) { <span class="deja-affectee">dans {{ equipeDeLOffre(o) }}</span> }
+                            </td>
+                            <td class="cellule-competence">{{ (o.competences_libelles || []).join(', ') || '—' }}</td>
+                            <td class="cellule-priorite">{{ o.distance_from_crisis_km != null ? (o.distance_from_crisis_km | number:'1.0-1') + ' km' : '—' }}</td>
+                            <td class="cellule-affecter">
+                              <select [(ngModel)]="equipeOffre[o.id]" aria-label="Équipe">
+                                <option [ngValue]="undefined">— Choisir —</option>
+                                @for (e of equipes; track e.team.id) { <option [ngValue]="e.team.id">{{ teamDisplayName(e.team) }}</option> }
+                              </select>
+                              @if (nomEquipeOffre(equipeOffre[o.id])) { <span class="equipe-choisie">{{ nomEquipeOffre(equipeOffre[o.id]) }}</span> }
+                              <button type="button" [disabled]="!equipeOffre[o.id] || affectationEnCours" (click)="affecterOffre(o)">Affecter</button>
+                            </td>
+                          </tr>
+                          @if (estOuvert('o:' + o.id)) {
+                            <tr class="ligne-apercu genre-offre"><td colspan="5">
+                              <ng-container *ngTemplateOutlet="apercu; context: {
+                                photo: photos[o.id], aPhoto: o.has_photo, description: o.description,
+                                contact: (o.first_name_offer || '') + ' ' + (o.last_name_offer || ''), commune: o.commune,
+                                date: o.created_at, lat: o.latitude, lng: o.longitude, idFiche: o.id
+                              }"></ng-container>
+                            </td></tr>
+                          }
+                        } @empty { <tr><td colspan="5" class="hint">Aucune offre disponible.</td></tr> }
+                      </tbody>
+                    </table>
+                  }
+                  @case ('disponibilites') {
+                    <table class="table-dense">
+                      <thead><tr><th>Offre</th><th>Date</th><th>Créneau</th></tr></thead>
+                      <tbody>
+                        @for (dispo of disponibilites; track dispo.id) {
+                          <tr><td>{{ dispo.offer }}</td><td>{{ dispo.date }}</td><td>{{ dispo.creneau }}</td></tr>
+                        } @empty { <tr><td colspan="3" class="hint">Aucune disponibilité déclarée.</td></tr> }
+                      </tbody>
+                    </table>
+                  }
+                  @case ('retours') {
+                    <table class="table-dense">
+                      <thead><tr><th>Offre</th><th>Propriétaire</th></tr></thead>
+                      <tbody>
+                        @for (o of retoursExternes; track o.id) {
+                          <tr><td>{{ o.title }}</td><td>{{ o.email_offer }}</td></tr>
+                        } @empty { <tr><td colspan="2" class="hint">Aucun retour externe non lu.</td></tr> }
+                      </tbody>
+                    </table>
+                  }
+                }
+              }
             }
           </div>
-        </div>
-      }
-    </div>
+        }
+      </section>
+    }
   }
 
-  <!-- Tableau commun aux demandes, signalements et demandes de matériel en attente : affecter
-       en 1 clic (équipe suggérée) ou 2 (choisir puis Affecter), ou par lot. Chaque choix est
-       retenu par le site (voir apprendre_affectation côté backend). -->
-  <ng-template #tableDossiers let-liste let-vide="vide">
+  <!-- Liste de dossiers à affecter : triée (urgent d'abord, puis le plus ancien), 30 à la fois ;
+       sous 720 px chaque ligne devient une carte avec « Affecter à <équipe suggérée> » en un geste. -->
+  <ng-template #tableDossiers let-liste let-cle="cle" let-vide="vide">
     @if (categoriesDe(liste).length > 1) {
       <div class="barre-filtre">
         <label>Catégorie
           <select [(ngModel)]="filtreCategorie">
             <option value="">Toutes ({{ liste.length }})</option>
-            @for (c of categoriesDe(liste); track c.nom) {
-              <option [value]="c.nom">{{ c.nom }} ({{ c.total }})</option>
-            }
+            @for (c of categoriesDe(liste); track c.nom) { <option [value]="c.nom">{{ c.nom }} ({{ c.total }})</option> }
           </select>
         </label>
       </div>
@@ -378,11 +353,9 @@
     @if (selection.size > 0) {
       <div class="barre-lot">
         <strong>{{ selection.size }} sélectionné(s)</strong>
-        <select [(ngModel)]="equipeLot">
+        <select [(ngModel)]="equipeLot" aria-label="Équipe pour la sélection">
           <option value="">— Équipe —</option>
-          @for (e of equipes; track e.team.id) {
-            <option [value]="e.team.id">{{ teamDisplayName(e.team) }}</option>
-          }
+          @for (e of equipes; track e.team.id) { <option [value]="e.team.id">{{ teamDisplayName(e.team) }}</option> }
         </select>
         <button type="button" [disabled]="!equipeLot || affectationEnCours" (click)="affecterSelection()">Affecter la sélection</button>
         <button type="button" class="btn-secondaire" (click)="selection.clear()">Tout décocher</button>
@@ -396,32 +369,44 @@
         </tr>
       </thead>
       <tbody>
-        @for (d of filtrerCategorie(liste); track d.id) {
-          <tr class="ligne-fiche" [ngClass]="'genre-' + genreDossier(d)" [class.coche]="selection.has(d.id)" [class.ouverte]="estOuvert('d:' + d.id)">
-            <td><input type="checkbox" [checked]="selection.has(d.id)" (change)="basculerSelection(d)"></td>
+        @for (d of tranche(cle, filtrerCategorie(liste)); track d.id) {
+          <tr class="ligne-fiche" [ngClass]="'genre-' + genreDossier(d)" [class.coche]="selection.has(d.id)" [class.ouverte]="estOuvert('d:' + d.id)"
+              [class.urgente]="d.priorite === 'URGENTE' || d.important">
+            <td class="cellule-case"><input type="checkbox" [checked]="selection.has(d.id)" (change)="basculerSelection(d)" [attr.aria-label]="'Sélectionner ' + d.titre"></td>
             <td class="cellule-titre" (click)="basculerApercu('d:' + d.id, genreDossier(d), idSource(d), d.has_photo)" title="Voir l'aperçu">
               <span class="genre-badge"><span class="material-icons">{{ iconeGenre(genreDossier(d)) }}</span>{{ libelleGenre(genreDossier(d)) }}</span>
               <span class="titre">{{ d.titre }}</span>
               @if (d.has_photo) { <span class="material-icons icone-photo" title="Photo">photo_camera</span> }
-              <span class="sous-titre">{{ d.commune || '—' }} · {{ d.date_creation | date:'dd/MM HH:mm' }}</span>
+              <span class="sous-titre">{{ d.commune || '—' }} · attend depuis {{ attenteDepuis(d) }}</span>
+              @if (d.poste_transmis_par_nom) {
+                <span class="transmis">transmis par {{ d.poste_transmis_par_nom }} à {{ d.poste_transmis_le | date:'HH:mm' }}</span>
+              }
             </td>
-            <td>
+            <td class="cellule-competence">
               @if (d.competence_nom) {
                 <a (click)="basculerExclusion(d.competence_nom)" title="Masquer cette catégorie">{{ d.competence_nom }}</a>
               } @else { <span class="hint-petit">sans compétence</span> }
             </td>
-            <td>{{ d.priorite_libelle || d.priorite }}</td>
+            <td class="cellule-priorite"><span class="prio-dossier" [attr.data-prio]="d.important ? 'URGENTE' : d.priorite">{{ d.important ? 'Important' : (d.priorite_libelle || d.priorite) }}</span></td>
             <td class="cellule-affecter">
-              <select [ngModel]="choixPour(d)" (ngModelChange)="equipeChoisie[d.id] = $event">
-                <option value="">— Choisir —</option>
-                @for (e of equipesPour(d); track e.id) {
-                  <option [value]="e.id">{{ e.libelle }}</option>
+              @if (suggestion(d); as s) {
+                <button type="button" class="affecter-suggere" [disabled]="affectationEnCours" (click)="affecterDossier(d, s.id)">
+                  {{ d.equipe && d.statut === 'EN_ATTENTE_AFFECTATION' ? 'Confirmer' : 'Affecter à' }} {{ s.nom }}
+                </button>
+              }
+              <span class="autre-equipe">
+                <select [ngModel]="equipeChoisie[d.id] || ''" (ngModelChange)="equipeChoisie[d.id] = $event" aria-label="Autre équipe">
+                  <option value="">{{ suggestion(d) ? 'Autre équipe…' : '— Choisir une équipe —' }}</option>
+                  @for (e of equipesPour(d); track e.id) { <option [value]="e.id">{{ e.libelle }}</option> }
+                </select>
+                @if (equipeChoisie[d.id]) {
+                  <button type="button" [disabled]="affectationEnCours" (click)="affecterDossier(d, equipeChoisie[d.id])">Affecter</button>
                 }
+              </span>
+              <select class="transmettre" [ngModel]="''" (ngModelChange)="transmettre(d, $event)" aria-label="Transmettre à un autre poste">
+                <option value="">→ autre poste…</option>
+                @for (p of autresPostes(d); track p.code) { <option [value]="p.code">{{ p.libelle }}</option> }
               </select>
-              @if (libelleEquipe(d)) { <span class="equipe-choisie">{{ libelleEquipe(d) }}</span> }
-              <button type="button" [disabled]="!choixPour(d) || affectationEnCours" (click)="affecterDossier(d, choixPour(d))">
-                {{ d.equipe && choixPour(d) === d.equipe ? 'Confirmer' : 'Affecter' }}
-              </button>
             </td>
           </tr>
           @if (estOuvert('d:' + d.id)) {
@@ -438,11 +423,11 @@
         }
       </tbody>
     </table>
+    @if (reste(cle, filtrerCategorie(liste)) > 0) {
+      <button type="button" class="plus" (click)="plus(cle)">Afficher {{ reste(cle, filtrerCategorie(liste)) > 30 ? 30 : reste(cle, filtrerCategorie(liste)) }} de plus ({{ reste(cle, filtrerCategorie(liste)) }} restant(s))</button>
+    }
   </ng-template>
 
-  <!-- Aperçu d'une fiche (demande, signalement, offre) : photo, description, contact, mini-carte,
-       comme la fiche de la page Signalements. Le lien ouvre la fiche complète (consultation
-       tracée, coordonnées) dans un nouvel onglet. -->
   <ng-template #apercu let-photo="photo" let-aPhoto="aPhoto" let-description="description" let-contact="contact"
                let-commune="commune" let-date="date" let-lat="lat" let-lng="lng" let-idFiche="idFiche">
     <div class="apercu">
@@ -463,9 +448,7 @@
         }
       </div>
       @if (lat != null && lng != null) {
-        <div class="apercu-carte">
-          <app-minimap [latitude]="lat" [longitude]="lng" [zoom]="13"></app-minimap>
-        </div>
+        <div class="apercu-carte"><app-minimap [latitude]="lat" [longitude]="lng" [zoom]="13"></app-minimap></div>
       }
     </div>
   </ng-template>
@@ -473,21 +456,15 @@
   @if (toast) {
     <div class="toast" role="status">
       <span>{{ toast.texte }}</span>
-      @if (toast.annuler) {
-        <button type="button" (click)="annulerDepuisToast()">Annuler</button>
-      }
+      @if (toast.annuler) { <button type="button" (click)="annulerDepuisToast()">Annuler</button> }
       <button type="button" class="toast-fermer" (click)="toast = null" aria-label="Fermer">×</button>
     </div>
   }
 </div>
 
-<!-- Accepter une institution, c'est lui ouvrir un territoire : la zone se choisit, elle ne se
-     déduit pas (voir ZoneAcceptationModalComponent). -->
+<!-- Accepter une institution, c'est lui ouvrir un territoire : la zone se choisit. -->
 @if (implicationAAccepter) {
-  <app-zone-acceptation-modal
-    [implication]="implicationAAccepter"
-    (acceptee)="onImplicationAcceptee()"
-    (fermee)="implicationAAccepter = null">
+  <app-zone-acceptation-modal [implication]="implicationAAccepter" (acceptee)="onImplicationAcceptee()" (fermee)="implicationAAccepter = null">
   </app-zone-acceptation-modal>
 }
 

@@ -290,18 +290,23 @@ fun EcranCarte(modele: ModeleApplication) {
                 style.addLayer(CircleLayer("radio-noeuds-points", "radio-noeuds").withProperties(
                     circleRadius(6f), circleColor("#7c3aed"), circleStrokeColor("#ffffff"), circleStrokeWidth(1.5f),
                     circleOpacity(Expression.match(Expression.get("recent"), Expression.literal("oui"), Expression.literal(1f), Expression.literal(0.45f)))))
-                // Marqueurs d'incident reçus par la radio : gros, cerclés de noir, couleur selon le genre.
+                // Marqueurs d'incident reçus par la radio : gros, cerclés de noir, couleur selon la
+                // charte graphique des sapeurs-pompiers (guide « Exercice du commandement », DGSCGC
+                // 2020, annexe B ; 29/11/2026) : rouge incendie, orange risques particuliers, vert
+                // secours à personnes, bleu eau, noir par défaut. Même code que le site.
                 style.addLayer(CircleLayer("radio-marqueurs-points", "radio-marqueurs").withProperties(
                     circleRadius(10f), circleStrokeColor("#111827"), circleStrokeWidth(2.5f),
                     circleColor(Expression.match(Expression.get("emoji"),
                         Expression.literal("🔥"), Expression.color(android.graphics.Color.parseColor("#dc2626")),
-                        Expression.literal("⛔"), Expression.color(android.graphics.Color.parseColor("#dc2626")),
-                        Expression.literal("✅"), Expression.color(android.graphics.Color.parseColor("#16a34a")),
+                        Expression.literal("⚠️"), Expression.color(android.graphics.Color.parseColor("#f59e0b")),
+                        Expression.literal("🆘"), Expression.color(android.graphics.Color.parseColor("#16a34a")),
                         Expression.literal("🧑"), Expression.color(android.graphics.Color.parseColor("#16a34a")),
+                        Expression.literal("👤"), Expression.color(android.graphics.Color.parseColor("#16a34a")),
                         Expression.literal("🚑"), Expression.color(android.graphics.Color.parseColor("#16a34a")),
-                        Expression.literal("🌊"), Expression.color(android.graphics.Color.parseColor("#0284c7")),
-                        Expression.literal("🏕️"), Expression.color(android.graphics.Color.parseColor("#a16207")),
-                        Expression.color(android.graphics.Color.parseColor("#f59e0b"))))))
+                        Expression.literal("🏕️"), Expression.color(android.graphics.Color.parseColor("#16a34a")),
+                        Expression.literal("⛺"), Expression.color(android.graphics.Color.parseColor("#16a34a")),
+                        Expression.literal("🌊"), Expression.color(android.graphics.Color.parseColor("#2563eb")),
+                        Expression.color(android.graphics.Color.parseColor("#111827"))))))
                 style.addLayer(CircleLayer("lieu-point", "lieu").withProperties(
                     circleRadius(10f), circleColor("#ffffff"), circleStrokeColor("#3c4d81"), circleStrokeWidth(4f)))
                 style.addLayer(CircleLayer("membres-points", "membres").withProperties(

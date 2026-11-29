@@ -19,6 +19,7 @@ describe('DossierPcsComponent', () => {
     institution: 'i1', institution_nom: 'Mairie de Saint-Chamond',
     commune: { nom: 'Saint-Chamond', code: '42207', population: 35339 },
     arrete_numero: '', arrete_date: null, lieu_pcc: '', lieu_pcc_repli: '', modalites_activation: '',
+    astreinte_transmise_prefecture_le: null,
     paragraphes: [
       { numero: '1.1', titre: 'Risques de la commune', route: '/admin/pcs-risques', reutilise: 'Rattachés aux dispositifs.', nombre: 2, etat: 'RENSEIGNE' },
       { numero: '2.2', titre: 'Zones et quartiers', route: '/admin/zones', reutilise: 'Facultatif.', nombre: 0, etat: 'VIDE' },

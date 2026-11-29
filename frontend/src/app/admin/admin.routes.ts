@@ -67,6 +67,7 @@ export const ADMIN_ROUTES: Routes = [
   { path: 'pcs-organisation', loadComponent: () => import('./pcs-liste/pcs-liste.component').then(m => m.PcsListeComponent), canActivate: [institutionalEffectiveGuard], data: { paragraphe: 'organisation' } },
   { path: 'pcs-alerte', loadComponent: () => import('./pcs-liste/pcs-liste.component').then(m => m.PcsListeComponent), canActivate: [institutionalEffectiveGuard], data: { paragraphe: 'alerte' } },
   { path: 'pcs-exercices', loadComponent: () => import('./pcs-liste/pcs-liste.component').then(m => m.PcsListeComponent), canActivate: [institutionalEffectiveGuard], data: { paragraphe: 'exercices' } },
+  { path: 'pcs-astreinte', loadComponent: () => import('./pcs-liste/pcs-liste.component').then(m => m.PcsListeComponent), canActivate: [institutionalEffectiveGuard], data: { paragraphe: 'astreinte' } },
   { path: 'pcs-fiches', loadComponent: () => import('./pcs-fiches/pcs-fiches.component').then(m => m.PcsFichesComponent), canActivate: [institutionalEffectiveGuard] },
   { path: 'points-eau', loadComponent: () => import('./points-eau/points-eau.component').then(m => m.PointsEauComponent), canActivate: [institutionalEffectiveGuard] },
   { path: 'sites-sensibles', loadComponent: () => import('./sites-sensibles/sites-sensibles.component').then(m => m.SitesSensiblesComponent), canActivate: [institutionalEffectiveGuard] },

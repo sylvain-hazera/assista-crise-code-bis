@@ -108,11 +108,12 @@ describe('Poste de pilotage', () => {
     expect(texte).not.toContain('Ailleurs');
     expect(texte).toContain('PC de crise ouvert');
 
-    fixture.componentInstance.nouvelleEntree = 'Ouverture du gymnase comme centre d\'accueil';
-    fixture.componentInstance.ecrire();
+    fixture.componentInstance.ecrire({ contenu: 'Ouverture du gymnase comme centre d\'accueil', categorie: 'ACTION',
+                                       importance: 'NORMALE', origine: 'Services techniques' });
     const ecrit = http.expectOne(`${api}/journal-collectivite/`);
     expect(ecrit.request.method).toBe('POST');
-    expect(ecrit.request.body).toEqual({ contenu: 'Ouverture du gymnase comme centre d\'accueil', crise: 'c1' });
+    expect(ecrit.request.body).toEqual({ contenu: 'Ouverture du gymnase comme centre d\'accueil', crise: 'c1', categorie: 'ACTION',
+                                         importance: 'NORMALE', origine: 'Services techniques' });
     ecrit.flush({ id: 'j2', crise: 'c1', auteur_nom: 'Moi', contenu: 'Ouverture du gymnase comme centre d\'accueil',
                   date_creation: '2026-11-21T09:00:00Z' });
     fixture.detectChanges();

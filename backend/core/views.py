@@ -1273,7 +1273,8 @@ class DossierViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
     # (372 requêtes mesurées pour 76 dossiers DEMO, avant même unread_count, voir sa
     # dé-duplication ci-dessus). Le reste du coût restant (get_regulateurs) est une recherche
     # légitime par dossier (compétence/équipe), pas un N+1 à corriger.
-    queryset = Dossier.objects.select_related('crise', 'competence', 'equipe', 'mission', 'information', 'demande')
+    queryset = Dossier.objects.select_related('crise', 'competence', 'equipe', 'mission', 'information', 'demande',
+                                              'besoin', 'poste_transmis_par')
     serializer_class = DossierSerializer
 
     def get_permissions(self):
@@ -1323,6 +1324,47 @@ class DossierViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         return Response(self.get_serializer(queryset, many=True).data)
 
     def get_queryset(self):
+        qs = self._queryset_visible()
+        if self.action != 'list':
+            return qs
+        # Filtres de la page Cellule de crise (29/11/2026) : elle chargeait TOUS les dossiers de
+        # la zone, plusieurs fois, pour n'en garder que ceux d'une crise en attente. Colonnes en
+        # clair seulement ; le cloisonnement ci-dessus reste appliqué.
+        params = self.request.query_params
+        if params.get('crise'):
+            qs = qs.filter(crise_id=params['crise'])
+        statuts = [x for x in (params.get('statut') or '').split(',') if x in Dossier.Statut.values]
+        if statuts:
+            qs = qs.filter(statut__in=statuts)
+        if params.get('equipe'):
+            qs = qs.filter(equipe_id=params['equipe'])
+        return qs
+
+    @action(detail=True, methods=["post"], permission_classes=[IsInstitutionalActor])
+    def transmettre(self, request, pk=None):
+        """Passe le dossier à un autre poste de la cellule (Soutien, Logistique, Coordination),
+        avec qui et quand -- tracé à l'audit et à la main courante (29/11/2026)."""
+        from .main_courante_cellule import ecrire as ecrire_main_courante
+        from .models import PosteCellule
+        dossier = self.get_object()
+        poste = request.data.get('poste')
+        if poste not in PosteCellule.values:
+            return Response({"error": "Poste inconnu."}, status=status.HTTP_400_BAD_REQUEST)
+        dossier.poste_cellule, dossier.poste_transmis_par, dossier.poste_transmis_le = poste, request.user, timezone.now()
+        dossier.save(update_fields=['poste_cellule', 'poste_transmis_par', 'poste_transmis_le', 'modifie_le'])
+        libelle = PosteCellule(poste).label
+        audit_log(request=request, action_code="MODIFICATION", objet_type="Dossier", objet_id=dossier.id,
+                  crise=dossier.crise, commentaire=f"Dossier transmis au poste {libelle} de la cellule")
+        institution = getattr(request.user, 'institution', None)
+        if institution is not None and dossier.crise_id:
+            motif = (request.data.get('motif') or '').strip()[:300]
+            ecrire_main_courante(institution, dossier.crise, request.user,
+                                 f"Dossier {dossier.numero} transmis au poste {libelle}" + (f" : {motif}" if motif else "") + ".",
+                                 categorie="ACTION", origine=nom_affichable(request.user, request) or request.user.username,
+                                 lien=dossier, environment=get_active_environment(request))
+        return Response(self.get_serializer(dossier).data)
+
+    def _queryset_visible(self):
         # Reconstruit depuis self.queryset (pas Dossier.objects.* directement) pour conserver
         # le select_related de la classe — sinon chaque branche ci-dessous repart d'un
         # queryset "nu" et le redéréférence à chaque objet en sérialisation.
@@ -5621,7 +5663,22 @@ class CelluleCriseView(generics.GenericAPIView):
                 "retours_externes_non_lus": nb_retours_externes,
                 "institutions_acteur_en_attente": nb_acteur_en_attente,
             },
+            # Par poste (Soutien, Logistique, Coordination), avec les mêmes règles que les listes
+            # de la page, et ce qui attend la cellule (core/cellule_coordination.py, 29/11/2026).
+            "a_traiter": self._a_traiter(request, crise),
         })
+
+    def _a_traiter(self, request, crise):
+        from .cellule_coordination import compteurs
+        institution = getattr(request.user, "institution", None)
+        if institution is None:
+            return None
+        try:
+            return compteurs(crise, institution, get_active_environment(request))
+        except Exception:
+            logger.exception("Compteurs de la cellule indisponibles (crise %s).", crise.id)
+            return None
+
 
     def _get_or_create_cellule(self, request, crise):
         point_type = PointType.objects.filter(code="CELLULE_CRISE").first()
@@ -5658,6 +5715,23 @@ class CelluleCriseView(generics.GenericAPIView):
             defaults={"environment": get_active_environment(request)},
         )
         return equipe
+
+
+class CelluleUrgencesView(generics.GenericAPIView):
+    """GET /api/crises/<id>/cellule/urgences/ -- les messages urgents des dernières 24 heures de
+    la crise et de ses équipes, en un appel (29/11/2026 ; la page en faisait un par équipe)."""
+    permission_classes = [IsInstitutionalActor]
+
+    def get(self, request, crise_id):
+        from . import conversations as conv
+        from .cellule_coordination import messages_urgents
+        crise = get_object_or_404(Crisis, pk=crise_id)
+        return Response([{
+            "event_id": str(m.id), "texte": m.texte, "horodatage": int(m.emis_le.timestamp() * 1000),
+            "expediteur_nom": conv.nom_auteur(m, request),
+            "equipe_nom": (m.conversation.equipe.name if m.conversation.equipe_id else "Crise"),
+            "equipe_id": str(m.conversation.equipe_id) if m.conversation.equipe_id else None,
+        } for m in messages_urgents(crise, get_active_environment(request))])
 
 
 def _vue_equipe_link(request, team, membre):
@@ -15451,11 +15525,15 @@ class JournalCollectiviteViewSet(
                 "crise": "Votre institution doit être impliquée sur cette crise pour y ajouter une entrée de journal.",
             })
 
-        entry = serializer.save(
-            institution=institution,
-            auteur=self.request.user,
-            environment=get_active_environment(self.request),
+        # Numérotée comme toute écriture de la cellule (core/main_courante_cellule.py).
+        from .main_courante_cellule import ecrire as ecrire_main_courante
+        donnees = serializer.validated_data
+        entry = ecrire_main_courante(
+            institution, crise, self.request.user, donnees.get('contenu', ''),
+            categorie=donnees.get('categorie', 'INFORMATION'), importance=donnees.get('importance', 'NORMALE'),
+            origine=donnees.get('origine', ''), environment=get_active_environment(self.request), automatique=False,
         )
+        serializer.instance = entry
         audit_log(
             request=self.request,
             action_code="JOURNAL_BORD",

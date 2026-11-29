@@ -6,16 +6,29 @@ import maplibregl from 'maplibre-gl';
 import { styleCarte } from '../../shared/utils/carte-style';
 import { MarqueurTerrain } from '../pilotage.service';
 
-/** Couleur d'un marqueur selon son genre ; à traiter : cerclé de noir épais. */
+/** Couleur d'un marqueur selon la charte graphique des sapeurs-pompiers (guide de doctrine
+ * « Exercice du commandement et conduite des opérations », DGSCGC 2020, annexe B) : rouge pour
+ * l'incendie, orange pour les risques particuliers, vert pour le secours à personnes et le
+ * sanitaire, bleu pour l'eau, noir par défaut (29/11/2026). À traiter : cerclé de noir épais.
+ * Même code dans l'application Android (ui/EcranCarte.kt). */
 export function couleurMarqueur(genre: string): string {
   switch (genre) {
-    case 'FEU': case 'ROUTE_COUPEE': case 'DANGER': return '#dc2626';
-    case 'PERSONNE': case 'BLESSE': case 'ROUTE_LIBEREE': return '#16a34a';
-    case 'INONDATION': return '#0284c7';
-    case 'REGROUPEMENT': return '#a16207';
-    default: return '#f59e0b';
+    case 'FEU': return '#dc2626';
+    case 'DANGER': return '#f59e0b';
+    case 'SECOURS': case 'PERSONNE': case 'BLESSE': case 'REGROUPEMENT': return '#16a34a';
+    case 'INONDATION': return '#2563eb';
+    default: return '#111827';
   }
 }
+
+/** La légende, dans l'ordre de la charte. */
+export const LEGENDE_CHARTE = [
+  { couleur: '#dc2626', libelle: 'Incendie' },
+  { couleur: '#f59e0b', libelle: 'Risques particuliers' },
+  { couleur: '#16a34a', libelle: 'Secours à personnes' },
+  { couleur: '#2563eb', libelle: 'Eau' },
+  { couleur: '#111827', libelle: 'Routes, autres' },
+];
 
 /**
  * Carte des marqueurs terrain de la crise (26/11/2026). Toucher un marqueur le désigne dans la
@@ -32,12 +45,17 @@ export function couleurMarqueur(genre: string): string {
     } @else {
       <p class="sans-carte">Carte indisponible sur cet appareil : la liste ci-dessous suffit.</p>
     }
+    <p class="legende" title="Charte graphique des sapeurs-pompiers (DGSCGC)">
+      @for (l of legende; track l.libelle) { <span><i [style.background]="l.couleur"></i>{{ l.libelle }}</span> }
+    </p>
   `,
   styles: [`
     :host { display: block; }
     .mini-carte { height: 20rem; border-radius: 8px; overflow: hidden; border: 1px solid var(--ac-border, #d1d5db); }
     .mini-carte.pose { outline: 3px solid var(--brand-primary, #2563eb); cursor: crosshair; }
     .sans-carte { color: var(--ac-text-muted, #6b7280); font-size: .9rem; }
+    .legende { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 6px 0 0; font-size: .75rem; color: var(--ac-text-muted, #6b7280); }
+    .legende i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
   `],
 })
 export class MiniCarteMarqueursComponent implements AfterViewInit, DoCheck, OnDestroy {
@@ -48,6 +66,7 @@ export class MiniCarteMarqueursComponent implements AfterViewInit, DoCheck, OnDe
   @ViewChild('hote') hote?: ElementRef<HTMLDivElement>;
 
   readonly disponible = signal(true);
+  readonly legende = LEGENDE_CHARTE;
   private map?: maplibregl.Map;
   private prete = false;
   private cadree = false;

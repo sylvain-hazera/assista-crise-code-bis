@@ -181,6 +181,8 @@ export class PilotageService {
   readonly alertesTerrain = computed(() => (this.terrain()?.alertes.length ?? 0) + this.marqueursATraiter());
   /** Le prochain point de situation dû (cadence fixée par la cellule), relu avec le terrain. */
   readonly pointDu = signal<{ du: boolean; prochain: string | null } | null>(null);
+  /** Posture de la cellule et direction des opérations (29/11/2026), relues avec le terrain. */
+  readonly posture = signal<{ posture: string; posture_libelle: string; dos: string; rappel_prefecture: boolean } | null>(null);
   /** Le pot commun des messages radio sans destinataire ; null si ce compte ne trie pas. */
   readonly potCommun = signal<PotCommun | null>(null);
   readonly aTrier = computed(() => this.potCommun()?.messages.length ?? 0);
@@ -215,6 +217,11 @@ export class PilotageService {
     this.http.get<PotCommun>(`${environment.apiUrl}/conversations/a-trier/`, { params: { crise } }).subscribe({
       next: p => this.potCommun.set(p),
       error: () => this.potCommun.set(null),   // ni transmissions ni régulation : pas de tri
+    });
+    this.http.get<{ posture: string; posture_libelle: string; dos: string; rappel_prefecture: boolean }>(
+      `${environment.apiUrl}/cellule/etat/`, { params: { crise } }).subscribe({
+      next: e => this.posture.set(e),
+      error: () => this.posture.set(null),
     });
     this.http.get<{ du: boolean; prochain: string | null }>(`${environment.apiUrl}/cellule/points/`, { params: { crise } }).subscribe({
       next: e => this.pointDu.set({ du: e.du, prochain: e.prochain }),

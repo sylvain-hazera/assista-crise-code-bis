@@ -138,6 +138,23 @@ def equipes_par_point(institution, environment) -> dict:
     return resultat
 
 
+def activations_reelles(institution, environment) -> list[dict]:
+    """Les crises réelles (pas d'essai) où le plan de l'institution a été activé : une
+    activation réelle vaut exercice quinquennal (CSI D731-13). Avant le 29/11/2026 l'activation
+    n'était pas notée : on compte alors les crises déclarées par un membre de l'institution."""
+    from .models import Crisis, EtatCellule
+    resultat = {}
+    for crise_id, nom, quand in (EtatCellule.objects.filter(institution=institution, environment=environment,
+                                                            active_le__isnull=False, crise__essai=False)
+                                 .values_list("crise_id", "crise__name", "active_le")):
+        resultat[crise_id] = {"crise": nom, "date": timezone.localdate(quand)}
+    for crise_id, nom, quand in (Crisis.objects.filter(author__institution=institution, environment=environment, essai=False)
+                                 .values_list("id", "name", "start_date")):
+        if quand and crise_id not in resultat:
+            resultat[crise_id] = {"crise": nom, "date": timezone.localdate(quand)}
+    return sorted(resultat.values(), key=lambda a: a["date"], reverse=True)
+
+
 def rassembler(institution, environment, nommer=None) -> dict:
     """Tout ce que le plan de `institution` contient aujourd'hui, et ce qui lui manque.
 
@@ -273,6 +290,8 @@ def rassembler(institution, environment, nommer=None) -> dict:
          "enseignements": _texte(e.enseignements), "actions": _texte(e.actions)}
         for e in dossier.exercices.all()
     ]
+    astreintes = [{"personne": _texte(a.personne), "telephone": _texte(a.telephone) if zone_reelle else "",
+                   "debut": a.debut, "fin": a.fin} for a in dossier.astreintes.all()]
 
     from .models import Zone
     # Les quartiers que la commune a elle-même découpés. La zone « Mon territoire » est créée
@@ -293,8 +312,10 @@ def rassembler(institution, environment, nommer=None) -> dict:
                              if isinstance(r, dict) and r.get("libelle_risque_long")],
         "dossier": {"arrete_numero": dossier.arrete_numero, "arrete_date": dossier.arrete_date,
                     "lieu_pcc": dossier.lieu_pcc, "lieu_pcc_repli": dossier.lieu_pcc_repli,
-                    "modalites_activation": _texte(dossier.modalites_activation)},
+                    "modalites_activation": _texte(dossier.modalites_activation),
+                    "astreinte_transmise_prefecture_le": dossier.astreinte_transmise_prefecture_le},
         "fonctions": fonctions, "moyens_alerte": moyens_alerte, "exercices": exercices,
+        "astreintes": astreintes, "activations_reelles": activations_reelles(institution, environment),
         "revisions": revisions, "risques": risques, "enjeux": enjeux, "ressources": ressources,
         "dispositifs": dispositifs, "organisation": organisation, "annuaire": annuaire,
         "equipes": equipes, "points": points,
@@ -318,6 +339,7 @@ _ROUTES = (
     ("Poste de commandement", "/admin/pcs-organisation"),
     ("Alerte de la population", "/admin/pcs-alerte"),
     ("Exercices", "/admin/pcs-exercices"),
+    ("Astreinte", "/admin/pcs-astreinte"),
     ("Vue Ma Collectivité", "/admin/vue-mairie"),
     ("Sites sensibles", "/admin/sites-sensibles"),
     ("Équipes", "/admin/equipes"),
@@ -346,6 +368,8 @@ PARAGRAPHES = (
      "Activés en un geste à l'ouverture d'une crise : les équipes reçoivent leurs missions et leurs dossiers."),
     ("2.4", "Annuaire de crise", "/admin/pcs-annuaire", "interlocuteurs",
      "Proposés à l'ouverture d'une crise pour être prévenus ; les envois et les accusés de réception sont suivis."),
+    ("2.4", "Astreinte", "/admin/pcs-astreinte", "astreintes",
+     "Qui reçoit l'alerte à toute heure ; la personne d'astreinte du jour est affichée au pilotage pendant la crise."),
     ("2.4", "Alerte de la population", "/admin/pcs-alerte", "moyens_alerte",
      "Les moyens à déclencher et les personnes relais à appeler, quartier par quartier."),
     ("2.5", "Lieux d'accueil et points", "/admin/centres", "points",
@@ -374,7 +398,7 @@ def paragraphes(compte: dict) -> list[dict]:
 PARTIES = (
     "Arrêté", "Organisation", "Poste de commandement", "Moyens humains", "Annuaire de crise", "Activation",
     "Risques", "Enjeux", "Enjeux exposés", "Zones", "Alerte de la population", "Soutien de la population",
-    "Dispositifs", "Missions", "Exercices", "Mises à jour",
+    "Dispositifs", "Missions", "Exercices", "Mises à jour", "Astreinte",
 )
 
 
@@ -430,7 +454,12 @@ def _manques(c: dict, categories_presentes: set) -> list[dict]:
     if not c.get("moyens_alerte"):
         manque("Alerte de la population", "Aucun moyen d'alerter la population n'est recensé (sirène, véhicule, "
                "personnes relais…).", "Alerte de la population")
-    dernier = max((e["date"] for e in c.get("exercices", [])), default=None)
+    # Une activation réelle du plan vaut exercice (CSI D731-13 ; guide PCS 2024 fiche 29).
+    dernier = max([e["date"] for e in c.get("exercices", [])] + [a["date"] for a in c.get("activations_reelles", [])],
+                  default=None)
+    from .astreintes import manques as manques_astreinte
+    for message in manques_astreinte(c.get("astreintes", []), dossier.get("astreinte_transmise_prefecture_le")):
+        manque("Astreinte", message, "Astreinte")
     if dernier is None:
         manque("Exercices", "Aucun exercice du plan n'est consigné.", "Exercices")
     elif dernier < timezone.localdate() - datetime.timedelta(days=365 * ANS_AVANT_REVISION):
@@ -633,6 +662,17 @@ def _partie_organisation(c):
     blocs = [_p("2 — Organiser la réponse communale", _H1), _p("2.1 — Modalités d'activation du plan", _H2)]
     blocs.append(_p(dossier["modalites_activation"]) if dossier["modalites_activation"]
                  else _vide("Les modalités d'activation ne sont pas rédigées.", "Mon plan de sauvegarde"))
+    # Astreinte : qui reçoit l'alerte à toute heure (guide PCS 2024 fiche 13), 29/11/2026.
+    blocs.append(_p("Astreinte — réception de l'alerte à toute heure", _H3))
+    if c.get("astreintes"):
+        blocs.append(_tableau(("Du", "Au", "Personne d'astreinte", "Téléphone"),
+                              [(_date(a["debut"]), _date(a["fin"]), a["personne"], a["telephone"]) for a in c["astreintes"]],
+                              (25, 25, 80, 50)))
+        transmise = dossier.get("astreinte_transmise_prefecture_le")
+        blocs.append(_p(f"Contact d'astreinte transmis à la préfecture le {_date(transmise)}." if transmise
+                        else "Le contact d'astreinte n'a pas encore été transmis à la préfecture.", _NOTE))
+    else:
+        blocs.append(_vide("Aucune astreinte n'est organisée.", "Astreinte"))
 
     blocs.append(_p("2.2 — Organisation du dispositif communal", _H2))
     if dossier["lieu_pcc"]:
@@ -748,6 +788,9 @@ def _partie_annexes(c):
         blocs.append(_p(f"Fiche {f['fonction']}{titulaire}", _H3))
         blocs.append(_p(f["consignes"]) if f["consignes"] else _p("Fiche à rédiger.", _NOTE))
     blocs.append(_p("4.5 — Exercices", _H2))
+    if c.get("activations_reelles"):
+        blocs.append(_p("Activations réelles du plan (valent exercice, code de la sécurité intérieure, art. D731-13) : "
+                        + " ; ".join(f"{_date(a['date'])} — {a['crise']}" for a in c["activations_reelles"][:10]) + "."))
     if not c.get("exercices"):
         blocs.append(_vide("Aucun exercice n'est consigné.", "Exercices"))
     for e in c.get("exercices", []):

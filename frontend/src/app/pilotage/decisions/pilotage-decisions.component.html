@@ -1,34 +1,110 @@
-<h1>Décisions</h1>
+<h1>Cellule — décisions et suivi</h1>
 @if (!crise) {
   <p class="vide">Choisissez une crise dans la barre du haut.</p>
 } @else {
   <div class="onglets" role="tablist">
+    <button type="button" role="tab" [class.actif]="onglet === 'alerte'" (click)="changerOnglet('alerte')">Alerte</button>
     <button type="button" role="tab" [class.actif]="onglet === 'decisions'" (click)="changerOnglet('decisions')">Décisions</button>
     <button type="button" role="tab" [class.actif]="onglet === 'actions'" (click)="changerOnglet('actions')">
-      Actions @if (enRetard) { <span class="pastille">{{ enRetard }} en retard</span> }
+      Suivi des actions @if (enRetard) { <span class="pastille">{{ enRetard }} en retard</span> }
     </button>
-    <button type="button" role="tab" [class.actif]="onglet === 'releve'" (click)="changerOnglet('releve')">Relève</button>
     <button type="button" role="tab" [class.actif]="onglet === 'points'" (click)="changerOnglet('points')">
       Points de situation @if (pilotage.pointDu()?.du) { <span class="pastille">dû</span> }
     </button>
+    <button type="button" role="tab" [class.actif]="onglet === 'anticipation'" (click)="changerOnglet('anticipation')">Anticipation</button>
+    <button type="button" role="tab" [class.actif]="onglet === 'releve'" (click)="changerOnglet('releve')">Relève</button>
     <button type="button" role="tab" [class.actif]="onglet === 'chronologie'" (click)="changerOnglet('chronologie')">Chronologie</button>
+    @if (essai) { <button type="button" role="tab" [class.actif]="onglet === 'exercice'" (click)="changerOnglet('exercice')">Exercice</button> }
     <button type="button" role="tab" [class.actif]="onglet === 'retex'" (click)="changerOnglet('retex')">RETEX</button>
   </div>
   @if (erreur) { <p class="erreur" role="alert">{{ erreur }}</p> }
   @if (message) { <p class="message" role="status">{{ message }}</p> }
+
+  <!-- ── Alerte : recueil des faits (instruction Justice, annexe 1) et FR-Alert (guide PCS, annexe 10) ── -->
+  @if (onglet === 'alerte') {
+    <section class="bloc nouvelle">
+      <h2>Recueil des faits</h2>
+      <p class="note">Indiquez les sources de l'information et les incertitudes. La fiche est inscrite à la main courante, avec l'appelant pour origine.</p>
+      <div class="grille">
+        @for (c of champsRecueil; track c.cle) {
+          <label [class.large]="c.cle === 'sources_incertitudes' || c.cle === 'quoi'">{{ c.libelle }}
+            <textarea rows="2" [(ngModel)]="$any(recueil)[c.cle]"></textarea>
+          </label>
+        }
+      </div>
+      <div class="boutons"><button type="button" class="principal" [disabled]="!recueil.quoi.trim()" (click)="enregistrerRecueil()">Enregistrer la fiche</button></div>
+    </section>
+    @for (r of recueils; track r.id) {
+      <article class="bloc">
+        <div class="entete-decision"><span class="quand">{{ r.cree_le | date:'dd/MM HH:mm' }} · {{ r.auteur }}@if (r.appelant) { · appel de {{ r.appelant }} }</span></div>
+        <p class="texte"><strong>{{ r.quoi }}</strong>@if (r.ou) { — {{ r.ou }} }</p>
+        @if (r.mesures_prises) { <p class="note">Mesures prises : {{ r.mesures_prises }}</p> }
+        @if (r.sources_incertitudes) { <p class="note">Sources et incertitudes : {{ r.sources_incertitudes }}</p> }
+      </article>
+    }
+
+    @if (fr) {
+      <section class="bloc nouvelle">
+        <h2>Demander le déclenchement de FR-Alert au préfet</h2>
+        <p class="note">FR-Alert relève du préfet : la fiche part du courriel du maire (pour authentifier l'auteur), doublée d'un appel à l'astreinte de la préfecture.
+          À réserver à un danger imminent ou en cours pour l'intégrité physique des personnes.</p>
+        <div class="grille">
+          <label>Demandeur <input type="text" [(ngModel)]="fr.demandeur"></label>
+          <label>Fonction <input type="text" [(ngModel)]="fr.fonction" placeholder="Maire, adjoint…"></label>
+          <label>Téléphone <input type="text" [(ngModel)]="fr.telephone"></label>
+          <label>Courriel <input type="text" [(ngModel)]="fr.courriel"></label>
+          <label>Type d'évènement <input type="text" [(ngModel)]="fr.type_evenement"></label>
+          <label>Localisation <input type="text" [(ngModel)]="fr.localisation"></label>
+          <label>Centre de la zone (GPS) <input type="text" [(ngModel)]="fr.centre"></label>
+          <label>Rayon (m) <input type="number" min="100" [(ngModel)]="fr.rayon_m"></label>
+          <label>Durée de diffusion (min) <input type="number" min="5" [(ngModel)]="fr.duree_min"></label>
+        </div>
+        <div class="ligne-action">
+          <label class="case"><input type="checkbox" [checked]="fr.vecteurs.includes('DIFFUSION_CELLULAIRE')" (change)="basculerVecteur('DIFFUSION_CELLULAIRE')"> Diffusion cellulaire (600 car., signal sonore)</label>
+          <label class="case"><input type="checkbox" [checked]="fr.vecteurs.includes('SMS')" (change)="basculerVecteur('SMS')"> SMS géolocalisé (160 car.)</label>
+        </div>
+        <div class="grille">
+          <label>ALERTE (nature) <input type="text" [(ngModel)]="fr.nature" placeholder="INONDATION"></label>
+          <label>Message du maire de <input type="text" [(ngModel)]="fr.commune"></label>
+          <label class="large">Zone de danger <input type="text" [(ngModel)]="fr.zone" placeholder="Quartier des Saules, rive gauche du Gier"></label>
+          @for (c of fr.consignes; track $index; let i = $index) {
+            <label class="large">Consigne {{ i + 1 }} <input type="text" [(ngModel)]="fr.consignes[i]"></label>
+          }
+        </div>
+        <div class="boutons"><button type="button" class="secondaire" (click)="composerMessageFR()">Composer le message</button></div>
+        <label>Message (modèle de l'annexe 10)
+          <textarea rows="7" [(ngModel)]="fr.message"></textarea>
+          <span class="note" [class.alerte]="fr.message.length > limiteFR">{{ fr.message.length }} / {{ limiteFR }} caractères</span>
+        </label>
+        <div class="boutons">
+          <button type="button" class="secondaire" [disabled]="!fr.message" (click)="telechargerFR()">Télécharger la fiche (PDF)</button>
+          @if (fr.prefecture.length) { <a class="secondaire bouton-lien" [href]="mailtoFR">Écrire à la préfecture</a> }
+          <button type="button" class="principal" [disabled]="!fr.message" (click)="frEnvoyee()">J'ai envoyé et appelé</button>
+        </div>
+        @if (!fr.prefecture.length) { <p class="note">Aucune adresse de préfecture dans l'annuaire de crise : ajoutez-la pour écrire d'ici.</p> }
+      </section>
+    }
+  }
 
   @if (onglet === 'decisions') {
     <section class="bloc nouvelle">
       <h2>Nouvelle décision</h2>
       <textarea rows="2" [(ngModel)]="texte" placeholder="Ce que la cellule décide…" aria-label="Décision"></textarea>
       @for (a of nouvelles; track $index; let i = $index) {
-        <div class="ligne-action">
+        <div class="ligne-action action-saisie">
           <input type="text" [(ngModel)]="a.intitule" placeholder="Action" aria-label="Action">
+          <select [(ngModel)]="a.priorite" aria-label="Priorité">
+            @for (p of priorites; track p.valeur) { <option [value]="p.valeur">{{ p.libelle }}</option> }
+          </select>
+          <select [(ngModel)]="a.poste" aria-label="Poste chargé">
+            @for (p of postesCellule; track p.valeur) { <option [value]="p.valeur">{{ p.libelle }}</option> }
+          </select>
           <select [(ngModel)]="a.responsable" aria-label="Responsable">
             <option [ngValue]="null">Responsable (texte libre)</option>
             @for (m of membres; track m.id) { <option [ngValue]="m.id">{{ m.nom }}</option> }
           </select>
           @if (!a.responsable) { <input type="text" [(ngModel)]="a.responsable_libre" placeholder="ex. SDIS, M. le Maire" aria-label="Responsable libre"> }
+          <input type="text" [(ngModel)]="a.moyens" placeholder="Moyens associés" aria-label="Moyens">
           <input type="datetime-local" [(ngModel)]="a.echeance" aria-label="Échéance">
           <button type="button" class="lien" (click)="retirerAction(i)" aria-label="Retirer l'action">✕</button>
         </div>
@@ -47,8 +123,9 @@
           <ul class="actions">
             @for (a of d.actions; track a.id) {
               <li [class.retard]="a.en_retard" [class.faite]="a.statut === 'FAIT'">
+                <span class="prio" [attr.data-prio]="a.priorite">{{ a.priorite || 'P2' }}</span>
                 <span class="intitule">{{ a.intitule }}</span>
-                <span class="qui">{{ a.responsable_nom || '—' }}@if (a.echeance) { · pour {{ a.echeance | date:'dd/MM HH:mm' }} }</span>
+                <span class="qui">{{ a.responsable_nom || '—' }}@if (a.poste_libelle) { · {{ a.poste_libelle }} }@if (a.echeance) { · pour {{ a.echeance | date:'dd/MM HH:mm' }} }</span>
                 <select [ngModel]="a.statut" (ngModelChange)="changerStatut(a, $event)" aria-label="État de l'action">
                   @for (s of statuts; track s.valeur) { <option [value]="s.valeur">{{ s.libelle }}</option> }
                 </select>
@@ -60,13 +137,16 @@
     } @empty { <p class="vide">Aucune décision pour l'instant.</p> }
   }
 
+  <!-- Tableau de suivi (guide PCS 2024, annexe 8) : priorité, responsable, moyens, délai. -->
   @if (onglet === 'actions') {
     <label class="case"><input type="checkbox" [checked]="seulementMiennes" (change)="basculerMiennes()"> Mes actions seulement</label>
     <ul class="actions bloc">
-      @for (a of actions; track a.id) {
+      @for (a of actionsTriees; track a.id) {
         <li [class.retard]="a.en_retard" [class.faite]="a.statut === 'FAIT'">
+          <span class="prio" [attr.data-prio]="a.priorite">{{ a.priorite || 'P2' }}</span>
           <span class="intitule">{{ a.intitule }}</span>
-          <span class="qui">{{ a.responsable_nom || '—' }}@if (a.echeance) { · pour {{ a.echeance | date:'dd/MM HH:mm' }} }@if (a.en_retard) { · <strong>en retard</strong> }</span>
+          <span class="qui">{{ a.responsable_nom || '—' }}@if (a.poste_libelle) { · {{ a.poste_libelle }} }@if (a.echeance) { · pour {{ a.echeance | date:'dd/MM HH:mm' }} }@if (a.en_retard) { · <strong>en retard</strong> }</span>
+          @if (a.moyens) { <span class="origine">Moyens : {{ a.moyens }}</span> }
           @if (a.decision_texte) { <span class="origine">Décision : {{ a.decision_texte }}</span> }
           <select [ngModel]="a.statut" (ngModelChange)="changerStatut(a, $event)" aria-label="État de l'action">
             @for (s of statuts; track s.valeur) { <option [value]="s.valeur">{{ s.libelle }}</option> }
@@ -79,6 +159,14 @@
   @if (onglet === 'releve') {
     <section class="bloc">
       <h2>Préparer la relève</h2>
+      <label>Relève de
+        <select [(ngModel)]="posteReleve">
+          <option value="">toute la cellule</option>
+          <option value="COORDINATION">poste Coordination</option>
+          <option value="SOUTIEN">poste Soutien des populations</option>
+          <option value="LOGISTIQUE">poste Logistique et moyens</option>
+        </select>
+      </label>
       @if (apercu) {
         <div class="chiffres">
           <span><strong>{{ apercu.chiffres.dossiers_ouverts }}</strong> dossiers ouverts</span>
@@ -89,12 +177,13 @@
         <p class="note">{{ apercu.decisions.length }} décision(s) depuis la dernière relève · {{ apercu.actions_ouvertes.length }} action(s) ouverte(s) · {{ apercu.alertes_terrain.length }} alerte(s) du terrain non prise(s) en compte</p>
       }
       <textarea rows="3" [(ngModel)]="pointsVigilance" placeholder="Points de vigilance pour l'équipe suivante…" aria-label="Points de vigilance"></textarea>
+      <p class="note">La relève d'un poste le passe : celui qui la reprend tient le poste, celui qui part le quitte.</p>
       <div class="boutons"><button type="button" class="principal" (click)="rediger()">Rédiger la relève</button></div>
     </section>
     @for (r of releves; track r.id) {
       <article class="bloc releve">
         <div class="entete-decision">
-          <span class="quand">Rédigée le {{ r.redigee_le | date:'dd/MM HH:mm' }} par {{ r.redigee_par_nom }}</span>
+          <span class="quand">Rédigée le {{ r.redigee_le | date:'dd/MM HH:mm' }} par {{ r.redigee_par_nom }}@if (r.poste_libelle) { · poste {{ r.poste_libelle }} }</span>
           @if (r.reprise_le) { <span class="reprise">reprise par {{ r.reprise_par_nom }} à {{ r.reprise_le | date:'HH:mm' }}</span> }
           @else { <button type="button" class="principal" (click)="reprendre(r)">Je reprends</button> }
           <button type="button" class="lien" (click)="imprimer()">Imprimer</button>
@@ -103,9 +192,7 @@
         <p class="note">{{ r.instantane.chiffres.dossiers_ouverts }} dossiers ouverts ({{ r.instantane.chiffres.dossiers_urgents }} urgents) · {{ r.instantane.chiffres.equipes_engagees }} équipes engagées</p>
         @if (r.instantane.actions_ouvertes.length) {
           <ul class="liste">
-            @for (a of r.instantane.actions_ouvertes; track $index) {
-              <li [class.retard]="a.en_retard">{{ a.intitule }} — {{ a.responsable || '—' }} ({{ a.statut }})</li>
-            }
+            @for (a of r.instantane.actions_ouvertes; track $index) { <li [class.retard]="a.en_retard">{{ a.intitule }} — {{ a.responsable || '—' }} ({{ a.statut }})</li> }
           </ul>
         }
         @if (r.instantane.alertes_terrain.length) {
@@ -115,11 +202,12 @@
     }
   }
 
+  <!-- Compte rendu d'actions communales (guide PCS 2024, annexe 8) = point de situation + relevé de décision -->
   @if (onglet === 'points') {
     <section class="bloc">
       <h2>Rappel</h2>
       <div class="ligne-action">
-        <label>Un point toutes les
+        <label class="en-ligne">Un point toutes les
           <input type="number" min="1" max="48" [(ngModel)]="cadence" style="width: 5rem" aria-label="Cadence en heures"> heures</label>
         <button type="button" class="secondaire" (click)="fixerCadence()">Enregistrer</button>
       </div>
@@ -128,29 +216,123 @@
       }
     </section>
     <section class="bloc nouvelle">
-      <h2>Nouveau point de situation</h2>
+      <h2>Nouveau compte rendu d'actions communales</h2>
       @if (apercuPoint) {
         <div class="chiffres">
           <span><strong>{{ apercuPoint['chiffres']?.dossiers_ouverts }}</strong> dossiers ouverts</span>
           <span><strong>{{ apercuPoint['chiffres']?.equipes_engagees }}</strong> équipes engagées</span>
           @if (apercuPoint['accueil']) { <span><strong>{{ apercuPoint['accueil'].presents }}</strong> accueillis</span> }
-          @if (apercuPoint['degats']) { <span><strong>{{ apercuPoint['degats'].evalues }}</strong> biens évalués</span> }
           <span><strong>{{ apercuPoint['alertes_terrain'] }}</strong> alertes du terrain</span>
         </div>
-        <p class="note">Ces chiffres sont joints au point au moment de sa diffusion.</p>
+        @if (apercuPoint['suivi_actions']?.length) {
+          <p class="note">Suivi des actions décidées depuis le dernier point : {{ apercuPoint['suivi_actions'].length }} (jointes au compte rendu).</p>
+        }
       }
-      <textarea rows="4" [(ngModel)]="textePoint" placeholder="Situation, évolution, prochaines étapes…" aria-label="Texte du point"></textarea>
-      <div class="boutons"><button type="button" class="principal" (click)="diffuserPoint()">Diffuser le point</button></div>
+      <div class="grille">
+        @for (c of champsPoint; track c.cle) {
+          <label [class.large]="c.cle !== 'participants' && c.cle !== 'contexte'">{{ c.libelle }}
+            <textarea rows="2" [(ngModel)]="sections[c.cle]" [placeholder]="c.aide"></textarea>
+          </label>
+        }
+      </div>
+      @if (decisionsSansPoint.length) {
+        <fieldset class="decisions-du-point">
+          <legend>Décisions prises pendant cette réunion (relevé de décision)</legend>
+          @for (d of decisionsSansPoint; track d.id) {
+            <label class="case"><input type="checkbox" [checked]="decisionsDuPoint.has(d.id)" (change)="basculerDecisionDuPoint(d.id)">
+              {{ d.decidee_le | date:'HH:mm' }} — {{ d.texte }}</label>
+          }
+        </fieldset>
+      }
+      <div class="boutons"><button type="button" class="principal" (click)="diffuserPoint()">Diffuser le compte rendu</button></div>
     </section>
     @for (p of points?.points ?? []; track p.id) {
       <article class="bloc">
-        <div class="entete-decision"><span class="quand">{{ p.diffuse_le | date:'dd/MM HH:mm' }} · {{ p.redige_par }}</span>
-          <button type="button" class="lien" (click)="imprimer()">Imprimer</button></div>
-        @if (p.texte) { <p class="texte">{{ p.texte }}</p> }
-        <p class="note">{{ p.instantane['chiffres']?.dossiers_ouverts }} dossiers ouverts · {{ p.instantane['chiffres']?.equipes_engagees }} équipes engagées
-          @if (p.instantane['accueil']) { · {{ p.instantane['accueil'].presents }} accueillis }</p>
+        <div class="entete-decision">
+          <span class="quand"><strong>N° {{ p.numero ?? '—' }}</strong> · {{ p.diffuse_le | date:'dd/MM HH:mm' }} · {{ p.redige_par }}</span>
+          <span class="boutons-ligne">
+            <button type="button" class="lien" (click)="telechargerCompteRendu(p.id, p.numero)">PDF</button>
+            <button type="button" class="lien" (click)="afficherMessage(p.id)">Message de compte rendu</button>
+            <button type="button" class="lien" (click)="ouvrirEnvoi(p.id)">Envoyer</button>
+          </span>
+        </div>
+        @for (c of champsPoint; track c.cle) {
+          @if (p[c.cle]) { <p class="texte"><strong>{{ c.libelle }} :</strong> {{ p[c.cle] }}</p> }
+        }
+        @if (p.decisions.length) {
+          <p class="texte"><strong>Décisions :</strong></p>
+          <ul class="liste">@for (d of p.decisions; track d.id) { <li>{{ d.texte }}</li> }</ul>
+        }
+        @if (messageCompteRendu?.id === p.id) {
+          <div class="message-cr">
+            <pre>{{ messageCompteRendu!.texte }}</pre>
+            <button type="button" class="secondaire" (click)="copierMessage()">Copier</button>
+          </div>
+        }
+        @if (envoiPoint?.id === p.id) {
+          <div class="envoi">
+            @for (dest of destinataires; track dest.id) {
+              <label class="case"><input type="checkbox" [checked]="envoiPoint!.choisis.has(dest.id)" (change)="basculerDestinataire(dest.id)"> {{ dest.nom }} <span class="note">({{ dest.categorie }})</span></label>
+            } @empty { <p class="note">Aucun interlocuteur de l'annuaire de crise n'a d'adresse électronique.</p> }
+            <div class="boutons">
+              <button type="button" class="secondaire" (click)="envoiPoint = null">Annuler</button>
+              <button type="button" class="principal" [disabled]="!envoiPoint!.choisis.size" (click)="envoyerCompteRendu()">Envoyer le PDF</button>
+            </div>
+          </div>
+        }
       </article>
     }
+  }
+
+  <!-- Anticipation (guide des pompiers § 5.7.4.5 ; fonction anticipation de l'instruction Justice) -->
+  @if (onglet === 'anticipation') {
+    @if (moyens) {
+      <section class="bloc">
+        <h2>Moyens disponibles</h2>
+        <div class="chiffres">
+          @if (moyens.places_accueil_libres !== null) { <span><strong>{{ moyens.places_accueil_libres }}</strong> places d'accueil libres</span> }
+          <span><strong>{{ moyens.equipes_au_repos }}</strong> équipes au repos</span>
+          <span><strong>{{ moyens.equipes_engagees }}</strong> équipes engagées</span>
+          <span><strong>{{ moyens.offres_disponibles }}</strong> offres disponibles</span>
+        </div>
+        <p class="note">À mettre en face des moyens nécessaires de chaque situation envisagée.</p>
+      </section>
+    }
+    <section class="bloc nouvelle">
+      <h2>Situation envisageable</h2>
+      <div class="grille">
+        <label class="large">Situation <textarea rows="2" [(ngModel)]="situation.situation" placeholder="Le pont de la D88 est submergé"></textarea></label>
+        <label>Conséquences <textarea rows="2" [(ngModel)]="situation.consequences"></textarea></label>
+        <label>Idée de manœuvre <textarea rows="2" [(ngModel)]="situation.idee_manoeuvre"></textarea></label>
+        <label>Avantages <textarea rows="2" [(ngModel)]="situation.avantages"></textarea></label>
+        <label>Inconvénients <textarea rows="2" [(ngModel)]="situation.inconvenients"></textarea></label>
+        <label class="large">Moyens nécessaires <textarea rows="2" [(ngModel)]="situation.moyens_necessaires"></textarea></label>
+      </div>
+      <div class="boutons"><button type="button" class="principal" [disabled]="!situation.situation.trim()" (click)="ajouterSituation()">Ajouter</button></div>
+    </section>
+    @for (s of situations; track s.id) {
+      <article class="bloc" [class.retenue]="s.retenue_le">
+        <div class="entete-decision"><span class="quand">{{ s.cree_le | date:'dd/MM HH:mm' }} · {{ s.auteur }}</span>
+          @if (s.retenue_le) { <span class="reprise">retenue à {{ s.retenue_le | date:'HH:mm' }}</span> }</div>
+        <p class="texte"><strong>{{ s.situation }}</strong></p>
+        @if (s.consequences) { <p class="note">Conséquences : {{ s.consequences }}</p> }
+        @if (s.idee_manoeuvre) { <p class="texte">Manœuvre : {{ s.idee_manoeuvre }}@if (s.avantages) { — + {{ s.avantages }} }@if (s.inconvenients) { — − {{ s.inconvenients }} }</p> }
+        @if (s.moyens_necessaires) { <p class="note">Moyens nécessaires : {{ s.moyens_necessaires }}</p> }
+        @if (!s.retenue_le) {
+          @for (a of actionsDe(s); track $index) {
+            <div class="ligne-action">
+              <input type="text" [(ngModel)]="a.intitule" placeholder="Action à engager" aria-label="Action">
+              <select [(ngModel)]="a.poste" aria-label="Poste chargé">@for (p of postesCellule; track p.valeur) { <option [value]="p.valeur">{{ p.libelle }}</option> }</select>
+              <select [(ngModel)]="a.priorite" aria-label="Priorité">@for (p of priorites; track p.valeur) { <option [value]="p.valeur">{{ p.valeur }}</option> }</select>
+            </div>
+          }
+          <div class="boutons">
+            <button type="button" class="secondaire" (click)="actionsDe(s).push({ intitule: '', responsable_libre: '', priorite: 'P2', poste: '', moyens: '' })">+ Une action</button>
+            <button type="button" class="principal" (click)="retenir(s)">Retenir : en faire une décision</button>
+          </div>
+        }
+      </article>
+    } @empty { <p class="vide">Aucune situation envisagée.</p> }
   }
 
   @if (onglet === 'chronologie') {
@@ -164,13 +346,44 @@
       @for (j of chronologie; track $index) {
         <li [attr.data-genre]="j.genre">
           <span class="quand">{{ j.le | date:'dd/MM HH:mm' }}</span>
-          <span class="genre">{{ j.genre === 'JALON' ? 'Jalon' : j.genre === 'DECISION' ? 'Décision' : j.genre === 'CENTRE' ? 'Centre' : j.genre === 'MISSION' ? 'Mission' : j.genre === 'POINT' ? 'Point' : j.genre === 'RELEVE' ? 'Relève' : 'Crise' }}</span>
+          <span class="genre">{{ genres[j.genre] || 'Crise' }}</span>
           <span>{{ j.libelle }}@if (j.par) { <span class="quand"> · {{ j.par }}</span> }</span>
         </li>
       } @empty { <li class="vide">Aucun jalon.</li> }
     </ol>
   }
 
+  <!-- Fiche d'animation d'exercice (guide PCS 2024 fiche 29), crise d'essai seulement -->
+  @if (onglet === 'exercice' && essai) {
+    <section class="bloc nouvelle">
+      <h2>Fiche d'animation</h2>
+      <p class="note">Les injections que l'animateur transmet aux joueurs, à quelle heure, par quel vecteur, à qui, et la réaction attendue. « Jouée » l'inscrit à la main courante, préfixée [EXERCICE].</p>
+      <div class="grille">
+        <label>Heure prévue <input type="datetime-local" [(ngModel)]="nouvelInject.heure_prevue"></label>
+        <label>Vecteur <input type="text" [(ngModel)]="nouvelInject.vecteur" placeholder="Téléphone, SMS, courriel, faux article…"></label>
+        <label>Destinataire <input type="text" [(ngModel)]="nouvelInject.destinataire" placeholder="Poste Soutien, maire…"></label>
+        <label class="large">Information transmise <textarea rows="2" [(ngModel)]="nouvelInject.contenu"></textarea></label>
+        <label class="large">Réaction attendue <textarea rows="2" [(ngModel)]="nouvelInject.reaction_attendue"></textarea></label>
+      </div>
+      <div class="boutons"><button type="button" class="principal" [disabled]="!nouvelInject.contenu.trim() || !nouvelInject.heure_prevue" (click)="ajouterInject()">Ajouter</button></div>
+    </section>
+    @for (i of injects; track i.id) {
+      <article class="bloc" [class.joue]="i.joue_le">
+        <div class="entete-decision">
+          <span class="quand"><strong>{{ i.heure_prevue | date:'dd/MM HH:mm' }}</strong> · {{ i.vecteur }}@if (i.destinataire) { → {{ i.destinataire }} }</span>
+          @if (i.joue_le) { <span class="reprise">jouée à {{ i.joue_le | date:'HH:mm' }}</span> } @else { <button type="button" class="principal" (click)="jouer(i)">Jouée</button> }
+        </div>
+        <p class="texte">{{ i.contenu }}</p>
+        @if (i.reaction_attendue) { <p class="note">Attendu : {{ i.reaction_attendue }}</p> }
+        <div class="ligne-action">
+          <input type="text" [(ngModel)]="i.observation" placeholder="Observation (sans jugement de valeur)" aria-label="Observation">
+          <button type="button" class="secondaire" (click)="noterObservation(i)">Noter</button>
+        </div>
+      </article>
+    } @empty { <p class="vide">Aucune injection préparée.</p> }
+  }
+
+  <!-- RETEX à chaud puis à froid (guide PCS 2024 fiche 30 ; plan type de l'annexe E du guide des pompiers) -->
   @if (onglet === 'retex') {
     @if (retex) {
       <section class="bloc">
@@ -188,15 +401,52 @@
           <li>Affectation → arrivée sur les lieux : <strong>{{ duree(retex.delais.affectation_arrivee.mediane_min) }}</strong> ({{ retex.delais.affectation_arrivee.nombre }})</li>
           <li>Création → résolution : <strong>{{ duree(retex.delais.creation_resolution.mediane_min) }}</strong> ({{ retex.delais.creation_resolution.nombre }})</li>
         </ul>
-        <p class="note">Aucune donnée nominative : ce rapport survit à la purge des données des habitants à la clôture.</p>
+        <p class="note">Aucune donnée nominative : ce rapport survit à la purge des données des habitants à la clôture. La chronologie complète est dans l'onglet Chronologie.</p>
       </section>
       <section class="bloc nouvelle">
-        <h2>Retour d'expérience</h2>
-        <label>Ce qui a marché <textarea rows="3" [(ngModel)]="retexSaisie.ce_qui_a_marche"></textarea></label>
-        <label>Ce qui a manqué <textarea rows="3" [(ngModel)]="retexSaisie.ce_qui_a_manque"></textarea></label>
-        <label>Actions d'amélioration <textarea rows="3" [(ngModel)]="retexSaisie.ameliorations"></textarea></label>
+        <h2>Débriefing à chaud</h2>
+        <p class="note">Juste après l'évènement, avec tous les participants : appréciation générale, premières observations, vécu de l'équipe. Annoncez le RETEX à froid.</p>
+        <label>Participants <textarea rows="2" [(ngModel)]="retexSaisie['chaud_participants']"></textarea></label>
+        <label>Appréciation générale <textarea rows="2" [(ngModel)]="retexSaisie['chaud_appreciation']"></textarea></label>
+        <label>Observations des participants <textarea rows="3" [(ngModel)]="retexSaisie['chaud_observations']"></textarea></label>
+        <label>Vécu de l'équipe <textarea rows="2" [(ngModel)]="retexSaisie['vecu_equipe']" placeholder="Fatigue, tensions, ce qui a aidé…"></textarea></label>
+        @if (retex.retex?.chaud_le) { <p class="note">Débriefing tenu le {{ retex.retex?.chaud_le | date:'dd/MM HH:mm' }}.</p> }
+      </section>
+      <section class="bloc nouvelle">
+        <h2>Retour d'expérience à froid</h2>
+        <label>Bonnes pratiques (ce qui a marché) <textarea rows="3" [(ngModel)]="retexSaisie['ce_qui_a_marche']"></textarea></label>
+        <label>Axes d'amélioration (ce qui a manqué) <textarea rows="3" [(ngModel)]="retexSaisie['ce_qui_a_manque']"></textarea></label>
+        <label>Propositions <textarea rows="3" [(ngModel)]="retexSaisie['ameliorations']"></textarea></label>
         @if (retex.retex) { <p class="note">Dernière mise à jour par {{ retex.retex.maj_par }} le {{ retex.retex.maj_le | date:'dd/MM HH:mm' }}</p> }
+        @if (retex.essai) { <p class="note">Crise d'essai : ces enseignements alimentent l'exercice consigné au plan.</p> }
         <div class="boutons"><button type="button" class="principal" (click)="enregistrerRetex()">Enregistrer</button></div>
+      </section>
+      <section class="bloc">
+        <h2>Plan d'action</h2>
+        <p class="note">Qui fait quoi, pour quand. « Intégrée au plan » ajoute une ligne au tableau des mises à jour du plan communal de sauvegarde.</p>
+        <ul class="actions">
+          @for (m of mesures; track m.id) {
+            <li [class.faite]="m.statut === 'FAIT'">
+              <span class="prio">{{ m.nature_libelle }}</span>
+              <span class="intitule">{{ m.intitule }}</span>
+              <span class="qui">{{ m.responsable || '—' }}@if (m.echeance) { · pour le {{ m.echeance | date:'dd/MM/yyyy' }} }</span>
+              <select [ngModel]="m.statut" (ngModelChange)="changerStatutMesure(m, $event)" aria-label="État de la mesure">
+                <option value="A_FAIRE">À faire</option><option value="EN_COURS">En cours</option><option value="FAIT">Fait</option>
+              </select>
+              @if (m.integree_au_plan_le) { <span class="reprise">intégrée au plan</span> }
+              @else { <button type="button" class="lien" (click)="integrerMesure(m)">Intégrée au plan</button> }
+            </li>
+          } @empty { <li class="vide">Aucune mesure.</li> }
+        </ul>
+        <div class="ligne-action">
+          <input type="text" [(ngModel)]="nouvelleMesure.intitule" placeholder="Mesure" aria-label="Mesure">
+          <select [(ngModel)]="nouvelleMesure.nature" aria-label="Nature">
+            <option value="IMMEDIATE">Immédiate</option><option value="CORRECTIVE">Corrective</option><option value="A_ETUDIER">À étudier</option>
+          </select>
+          <input type="text" [(ngModel)]="nouvelleMesure.responsable" placeholder="Qui" aria-label="Responsable">
+          <input type="date" [(ngModel)]="nouvelleMesure.echeance" aria-label="Échéance">
+          <button type="button" class="principal" [disabled]="!nouvelleMesure.intitule.trim()" (click)="ajouterMesure()">Ajouter</button>
+        </div>
       </section>
     }
   }

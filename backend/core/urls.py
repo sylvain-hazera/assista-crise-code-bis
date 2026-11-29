@@ -28,7 +28,7 @@ from .views_stocks_logistique import (
 from .views_stocks import CommandeStockViewSet, FactureStockViewSet, PretMaterielViewSet, TiersStockViewSet
 from .views_pcs import (
     AbonnementAlerteView, AlertesPopulationView, CollectivitesAlerteView, DicrimView, EnjeuxExposesView, GeorisquesView, RapportGeorisquesView, ZonagesOfficielsView,
-    CoucheCartoView, CouchesCartoView, ImportQuartiersView, RecevoirRapportView, DocumentPCSView, DossierPCSView, ExercicePCSViewSet, FichesConseilView, FonctionPCSViewSet, MoyenAlertePCSViewSet, PieceJointePCSViewSet, RevisionPCSView,
+    CoucheCartoView, CouchesCartoView, ImportQuartiersView, CarroyageSecoursView, RecevoirRapportView, DocumentPCSView, KitPapierPCCView, DossierPCSView, AstreintePCSViewSet, ExercicePCSViewSet, FichesConseilView, FonctionPCSViewSet, MoyenAlertePCSViewSet, PieceJointePCSViewSet, RevisionPCSView,
 )
 from .views_alertes_naturelles import (  # noqa: E402
     AlerteNaturelleView, AlertesAutomatiquesView, CriseDepuisAlerteView, DisponibilitesDepuisAlerteView,
@@ -74,7 +74,7 @@ from .views import (
     RecherchePersonneCommentairePhotoViewSet,
     OfferViewSet, OfferPhotoViewSet, RequestPhotoViewSet, DisponibiliteOffreViewSet, InformationViewSet, RecherchePersonnePhotoViewSet,
     BesoinViewSet, RecherchePersonneCommentaireViewSet, RecherchePersonneViewSet,
-    BesoinCompetenceViewSet, BesoinMaterielViewSet, RequestTypeBesoinViewSet, OfferTypeBesoinViewSet, InformationTypeBesoinViewSet, TypesALecouteView, CelluleCriseView, SimulationInondationView, SimulationInondationAdressesView, SimulationRuissellementView, SimulationInondationNiveauObserveView, SimulationInondationGeorisquesView, SimulationInondationPerimetreView, RequestTypeViewSet, OfferTypeViewSet, InformationTypeViewSet,
+    BesoinCompetenceViewSet, BesoinMaterielViewSet, RequestTypeBesoinViewSet, OfferTypeBesoinViewSet, InformationTypeBesoinViewSet, TypesALecouteView, CelluleCriseView, CelluleUrgencesView, SimulationInondationView, SimulationInondationAdressesView, SimulationRuissellementView, SimulationInondationNiveauObserveView, SimulationInondationGeorisquesView, SimulationInondationPerimetreView, RequestTypeViewSet, OfferTypeViewSet, InformationTypeViewSet,
     DeleteRequestView, DeleteOfferView, DeleteInformationView, CompetenceViewSet,
     ConfirmerAffectationBenevoleView,
     EngagementRessourcePublicView,
@@ -185,6 +185,19 @@ router.register(r'cellule/releves', ReleveCelluleViewSet, basename='cellule-rele
 router.register(r'cellule/chronologie', ChronologieViewSet, basename='cellule-chronologie')
 router.register(r'cellule/points', PointSituationViewSet, basename='cellule-point')
 router.register(r'cellule/retex', RetexViewSet, basename='cellule-retex')
+# Cellule conforme aux guides (29/11/2026) : core/views_cellule_guides.py.
+from .views_cellule_guides import (  # noqa: E402
+    CompteRenduViewSet, DemandeFRAlertViewSet, EtatCelluleViewSet, InjectExerciceViewSet, MesureRetexViewSet,
+    PostesCelluleViewSet, RecueilFaitsViewSet, SituationEnvisageableViewSet,
+)
+router.register(r'cellule/etat', EtatCelluleViewSet, basename='cellule-etat')
+router.register(r'cellule/postes', PostesCelluleViewSet, basename='cellule-postes')
+router.register(r'cellule/recueils', RecueilFaitsViewSet, basename='cellule-recueil')
+router.register(r'cellule/situations', SituationEnvisageableViewSet, basename='cellule-situation')
+router.register(r'cellule/mesures-retex', MesureRetexViewSet, basename='cellule-mesure-retex')
+router.register(r'cellule/injects', InjectExerciceViewSet, basename='cellule-inject')
+router.register(r'cellule/fr-alert', DemandeFRAlertViewSet, basename='cellule-fr-alert')
+router.register(r'cellule/comptes-rendus', CompteRenduViewSet, basename='cellule-compte-rendu')
 
 router.register(
     r'institution-types',
@@ -374,6 +387,7 @@ router.register(r'plans', PlanViewSet)
 router.register(r'pcs-fonctions', FonctionPCSViewSet, basename='pcs-fonctions')
 router.register(r'pcs-moyens-alerte', MoyenAlertePCSViewSet, basename='pcs-moyens-alerte')
 router.register(r'pcs-exercices', ExercicePCSViewSet, basename='pcs-exercices')
+router.register(r'pcs-astreintes', AstreintePCSViewSet, basename='pcs-astreintes')
 router.register(r'pcs-pieces', PieceJointePCSViewSet, basename='pcs-pieces')
 router.register(r'habitations', HabitationViewSet)
 router.register(r'types-bien', TypeBienViewSet, basename='type-bien')
@@ -602,6 +616,7 @@ urlpatterns = [
     path('imports/materiel-point/exemple/', ImportMaterielPointExempleView.as_view(), name='import_materiel_point_exemple'),
     path('types-a-lecoute/', TypesALecouteView.as_view(), name='types_a_lecoute'),
     path('crises/<str:crise_id>/cellule/', CelluleCriseView.as_view(), name='cellule_crise'),
+    path('crises/<str:crise_id>/cellule/urgences/', CelluleUrgencesView.as_view(), name='cellule_urgences'),
     # Avant la route à paramètre : « perimetre » serait sinon capté comme un code commune.
     path('simulation-inondation/perimetre/', SimulationInondationPerimetreView.as_view(), name='simulation_inondation_perimetre'),
     path('simulation-inondation/<str:commune_code>/', SimulationInondationView.as_view(), name='simulation_inondation'),
@@ -631,6 +646,7 @@ urlpatterns = [
     path('pcs-fiches-conseil/', FichesConseilView.as_view(), name='pcs_fiches_conseil'),
     path('dossier-pcs/revisions/', RevisionPCSView.as_view(), name='dossier_pcs_revisions'),
     path('dossier-pcs/document/', DocumentPCSView.as_view(), name='dossier_pcs_document'),
+    path('dossier-pcs/kit-papier/', KitPapierPCCView.as_view(), name='dossier_pcs_kit_papier'),
     path('dossier-pcs/dicrim/', DicrimView.as_view(), name='dossier_pcs_dicrim'),
     path('dossier-pcs/enjeux-exposes/', EnjeuxExposesView.as_view(), name='dossier_pcs_enjeux_exposes'),
     path('dossier-pcs/zonages-officiels/', ZonagesOfficielsView.as_view(), name='dossier_pcs_zonages_officiels'),
@@ -695,6 +711,7 @@ urlpatterns = [
     path('stocks/points/<uuid:point_id>/<str:geste>/', StockPointView.as_view(), name='stocks_point_geste'),
     path('couches-carto/', CouchesCartoView.as_view(), name='couches_carto'),
     path('couches-carto/quartiers/importer/', ImportQuartiersView.as_view(), name='couches_carto_importer_quartiers'),
+    path('couches-carto/carroyage/', CarroyageSecoursView.as_view(), name='couches_carto_carroyage'),
     path('couches-carto/<str:couche>/', CoucheCartoView.as_view(), name='couche_carto'),
     path('alertes-population/', AlertesPopulationView.as_view(), name='alertes_population'),
     path('alertes-population/abonnement/', AbonnementAlerteView.as_view(), name='alertes_population_abonnement'),

@@ -20,6 +20,11 @@ FICHES_TYPES = {
         "Communique avec la population et les médias ; renseigne les autorités [Point de situation].",
         "Mobilise les moyens publics et privés [Demandes de mobilisation] ; requiert par arrêté s'il le faut.",
         "Prend les décisions administratives nécessaires, par arrêté sur papier à en-tête de la mairie.",
+        # 29/11/2026 : guide PCS 2024 (fiche 10) et guide de commandement des pompiers (§ 5.8).
+        "Informe la préfecture de l'activation du plan (CGCT, art. L2212-4) [Cellule de crise : posture].",
+        "Rend compte au préfet et au commandant des opérations de secours au format « je suis, je vois, je prévois, "
+        "je fais, je demande » [Point de situation : message de compte rendu].",
+        "Si le préfet prend la direction des opérations de secours, reste chargé des actions de sauvegarde sur la commune.",
     ),
     "COORDINATION": (
         "S'assure de la mise en place du dispositif et des équipes [Cellule de crise, Équipes].",
@@ -30,6 +35,12 @@ FICHES_TYPES = {
         "Fait remonter les informations à la préfecture.",
         "Prépare les demandes de mobilisation et les projets d'arrêté [Demandes de mobilisation].",
         "Organise les relèves : personne ne tient deux jours sans relais [Planning des équipes].",
+        # 29/11/2026 : responsable des actions communales, guide PCS 2024 fiche 10.
+        "Est l'interlocuteur du commandant des opérations de secours pour les actions communales, en amont ou en "
+        "périphérie des secours ; peut suppléer le maire au poste de commandement.",
+        "Anticipe les phases suivantes : situations envisageables, idées de manœuvre, moyens nécessaires face aux "
+        "moyens disponibles [Cellule : anticipation].",
+        "Tient le tableau de suivi des actions : responsable, moyens, priorité, délai [Décisions et actions].",
     ),
     "ALERTE": (
         "Lance l'alerte avec les moyens que la commune a décrits [Alerter les habitants].",
@@ -63,6 +74,28 @@ FICHES_TYPES = {
         "Tient le standard : une fiche par appel, et la demande de l'appelant saisie pour lui [Standard de crise].",
         "Ouvre dès le début de la crise le journal de bord et le tient [Cellule de crise].",
         "Assiste le coordinateur des moyens et des actions.",
+    ),
+    # Ajoutées le 29/11/2026, d'après les organigrammes types du guide PCS 2024 (annexe 7), la
+    # cellule d'information du public d'ORSEC et le guide de commandement des pompiers.
+    "COMMUNICATION": (
+        "Prépare les messages à la population et aux médias à partir du compte rendu validé par le maire "
+        "[Point de situation : éléments de langage].",
+        "Harmonise les prises de parole avec la préfecture et sa cellule d'information du public.",
+        "Suit les réseaux sociaux : repère les rumeurs, les corrige, relaie les consignes officielles.",
+        "Informe les familles et les sinistrés : où s'adresser, quoi faire, quand revenir [Alerter les habitants].",
+        "En post-urgence, assure l'information sur les démarches (assurances, catastrophe naturelle, aides).",
+    ),
+    "EVALUATION": (
+        "Se rend à proximité de l'évènement, ou auprès des services de secours, en restant en sécurité.",
+        "Renseigne la cellule : ce qu'on voit, les secteurs touchés, les personnes exposées [Signalements, Carte].",
+        "Évalue les dégâts aux bâtiments et aux infrastructures après l'évènement [Dégâts].",
+        "Indique la source et la fiabilité de chaque information remontée.",
+    ),
+    "LIAISON": (
+        "Se tient auprès du commandant des opérations de secours, du poste de commandement opérationnel ou du "
+        "centre opérationnel départemental, selon ce qui est activé.",
+        "Transmet sans délai les décisions du maire et les demandes de la commune, et rapporte les leurs.",
+        "Prévoit ses moyens de communication, y compris en cas de coupure du réseau [Radio].",
     ),
     "AUTRE": (),
 }

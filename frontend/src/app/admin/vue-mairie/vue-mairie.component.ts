@@ -1,4 +1,4 @@
-import { Component, OnInit } from '@angular/core';
+import { Component, OnInit, ViewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
@@ -28,7 +28,8 @@ import { Team } from '../../shared/models/team.model';
 import { PointOperationnel } from '../../shared/models/point-operationnel.model';
 import { Dossier } from '../../shared/models/dossier.model';
 import { Status } from '../../shared/models/status.model';
-import { JournalCollectivite } from '../../shared/models/journal-collectivite.model';
+import { JournalCollectivite, NouvelleEntree } from '../../shared/models/journal-collectivite.model';
+import { SaisieMainCouranteComponent } from '../../shared/components/common/saisie-main-courante/saisie-main-courante.component';
 import { ImplicationInstitution } from '../../shared/models/implication.model';
 
 const NIVEAU_LABEL: Record<string, string> = {
@@ -61,7 +62,7 @@ import { TelephonePipe } from '../../shared/pipes/telephone.pipe';
 @Component({
   selector: 'app-vue-mairie',
   standalone: true,
-  imports: [TelephonePipe, CommonModule, FormsModule, RouterLink, BlocAjoutComponent],
+  imports: [TelephonePipe, CommonModule, FormsModule, RouterLink, BlocAjoutComponent, SaisieMainCouranteComponent],
   templateUrl: './vue-mairie.component.html',
   styleUrls: ['./vue-mairie.component.scss'],
 })
@@ -215,15 +216,17 @@ export class VueMairieComponent implements OnInit {
     });
   }
 
-  ajouterEntreeJournal(): void {
-    const contenu = this.nouvelleEntree.trim();
-    if (!contenu || !this.criseJournalSelectionnee) return;
+  @ViewChild(SaisieMainCouranteComponent) saisieJournal?: SaisieMainCouranteComponent;
+
+  ajouterEntreeJournal(entree: NouvelleEntree): void {
+    if (!entree.contenu || !this.criseJournalSelectionnee) return;
     this.journalEnCours = true;
     this.journalErreur = '';
-    this.journalCollectiviteService.create(contenu, this.criseJournalSelectionnee).subscribe({
+    this.journalCollectiviteService.create(entree.contenu, this.criseJournalSelectionnee,
+      { categorie: entree.categorie, importance: entree.importance, origine: entree.origine }).subscribe({
       next: (entry) => {
         this.journalEntries = [entry, ...this.journalEntries];
-        this.nouvelleEntree = '';
+        this.saisieJournal?.vider();
         this.journalEnCours = false;
       },
       error: (err) => {

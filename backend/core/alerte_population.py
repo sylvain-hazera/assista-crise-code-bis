@@ -163,7 +163,7 @@ def declencher_sur_le_terrain(request, institution, crise, titre, message, ident
     journal de bord — c'est ce qu'on relira pour savoir qui a été prévenu, et quand."""
     from .audit import audit_log
     from .envoi_sms import envoyer_sms_pour_institution
-    from .models import JournalCollectivite
+    from .main_courante_cellule import ecrire as ecrire_main_courante
 
     demonstration = environment == Environment.DEMO
     choisis = {m["id"]: m for m in moyens_de_terrain(institution, environment)}
@@ -191,9 +191,10 @@ def declencher_sur_le_terrain(request, institution, crise, titre, message, ident
         audit_log(request=request, action_code="MODIFICATION", objet_type="MoyenAlertePCS", objet_id=identifiant,
                   crise=crise, commentaire=fait)
         if crise is not None:
-            JournalCollectivite.objects.create(
-                institution=institution, crise=crise, auteur=request.user, environment=environment,
-                contenu=fait + (f" à {moyen['personne']}" if moyen["personne"] else "") + ".")
+            ecrire_main_courante(
+                institution, crise, request.user, fait + (f" à {moyen['personne']}" if moyen["personne"] else "") + ".",
+                categorie="ACTION", importance="IMPORTANTE", origine="Alerter les habitants", lien=("MoyenAlertePCS", identifiant),
+                environment=environment)
     return actions
 
 
@@ -286,11 +287,13 @@ def envoyer(request, institution, crise, titre, message, canaux, urgent=True, te
     )
     if crise is not None and canaux:
         # Le journal de bord de la crise garde aussi l'envoi lui-même, pas seulement le terrain.
-        from .models import JournalCollectivite
-        JournalCollectivite.objects.create(
-            institution=institution, crise=crise, auteur=request.user, environment=environment,
-            contenu=f"Alerte « {titre} » envoyée à {len(personnes)} destinataire(s) par : "
-                    + ", ".join(f"{code} ({bilan[code]['partis']})" for code in canaux) + ".")
+        from .main_courante_cellule import ecrire as ecrire_main_courante
+        ecrire_main_courante(
+            institution, crise, request.user,
+            f"Alerte « {titre} » envoyée à {len(personnes)} destinataire(s) par : "
+            + ", ".join(f"{code} ({bilan[code]['partis']})" for code in canaux) + ".",
+            categorie="ACTION", importance="IMPORTANTE", origine="Alerter les habitants", lien=alerte,
+            environment=environment)
     from .audit import audit_log
     audit_log(
         request=request, action_code="ENVOI_MASSE", objet_type="AlertePopulation", objet_id=alerte.id, crise=crise,

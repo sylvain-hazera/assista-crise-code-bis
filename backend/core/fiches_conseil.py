@@ -71,6 +71,9 @@ FICHES = [
              "S'assure que l'ensemble de la population concernée est bien alertée.",
              "Valide les actions proposées.",
              "Informe le préfet selon le format « je suis, je vois, je fais, je demande ».",
+             # Ajout du 29/11/2026 : le format complet du message de compte rendu des pompiers
+             # (guide « Exercice du commandement et conduite des opérations », § 5.8).
+             "Le guide de commandement des sapeurs-pompiers y ajoute « je prévois » : ce que la situation va devenir.",
              "Communique (médias…).",
              "Anime des points de situation réguliers, en fonction des événements [Point de situation].",
          )),

@@ -62,4 +62,10 @@ export interface Dossier {
   date_signalement_important?: string | null;
 
   regulateurs?: { id: string; nom: string; email: string; telephone: string | null }[];
+
+  /** Poste de la cellule à qui revient le dossier (core/cellule_coordination.py, 29/11/2026). */
+  poste?: 'SOUTIEN' | 'LOGISTIQUE' | 'COORDINATION';
+  poste_cellule?: string;
+  poste_transmis_par_nom?: string | null;
+  poste_transmis_le?: string | null;
 }

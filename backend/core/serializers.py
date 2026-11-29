@@ -2440,6 +2440,21 @@ class DossierSerializer(serializers.ModelSerializer):
     contact_email = serializers.SerializerMethodField()
     description_origine = serializers.SerializerMethodField()
     regulateurs = serializers.SerializerMethodField()
+    #: Le poste de la cellule à qui revient le dossier (core/cellule_coordination.py), et qui l'y
+    #: a transmis s'il vient d'un autre poste (29/11/2026).
+    poste = serializers.SerializerMethodField()
+    poste_transmis_par_nom = serializers.SerializerMethodField()
+
+    def get_poste(self, obj):
+        from .cellule_coordination import poste_du_dossier
+        nature = obj.besoin.nature if obj.besoin_id and obj.besoin else None
+        return poste_du_dossier(obj.poste_cellule, bool(obj.information_id), nature)
+
+    def get_poste_transmis_par_nom(self, obj):
+        if not obj.poste_transmis_par_id:
+            return None
+        u = obj.poste_transmis_par
+        return (nom_affichable(u, self.context.get("request")) or u.username) if u else None
 
     class Meta:
         model = Dossier
@@ -2454,6 +2469,10 @@ class DossierSerializer(serializers.ModelSerializer):
             # qu'on réattribue.
             'generique': {'read_only': True},
             'institution_demandeuse': {'read_only': True},
+            # Le passage d'un poste à l'autre se fait par DossierViewSet.transmettre (tracé).
+            'poste_cellule': {'read_only': True},
+            'poste_transmis_par': {'read_only': True},
+            'poste_transmis_le': {'read_only': True},
         }
 
     def validate(self, attrs):
@@ -2739,11 +2758,37 @@ class JournalCollectiviteSerializer(serializers.ModelSerializer):
 
     auteur_nom = serializers.SerializerMethodField()
     crise_nom = serializers.CharField(source="crise.name", read_only=True, default=None)
+    categorie_libelle = serializers.CharField(source="get_categorie_display", read_only=True)
+    importance_libelle = serializers.CharField(source="get_importance_display", read_only=True)
+    #: Colonnes « Statut » et « Échéance » du modèle de main courante (instruction Justice,
+    #: annexe 4) : celles de l'action de la cellule que l'entrée rapporte, lues à jour.
+    action_statut = serializers.SerializerMethodField()
+    action_echeance = serializers.SerializerMethodField()
 
     class Meta:
         model = JournalCollectivite
-        fields = ['id', 'institution', 'crise', 'crise_nom', 'auteur', 'auteur_nom', 'contenu', 'date_creation']
-        read_only_fields = ['id', 'institution', 'auteur', 'date_creation']
+        fields = ['id', 'institution', 'crise', 'crise_nom', 'auteur', 'auteur_nom', 'contenu', 'date_creation',
+                  'numero', 'categorie', 'categorie_libelle', 'importance', 'importance_libelle', 'origine',
+                  'lien_type', 'lien_id', 'automatique', 'action_statut', 'action_echeance']
+        read_only_fields = ['id', 'institution', 'auteur', 'date_creation', 'numero', 'lien_type', 'lien_id',
+                            'automatique']
+
+    def _action(self, obj):
+        if obj.lien_type != "ActionCellule" or not obj.lien_id:
+            return None
+        cache = self.context.setdefault("_actions_journal", {})
+        if obj.lien_id not in cache:
+            from .models import ActionCellule
+            cache[obj.lien_id] = ActionCellule.objects.filter(pk=obj.lien_id).only("statut", "echeance").first()
+        return cache[obj.lien_id]
+
+    def get_action_statut(self, obj):
+        action = self._action(obj)
+        return action.get_statut_display() if action else None
+
+    def get_action_echeance(self, obj):
+        action = self._action(obj)
+        return action.echeance.isoformat() if action and action.echeance else None
 
     def get_auteur_nom(self, obj):
         if not obj.auteur:

@@ -12,4 +12,33 @@ export interface CelluleCrise {
     retours_externes_non_lus: number;
     institutions_acteur_en_attente: number;
   };
+  /** Par poste, avec les mêmes règles que les listes de la page (core/cellule_coordination.py). */
+  a_traiter: ATraiter | null;
+}
+
+export type PosteCellule = 'SOUTIEN' | 'LOGISTIQUE' | 'COORDINATION';
+
+export interface CompteursPoste {
+  en_attente: number;
+  urgents: number;
+  a_confirmer: number;
+  actions_en_retard: number;
+  alertes_terrain?: number;
+  urgences?: number;
+}
+
+export interface ATraiter {
+  postes: Record<PosteCellule, CompteursPoste>;
+  point_du: boolean;
+  releves_en_attente: number;
+}
+
+/** GET /api/crises/<id>/cellule/urgences/ */
+export interface MessageUrgent {
+  event_id: string;
+  texte: string;
+  horodatage: number;
+  expediteur_nom: string;
+  equipe_nom: string;
+  equipe_id: string | null;
 }

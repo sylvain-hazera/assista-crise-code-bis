@@ -149,12 +149,7 @@
 
     <section class="bloc main-courante">
       <h2>Main courante</h2>
-      <form class="ecrire" (submit)="$event.preventDefault(); ecrire()">
-        <label class="masque" for="entree-main-courante">Nouvelle entrée de la main courante</label>
-        <textarea id="entree-main-courante" rows="2" maxlength="2000" [(ngModel)]="nouvelleEntree" name="entree"
-                  placeholder="Décision, point de situation, information reçue…"></textarea>
-        <button type="submit" [disabled]="!nouvelleEntree.trim() || ecriture()">{{ ecriture() ? 'Enregistrement…' : 'Ajouter' }}</button>
-      </form>
+      <app-saisie-main-courante [enCours]="ecriture()" (envoyer)="ecrire($event)"></app-saisie-main-courante>
       @if (!journal().length) {
         <p class="discret">{{ chargement() ? 'Chargement…' : 'Aucune entrée pour cette crise.' }}</p>
       }
@@ -162,7 +157,9 @@
         @for (j of journal(); track j.id) {
           <li>
             <time [attr.datetime]="j.date_creation">{{ j.date_creation | date:'d MMM HH:mm' }}</time>
-            <span><strong>{{ j.auteur_nom }}</strong> — {{ j.contenu }}</span>
+            <span>@if (j.numero) { <strong class="num">n° {{ j.numero }}</strong> }
+              @if (j.categorie && j.categorie !== 'INFORMATION') { <em class="cat">{{ j.categorie_libelle }}</em> }
+              <strong>{{ j.auteur_nom }}</strong>@if (j.origine) { <span class="origine"> (origine : {{ j.origine }})</span> } — {{ j.contenu }}</span>
           </li>
         }
       </ol>

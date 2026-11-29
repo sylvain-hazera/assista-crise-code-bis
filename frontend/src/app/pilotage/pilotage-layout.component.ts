@@ -44,6 +44,12 @@ interface Onglet { lien: string; libelle: string; icone: string; avecCrise?: boo
         @if (pilotage.crise()?.start_date) {
           <span class="horloge" [title]="'Crise ouverte le ' + (pilotage.crise()!.start_date | date:'dd/MM à HH:mm')">H+{{ depuis() }}</span>
         }
+        @if (pilotage.posture(); as p) {
+          <a class="posture" routerLink="cellule" [attr.data-posture]="p.posture"
+             [title]="p.posture_libelle + (p.dos === 'PREFET' ? ' — direction des opérations : le préfet' : '')">
+            {{ p.posture === 'ACTIVE' ? 'PCS activé' : p.posture === 'VIGILANCE' ? 'Vigilance' : 'Post-urgence' }}@if (p.dos === 'PREFET') { · DOS préfet }@if (p.rappel_prefecture) { · <span class="rappel-pref">préfecture ?</span> }
+          </a>
+        }
         @if (pilotage.pointDu()?.du) {
           <a class="point-du" routerLink="decisions" [queryParams]="{ onglet: 'points' }" title="Le point de situation est dû">
             <span class="material-icons" aria-hidden="true">schedule</span><span class="libelle-point">Point dû</span>
@@ -123,6 +129,12 @@ interface Onglet { lien: string; libelle: string; icone: string; avecCrise?: boo
     .espace { white-space: nowrap; }
     .crise { flex: 1 1 auto; min-width: 0; display: flex; }
     .espace { font-size: .75rem; letter-spacing: .05em; text-transform: uppercase; color: var(--ac-text-muted, #6b7280); }
+    .posture { font-size: .78rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; text-decoration: none; white-space: nowrap;
+               background: #e2e8f0; color: #1e293b; }
+    .posture[data-posture="ACTIVE"] { background: #fee2e2; color: #991b1b; }
+    .posture[data-posture="VIGILANCE"] { background: #fef3c7; color: #92400e; }
+    .posture[data-posture="POST_URGENCE"] { background: #dbeafe; color: #1e40af; }
+    .rappel-pref { text-decoration: underline; }
     .crise select {
       min-height: 40px; width: 100%; max-width: 32rem; min-width: 0; padding: 0 28px 0 10px; border-radius: 8px;
       font: inherit; font-size: 16px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; overflow: hidden;

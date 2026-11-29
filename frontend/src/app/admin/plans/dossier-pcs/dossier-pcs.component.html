@@ -19,6 +19,10 @@
               title="Le document d'information des habitants sur les risques majeurs. Public : il ne contient aucun nom ni téléphone.">
         <span class="material-icons">groups</span> Éditer le DICRIM pour les habitants
       </button>
+      <button type="button" class="btn-secondary" (click)="editerKitPapier()" [disabled]="edition"
+              title="Main courante, tableau de suivi, compte rendu, recueil des faits et fiche FR-Alert vierges : si le courant ou le réseau tombe, la cellule continue sur papier.">
+        <span class="material-icons">print</span> Kit papier du poste de commandement
+      </button>
     </header>
 
     @if (erreur) { <p class="message erreur" role="alert"><span class="material-icons">error_outline</span> {{ erreur }}</p> }
@@ -81,6 +85,8 @@
             <dd>@if (dossier.lieu_pcc) { {{ dossier.lieu_pcc }}@if (dossier.lieu_pcc_repli) { — repli : {{ dossier.lieu_pcc_repli }}} } @else { <em>non renseigné</em> }</dd>
             <dt>Modalités d'activation</dt>
             <dd class="texte">@if (dossier.modalites_activation) { {{ dossier.modalites_activation }} } @else { <em>non rédigées</em> }</dd>
+            <dt>Contact d'astreinte transmis à la préfecture</dt>
+            <dd>@if (dossier.astreinte_transmise_prefecture_le) { le {{ dossier.astreinte_transmise_prefecture_le | date:'dd/MM/yyyy' }} } @else { <em>non</em> } — <a routerLink="/admin/pcs-astreinte">planning d'astreinte</a></dd>
           </dl>
           <button type="button" class="btn-secondary" (click)="formulaireOuvert = true">
             <span class="material-icons">edit</span> Modifier
@@ -97,6 +103,8 @@
               <input type="text" name="lieu_pcc_repli" [(ngModel)]="saisie.lieu_pcc_repli" maxlength="255"></label>
             <label>Modalités d'activation : qui déclenche le plan, sur quels signaux, comment l'équipe est prévenue
               <textarea name="modalites_activation" [(ngModel)]="saisie.modalites_activation" rows="5"></textarea></label>
+            <label>Contact d'astreinte transmis à la préfecture le
+              <input type="date" name="astreinte_transmise_prefecture_le" [(ngModel)]="saisie.astreinte_transmise_prefecture_le"></label>
             <div class="actions">
               <button type="submit" class="btn-primary" [disabled]="enregistrement">{{ enregistrement ? 'Enregistrement…' : 'Enregistrer' }}</button>
               <button type="button" class="btn-secondary" (click)="formulaireOuvert = false">Annuler</button>

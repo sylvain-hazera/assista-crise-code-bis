@@ -18,7 +18,8 @@ from .models import RevisionPCS
 from .perimetre_admin import institution_regardee
 from .permissions import IsInstitutionalActor, get_active_environment, nom_affichable
 
-CHAMPS_MODIFIABLES = ("arrete_numero", "arrete_date", "lieu_pcc", "lieu_pcc_repli", "modalites_activation")
+CHAMPS_MODIFIABLES = ("arrete_numero", "arrete_date", "lieu_pcc", "lieu_pcc_repli", "modalites_activation",
+                      "astreinte_transmise_prefecture_le")
 
 
 def _institution(request):
@@ -59,6 +60,7 @@ def _etat(request, institution) -> dict:
         "fonctions": len(contenu["fonctions"]),
         "moyens_alerte": len(contenu["moyens_alerte"]),
         "exercices": len(contenu["exercices"]),
+        "astreintes": len(contenu["astreintes"]),
         # « Renseigné » dès que la simulation existe pour la commune : c'est elle qui manque, pas une saisie.
         "enjeux_exposes": int(contenu["exposition"]["simulation_disponible"]),
     }
@@ -104,14 +106,14 @@ class DossierPCSView(APIView):
             if champ not in request.data:
                 continue
             valeur = request.data[champ]
-            if champ == "arrete_date":
+            if champ in ("arrete_date", "astreinte_transmise_prefecture_le"):
                 if valeur in (None, ""):
                     valeur = None
                 else:
                     try:
                         valeur = datetime.date.fromisoformat(str(valeur))
                     except ValueError:
-                        raise ValidationError({"arrete_date": "Date attendue au format AAAA-MM-JJ."})
+                        raise ValidationError({champ: "Date attendue au format AAAA-MM-JJ."})
             else:
                 valeur = str(valeur or "").strip()
                 limite = dossier._meta.get_field(champ).max_length
@@ -151,6 +153,25 @@ class RevisionPCSView(APIView):
         audit_log(request=request, action_code="CREATION", objet_type="RevisionPCS", objet_id=revision.id,
                   commentaire=f"Mise à jour du plan communal de sauvegarde : {objet[:120]}")
         return Response(_etat(request, institution), status=201)
+
+
+class KitPapierPCCView(APIView):
+    """GET /api/dossier-pcs/kit-papier/ -- le kit papier du poste de commandement pour le mode
+    dégradé (core/documents_cellule.py) : vierge, donc sans donnée personnelle ; l'édition est
+    quand même tracée (29/11/2026)."""
+    permission_classes = [IsInstitutionalActor]
+
+    def get(self, request):
+        from django.http import HttpResponse
+
+        from .documents_cellule import pdf_kit_papier
+        institution = _institution(request)
+        contenu = pdf_kit_papier(institution.nom)
+        audit_log(request=request, action_code="TELECHARGEMENT", objet_type="DossierPCS",
+                  commentaire="Kit papier du poste de commandement communal téléchargé")
+        reponse = HttpResponse(contenu, content_type="application/pdf")
+        reponse["Content-Disposition"] = 'attachment; filename="kit-papier-pcc.pdf"'
+        return reponse
 
 
 class DocumentPCSView(APIView):
@@ -332,6 +353,53 @@ class ImportQuartiersView(APIView):
         return Response(bilan)
 
 
+class CarroyageSecoursView(APIView):
+    """GET /api/couches-carto/carroyage/ -- le carroyage des sapeurs-pompiers de la collectivité
+    (GeoJSON), affiché sur la carte de crise. POST : l'importer depuis le fichier du SDIS (champ
+    `fichier`) ; sans `enregistrer`, ne fait que compter. Un nouvel import remplace l'ancien.
+    DELETE : le retirer. Guide PCS 2024, annexe 8 (29/11/2026)."""
+    permission_classes = [IsInstitutionalActor]
+
+    def get(self, request):
+        from . import couches_carto
+        return Response(couches_carto.exporter("carroyage-secours", _institution(request), get_active_environment(request)))
+
+    def post(self, request):
+        from django.db import transaction
+
+        from . import couches_carto
+        from .models import CarreSecours
+        institution = _institution(request)
+        fichier = request.FILES.get("fichier")
+        if fichier is None:
+            raise ValidationError({"fichier": "Joignez le fichier GeoJSON du carroyage fourni par le SDIS."})
+        if fichier.size > couches_carto.MAX_OCTETS_CARROYAGE:
+            raise ValidationError({"fichier": "Ce fichier dépasse 15 Mo : ne gardez que les carrés de la commune et de ses abords."})
+        try:
+            carres = couches_carto.lire_carroyage(fichier.read())
+        except couches_carto.FichierIllisible as exc:
+            raise ValidationError({"fichier": str(exc)}) from exc
+        bilan = {"carres": len(carres), "exemples": [c["nom"] for c in carres[:5]], "enregistre": False}
+        if str(request.data.get("enregistrer", "")).lower() in ("1", "true", "oui", "on"):
+            env = get_active_environment(request)
+            with transaction.atomic():
+                CarreSecours.objects.filter(institution=institution, environment=env).delete()
+                CarreSecours.objects.bulk_create([CarreSecours(institution=institution, environment=env, nom=c["nom"],
+                                                               contour=c["contour"]) for c in carres])
+            audit_log(request=request, action_code="IMPORT_LISTE", objet_type="CarreSecours",
+                      commentaire=f"Carroyage des sapeurs-pompiers importé ({institution.nom}) : {len(carres)} carré(s)")
+            bilan["enregistre"] = True
+        return Response(bilan)
+
+    def delete(self, request):
+        from .models import CarreSecours
+        institution = _institution(request)
+        nombre, _ = CarreSecours.objects.filter(institution=institution, environment=get_active_environment(request)).delete()
+        audit_log(request=request, action_code="SUPPRESSION", objet_type="CarreSecours",
+                  commentaire=f"Carroyage des sapeurs-pompiers retiré ({institution.nom}) : {nombre} carré(s)")
+        return Response(status=204)
+
+
 class DebitRemiseRapport(SimpleRateThrottle):
     """Trente par heure et par adresse IP : large pour une personne qui suit son lien, court
     pour qui essaierait des jetons au hasard (ils font 43 caractères tirés au sort)."""
@@ -396,7 +464,7 @@ from rest_framework import serializers, viewsets  # noqa: E402
 
 from rest_framework.decorators import action  # noqa: E402
 
-from .models import ExercicePCS, FonctionPCS, MoyenAlertePCS, PieceJointePCS, Zone  # noqa: E402
+from .models import AstreintePCS, ExercicePCS, FonctionPCS, MoyenAlertePCS, PieceJointePCS, Zone  # noqa: E402
 from .pcs_fiches import fiche_moyen, fiche_type  # noqa: E402
 
 
@@ -444,10 +512,12 @@ class MoyenAlertePCSSerializer(serializers.ModelSerializer):
 
 class ExercicePCSSerializer(serializers.ModelSerializer):
     crise_nom = serializers.CharField(source="crise.name", read_only=True, default=None)
+    type_libelle = serializers.CharField(source="get_type_display", read_only=True)
 
     class Meta:
         model = ExercicePCS
-        fields = ["id", "date", "theme", "deroulement", "enseignements", "actions", "crise", "crise_nom"]
+        fields = ["id", "date", "theme", "deroulement", "enseignements", "actions", "crise", "crise_nom",
+                  "type", "type_libelle", "objectifs", "observateurs"]
         read_only_fields = ["id"]
 
     def validate_date(self, valeur):
@@ -570,6 +640,28 @@ class ExercicePCSViewSet(_ListeDuDossierPCS):
     queryset = ExercicePCS.objects.select_related("crise")
     serializer_class = ExercicePCSSerializer
     objet = "ExercicePCS"
+
+
+class AstreintePCSSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = AstreintePCS
+        fields = ["id", "personne", "telephone", "debut", "fin"]
+        read_only_fields = ["id"]
+
+    def validate(self, donnees):
+        debut = donnees.get("debut", getattr(self.instance, "debut", None))
+        fin = donnees.get("fin", getattr(self.instance, "fin", None))
+        if debut and fin and fin < debut:
+            raise serializers.ValidationError({"fin": "La fin d'astreinte précède son début."})
+        return donnees
+
+
+class AstreintePCSViewSet(_ListeDuDossierPCS):
+    """/api/pcs-astreintes/ -- le planning d'astreinte : qui reçoit l'alerte, à toute heure
+    (guide PCS 2024 fiche 13), 29/11/2026."""
+    queryset = AstreintePCS.objects.all()
+    serializer_class = AstreintePCSSerializer
+    objet = "AstreintePCS"
 
 
 class PieceJointePCSSerializer(serializers.ModelSerializer):

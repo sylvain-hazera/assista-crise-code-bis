@@ -2025,6 +2025,15 @@ class InstitutionWebDomaine(EnvironmentScopedModel):
         return self.hostname
 
 
+class PosteCellule(models.TextChoices):
+    """Les trois postes de la page Cellule de crise (29/11/2026), nommés comme les cellules des
+    organigrammes types du guide PCS 2024 (annexe 7). Une personne peut tenir les trois (petite
+    commune), plusieurs peuvent tenir le même (grande commune) : voir TenuePoste."""
+    SOUTIEN = "SOUTIEN", "Soutien des populations"
+    LOGISTIQUE = "LOGISTIQUE", "Logistique et moyens"
+    COORDINATION = "COORDINATION", "Coordination (RAC)"
+
+
 class JournalCollectivite(EnvironmentScopedModel):
     """Main courante de la Vue Ma Collectivité : entrées immuables (pas de route update/delete)
     et journalisées dans AuditLog."""
@@ -2040,8 +2049,39 @@ class JournalCollectivite(EnvironmentScopedModel):
     contenu = EncryptedTextField()
     date_creation = models.DateTimeField(auto_now_add=True)
 
+    # 29/11/2026 -- main courante conforme aux guides (PCS 2024 annexe 8, instruction Justice
+    # annexe 4) : chaque entrée est numérotée par crise et par institution, porte l'heure ET
+    # l'origine de l'information, une catégorie et une importance, et renvoie à l'objet de la
+    # cellule qui l'a produite (décision, action, point, posture…). Voir core/main_courante_cellule.py.
+    class Categorie(models.TextChoices):
+        INFORMATION = "INFORMATION", "Information"
+        DECISION = "DECISION", "Décision"
+        ACTION = "ACTION", "Action"
+        POINT = "POINT", "Point de situation"
+
+    class Importance(models.TextChoices):
+        NORMALE = "NORMALE", "Normale"
+        IMPORTANTE = "IMPORTANTE", "Importante"
+        CRITIQUE = "CRITIQUE", "Critique"
+
+    numero = models.PositiveIntegerField(null=True, blank=True)
+    categorie = models.CharField(max_length=12, choices=Categorie.choices, default=Categorie.INFORMATION)
+    importance = models.CharField(max_length=10, choices=Importance.choices, default=Importance.NORMALE)
+    #: D'où vient l'information (« appel de la gendarmerie », « équipe Rive-de-Gier »…). Chiffré :
+    #: c'est souvent un nom.
+    origine = EncryptedTextField(blank=True, default="")
+    #: L'objet de la cellule qui a produit l'entrée (type de modèle, identifiant), en clair.
+    lien_type = models.CharField(max_length=40, blank=True, default="")
+    lien_id = models.CharField(max_length=64, blank=True, default="")
+    #: Écrite par l'application (décision, posture, alerte…) plutôt que saisie à la main.
+    automatique = models.BooleanField(default=False)
+
     class Meta:
         ordering = ["-date_creation"]
+        constraints = [
+            models.UniqueConstraint(fields=["crise", "institution", "numero"], name="journal_numero_unique",
+                                    condition=models.Q(numero__isnull=False)),
+        ]
 
     def __str__(self):
         return f"{self.institution.nom} — {self.date_creation:%d/%m/%Y %H:%M}"
@@ -2415,6 +2455,12 @@ class Dossier(EnvironmentScopedModel):
     # Version utilisée par la synchronisation satellite pour détecter un conflit
     # (core/sync_outbox.py).
     modifie_le = models.DateTimeField(auto_now=True)
+
+    # Passage d'un poste de la cellule à un autre (29/11/2026, voir PosteCellule) : vide, le poste
+    # se déduit du dossier (signalement → Coordination, matériel → Logistique, sinon Soutien).
+    poste_cellule = models.CharField(max_length=12, choices=PosteCellule.choices, blank=True, default="")
+    poste_transmis_par = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    poste_transmis_le = models.DateTimeField(null=True, blank=True)
 
     def __str__(self):
         return f"{self.numero} - {self.titre}"
@@ -7170,6 +7216,9 @@ class DossierPCS(EnvironmentScopedModel):
         blank=True,
         help_text="Qui déclenche le plan, sur quels signaux, et comment l'équipe est prévenue.",
     )
+    #: Le contact d'astreinte transmis à la préfecture, pour qu'elle puisse alerter la commune à
+    #: toute heure (guide PCS 2024 fiche 13, ORSEC G1 annexe 3) -- 29/11/2026.
+    astreinte_transmise_prefecture_le = models.DateField(null=True, blank=True)
     date_maj = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -7215,10 +7264,17 @@ class FonctionPCS(EnvironmentScopedModel):
 
     class Fonction(models.TextChoices):
         DOS = "DOS", "Maire — directeur des opérations de secours"
-        COORDINATION = "COORDINATION", "Coordinateur des moyens et des actions"
+        # « Responsable des actions communales » : le nom du guide PCS 2024 (fiche 10). Code
+        # inchangé, pour ne rien migrer (29/11/2026).
+        COORDINATION = "COORDINATION", "Responsable des actions communales (RAC)"
         ALERTE = "ALERTE", "Responsable de l'alerte de la population"
         SOUTIEN = "SOUTIEN", "Responsable du soutien des populations"
         LOGISTIQUE = "LOGISTIQUE", "Responsable logistique"
+        # Ajoutées le 29/11/2026 : présentes dans les organigrammes types du guide PCS (annexe 7),
+        # la cellule d'information du public d'ORSEC et l'officier de liaison des pompiers.
+        COMMUNICATION = "COMMUNICATION", "Responsable de la communication"
+        EVALUATION = "EVALUATION", "Évaluation et renseignement"
+        LIAISON = "LIAISON", "Liaison avec le commandant des opérations de secours et la préfecture"
         SECRETARIAT = "SECRETARIAT", "Secrétariat"
         AUTRE = "AUTRE", "Autre fonction"
 
@@ -7327,11 +7383,43 @@ class ExercicePCS(EnvironmentScopedModel):
     crise = models.ForeignKey("Crisis", on_delete=models.SET_NULL, null=True, blank=True, related_name="exercices_pcs")
     date_creation = models.DateTimeField(auto_now_add=True)
 
+    # Guide PCS 2024 fiche 29 (29/11/2026) : le format, les objectifs mesurables (base du RETEX)
+    # et les observateurs.
+    class Type(models.TextChoices):
+        TABLE = "TABLE", "Exercice sur table"
+        TERRAIN = "TERRAIN", "Exercice de terrain"
+        TEST_ALERTE = "TEST_ALERTE", "Test de procédure (chaîne d'alerte, armement du PCC)"
+        INOPINE = "INOPINE", "Exercice inopiné"
+
+    type = models.CharField(max_length=12, choices=Type.choices, default=Type.TABLE)
+    objectifs = EncryptedTextField(blank=True, default="")
+    observateurs = EncryptedTextField(blank=True, default="")
+
     class Meta:
         ordering = ["-date"]
 
     def __str__(self) -> str:
         return f"{self.date:%d/%m/%Y} — {self.theme[:60]}"
+
+
+class AstreintePCS(EnvironmentScopedModel):
+    """Une période d'astreinte de la commune : qui reçoit l'alerte, à toute heure (guide PCS
+    2024 fiche 13 ; ORSEC G1 annexe 3 « dispositions pour recevoir une alerte à tout moment »).
+    Nom et téléphone chiffrés (29/11/2026)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    dossier = models.ForeignKey(DossierPCS, on_delete=models.CASCADE, related_name="astreintes")
+    personne = EncryptedTextField()
+    telephone = EncryptedTextField(blank=True, default="")
+    debut = models.DateField()
+    fin = models.DateField()
+    date_creation = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["debut"]
+
+    def __str__(self) -> str:
+        return f"Astreinte du {self.debut:%d/%m/%Y} au {self.fin:%d/%m/%Y}"
 
 
 class AbonnementAlerte(EnvironmentScopedModel):
@@ -13693,6 +13781,9 @@ class DecisionCellule(EnvironmentScopedModel):
     texte = EncryptedTextField()
     decidee_le = models.DateTimeField(default=timezone.now)
     cree_le = models.DateTimeField(auto_now_add=True)
+    #: La réunion (point de situation) où elle a été prise : le compte rendu porte ainsi ses
+    #: arbitrages et leur plan d'action, comme le relevé de décision (29/11/2026).
+    point = models.ForeignKey("PointSituation", on_delete=models.SET_NULL, null=True, blank=True, related_name="decisions")
 
     class Meta:
         ordering = ["-decidee_le"]
@@ -13723,6 +13814,17 @@ class ActionCellule(EnvironmentScopedModel):
     cree_par = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name="actions_cellule_creees")
     cree_le = models.DateTimeField(auto_now_add=True)
     maj_le = models.DateTimeField(auto_now=True)
+
+    # Tableau de suivi du guide PCS 2024 (annexe 8) : priorité et moyens associés ; et le poste
+    # de la cellule chargé de l'action, qui la voit dans son panneau (29/11/2026).
+    class Priorite(models.TextChoices):
+        P1 = "P1", "P1 — immédiat"
+        P2 = "P2", "P2 — dans l'heure"
+        P3 = "P3", "P3 — à programmer"
+
+    priorite = models.CharField(max_length=2, choices=Priorite.choices, default=Priorite.P2)
+    moyens = EncryptedTextField(blank=True, default="")
+    poste = models.CharField(max_length=12, choices=PosteCellule.choices, blank=True, default="")
 
     class Meta:
         ordering = ["statut", "echeance", "cree_le"]
@@ -13757,8 +13859,25 @@ class PointSituation(EnvironmentScopedModel):
     institution = models.ForeignKey("Institution", on_delete=models.CASCADE, related_name="points_situation")
     redige_par = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name="points_situation")
     diffuse_le = models.DateTimeField(auto_now_add=True)
+    #: Les observations libres (avant le 29/11/2026, tout le point tenait dans ce champ).
     texte = EncryptedTextField(blank=True, default="")
     instantane = EncryptedJSONField(default=dict, blank=True)
+
+    # Compte rendu d'actions communales, numéroté (guide PCS 2024, annexe 8) et relevé de
+    # décision (instruction Justice, § 2.3) -- 29/11/2026. Tout chiffré.
+    numero = models.PositiveIntegerField(null=True, blank=True)
+    participants = EncryptedTextField(blank=True, default="")
+    contexte = EncryptedTextField(blank=True, default="")
+    bilan = EncryptedTextField(blank=True, default="")
+    situation = EncryptedTextField(blank=True, default="")
+    evolution = EncryptedTextField(blank=True, default="")
+    actions_en_cours = EncryptedTextField(blank=True, default="")
+    actions_a_prevoir = EncryptedTextField(blank=True, default="")
+    difficultes = EncryptedTextField(blank=True, default="")
+    besoins = EncryptedTextField(blank=True, default="")
+    #: Éléments de langage pour harmoniser les prises de parole (instruction Justice ; cellule
+    #: d'information du public de la préfecture, ORSEC G1).
+    communication = EncryptedTextField(blank=True, default="")
 
     class Meta:
         ordering = ["-diffuse_le"]
@@ -13776,6 +13895,13 @@ class RetexCrise(EnvironmentScopedModel):
     ameliorations = EncryptedTextField(blank=True, default="")
     maj_par = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name="retex_crise")
     maj_le = models.DateTimeField(auto_now=True)
+    # Débriefing à chaud (guide PCS 2024 fiche 30 ; instruction Justice § 4.5, dont le vécu de
+    # l'équipe) -- 29/11/2026. Le RETEX à froid est fait de MesureRetex.
+    chaud_le = models.DateTimeField(null=True, blank=True)
+    chaud_participants = EncryptedTextField(blank=True, default="")
+    chaud_appreciation = EncryptedTextField(blank=True, default="")
+    chaud_observations = EncryptedTextField(blank=True, default="")
+    vecu_equipe = EncryptedTextField(blank=True, default="")
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["crise", "institution", "environment"], name="retex_unique")]
@@ -13794,9 +13920,175 @@ class ReleveCellule(EnvironmentScopedModel):
     points_vigilance = EncryptedTextField(blank=True, default="")
     reprise_par = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="releves_reprises")
     reprise_le = models.DateTimeField(null=True, blank=True)
+    #: Relève d'un seul poste (29/11/2026) ; vide = relève de toute la cellule.
+    poste = models.CharField(max_length=12, choices=PosteCellule.choices, blank=True, default="")
 
     class Meta:
         ordering = ["-redigee_le"]
+
+
+class EtatCellule(EnvironmentScopedModel):
+    """La posture de la cellule d'une institution sur une crise, et qui dirige les opérations
+    (29/11/2026). Une par crise et par institution : sur une crise à plusieurs communes, chacune
+    tient sa posture. Postures non numérotées, comme celles d'ORSEC (G1 § 2.2.2) ; vocabulaire du
+    guide PCS 2024 (pré-alerte, activation, post-urgence)."""
+
+    class Posture(models.TextChoices):
+        VIGILANCE = "VIGILANCE", "Vigilance (pré-alerte)"
+        ACTIVE = "ACTIVE", "Plan communal de sauvegarde activé"
+        POST_URGENCE = "POST_URGENCE", "Post-urgence (retour à la normale)"
+
+    class Dos(models.TextChoices):
+        MAIRE = "MAIRE", "Le maire"
+        PREFET = "PREFET", "Le préfet"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    crise = models.ForeignKey("Crisis", on_delete=models.CASCADE, related_name="etats_cellule")
+    institution = models.ForeignKey("Institution", on_delete=models.CASCADE, related_name="etats_cellule")
+    posture = models.CharField(max_length=12, choices=Posture.choices, default=Posture.ACTIVE)
+    posture_depuis = models.DateTimeField(default=timezone.now)
+    #: Première activation du plan sur cette crise : vaut exercice quinquennal (CSI D731-13).
+    active_le = models.DateTimeField(null=True, blank=True)
+    dos = models.CharField(max_length=6, choices=Dos.choices, default=Dos.MAIRE)
+    dos_depuis = models.DateTimeField(null=True, blank=True)
+    #: Information de la préfecture de l'activation du plan (CGCT L2212-4).
+    prefecture_informee_le = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["crise", "institution", "environment"], name="etat_cellule_unique")]
+
+
+class TenuePoste(EnvironmentScopedModel):
+    """Qui tient quel poste de la cellule (29/11/2026). N à N : une personne peut tenir les trois
+    postes, plusieurs personnes le même. `fin` vide = tenue en cours."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    crise = models.ForeignKey("Crisis", on_delete=models.CASCADE, related_name="tenues_poste")
+    institution = models.ForeignKey("Institution", on_delete=models.CASCADE, related_name="tenues_poste")
+    poste = models.CharField(max_length=12, choices=PosteCellule.choices)
+    utilisateur = models.ForeignKey(User, on_delete=models.CASCADE, related_name="tenues_poste")
+    debut = models.DateTimeField(default=timezone.now)
+    fin = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["debut"]
+        indexes = [models.Index(fields=["crise", "institution", "fin"], name="tenue_poste_idx")]
+
+
+class RecueilFaits(EnvironmentScopedModel):
+    """Une fiche de recueil des faits à l'alerte (instruction Justice, annexe 1) : qui appelle,
+    quoi, qui, quand, où, comment, mesures prises, premiers impacts, présents sur place, et les
+    sources et incertitudes. Tout chiffré (29/11/2026)."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    crise = models.ForeignKey("Crisis", on_delete=models.CASCADE, related_name="recueils_faits")
+    institution = models.ForeignKey("Institution", on_delete=models.CASCADE, related_name="recueils_faits")
+    auteur = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name="+")
+    cree_le = models.DateTimeField(auto_now_add=True)
+    appel_le = models.DateTimeField(null=True, blank=True)
+    appelant = EncryptedTextField(blank=True, default="")
+    fonction_appelant = EncryptedTextField(blank=True, default="")
+    quoi = EncryptedTextField(blank=True, default="")
+    qui = EncryptedTextField(blank=True, default="")
+    quand = EncryptedTextField(blank=True, default="")
+    ou = EncryptedTextField(blank=True, default="")
+    comment = EncryptedTextField(blank=True, default="")
+    mesures_prises = EncryptedTextField(blank=True, default="")
+    impact_humain = EncryptedTextField(blank=True, default="")
+    impact_activites = EncryptedTextField(blank=True, default="")
+    impact_image = EncryptedTextField(blank=True, default="")
+    presents_internes = EncryptedTextField(blank=True, default="")
+    presents_externes = EncryptedTextField(blank=True, default="")
+    sources_incertitudes = EncryptedTextField(blank=True, default="")
+
+    class Meta:
+        ordering = ["-cree_le"]
+
+
+class MesureRetex(EnvironmentScopedModel):
+    """Une mesure du plan d'action issu du RETEX à froid (guide PCS 2024 fiche 30 : qui, quel
+    délai ; instruction Justice § 4.6 : immédiate, corrective, à étudier). Cochée « intégrée au
+    plan », elle laisse une ligne au tableau des mises à jour du PCS (29/11/2026)."""
+
+    class Nature(models.TextChoices):
+        IMMEDIATE = "IMMEDIATE", "Mesure immédiate"
+        CORRECTIVE = "CORRECTIVE", "Mesure corrective"
+        A_ETUDIER = "A_ETUDIER", "À étudier"
+
+    class Statut(models.TextChoices):
+        A_FAIRE = "A_FAIRE", "À faire"
+        EN_COURS = "EN_COURS", "En cours"
+        FAIT = "FAIT", "Fait"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    crise = models.ForeignKey("Crisis", on_delete=models.CASCADE, related_name="mesures_retex")
+    institution = models.ForeignKey("Institution", on_delete=models.CASCADE, related_name="mesures_retex")
+    intitule = EncryptedTextField()
+    nature = models.CharField(max_length=10, choices=Nature.choices, default=Nature.CORRECTIVE)
+    responsable = EncryptedTextField(blank=True, default="")
+    echeance = models.DateField(null=True, blank=True)
+    statut = models.CharField(max_length=8, choices=Statut.choices, default=Statut.A_FAIRE)
+    integree_au_plan_le = models.DateTimeField(null=True, blank=True)
+    cree_par = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name="+")
+    cree_le = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["statut", "echeance", "cree_le"]
+
+
+class SituationEnvisageable(EnvironmentScopedModel):
+    """Le travail d'anticipation (guide des pompiers § 5.7.4.5, fonction anticipation de
+    l'instruction Justice) : une situation envisageable, ses conséquences, l'idée de manœuvre
+    avec ses avantages et inconvénients, les moyens nécessaires. « Retenue », elle devient une
+    décision de la cellule (29/11/2026). Tout chiffré."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    crise = models.ForeignKey("Crisis", on_delete=models.CASCADE, related_name="situations_envisageables")
+    institution = models.ForeignKey("Institution", on_delete=models.CASCADE, related_name="situations_envisageables")
+    auteur = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name="+")
+    cree_le = models.DateTimeField(auto_now_add=True)
+    situation = EncryptedTextField()
+    consequences = EncryptedTextField(blank=True, default="")
+    idee_manoeuvre = EncryptedTextField(blank=True, default="")
+    avantages = EncryptedTextField(blank=True, default="")
+    inconvenients = EncryptedTextField(blank=True, default="")
+    moyens_necessaires = EncryptedTextField(blank=True, default="")
+    retenue_le = models.DateTimeField(null=True, blank=True)
+    decision = models.ForeignKey(DecisionCellule, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+
+    class Meta:
+        ordering = ["-cree_le"]
+
+
+class InjectExercice(EnvironmentScopedModel):
+    """Une ligne de la fiche d'animation d'un exercice (guide PCS 2024 fiche 29) : ce qu'on
+    transmet aux joueurs, quand, par quel vecteur, à qui, et la réaction attendue ; puis quand
+    on l'a joué et ce que l'observateur a noté. Sur une crise d'essai seulement (29/11/2026)."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    crise = models.ForeignKey("Crisis", on_delete=models.CASCADE, related_name="injects_exercice")
+    institution = models.ForeignKey("Institution", on_delete=models.CASCADE, related_name="injects_exercice")
+    heure_prevue = models.DateTimeField()
+    vecteur = models.CharField(max_length=40, blank=True, default="")
+    destinataire = EncryptedTextField(blank=True, default="")
+    contenu = EncryptedTextField()
+    reaction_attendue = EncryptedTextField(blank=True, default="")
+    joue_le = models.DateTimeField(null=True, blank=True)
+    observation = EncryptedTextField(blank=True, default="")
+    cree_par = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name="+")
+
+    class Meta:
+        ordering = ["heure_prevue"]
+
+
+class CarreSecours(EnvironmentScopedModel):
+    """Un carré du carroyage des sapeurs-pompiers, importé du fichier que le SDIS fournit
+    (guide PCS 2024 annexe 8 : la cartographie opérationnelle doit reprendre ce carroyage). Rien
+    n'est calculé ici : chaque SDIS a le sien (29/11/2026)."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    institution = models.ForeignKey("Institution", on_delete=models.CASCADE, related_name="carres_secours")
+    nom = models.CharField(max_length=40)
+    contour = gis_models.MultiPolygonField(srid=4326)
+    date_import = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["nom"]
 
 
 class EtatObservateurMeshCore(EnvironmentScopedModel):

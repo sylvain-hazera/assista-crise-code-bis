@@ -28,6 +28,19 @@ export class DossierService {
     return this.http.get<Dossier[]>(`${this.url}/`);
   }
 
+  /** Les dossiers d'une crise, filtrés côté serveur (29/11/2026) : la page Cellule de crise
+   * chargeait tous les dossiers de la zone, plusieurs fois, pour n'en garder qu'une crise. */
+  parCrise(crise: string, statuts: string[] = []): Observable<Dossier[]> {
+    const params: Record<string, string> = { crise };
+    if (statuts.length) params['statut'] = statuts.join(',');
+    return this.http.get<Dossier[]>(`${this.url}/`, { params });
+  }
+
+  /** Passe le dossier à un autre poste de la cellule (Soutien, Logistique, Coordination). */
+  transmettre(id: string, poste: string, motif = ''): Observable<Dossier> {
+    return this.http.post<Dossier>(`${this.url}/${id}/transmettre/`, { poste, motif });
+  }
+
   getMaFile(): Observable<Dossier[]> {
     return this.http.get<Dossier[]>(`${this.url}/ma_file/`);
   }

@@ -10,7 +10,7 @@ from rest_framework.test import APIClient
 
 from core import document_pcs
 from core.models import (
-    AuditLog, CategorieInterlocuteurPCS, ContactInstitution, DossierPCS, ExercicePCS, FonctionPCS, Institution,
+    AstreintePCS, AuditLog, CategorieInterlocuteurPCS, ContactInstitution, DossierPCS, ExercicePCS, FonctionPCS, Institution,
     InstitutionType, MoyenAlertePCS,
     InterlocuteurAlertePCS, PersonneVulnerable, Plan, PlanMissionModele, PointOperationnel, PointType,
     RevisionPCS, RisqueCommunal, RisqueMajeurType, Team,
@@ -66,7 +66,11 @@ def _plan_complet(mairie):
     dossier = document_pcs.dossier_de(mairie, "PROD")
     dossier.arrete_numero, dossier.arrete_date = "2026-014", datetime.date(2026, 3, 2)
     dossier.lieu_pcc, dossier.modalites_activation = "Salle du conseil", "Le maire déclenche le plan dès la vigilance orange."
+    # Astreinte (guide PCS 2024 fiche 13, 29/11/2026) : en cours et transmise à la préfecture.
+    dossier.astreinte_transmise_prefecture_le = timezone.localdate()
     dossier.save()
+    AstreintePCS.objects.create(dossier=dossier, personne="Adjoint d'astreinte", telephone="0600000009",
+                                debut=timezone.localdate(), fin=timezone.localdate() + datetime.timedelta(days=7))
     for fonction, titulaire in ((FonctionPCS.Fonction.DOS, "Maire d'essai"), (FonctionPCS.Fonction.COORDINATION, "Adjointe d'essai")):
         FonctionPCS.objects.create(dossier=dossier, fonction=fonction, titulaire=titulaire, titulaire_telephone="0600000001",
                                    suppleant="Suppléant d'essai", suppleant_telephone="0600000002")
@@ -261,8 +265,11 @@ class TestUnPlanIncompletNempecheRien:
         reponse = client.post("/api/crises/", self.CRISE, format="json")
 
         assert reponse.status_code == 201, reponse.data
-        # … et le plan reste lisible, avec les mêmes points à reprendre après coup.
-        assert [m["partie"] for m in client.get(URL).data["manques"]] == avant
+        # … et le plan reste lisible, avec les mêmes points à reprendre après coup -- sauf les
+        # exercices : une activation réelle du plan vaut exercice (CSI D731-13, 29/11/2026).
+        apres = [m["partie"] for m in client.get(URL).data["manques"]]
+        assert "Exercices" in avant and "Exercices" not in apres
+        assert apres == [p for p in avant if p != "Exercices"]
 
     def test_un_dispositif_sans_zone_ni_mission_type_sactive_quand_meme(self, client, mairie):
         plan = Plan.objects.create(institution=mairie, nom="Dispositif à peine commencé")

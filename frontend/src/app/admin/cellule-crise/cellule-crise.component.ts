@@ -1,14 +1,14 @@
-import { Component, OnDestroy, OnInit } from '@angular/core';
+import { Component, OnDestroy, OnInit, ViewChild, effect, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Subscription, forkJoin, of } from 'rxjs';
 import { catchError } from 'rxjs/operators';
 
 import { CrisisService } from '../../services/crisis.service';
 import { Crisis } from '../../shared/models/crisis.model';
 import { CelluleCriseService } from '../../services/cellule-crise.service';
-import { CelluleCrise } from '../../shared/models/cellule-crise.model';
+import { ATraiter, CelluleCrise, MessageUrgent, PosteCellule } from '../../shared/models/cellule-crise.model';
 import { TeamService } from '../../services/team.service';
 import { Team, MatrixMessage, teamDisplayName } from '../../shared/models/team.model';
 import { Apprentissage, DossierService } from '../../services/dossier.service';
@@ -23,7 +23,7 @@ import { DisponibiliteOffre } from '../../shared/models/disponibilite-offre.mode
 import { ImplicationService } from '../../services/implication.service';
 import { ImplicationInstitution } from '../../shared/models/implication.model';
 import { JournalCollectiviteService } from '../../services/journal-collectivite.service';
-import { JournalCollectivite } from '../../shared/models/journal-collectivite.model';
+import { JournalCollectivite, NouvelleEntree } from '../../shared/models/journal-collectivite.model';
 import { AuthService } from '../../auth/services/auth.service';
 import { MinimapComponent } from '../../shared/components/common/minimap/minimap.component';
 import { MatrixSalonChatComponent } from '../teams/matrix-salon-chat/matrix-salon-chat.component';
@@ -32,11 +32,14 @@ import { AVEC_COORDONNEES } from '../../services/coordonnees';
 import { RequestService } from '../../services/request.service';
 import { InformationService } from '../../services/information.service';
 import { ZoneAcceptationModalComponent } from '../../shared/components/common/zone-acceptation-modal/zone-acceptation-modal.component';
+import { SaisieMainCouranteComponent } from '../../shared/components/common/saisie-main-courante/saisie-main-courante.component';
+import { ActionCellule, CellulePilotageService, EtatCellule, EtatPostes, StatutAction } from '../../services/cellule-pilotage.service';
+import { PilotageService } from '../../pilotage/pilotage.service';
 
 /** Code couleur et libellés de la page Signalements (reporting.component.scss). */
 export type GenreFiche = 'demande' | 'signalement' | 'offre';
 
-type OngletRessource = 'demandes' | 'offres' | 'disponibilites' | 'signalements' | 'retours';
+type OngletLogistique = 'equipes' | 'materiel' | 'offres' | 'disponibilites' | 'retours';
 
 interface EquipeAvecResume {
   team: Team;
@@ -44,15 +47,31 @@ interface EquipeAvecResume {
   materielParType: { label: string; total: number }[];
 }
 
-/** Page "Cellule de crise" : 3 panneaux repliables (ressource/moyen/coordination) sur un même
- * écran -- conçue sur ~15 échanges de réflexion (voir le plan archivé). Principe transversal :
- * repliable partout, jamais de route séparée, pour rester utilisable aussi bien par une
- * cellule à 1 seule personne (tout ouvert par défaut) qu'à plusieurs (chacun replie ce qui
- * n'est pas le sien, état mémorisé par utilisateur en localStorage). */
+/** Une pastille de la barre « À traiter maintenant ». */
+interface Pastille { cle: string; libelle: string; nombre: number; etat: 'critique' | 'attention' | 'info'; poste: PosteCellule; }
+
+const EN_ATTENTE = ['EN_ATTENTE_AFFECTATION', 'EN_ATTENTE_DISTRIBUTION'];
+const TRANCHE = 30;
+const RAFRAICHISSEMENT_MS = 60_000;
+
+/**
+ * Page « Cellule de crise » (29/11/2026, refondue à la demande de Sylvain : « rendre fluide et
+ * efficace » la coordination, sur trois acteurs). Trois postes nommés comme les cellules du
+ * guide PCS 2024 (annexe 7) : Coordination (le responsable des actions communales), Soutien des
+ * populations, Logistique et moyens. Chacun peut être tenu par une ou plusieurs personnes, et une
+ * personne peut tenir les trois : « Je tiens ce poste » ouvre son panneau, replie les autres.
+ * Personne ne tient de poste : tout reste ouvert, comme pour une cellule d'une seule personne.
+ *
+ * Un seul appel pour la tête de page (compteurs par poste, mêmes règles que les listes), un seul
+ * pour les dossiers de la crise (filtrés côté serveur), un seul pour les messages urgents. Sous
+ * 720 px, les lignes deviennent des cartes avec « Affecter à <équipe suggérée> » en un geste.
+ * Dans /pilotage, la crise est celle de la barre du haut.
+ */
 @Component({
   selector: 'app-cellule-crise',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, MinimapComponent, MatrixSalonChatComponent, ZoneAcceptationModalComponent],
+  imports: [CommonModule, FormsModule, RouterLink, MinimapComponent, MatrixSalonChatComponent, ZoneAcceptationModalComponent,
+            SaisieMainCouranteComponent],
   templateUrl: './cellule-crise.component.html',
   styleUrl: './cellule-crise.component.scss',
 })
@@ -60,44 +79,56 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
   dureeDepuis = dureeDepuis;
   teamDisplayName = teamDisplayName;
 
+  private readonly pilotage = inject(PilotageService);
+  private readonly cellulePilotage = inject(CellulePilotageService);
+  private readonly router = inject(Router);
+  /** Dans /pilotage, la crise vient de la barre du haut : pas de second menu. */
+  readonly dansPilotage = (this.router.url || '').startsWith('/pilotage');
+
+  @ViewChild(SaisieMainCouranteComponent) saisie?: SaisieMainCouranteComponent;
+
   crises: Crisis[] = [];
   criseId = '';
   cellule: CelluleCrise | null = null;
   chargementCellule = false;
 
-  // --- Barres "Messages" / "Urgences" (repliables + badge, en tête de page) ---
+  // --- Barre « Messages » de la cellule ---
   messagesOuvert = false;
   urgencesOuvert = false;
-  messagesUrgents: { equipeNom: string; message: MatrixMessage }[] = [];
+  messagesUrgents: MessageUrgent[] = [];
 
-  // --- 3 panneaux repliables (état par utilisateur, localStorage) ---
-  panneaux: { ressource: boolean; moyen: boolean; coordination: boolean } = {
-    ressource: true, moyen: true, coordination: true,
-  };
+  // --- Posture et postes ---
+  etat: EtatCellule | null = null;
+  postes: EtatPostes | null = null;
+  readonly POSTES: { code: PosteCellule; libelle: string; icone: string }[] = [
+    { code: 'COORDINATION', libelle: 'Coordination (RAC)', icone: 'hub' },
+    { code: 'SOUTIEN', libelle: 'Soutien des populations', icone: 'groups' },
+    { code: 'LOGISTIQUE', libelle: 'Logistique et moyens', icone: 'inventory_2' },
+  ];
+  panneaux: Record<PosteCellule, boolean> = { COORDINATION: true, SOUTIEN: true, LOGISTIQUE: true };
 
-  // --- Panneau Moyen : équipes repliables ---
+  // --- Logistique ---
+  ongletLogistique: OngletLogistique = 'equipes';
   equipes: EquipeAvecResume[] = [];
   equipesDepliees = new Set<string>();
   dossiersParEquipe: Record<string, Dossier[]> = {};
-
-  // --- Panneau Ressource : 5 onglets ---
-  ongletRessource: OngletRessource = 'demandes';
-  dossiersNonAffectes: Dossier[] = [];
-  signalementsNonAffectes: Dossier[] = [];
   offresDisponibles: Offer[] = [];
-  // --- Équipe à partir de bénévoles spontanés (23/11/2026) ---
   seulementBenevoles = false;
   selectionBenevoles = new Set<string>();
   equipeBenevoles: { nom: string; couleur: string; description: string } | null = null;
   creationEquipeEnCours = false;
   disponibilites: DisponibiliteOffre[] = [];
   retoursExternes: Offer[] = [];
+
+  // --- Dossiers de la crise, une seule lecture, répartis par poste ---
+  dossiersEnAttente: Dossier[] = [];
+  private tousLesDossiers: Dossier[] | null = null;
+  nouveauxEnAttente: Dossier[] = [];
   chargementRessource = false;
   categoriesExclues = new Set<string>();
+  affichees: Record<string, number> = {};
 
-  // --- Affectation depuis la cellule, qui « apprend » (22/10/2026, voir apprendre_affectation
-  // côté backend) : le choix de Fred pour un dossier devient la suggestion des suivants. ---
-  dossiersMateriel: Dossier[] = [];
+  // --- Affectation qui « apprend » (22/10/2026, apprendre_affectation côté backend) ---
   affectationsCrise: AffectationCompetence[] = [];
   equipeChoisie: Record<string, string> = {};
   selection = new Set<string>();
@@ -106,21 +137,21 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
   affectationEnCours = false;
   toast: { texte: string; annuler?: () => void } | null = null;
 
-  // --- Aperçu dépliable d'une ligne (photo, description, mini-carte), comme la fiche de la
-  // page Signalements, pour affecter à la bonne équipe sans changer de page. ---
   apercus = new Set<string>();
   photos: Record<string, string> = {};
   equipeOffre: Record<string, string> = {};
   private toastTimer?: ReturnType<typeof setTimeout>;
 
-  // --- Panneau Coordination ---
-  dossiersAValider: Dossier[] = [];
+  // --- Coordination ---
   implicationsEnAttente: ImplicationInstitution[] = [];
   journal: JournalCollectivite[] = [];
-  nouvelleEntreeJournal = '';
+  journalComplet = false;
+  ecritureJournal = false;
+  actionsCellule: ActionCellule[] = [];
 
   private cleStorage = '';
-  private sub?: Subscription;
+  private minuterie?: ReturnType<typeof setInterval>;
+  private readonly surVisibilite = () => { if (document.visibilityState === 'visible') this.rafraichir(); };
 
   constructor(
     private crisisService: CrisisService,
@@ -136,54 +167,85 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
     private informationService: InformationService,
     public authService: AuthService,
     private route: ActivatedRoute,
-  ) {}
+  ) {
+    if (this.dansPilotage) {
+      effect(() => {
+        const id = this.pilotage.criseId();
+        if (id && id !== this.criseId) { this.criseId = id; this.onCriseChange(); }
+      });
+    }
+  }
 
   ngOnInit(): void {
     const userId = this.authService.getCurrentUser()?.id || 'anonyme';
-    this.cleStorage = `cellule-crise-panneaux-${userId}`;
-    this.chargerEtatPanneaux();
+    this.cleStorage = `cellule-crise-postes-${userId}`;
+    try {
+      const exclues = localStorage.getItem(`${this.cleStorage}-exclusions`);
+      if (exclues) this.categoriesExclues = new Set(JSON.parse(exclues));
+    } catch { /* stockage indisponible : rien d'exclu */ }
 
-    this.crisisService.getAll().subscribe({
-      next: (crises) => {
-        this.crises = crises.filter(c => c.is_open !== false);
-        if (this.crises.length > 0 && !this.criseId) {
-          // `?crise=` : on arrive d'un dispositif qu'on vient d'activer, ou d'un lien. Sinon,
-          // la première crise ouverte, comme avant.
-          const demandee = this.route.snapshot.queryParamMap.get('crise');
-          this.criseId = (this.crises.find(c => c.id === demandee) ?? this.crises[0]).id;
-          this.onCriseChange();
-        }
+    if (!this.dansPilotage) {
+      this.crisisService.getAll().subscribe({
+        next: (crises) => {
+          this.crises = crises.filter(c => c.is_open !== false);
+          if (this.crises.length > 0 && !this.criseId) {
+            // `?crise=` : on arrive d'un dispositif qu'on vient d'activer, ou d'un lien.
+            const demandee = this.route.snapshot.queryParamMap.get('crise');
+            this.criseId = (this.crises.find(c => c.id === demandee) ?? this.crises[0]).id;
+            this.onCriseChange();
+          }
+        },
+        error: () => {},
+      });
+    }
+    this.minuterie = setInterval(() => { if (document.visibilityState === 'visible') this.rafraichir(); }, RAFRAICHISSEMENT_MS);
+    document.addEventListener('visibilitychange', this.surVisibilite);
+  }
+
+  ngOnDestroy(): void {
+    if (this.toastTimer) clearTimeout(this.toastTimer);
+    if (this.minuterie) clearInterval(this.minuterie);
+    document.removeEventListener('visibilitychange', this.surVisibilite);
+    Object.values(this.photos).forEach(url => URL.revokeObjectURL(url));
+  }
+
+  // ── Chargement ──────────────────────────────────────────────────────
+  onCriseChange(): void {
+    if (!this.criseId) return;
+    this.tousLesDossiers = null;
+    this.dossiersParEquipe = {};
+    this.nouveauxEnAttente = [];
+    this.affichees = {};
+    this.selection.clear();
+    this.chargerCellule();
+    this.chargerPostesEtEtat();
+    this.chargerEquipes();
+    this.chargerDossiers();
+    this.chargerLogistique();
+    this.chargerCoordination();
+  }
+
+  /** Toutes les 60 s quand la page est visible : les compteurs, et les nouvelles arrivées
+   * annoncées sans bouger la liste sous le doigt. */
+  rafraichir(): void {
+    if (!this.criseId || this.affectationEnCours) return;
+    this.chargerCellule();
+    this.dossierService.parCrise(this.criseId, EN_ATTENTE).subscribe({
+      next: (dossiers) => {
+        const connus = new Set(this.dossiersEnAttente.map(d => d.id));
+        const encore = new Set(dossiers.map(d => d.id));
+        // Ce qui n'attend plus disparaît tout de suite ; ce qui arrive attend qu'on l'affiche.
+        this.dossiersEnAttente = this.dossiersEnAttente.filter(d => encore.has(d.id))
+          .map(d => dossiers.find(x => x.id === d.id) ?? d);
+        this.nouveauxEnAttente = dossiers.filter(d => !connus.has(d.id));
       },
       error: () => {},
     });
   }
 
-  ngOnDestroy(): void {
-    this.sub?.unsubscribe();
-    if (this.toastTimer) clearTimeout(this.toastTimer);
-    Object.values(this.photos).forEach(url => URL.revokeObjectURL(url));
-  }
-
-  // ── Panneaux repliables (persistance) ──────────────────────────────
-  private chargerEtatPanneaux(): void {
-    try {
-      const brut = localStorage.getItem(this.cleStorage);
-      if (brut) this.panneaux = { ...this.panneaux, ...JSON.parse(brut) };
-    } catch { /* ignore -- comportement par défaut (tout ouvert) */ }
-  }
-
-  basculerPanneau(nom: keyof typeof this.panneaux): void {
-    this.panneaux[nom] = !this.panneaux[nom];
-    try { localStorage.setItem(this.cleStorage, JSON.stringify(this.panneaux)); } catch { /* ignore */ }
-  }
-
-  // ── Chargement au changement de crise ──────────────────────────────
-  onCriseChange(): void {
-    if (!this.criseId) return;
-    this.chargerCellule();
-    this.chargerEquipes();
-    this.chargerRessource();
-    this.chargerCoordination();
+  afficherNouveaux(): void {
+    this.dossiersEnAttente = [...this.nouveauxEnAttente, ...this.dossiersEnAttente];
+    this.nouveauxEnAttente = [];
   }
 
   private chargerCellule(): void {
@@ -194,29 +256,380 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
     });
   }
 
-  // ── Barre "Urgences" : agrège les messages urgents de tous les salons d'équipe de la crise ──
   private chargerUrgences(): void {
-    this.messagesUrgents = [];
-    // Filtrées AVANT l'indexation : resultats[i] doit correspondre à equipesDeLaCrise[i].
-    // Messagerie interne de chaque équipe (Matrix arrêté le 26/11/2026).
-    const equipesDeLaCrise = this.equipes.map(e => e.team).filter(t => !!t.id);
-    const appels = equipesDeLaCrise
-      .map(t => this.teamService.getMessagerieUnifiee(t.id!, this.criseId).pipe(
-        catchError(() => of({ messages: [] as MatrixMessage[] })),
-      ));
-    if (appels.length === 0) return;
-    forkJoin(appels).subscribe(resultats => {
-      resultats.forEach((res, i) => {
-        res.messages.filter(m => m.urgent).forEach(m => {
-          this.messagesUrgents.push({ equipeNom: teamDisplayName(equipesDeLaCrise[i]), message: m });
-        });
-      });
-    });
+    this.celluleCriseService.urgences(this.criseId).pipe(catchError(() => of([] as MessageUrgent[])))
+      .subscribe(m => { this.messagesUrgents = m; });
   }
 
   get nombreUrgences(): number { return this.messagesUrgents.length; }
 
-  // ── Panneau Moyen ──────────────────────────────────────────────────
+  private chargerPostesEtEtat(): void {
+    // Ces deux lectures demandent que l'institution tienne la cellule de cette crise : en cas
+    // de refus, la page reste utilisable sans posture ni postes.
+    this.cellulePilotage.etat(this.criseId).pipe(catchError(() => of(null))).subscribe(e => { this.etat = e; });
+    this.cellulePilotage.postes(this.criseId).pipe(catchError(() => of(null))).subscribe(p => this.appliquerPostes(p));
+  }
+
+  private appliquerPostes(p: EtatPostes | null, garderLeRepli = false): void {
+    this.postes = p;
+    if (!p || garderLeRepli) return;
+    const manuel = this.lireRepliManuel();
+    if (manuel) { this.panneaux = { ...this.panneaux, ...manuel }; return; }
+    // Mes postes ouverts, les autres repliés ; personne ne tient de poste : tout ouvert.
+    const mes = new Set(p.mes_postes);
+    this.panneaux = mes.size
+      ? { COORDINATION: mes.has('COORDINATION'), SOUTIEN: mes.has('SOUTIEN'), LOGISTIQUE: mes.has('LOGISTIQUE') }
+      : { COORDINATION: true, SOUTIEN: true, LOGISTIQUE: true };
+  }
+
+  private cleRepli(): string { return `${this.cleStorage}-repli-${this.criseId}`; }
+
+  private lireRepliManuel(): Partial<Record<PosteCellule, boolean>> | null {
+    try { const brut = localStorage.getItem(this.cleRepli()); return brut ? JSON.parse(brut) : null; } catch { return null; }
+  }
+
+  basculerPanneau(poste: PosteCellule): void {
+    this.panneaux[poste] = !this.panneaux[poste];
+    try { localStorage.setItem(this.cleRepli(), JSON.stringify(this.panneaux)); } catch { /* ignore */ }
+  }
+
+  ouvrir(poste: PosteCellule, cible?: string): void {
+    this.panneaux[poste] = true;
+    setTimeout(() => document.getElementById(cible || `poste-${poste}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  }
+
+  // ── Postes : qui les tient ───────────────────────────────────────────
+  posteEtat(code: PosteCellule) { return this.postes?.postes.find(p => p.code === code) ?? null; }
+
+  titulaires(code: PosteCellule): string {
+    return (this.posteEtat(code)?.titulaires || []).map(t => t.nom).join(', ');
+  }
+
+  basculerTenue(code: PosteCellule, event: Event): void {
+    event.stopPropagation();
+    const etat = this.posteEtat(code);
+    if (!etat) return;
+    const appel = etat.je_tiens ? this.cellulePilotage.quitterPoste(this.criseId, code) : this.cellulePilotage.prendrePoste(this.criseId, code);
+    appel.subscribe({
+      next: p => {
+        try { localStorage.removeItem(this.cleRepli()); } catch { /* ignore */ }
+        this.appliquerPostes(p);
+        this.afficherToast(etat.je_tiens ? `Vous quittez le poste ${etat.libelle}.` : `Vous tenez le poste ${etat.libelle}.`);
+      },
+      error: err => alert(this.messageErreur(err, 'Le poste n\'a pas pu être pris.')),
+    });
+  }
+
+  get jeTiensLaCoordination(): boolean { return !!this.postes?.mes_postes.includes('COORDINATION'); }
+
+  // ── Posture et direction des opérations ─────────────────────────────
+  changerPosture(posture: string): void {
+    this.cellulePilotage.changerEtat(this.criseId, { posture }).subscribe({
+      next: e => { this.etat = e; this.chargerCoordination(); },
+      error: err => alert(this.messageErreur(err, 'La posture n\'a pas pu être changée.')),
+    });
+  }
+
+  changerDos(dos: string): void {
+    const texte = dos === 'PREFET'
+      ? 'Le préfet prend la direction des opérations de secours ? Le maire reste chargé des actions de sauvegarde.'
+      : 'Le maire reprend la direction des opérations de secours ?';
+    if (!confirm(texte)) return;
+    this.cellulePilotage.changerEtat(this.criseId, { dos }).subscribe({
+      next: e => { this.etat = e; this.chargerCoordination(); },
+      error: err => alert(this.messageErreur(err, 'Le changement n\'a pas pu être enregistré.')),
+    });
+  }
+
+  prefectureInformee(): void {
+    this.cellulePilotage.changerEtat(this.criseId, { prefecture_informee: true }).subscribe({
+      next: e => { this.etat = e; this.chargerCoordination(); },
+      error: err => alert(this.messageErreur(err, 'Impossible d\'enregistrer.')),
+    });
+  }
+
+  // ── À traiter maintenant ─────────────────────────────────────────────
+  get aTraiter(): ATraiter | null { return this.cellule?.a_traiter ?? null; }
+
+  get pastilles(): Pastille[] {
+    const a = this.aTraiter;
+    if (!a) return [];
+    const c = a.postes.COORDINATION, s = a.postes.SOUTIEN, l = a.postes.LOGISTIQUE;
+    // Les nombres de dossiers sont ceux des listes affichées (même cloisonnement par zone) : la
+    // pastille, le badge et la liste disent toujours la même chose. Le reste vient du serveur.
+    const soutien = this.demandesSoutien;
+    const toutes: Pastille[] = [
+      { cle: 'urgences', libelle: 'messages urgents', nombre: this.messagesUrgents.length, etat: 'critique', poste: 'COORDINATION' },
+      { cle: 'alertes', libelle: 'alertes du terrain', nombre: c.alertes_terrain ?? 0, etat: 'critique', poste: 'COORDINATION' },
+      { cle: 'urgents-soutien', libelle: 'demandes urgentes', nombre: soutien.filter(d => d.priorite === 'URGENTE' || d.important).length, etat: 'critique', poste: 'SOUTIEN' },
+      { cle: 'a-confirmer', libelle: 'affectations à confirmer', nombre: this.dossiersAValider.length, etat: 'attention', poste: 'COORDINATION' },
+      { cle: 'signalements', libelle: 'signalements à évaluer', nombre: this.signalementsAEvaluer.length, etat: 'attention', poste: 'COORDINATION' },
+      { cle: 'soutien', libelle: 'demandes à affecter', nombre: soutien.length, etat: 'info', poste: 'SOUTIEN' },
+      { cle: 'materiel', libelle: 'demandes de matériel', nombre: this.demandesMateriel.length, etat: 'info', poste: 'LOGISTIQUE' },
+      { cle: 'retard', libelle: 'actions en retard', nombre: c.actions_en_retard + s.actions_en_retard + l.actions_en_retard, etat: 'attention', poste: 'COORDINATION' },
+      { cle: 'point', libelle: 'point de situation dû', nombre: a.point_du ? 1 : 0, etat: 'attention', poste: 'COORDINATION' },
+      { cle: 'releve', libelle: 'relève à reprendre', nombre: a.releves_en_attente, etat: 'info', poste: 'COORDINATION' },
+    ];
+    const mes = this.postes?.mes_postes ?? [];
+    // Filtrées sur mes postes ; la Coordination, ou personne en poste : tout.
+    const voitTout = !mes.length || mes.includes('COORDINATION');
+    return toutes.filter(p => p.nombre > 0 && (voitTout || mes.includes(p.poste)));
+  }
+
+  allerA(p: Pastille): void {
+    switch (p.cle) {
+      case 'urgences': this.urgencesOuvert = true; this.ouvrir('COORDINATION', 'bloc-urgences'); break;
+      case 'alertes': this.router.navigate(['/pilotage/terrain']); break;
+      case 'a-confirmer': this.ouvrir('COORDINATION', 'bloc-a-confirmer'); break;
+      case 'signalements': this.ouvrir('COORDINATION', 'bloc-signalements'); break;
+      case 'urgents-soutien': case 'soutien': this.ouvrir('SOUTIEN'); break;
+      case 'materiel': this.ongletLogistique = 'materiel'; this.ouvrir('LOGISTIQUE'); break;
+      case 'retard': this.router.navigate(['/pilotage/decisions'], { queryParams: { onglet: 'actions' } }); break;
+      case 'point': this.router.navigate(['/pilotage/decisions'], { queryParams: { onglet: 'points' } }); break;
+      case 'releve': this.router.navigate(['/pilotage/decisions'], { queryParams: { onglet: 'releve' } }); break;
+    }
+  }
+
+  /** Le badge d'un poste : ce que ses listes contiennent, à l'unité près. */
+  badge(poste: PosteCellule): number {
+    if (poste === 'SOUTIEN') return this.demandesSoutien.length;
+    if (poste === 'LOGISTIQUE') return this.demandesMateriel.length + this.offresDisponibles.length;
+    return this.signalementsAEvaluer.length + this.dossiersAValider.length;
+  }
+
+  // ── Dossiers de la crise : une lecture, trois postes ─────────────────
+  private chargerDossiers(): void {
+    this.chargementRessource = true;
+    this.dossierService.parCrise(this.criseId, EN_ATTENTE).subscribe({
+      next: (dossiers) => {
+        this.dossiersEnAttente = dossiers;
+        const ids = new Set(dossiers.map(d => d.id));
+        this.selection = new Set([...this.selection].filter(id => ids.has(id)));
+        this.chargementRessource = false;
+      },
+      error: () => { this.chargementRessource = false; },
+    });
+    this.affectationCompetenceService.getAll().subscribe({
+      next: (affectations) => { this.affectationsCrise = affectations.filter(a => a.crise === this.criseId && a.active); },
+      error: () => {},
+    });
+  }
+
+  private posteDe(d: Dossier): PosteCellule {
+    if (d.poste) return d.poste;
+    if (d.information) return 'COORDINATION';
+    return d.besoin_nature === 'MATERIEL' ? 'LOGISTIQUE' : 'SOUTIEN';
+  }
+
+  /** Urgent ou important d'abord, puis le plus ancien. */
+  private trier(liste: Dossier[]): Dossier[] {
+    const rang = (d: Dossier) => (d.priorite === 'URGENTE' || d.important ? 0 : 1);
+    return [...liste].sort((a, b) => rang(a) - rang(b) || (a.date_creation || '').localeCompare(b.date_creation || ''));
+  }
+
+  get demandesSoutien(): Dossier[] {
+    return this.trier(this.dossiersEnAttente.filter(d => this.posteDe(d) === 'SOUTIEN' && !this.estExclue(d.competence_nom)));
+  }
+  get demandesMateriel(): Dossier[] {
+    return this.trier(this.dossiersEnAttente.filter(d => this.posteDe(d) === 'LOGISTIQUE'));
+  }
+  get signalementsAEvaluer(): Dossier[] {
+    return this.trier(this.dossiersEnAttente.filter(d => this.posteDe(d) === 'COORDINATION' && !this.estExclue(d.competence_nom)));
+  }
+  get dossiersAValider(): Dossier[] {
+    return this.dossiersEnAttente.filter(d => d.statut === 'EN_ATTENTE_AFFECTATION' && !!d.equipe);
+  }
+
+  /** Les 30 premières lignes, puis 30 de plus à la demande. */
+  tranche(cle: string, liste: Dossier[]): Dossier[] { return liste.slice(0, this.affichees[cle] ?? TRANCHE); }
+  reste(cle: string, liste: Dossier[]): number { return Math.max(0, liste.length - (this.affichees[cle] ?? TRANCHE)); }
+  plus(cle: string): void { this.affichees[cle] = (this.affichees[cle] ?? TRANCHE) + TRANCHE; }
+
+  attenteDepuis(d: Dossier): string { return d.date_creation ? dureeDepuis(d.date_creation) : ''; }
+
+  basculerExclusion(categorie: string): void {
+    if (this.categoriesExclues.has(categorie)) this.categoriesExclues.delete(categorie); else this.categoriesExclues.add(categorie);
+    try { localStorage.setItem(`${this.cleStorage}-exclusions`, JSON.stringify([...this.categoriesExclues])); } catch { /* ignore */ }
+  }
+
+  estExclue(categorie: string | undefined | null): boolean { return !!categorie && this.categoriesExclues.has(categorie); }
+
+  // ── Passage d'un poste à l'autre ─────────────────────────────────────
+  autresPostes(d: Dossier) { return this.POSTES.filter(p => p.code !== this.posteDe(d)); }
+
+  transmettre(d: Dossier, poste: string): void {
+    if (!poste) return;
+    this.dossierService.transmettre(d.id, poste).subscribe({
+      next: (maj) => {
+        this.dossiersEnAttente = this.dossiersEnAttente.map(x => x.id === maj.id ? maj : x);
+        this.afficherToast(`Dossier transmis au poste ${this.POSTES.find(p => p.code === poste)?.libelle}.`);
+        this.chargerCellule();
+        this.chargerJournal();
+      },
+      error: err => alert(this.messageErreur(err, 'Le dossier n\'a pas pu être transmis.')),
+    });
+  }
+
+  // ── Affecter (1 geste si une équipe est suggérée) ────────────────────
+  libelleEquipe(d: Dossier): string {
+    const id = this.choixPour(d);
+    return id ? (this.equipesPour(d).find(e => e.id === id)?.libelle ?? '') : '';
+  }
+
+  nomEquipeOffre(id: string | undefined): string {
+    const e = id ? this.equipes.find(x => x.team.id === id) : undefined;
+    return e ? this.teamDisplayName(e.team) : '';
+  }
+
+  equipesPour(d: Dossier): { id: string; libelle: string }[] {
+    const prennent = new Set(this.affectationsCrise.filter(a => a.competence === d.competence).map(a => a.equipe));
+    const rang = (t: Team) => t.id === d.equipe ? 0 : prennent.has(t.id!) ? 1 : 2;
+    return this.equipes.map(e => e.team)
+      .sort((a, b) => rang(a) - rang(b) || teamDisplayName(a).localeCompare(teamDisplayName(b)))
+      .map(t => ({
+        id: t.id!,
+        libelle: teamDisplayName(t) + (t.id === d.equipe ? ' (suggérée)' : prennent.has(t.id!) ? ` (prend ${d.competence_nom})` : ''),
+      }));
+  }
+
+  /** L'équipe suggérée pour un dossier, s'il y en a une : le bouton « Affecter à … » en un geste. */
+  suggestion(d: Dossier): { id: string; nom: string } | null {
+    if (!d.equipe) return null;
+    const e = this.equipes.find(x => x.team.id === d.equipe);
+    return { id: d.equipe, nom: e ? teamDisplayName(e.team) : (d.equipe_nom || 'équipe suggérée') };
+  }
+
+  choixPour(d: Dossier): string { return this.equipeChoisie[d.id] ?? d.equipe ?? ''; }
+
+  affecterDossier(dossier: Dossier, equipeId: string): void {
+    if (!equipeId || this.affectationEnCours) return;
+    this.affectationEnCours = true;
+    this.dossierService.affecterEquipe(dossier.id, equipeId, true).subscribe({
+      next: (res) => {
+        this.affectationEnCours = false;
+        delete this.equipeChoisie[dossier.id];
+        this.retirer([dossier.id]);
+        this.apresAffectation(1, this.nomEquipe(equipeId), res.apprentissages || [], !dossier.competence);
+      },
+      error: (err) => { this.affectationEnCours = false; alert(this.messageErreur(err, "Impossible d'affecter ce dossier.")); },
+    });
+  }
+
+  basculerSelection(d: Dossier): void {
+    if (this.selection.has(d.id)) this.selection.delete(d.id); else this.selection.add(d.id);
+  }
+
+  toutEstCoche(liste: Dossier[]): boolean { return liste.length > 0 && liste.every(d => this.selection.has(d.id)); }
+
+  basculerTout(liste: Dossier[]): void {
+    if (this.toutEstCoche(liste)) liste.forEach(d => this.selection.delete(d.id));
+    else liste.forEach(d => this.selection.add(d.id));
+  }
+
+  affecterSelection(): void {
+    const ids = [...this.selection];
+    if (!ids.length || !this.equipeLot || this.affectationEnCours) return;
+    this.affectationEnCours = true;
+    this.dossierService.affecterEquipeBulk(ids, this.equipeLot, true).subscribe({
+      next: (res) => {
+        this.affectationEnCours = false;
+        this.selection.clear();
+        this.retirer(ids);
+        this.apresAffectation(res.affectes, this.nomEquipe(this.equipeLot), res.apprentissages || [], false);
+      },
+      error: (err) => { this.affectationEnCours = false; alert(this.messageErreur(err, "Impossible d'affecter la sélection.")); },
+    });
+  }
+
+  confirmerAffectation(dossier: Dossier): void {
+    if (dossier.equipe) this.affecterDossier(dossier, dossier.equipe);
+  }
+
+  /** Confirme toutes les affectations suggérées : une ligne d'audit par dossier (le serveur),
+   * une seule entrée de main courante qui les récapitule. */
+  toutConfirmer(): void {
+    const liste = this.dossiersAValider.filter(d => !!d.equipe);
+    if (!liste.length || this.affectationEnCours) return;
+    if (!confirm(`Confirmer ${liste.length} affectation(s) suggérée(s) ?`)) return;
+    this.affectationEnCours = true;
+    forkJoin(liste.map(d => this.dossierService.affecterEquipe(d.id, d.equipe!, true).pipe(catchError(() => of(null)))))
+      .subscribe(resultats => {
+        this.affectationEnCours = false;
+        const faits = liste.filter((_, i) => resultats[i] !== null);
+        this.retirer(faits.map(d => d.id));
+        if (faits.length) {
+          this.journalService.create(`${faits.length} affectation(s) confirmée(s) depuis la cellule : `
+            + faits.map(d => `${d.numero} → ${d.equipe_nom || this.nomEquipe(d.equipe!)}`).join(' ; ') + '.',
+            this.criseId, { categorie: 'ACTION' }).subscribe({ next: () => this.chargerJournal(), error: () => {} });
+        }
+        this.chargerCellule();
+        this.afficherToast(faits.length === liste.length ? `${faits.length} affectation(s) confirmée(s).`
+          : `${faits.length} sur ${liste.length} confirmée(s) : les autres ont échoué, réessayez.`);
+      });
+  }
+
+  /** Retire sur place ce qui vient d'être affecté : pas de rechargement de toute la page. */
+  private retirer(ids: string[]): void {
+    const partis = new Set(ids);
+    this.dossiersEnAttente = this.dossiersEnAttente.filter(d => !partis.has(d.id));
+  }
+
+  categoriesDe(liste: Dossier[]): { nom: string; total: number }[] {
+    const parNom = new Map<string, number>();
+    liste.forEach(d => parNom.set(d.competence_nom || 'Sans compétence', (parNom.get(d.competence_nom || 'Sans compétence') || 0) + 1));
+    return [...parNom.entries()].map(([nom, total]) => ({ nom, total })).sort((a, b) => b.total - a.total);
+  }
+
+  filtrerCategorie(liste: Dossier[]): Dossier[] {
+    if (!this.filtreCategorie) return liste;
+    return liste.filter(d => (d.competence_nom || 'Sans compétence') === this.filtreCategorie);
+  }
+
+  private nomEquipe(id: string): string {
+    const e = this.equipes.find(x => x.team.id === id);
+    return e ? teamDisplayName(e.team) : '';
+  }
+
+  private apresAffectation(nombre: number, equipe: string, appris: Apprentissage[], sansCompetence: boolean): void {
+    this.chargerCellule();
+    const base = nombre > 1 ? `${nombre} dossiers affectés à ${equipe}.` : `Affecté à ${equipe}.`;
+    if (appris.length) {
+      const a = appris[0];
+      const autres = a.dossiers_resuggeres ? ` ${a.dossiers_resuggeres} dossier(s) en attente lui sont maintenant suggérés.` : '';
+      // L'apprentissage change les suggestions des dossiers en attente : on les relit.
+      if (a.dossiers_resuggeres) this.chargerDossiers();
+      this.afficherToast(`${base} Désormais, les demandes « ${a.competence_nom} » lui seront suggérées.${autres}`,
+        () => this.annulerApprentissages(appris));
+    } else if (sansCompetence) {
+      this.afficherToast(`${base} Ce type de demande n'a pas de compétence : pas de suggestion automatique pour les suivantes.`);
+    } else {
+      this.afficherToast(base);
+    }
+  }
+
+  private annulerApprentissages(appris: Apprentissage[]): void {
+    const appels = appris.map(a => a.cree
+      ? this.affectationCompetenceService.delete(a.id)
+      : this.affectationCompetenceService.patch(a.id, { active: false }));
+    forkJoin(appels).subscribe({
+      next: () => { this.afficherToast('Apprentissage annulé : les affectations faites sont conservées.'); this.chargerDossiers(); },
+      error: (err) => alert(this.messageErreur(err, "Impossible d'annuler.")),
+    });
+  }
+
+  private afficherToast(texte: string, annuler?: () => void): void {
+    if (this.toastTimer) clearTimeout(this.toastTimer);
+    this.toast = { texte, annuler };
+    this.toastTimer = setTimeout(() => { this.toast = null; }, annuler ? 12000 : 5000);
+  }
+
+  annulerDepuisToast(): void {
+    const annuler = this.toast?.annuler;
+    this.toast = null;
+    annuler?.();
+  }
+
+  // ── Logistique : équipes, offres, disponibilités ─────────────────────
   private chargerEquipes(): void {
     forkJoin({
       teams: this.teamService.getAll(),
@@ -224,7 +637,6 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
     }).subscribe(({ teams, ressources }) => {
       const equipesDeLaCrise = teams.filter(t => t.assigned_crisis_ids?.includes(this.criseId));
       this.equipes = equipesDeLaCrise.map(team => this.construireResume(team, ressources));
-      this.chargerUrgences();
     });
   }
 
@@ -236,43 +648,36 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
       const cle = r.detail || r.nom;
       parType.set(cle, (parType.get(cle) || 0) + 1);
     });
-    const materielParType = Array.from(parType.entries()).map(([label, total]) => ({ label, total }));
-    return { team, nbPersonnes, materielParType };
+    return { team, nbPersonnes, materielParType: Array.from(parType.entries()).map(([label, total]) => ({ label, total })) };
   }
 
-  /** Troncature au-delà de 4 types (sinon la carte repliée explose en hauteur, voir plan). */
+  /** Troncature au-delà de 4 types (sinon la carte repliée explose en hauteur). */
   materielAffiche(equipe: EquipeAvecResume): { texte: string; reste: number } {
     const items = equipe.materielParType;
-    const visibles = items.slice(0, 4);
-    const texte = visibles.map(i => i.total > 1 ? `${i.total} ${i.label}` : i.label).join(', ');
+    const texte = items.slice(0, 4).map(i => i.total > 1 ? `${i.total} ${i.label}` : i.label).join(', ');
     return { texte, reste: Math.max(0, items.length - 4) };
   }
 
   estDepliee(equipeId: string): boolean { return this.equipesDepliees.has(equipeId); }
 
   basculerEquipe(equipeId: string): void {
-    if (this.equipesDepliees.has(equipeId)) {
-      this.equipesDepliees.delete(equipeId);
-    } else {
-      this.equipesDepliees.add(equipeId);
-      if (!this.dossiersParEquipe[equipeId]) this.chargerDossiersEquipe(equipeId);
-    }
+    if (this.equipesDepliees.has(equipeId)) { this.equipesDepliees.delete(equipeId); return; }
+    this.equipesDepliees.add(equipeId);
+    if (this.tousLesDossiers) { this.repartirParEquipe(); return; }
+    // Les dossiers de la crise, tous statuts, une seule fois pour toutes les équipes.
+    this.dossierService.parCrise(this.criseId).subscribe(dossiers => { this.tousLesDossiers = dossiers; this.repartirParEquipe(); });
   }
 
-  private chargerDossiersEquipe(equipeId: string): void {
-    this.dossierService.getAll().subscribe(dossiers => {
-      this.dossiersParEquipe[equipeId] = dossiers.filter(d => d.equipe === equipeId);
-    });
+  private repartirParEquipe(): void {
+    const parEquipe: Record<string, Dossier[]> = {};
+    (this.tousLesDossiers || []).forEach(d => { if (d.equipe) (parEquipe[d.equipe] ||= []).push(d); });
+    this.dossiersParEquipe = parEquipe;
   }
 
   estCadreEquipe(team: Team): boolean {
     return this.authService.isInstitutionalEffective() || team.leader === this.authService.getCurrentUser()?.id;
   }
 
-  // Messagerie unifiée (TeamViewSet.messagerie_unifiee) : Matrix + MeshCore + Meshtastic.
-  // Un salon par crise : la cellule nomme TOUJOURS sa crise quand elle parle à une équipe. Une
-  // équipe permanente a un salon de tous les jours et un par crise ; c'est le serveur qui
-  // choisit, mais ici on sait de quelle crise on parle, donc on le dit.
   chargerMessagesEquipe = (equipeId: string) => () => this.teamService.getMessagerieUnifiee(equipeId, this.criseId);
   envoyerMessageEquipe = (equipeId: string) => (texte: string, urgent = false) => this.teamService.envoyerMessageUnifie(equipeId, texte, urgent, this.criseId);
   reagirMessageEquipe = (equipeId: string) => (eventId: string) => this.teamService.reagirSalonMatrix(equipeId, eventId, this.criseId);
@@ -291,31 +696,7 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
     });
   }
 
-  // ── Panneau Ressource ───────────────────────────────────────────────
-  changerOngletRessource(o: OngletRessource): void {
-    this.ongletRessource = o;
-    this.filtreCategorie = '';
-    this.selection.clear();
-  }
-
-  private chargerRessource(): void {
-    this.chargementRessource = true;
-    this.dossierService.getAll().subscribe({
-      next: (dossiers) => {
-        const enAttente = dossiers.filter(d =>
-          d.crise === this.criseId &&
-          ['EN_ATTENTE_AFFECTATION', 'EN_ATTENTE_DISTRIBUTION'].includes(d.statut),
-        );
-        this.dossiersNonAffectes = enAttente.filter(d => !d.information && (d.besoin_nature === 'COMPETENCE' || d.besoin_nature === 'MIXTE' || !d.besoin_nature));
-        this.signalementsNonAffectes = enAttente.filter(d => !!d.information && (d.besoin_nature === 'COMPETENCE' || d.besoin_nature === 'MIXTE' || !d.besoin_nature));
-        this.dossiersMateriel = enAttente.filter(d => d.besoin_nature === 'MATERIEL');
-        // Sélection et choix en cours : seulement ce qui est encore en attente.
-        const ids = new Set(enAttente.map(d => d.id));
-        this.selection = new Set([...this.selection].filter(id => ids.has(id)));
-        this.chargementRessource = false;
-      },
-      error: () => { this.chargementRessource = false; },
-    });
+  private chargerLogistique(): void {
     this.offerService.getAll({ crisis: this.criseId, status: 'DISPONIBLE', ...AVEC_COORDONNEES }).subscribe({
       next: (offres) => {
         this.offresDisponibles = offres;
@@ -326,46 +707,10 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
       },
       error: () => {},
     });
-    this.offerService.retoursExternes(this.criseId).subscribe({
-      next: (offres) => { this.retoursExternes = offres; },
-      error: () => {},
-    });
-    this.affectationCompetenceService.getAll().subscribe({
-      next: (affectations) => { this.affectationsCrise = affectations.filter(a => a.crise === this.criseId && a.active); },
-      error: () => {},
-    });
+    this.offerService.retoursExternes(this.criseId).subscribe({ next: (offres) => { this.retoursExternes = offres; }, error: () => {} });
   }
 
-  /** Masque une catégorie de l'affichage (non destructif, mémorisé par utilisateur). */
-  basculerExclusion(categorie: string): void {
-    if (this.categoriesExclues.has(categorie)) {
-      this.categoriesExclues.delete(categorie);
-    } else {
-      this.categoriesExclues.add(categorie);
-    }
-    try { localStorage.setItem(`${this.cleStorage}-exclusions`, JSON.stringify([...this.categoriesExclues])); } catch { /* ignore */ }
-  }
-
-  estExclue(categorie: string | undefined | null): boolean {
-    return !!categorie && this.categoriesExclues.has(categorie);
-  }
-
-  get dossiersNonAffectesFiltres(): Dossier[] {
-    return this.dossiersNonAffectes.filter(d => !this.estExclue(d.competence_nom));
-  }
-
-  get signalementsNonAffectesFiltres(): Dossier[] {
-    return this.signalementsNonAffectes.filter(d => !this.estExclue(d.competence_nom));
-  }
-
-  // ── Affecter depuis la cellule (1 clic si une équipe est suggérée, 2 sinon) ─────────
-
-  /** Équipes de la crise pour ce dossier : la suggérée, puis celles qui prennent déjà sa
-   * compétence, puis les autres. */
-  /** Une offre de bénévolat (type d'offre « Bénévolat ») : de quoi constituer une équipe. */
-  estBenevolat(o: Offer): boolean {
-    return (o.offer_type_nom || '').toLowerCase().startsWith('bénévol');
-  }
+  estBenevolat(o: Offer): boolean { return (o.offer_type_nom || '').toLowerCase().startsWith('bénévol'); }
 
   get offresAffichees(): Offer[] {
     return this.seulementBenevoles ? this.offresDisponibles.filter(o => this.estBenevolat(o)) : this.offresDisponibles;
@@ -375,7 +720,6 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
     if (this.selectionBenevoles.has(o.id!)) this.selectionBenevoles.delete(o.id!); else this.selectionBenevoles.add(o.id!);
   }
 
-  /** Ouvre le dialogue, avec un nom proposé d'après la commune la plus représentée. */
   ouvrirEquipeBenevoles(): void {
     const choisies = this.offresDisponibles.filter(o => this.selectionBenevoles.has(o.id!));
     const communes = choisies.map(o => o.commune).filter((c): c is string => !!c);
@@ -405,218 +749,13 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
       });
   }
 
-  /** Le nom complet de l'équipe choisie pour ce dossier : le menu, étroit sur téléphone, le
-   * tronque ; il s'affiche dessous, sur plusieurs lignes (23/11/2026). */
-  libelleEquipe(d: Dossier): string {
-    const id = this.choixPour(d);
-    return id ? (this.equipesPour(d).find(e => e.id === id)?.libelle ?? '') : '';
-  }
-
-  /** Idem pour une offre. */
-  nomEquipeOffre(id: string | undefined): string {
-    const e = id ? this.equipes.find(x => x.team.id === id) : undefined;
-    return e ? this.teamDisplayName(e.team) : '';
-  }
-
-  equipesPour(d: Dossier): { id: string; libelle: string }[] {
-    const prennent = new Set(this.affectationsCrise.filter(a => a.competence === d.competence).map(a => a.equipe));
-    const rang = (t: Team) => t.id === d.equipe ? 0 : prennent.has(t.id!) ? 1 : 2;
-    return this.equipes.map(e => e.team)
-      .sort((a, b) => rang(a) - rang(b) || teamDisplayName(a).localeCompare(teamDisplayName(b)))
-      .map(t => ({
-        id: t.id!,
-        libelle: teamDisplayName(t) + (t.id === d.equipe ? ' (suggérée)' : prennent.has(t.id!) ? ` (prend ${d.competence_nom})` : ''),
-      }));
-  }
-
-  choixPour(d: Dossier): string {
-    return this.equipeChoisie[d.id] ?? d.equipe ?? '';
-  }
-
-  affecterDossier(dossier: Dossier, equipeId: string): void {
-    if (!equipeId || this.affectationEnCours) return;
-    this.affectationEnCours = true;
-    this.dossierService.affecterEquipe(dossier.id, equipeId, true).subscribe({
-      next: (res) => {
-        this.affectationEnCours = false;
-        delete this.equipeChoisie[dossier.id];
-        this.apresAffectation(1, this.nomEquipe(equipeId), res.apprentissages || [], !dossier.competence);
-      },
-      error: (err) => { this.affectationEnCours = false; alert(this.messageErreur(err, "Impossible d'affecter ce dossier.")); },
-    });
-  }
-
-  basculerSelection(d: Dossier): void {
-    if (this.selection.has(d.id)) this.selection.delete(d.id); else this.selection.add(d.id);
-  }
-
-  toutEstCoche(liste: Dossier[]): boolean {
-    return liste.length > 0 && liste.every(d => this.selection.has(d.id));
-  }
-
-  basculerTout(liste: Dossier[]): void {
-    if (this.toutEstCoche(liste)) liste.forEach(d => this.selection.delete(d.id));
-    else liste.forEach(d => this.selection.add(d.id));
-  }
-
-  affecterSelection(): void {
-    const ids = [...this.selection];
-    if (!ids.length || !this.equipeLot || this.affectationEnCours) return;
-    this.affectationEnCours = true;
-    this.dossierService.affecterEquipeBulk(ids, this.equipeLot, true).subscribe({
-      next: (res) => {
-        this.affectationEnCours = false;
-        this.selection.clear();
-        this.apresAffectation(res.affectes, this.nomEquipe(this.equipeLot), res.apprentissages || [], false);
-      },
-      error: (err) => { this.affectationEnCours = false; alert(this.messageErreur(err, "Impossible d'affecter la sélection.")); },
-    });
-  }
-
-  /** Catégories (compétences) présentes dans une liste, pour le filtre « Catégorie ». */
-  categoriesDe(liste: Dossier[]): { nom: string; total: number }[] {
-    const parNom = new Map<string, number>();
-    liste.forEach(d => parNom.set(d.competence_nom || 'Sans compétence', (parNom.get(d.competence_nom || 'Sans compétence') || 0) + 1));
-    return [...parNom.entries()].map(([nom, total]) => ({ nom, total })).sort((a, b) => b.total - a.total);
-  }
-
-  filtrerCategorie(liste: Dossier[]): Dossier[] {
-    if (!this.filtreCategorie) return liste;
-    return liste.filter(d => (d.competence_nom || 'Sans compétence') === this.filtreCategorie);
-  }
-
-  private nomEquipe(id: string): string {
-    const e = this.equipes.find(x => x.team.id === id);
-    return e ? teamDisplayName(e.team) : '';
-  }
-
-  private apresAffectation(nombre: number, equipe: string, appris: Apprentissage[], sansCompetence: boolean): void {
-    this.chargerRessource();
-    this.chargerCoordination();
-    this.chargerCellule();
-    const base = nombre > 1 ? `${nombre} dossiers affectés à ${equipe}.` : `Affecté à ${equipe}.`;
-    if (appris.length) {
-      const a = appris[0];
-      const autres = a.dossiers_resuggeres ? ` ${a.dossiers_resuggeres} dossier(s) en attente lui sont maintenant suggérés.` : '';
-      this.afficherToast(`${base} Désormais, les demandes « ${a.competence_nom} » lui seront suggérées.${autres}`,
-        () => this.annulerApprentissages(appris));
-    } else if (sansCompetence) {
-      this.afficherToast(`${base} Ce type de demande n'a pas de compétence : pas de suggestion automatique pour les suivantes.`);
-    } else {
-      this.afficherToast(base);
-    }
-  }
-
-  private annulerApprentissages(appris: Apprentissage[]): void {
-    const appels = appris.map(a => a.cree
-      ? this.affectationCompetenceService.delete(a.id)
-      : this.affectationCompetenceService.patch(a.id, { active: false }));
-    forkJoin(appels).subscribe({
-      next: () => { this.afficherToast('Apprentissage annulé : les affectations faites sont conservées.'); this.chargerRessource(); },
-      error: (err) => alert(this.messageErreur(err, "Impossible d'annuler.")),
-    });
-  }
-
-  private afficherToast(texte: string, annuler?: () => void): void {
-    if (this.toastTimer) clearTimeout(this.toastTimer);
-    this.toast = { texte, annuler };
-    this.toastTimer = setTimeout(() => { this.toast = null; }, annuler ? 12000 : 5000);
-  }
-
-  annulerDepuisToast(): void {
-    const annuler = this.toast?.annuler;
-    this.toast = null;
-    annuler?.();
-  }
-
-  // ── Panneau Coordination ────────────────────────────────────────────
-  private chargerCoordination(): void {
-    this.dossierService.getAll().subscribe(dossiers => {
-      this.dossiersAValider = dossiers.filter(d =>
-        d.crise === this.criseId && d.statut === 'EN_ATTENTE_AFFECTATION' && !!d.equipe,
-      );
-    });
-    this.implicationService.getByCrise(this.criseId).subscribe(implications => {
-      // `peut_valider` et pas seulement le statut : sur une crise à plusieurs communes, une
-      // déclaration acceptée chez la voisine attend toujours la réponse d'ici.
-      this.implicationsEnAttente = implications.filter(
-        i => i.type_implication === 'ACTEUR' && (i.statut === 'EN_ATTENTE' || !!i.peut_valider));
-    });
-    this.journalService.getAll(this.criseId).subscribe(entries => { this.journal = entries; });
-  }
-
-  confirmerAffectation(dossier: Dossier): void {
-    if (!dossier.equipe) return;
-    this.dossierService.affecterEquipe(dossier.id, dossier.equipe).subscribe(() => this.chargerCoordination());
-  }
-
-  /** Ouvre la fenêtre de choix de zone au lieu de valider sèchement : accepter une
-   * institution, c'est lui ouvrir un territoire, et ce territoire se choisit. */
-  implicationAAccepter: ImplicationInstitution | null = null;
-
-  validerImplication(implication: ImplicationInstitution): void {
-    this.implicationAAccepter = implication;
-  }
-
-  onImplicationAcceptee(): void {
-    this.implicationAAccepter = null;
-    this.chargerCoordination();
-  }
-
-  refuserImplication(implication: ImplicationInstitution): void {
-    this.implicationService.refuser(implication.id).subscribe({
-      next: () => this.chargerCoordination(),
-      error: err => alert(this.messageErreur(err, 'Impossible de refuser cette institution.')),
-    });
-  }
-
-  // ── Aperçu dépliable ────────────────────────────────────────────────
-
-  genreDossier(d: Dossier): GenreFiche {
-    return d.information ? 'signalement' : 'demande';
-  }
-
-  libelleGenre(g: GenreFiche): string {
-    return { demande: 'Demande', signalement: 'Signalement', offre: 'Offre' }[g];
-  }
-
-  iconeGenre(g: GenreFiche): string {
-    return { demande: 'help_outline', signalement: 'info', offre: 'volunteer_activism' }[g];
-  }
-
-  estOuvert(cle: string): boolean { return this.apercus.has(cle); }
-
-  /** Déplie / replie l'aperçu ; la photo n'est chargée qu'à la première ouverture (une requête
-   * par fiche consultée, pas par ligne affichée). */
-  basculerApercu(cle: string, genre: GenreFiche, objetId: string | null | undefined, aPhoto: boolean | undefined): void {
-    if (this.apercus.has(cle)) { this.apercus.delete(cle); return; }
-    this.apercus.add(cle);
-    if (!objetId || !aPhoto || this.photos[objetId]) return;
-    const service = genre === 'offre' ? this.offerService : genre === 'signalement' ? this.informationService : this.requestService;
-    service.preview(objetId).subscribe({
-      next: (blob) => { this.photos[objetId] = URL.createObjectURL(blob); },
-      error: () => {},
-    });
-  }
-
-  idSource(d: Dossier): string | null {
-    return (d.information || d.demande) ?? null;
-  }
-
-  // ── Offres : affecter à une équipe (même effet que la page Signalements) ──
-
   equipeDeLOffre(o: Offer): string {
     const e = this.equipes.find(x => (x.team.assigned_offer_ids || []).includes(o.id));
     return e ? teamDisplayName(e.team) : '';
   }
 
-  /**
-   * Passe par l'action dédiée (assigner-ressource), comme la page Signalements : l'offre devient
-   * indisponible, la personne qui l'a déposée (souvent sans compte) est invitée et ajoutée à
-   * l'équipe, l'engagement est créé et le lien de confirmation lui est envoyé. Un simple PATCH
-   * des offres de l'équipe sautait tout cela : le bénévole n'était jamais prévenu et l'offre
-   * restait proposée aux autres équipes (constaté le 21/11/2026).
-   */
+  /** Par l'action dédiée (assigner-ressource) : l'offre devient indisponible, la personne est
+   * invitée, l'engagement créé et le lien de confirmation envoyé (constat du 21/11/2026). */
   affecterOffre(o: Offer): void {
     const equipe = this.equipes.find(e => e.team.id === this.equipeOffre[o.id])?.team;
     if (!equipe || this.affectationEnCours) return;
@@ -633,31 +772,98 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
     });
   }
 
-  /** Message renvoyé par l'API (`error` de nos actions, `detail` d'un 403 DRF) ou repli. */
-  private messageErreur(err: any, repli: string): string {
-    return err?.error?.error || err?.error?.detail || repli;
+  // ── Coordination : institutions, main courante, actions décidées ─────
+  private chargerCoordination(): void {
+    this.implicationService.getByCrise(this.criseId).subscribe(implications => {
+      // `peut_valider` et pas seulement le statut : sur une crise à plusieurs communes, une
+      // déclaration acceptée chez la voisine attend toujours la réponse d'ici.
+      this.implicationsEnAttente = implications.filter(
+        i => i.type_implication === 'ACTEUR' && (i.statut === 'EN_ATTENTE' || !!i.peut_valider));
+    });
+    this.chargerJournal();
+    this.cellulePilotage.actions(this.criseId).pipe(catchError(() => of([] as ActionCellule[])))
+      .subscribe(a => { this.actionsCellule = a; });
   }
 
-  /** Le journal de bord se nourrit des messages des équipes : un message porté au journal y
-   * devient une entrée datée et signée de celui qui l'y porte, qui cite l'équipe, l'auteur et
-   * l'heure du message. Le message n'est pas déplacé : le journal garde ce qui a compté, le
-   * salon garde tout. */
+  private chargerJournal(): void {
+    this.journalService.getAll(this.criseId).subscribe(entries => {
+      this.journal = [...entries].sort((a, b) => (b.numero ?? 0) - (a.numero ?? 0) || b.date_creation.localeCompare(a.date_creation));
+    });
+  }
+
+  get journalAffiche(): JournalCollectivite[] { return this.journalComplet ? this.journal : this.journal.slice(0, 10); }
+
+  /** Les actions décidées en cellule pour ce poste (ou sans poste, pour la Coordination). */
+  actionsDuPoste(poste: PosteCellule): ActionCellule[] {
+    return this.actionsCellule.filter(a => (a.statut === 'A_FAIRE' || a.statut === 'EN_COURS')
+      && ((a.poste || 'COORDINATION') === poste));
+  }
+
+  readonly statutsAction: { valeur: StatutAction; libelle: string }[] = [
+    { valeur: 'A_FAIRE', libelle: 'À faire' }, { valeur: 'EN_COURS', libelle: 'En cours' },
+    { valeur: 'FAIT', libelle: 'Fait' }, { valeur: 'ABANDONNEE', libelle: 'Abandonnée' },
+  ];
+
+  changerStatutAction(a: ActionCellule, statut: StatutAction): void {
+    this.cellulePilotage.modifierAction(a.id, { statut }).subscribe({
+      next: maj => { Object.assign(a, maj); this.chargerCellule(); this.chargerJournal(); },
+      error: err => alert(this.messageErreur(err, 'L\'action n\'a pas pu être mise à jour.')),
+    });
+  }
+
+  implicationAAccepter: ImplicationInstitution | null = null;
+
+  validerImplication(implication: ImplicationInstitution): void { this.implicationAAccepter = implication; }
+
+  onImplicationAcceptee(): void { this.implicationAAccepter = null; this.chargerCoordination(); this.chargerCellule(); }
+
+  refuserImplication(implication: ImplicationInstitution): void {
+    this.implicationService.refuser(implication.id).subscribe({
+      next: () => this.chargerCoordination(),
+      error: err => alert(this.messageErreur(err, 'Impossible de refuser cette institution.')),
+    });
+  }
+
+  ecrireJournal(entree: NouvelleEntree): void {
+    this.ecritureJournal = true;
+    this.journalService.create(entree.contenu, this.criseId, { categorie: entree.categorie, importance: entree.importance, origine: entree.origine })
+      .subscribe({
+        next: () => { this.ecritureJournal = false; this.saisie?.vider(); this.chargerJournal(); },
+        error: (err) => { this.ecritureJournal = false; alert(this.messageErreur(err, "L'entrée n'a pas été enregistrée.")); },
+      });
+  }
+
+  /** Un message porté au journal y devient une entrée datée et signée de celui qui l'y porte ;
+   * l'équipe et l'auteur du message en sont l'origine. Le message reste dans le salon. */
   porterAuJournal(message: MatrixMessage, equipe: string): void {
     const heure = new Date(message.horodatage).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-    const urgent = message.urgent ? ' (urgent)' : '';
-    const contenu = `[Message de ${message.expediteur_nom}, ${equipe}, ${heure}${urgent}] ${message.texte}`;
-    this.journalService.create(contenu, this.criseId).subscribe({
-      next: () => this.chargerCoordination(),
+    this.journalService.create(`[Message de ${heure}${message.urgent ? ', urgent' : ''}] ${message.texte}`, this.criseId, {
+      origine: `${message.expediteur_nom} (${equipe})`, importance: message.urgent ? 'IMPORTANTE' : 'NORMALE',
+    }).subscribe({
+      next: () => this.chargerJournal(),
       error: (err) => alert(this.messageErreur(err, "Le message n'a pas pu être porté au journal de bord.")),
     });
   }
 
-  envoyerEntreeJournal(): void {
-    const contenu = this.nouvelleEntreeJournal.trim();
-    if (!contenu) return;
-    this.journalService.create(contenu, this.criseId).subscribe(() => {
-      this.nouvelleEntreeJournal = '';
-      this.chargerCoordination();
-    });
+  // ── Aperçu dépliable ────────────────────────────────────────────────
+  genreDossier(d: Dossier): GenreFiche { return d.information ? 'signalement' : 'demande'; }
+
+  libelleGenre(g: GenreFiche): string { return { demande: 'Demande', signalement: 'Signalement', offre: 'Offre' }[g]; }
+
+  iconeGenre(g: GenreFiche): string { return { demande: 'help_outline', signalement: 'info', offre: 'volunteer_activism' }[g]; }
+
+  estOuvert(cle: string): boolean { return this.apercus.has(cle); }
+
+  /** La photo n'est chargée qu'à la première ouverture (une requête par fiche consultée). */
+  basculerApercu(cle: string, genre: GenreFiche, objetId: string | null | undefined, aPhoto: boolean | undefined): void {
+    if (this.apercus.has(cle)) { this.apercus.delete(cle); return; }
+    this.apercus.add(cle);
+    if (!objetId || !aPhoto || this.photos[objetId]) return;
+    const service = genre === 'offre' ? this.offerService : genre === 'signalement' ? this.informationService : this.requestService;
+    service.preview(objetId).subscribe({ next: (blob) => { this.photos[objetId] = URL.createObjectURL(blob); }, error: () => {} });
   }
+
+  idSource(d: Dossier): string | null { return (d.information || d.demande) ?? null; }
+
+  private messageErreur(err: any, repli: string): string { return err?.error?.error || err?.error?.detail || repli; }
 }

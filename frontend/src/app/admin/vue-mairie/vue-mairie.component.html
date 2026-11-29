@@ -124,7 +124,7 @@
     @if (mesCrisesActives.length === 0) {
       <p class="empty-text">Aucune crise active pour votre institution — impossible d'ajouter une entrée au journal tant qu'aucune implication active n'est déclarée.</p>
     } @else {
-      <form class="journal-form" (ngSubmit)="ajouterEntreeJournal()">
+      <div class="journal-form">
         <select
           class="form-select"
           [(ngModel)]="criseJournalSelectionnee"
@@ -135,21 +135,13 @@
             <option [value]="imp.crise">{{ imp.crise_nom || imp.crise }}</option>
           }
         </select>
-        <textarea
-          class="journal-textarea"
-          rows="3"
-          placeholder="Ajouter une note au journal de bord..."
-          [(ngModel)]="nouvelleEntree"
-          name="nouvelleEntree"
-          [disabled]="journalEnCours"
-        ></textarea>
+        <app-saisie-main-courante [enCours]="journalEnCours" [desactive]="!criseJournalSelectionnee"
+                                  placeholder="Ajouter une note au journal de bord…" (envoyer)="ajouterEntreeJournal($event)">
+        </app-saisie-main-courante>
         @if (journalErreur) {
           <p class="journal-erreur">{{ journalErreur }}</p>
         }
-        <button type="submit" class="journal-submit" [disabled]="journalEnCours || !nouvelleEntree.trim() || !criseJournalSelectionnee">
-          <span class="material-icons">add</span> Ajouter au journal
-        </button>
-      </form>
+      </div>
     }
 
     @if (journalEntries.length === 0) {
@@ -159,7 +151,10 @@
         @for (entry of journalEntries; track entry.id) {
           <li>
             <div class="journal-meta">
+              @if (entry.numero) { <strong>n° {{ entry.numero }}</strong> }
+              @if (entry.categorie_libelle) { <span class="contact-sub">{{ entry.categorie_libelle }}</span> }
               <strong>{{ entry.auteur_nom }}</strong>
+              @if (entry.origine) { <span class="contact-sub">· origine : {{ entry.origine }}</span> }
               @if (entry.crise_nom) {
                 <span class="contact-sub">· {{ entry.crise_nom }}</span>
               }

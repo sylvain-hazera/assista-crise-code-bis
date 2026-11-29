@@ -48,6 +48,7 @@ COUCHES = {
     "servitudes": "Servitudes d'utilité publique : réseaux, patrimoine, transports (Géoportail de l'urbanisme)",
     "zones-urbanisme": "Zones du plan local d'urbanisme (Géoportail de l'urbanisme)",
     "enjeux-exposes": "Enjeux et niveau d'eau qui les atteint",
+    "carroyage-secours": "Carroyage des sapeurs-pompiers (importé du fichier du SDIS)",
 }
 
 
@@ -191,7 +192,8 @@ def _enjeux(institution, environment):
 
 _EXPORTS = {"quartiers": _quartiers, "sites-sensibles": _sites, "points-du-plan": _points,
             "inondation-simulee": _inondation, "zonages-officiels": _zonages, "perimetres-ppr": _perimetres_ppr, "enjeux-exposes": _enjeux,
-            "servitudes": _servitudes, "zones-urbanisme": _zones_urbanisme}
+            "servitudes": _servitudes, "zones-urbanisme": _zones_urbanisme,
+            "carroyage-secours": lambda institution, environment: _carroyage(institution, environment)}
 
 
 def exporter(couche: str, institution, environment) -> dict:
@@ -346,3 +348,71 @@ def importer_quartiers(quartiers: list[dict], institution, environment, *, rempl
     return {"enregistre": enregistrer, "crees": crees, "remplaces": remplaces,
             "laisses": sum(1 for ligne in lignes if ligne["action"] == "EXISTE"),
             "ignores": sum(1 for ligne in lignes if ligne["action"] == "IGNORE"), "lignes": lignes}
+
+
+
+# ─────────────────────── carroyage des sapeurs-pompiers (29/11/2026) ───────────────────────
+# Guide PCS 2024, annexe 8 : la cartographie opérationnelle du plan doit reprendre « le carroyage
+# des sapeurs-pompiers ». Chaque SDIS a le sien : on l'importe du fichier qu'il fournit (GeoJSON,
+# en WGS 84 ou en Lambert 93), on n'en calcule aucun.
+
+#: Un carroyage couvre souvent toute la commune et ses abords : plus d'objets qu'un découpage en quartiers.
+MAX_CARRES = 5000
+MAX_OCTETS_CARROYAGE = 15 * 1024 * 1024
+_CLES_DU_CARRE = ("carre", "carreau", "maille", "code", "nom", "name", "id", "libelle", "label", "ref", "reference")
+
+
+def lire_carroyage(contenu) -> list[dict]:
+    """Les carrés d'un fichier GeoJSON : `[{"nom", "contour" (MultiPolygon GEOS, 4326)}]`.
+    Lève `FichierIllisible` avec un message pour l'agent."""
+    from django.contrib.gis.geos import MultiPolygon
+
+    if isinstance(contenu, (bytes, bytearray)):
+        if len(contenu) > MAX_OCTETS_CARROYAGE:
+            raise FichierIllisible("Ce fichier dépasse 15 Mo : ne gardez que les carrés de la commune et de ses abords.")
+        try:
+            contenu = contenu.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise FichierIllisible("Ce fichier n'est pas du texte : attendez-vous un GeoJSON (et non un shapefile) ?") from exc
+    try:
+        donnees = json.loads(contenu) if isinstance(contenu, str) else contenu
+    except ValueError as exc:
+        raise FichierIllisible("Ce fichier n'est pas un GeoJSON. Demandez au SDIS le carroyage au format GeoJSON.") from exc
+    objets = (donnees.get("features") or []) if isinstance(donnees, dict) and donnees.get("type") == "FeatureCollection" else None
+    if objets is None:
+        raise FichierIllisible("Ce GeoJSON ne contient pas de liste d'objets (FeatureCollection).")
+    if len(objets) > MAX_CARRES:
+        raise FichierIllisible(f"Ce fichier contient {len(objets)} carrés ; l'import en accepte {MAX_CARRES} au plus.")
+    systeme = _systeme(donnees, objets)
+    carres = []
+    for rang, objet in enumerate(objets, start=1):
+        geometrie = (objet or {}).get("geometry") or {}
+        if geometrie.get("type") not in ("Polygon", "MultiPolygon"):
+            continue
+        proprietes = {str(c).lower(): v for c, v in ((objet or {}).get("properties") or {}).items()}
+        nom = next((str(proprietes[c]).strip() for c in _CLES_DU_CARRE if proprietes.get(c) not in (None, "")), f"C{rang}")
+        try:
+            geos = GEOSGeometry(json.dumps(geometrie))
+            geos.srid = systeme
+            if systeme != 4326:
+                geos.transform(4326)
+            if not geos.valid:
+                geos = geos.buffer(0)
+        except Exception:
+            continue
+        if geos.empty:
+            continue
+        if geos.geom_type == "Polygon":
+            geos = MultiPolygon(geos, srid=4326)
+        elif geos.geom_type != "MultiPolygon":
+            continue
+        geos.srid = 4326
+        carres.append({"nom": nom[:40], "contour": geos})
+    if not carres:
+        raise FichierIllisible("Aucune surface lisible dans ce fichier : un carroyage est fait de carrés (polygones).")
+    return carres
+
+
+def _carroyage(institution, environment):
+    from .models import CarreSecours
+    return [_objet(c.contour, nom=c.nom) for c in CarreSecours.objects.filter(institution=institution, environment=environment)]

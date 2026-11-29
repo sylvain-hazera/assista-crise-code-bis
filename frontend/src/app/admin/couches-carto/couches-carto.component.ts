@@ -196,6 +196,42 @@ export class CouchesCartoComponent implements OnInit {
     });
   }
 
+  // ── Carroyage des sapeurs-pompiers (29/11/2026) ──
+  fichierCarroyage: File | null = null;
+  apercuCarroyage: { carres: number; exemples: string[]; enregistre: boolean } | null = null;
+  erreurCarroyage = '';
+
+  choisirCarroyage(evenement: Event): void {
+    this.fichierCarroyage = (evenement.target as HTMLInputElement).files?.[0] ?? null;
+    this.apercuCarroyage = null;
+    this.erreurCarroyage = '';
+    if (this.fichierCarroyage) this.envoyerCarroyage(false);
+  }
+
+  envoyerCarroyage(enregistrer: boolean): void {
+    if (!this.fichierCarroyage) return;
+    const formulaire = new FormData();
+    formulaire.append('fichier', this.fichierCarroyage);
+    if (enregistrer) formulaire.append('enregistrer', '1');
+    this.importEnCours = true;
+    this.http.post<{ carres: number; exemples: string[]; enregistre: boolean }>(`${this.url}/carroyage/`, formulaire).subscribe({
+      next: (bilan) => { this.importEnCours = false; this.apercuCarroyage = bilan; if (bilan.enregistre) { this.fichierCarroyage = null; this.charger(); } },
+      error: (e) => {
+        this.importEnCours = false;
+        const message = e?.error?.fichier;
+        this.erreurCarroyage = (Array.isArray(message) ? message[0] : message) || 'Ce fichier n’a pas pu être lu.';
+      },
+    });
+  }
+
+  retirerCarroyage(): void {
+    if (!confirm('Retirer le carroyage des sapeurs-pompiers de la carte ?')) return;
+    this.http.delete(`${this.url}/carroyage/`).subscribe({
+      next: () => { this.apercuCarroyage = null; this.charger(); },
+      error: () => { this.erreurCarroyage = 'Le carroyage n’a pas pu être retiré.'; },
+    });
+  }
+
   /** Vrai s'il y a quelque chose à créer ou à redessiner dans l'aperçu. */
   get aImporter(): boolean {
     return !!this.apercu && (this.apercu.crees + this.apercu.remplaces) > 0;

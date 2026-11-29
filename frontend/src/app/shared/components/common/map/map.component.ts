@@ -1,4 +1,6 @@
-import { Component, OnInit, OnDestroy, AfterViewInit, Input, Output, EventEmitter, ViewChild, ElementRef } from '@angular/core';
+import { Component, OnInit, OnDestroy, AfterViewInit, Input, Output, EventEmitter, ViewChild, ElementRef, inject } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+import { environment } from '../../../../../environments/environment';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
@@ -84,6 +86,8 @@ interface LayerVisibility {
   /** « Personne sensible dans les environs » : un cercle par fiche du registre, jamais un point.
    * Proposé à tous les acteurs institutionnels (les cercles ne disent rien du registre) ; chargé à la demande. */
   secteursVulnerables: boolean;
+  /** Carroyage des sapeurs-pompiers importé par la commune (29/11/2026). */
+  carroyage: boolean;
   /** Foyers actifs vus par satellite depuis 48 h (NASA FIRMS), sources fixes grisées. */
   foyersActifs: boolean;
   /** Feux en cours suivis par le satellite MTG (20/11/2026) : puissance toutes les dix minutes,
@@ -211,6 +215,7 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
     vigilanceCrues: false,
     zonesBrulees: false,
     secteursVulnerables: false,
+    carroyage: false,
     foyersActifs: false,
     feuxSuivis: false,
     potentielOrageFeu: false,
@@ -307,6 +312,12 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
   /** Ré-applique la visibilité des calques sans recharger, sauf l'annuaire bénévoles et les relais
    * MeshCore, chargés à la première activation (minimisation des données de position). */
   onLayerToggle(): void {
+    if (this.layerVisibility.carroyage && !this.carroyageCharge) {
+      this.carroyageCharge = true;
+      this.chargerCarroyage();
+    }
+    this.applyLayerVisibility('carroyage-secours-layer', this.layerVisibility.carroyage);
+    this.applyLayerVisibility('carroyage-secours-noms', this.layerVisibility.carroyage);
     if (this.layerVisibility.secteursVulnerables && !this.secteursVulnerablesCharges) {
       this.secteursVulnerablesCharges = true;
       this.chargerSecteursVulnerables();
@@ -1328,6 +1339,32 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
 
   /** Comme `afficherCoucheVeille`, pour des lignes ou des surfaces : posées sous les noms de
    * lieux du fond de carte, pour ne pas les masquer. */
+  // ══ Carroyage des sapeurs-pompiers (guide PCS 2024, annexe 8), 29/11/2026 ══════════════════
+  private carroyageCharge = false;
+  noteCarroyage = '';
+  private readonly http = inject(HttpClient);
+
+  /** Le carroyage que la commune a importé du fichier du SDIS : contours et nom de chaque carré. */
+  private chargerCarroyage(): void {
+    this.http.get<FeatureCollection<Geometry>>(`${environment.apiUrl}/couches-carto/carroyage/`).subscribe({
+      next: (donnees) => {
+        if (!donnees.features?.length) { this.noteCarroyage = 'aucun carroyage importé (Couches cartographiques)'; return; }
+        this.noteCarroyage = '';
+        this.afficherTracesVeille('carroyage-secours', 'line', donnees,
+          { 'line-color': '#7c3aed', 'line-width': 1, 'line-opacity': 0.8 }, this.layerVisibility.carroyage);
+        this.runWhenMapReady(() => {
+          if (!this.map || this.map.getLayer('carroyage-secours-noms')) return;
+          this.map.addLayer({
+            id: 'carroyage-secours-noms', type: 'symbol', source: 'carroyage-secours',
+            layout: { 'text-field': ['get', 'nom'], 'text-size': 11, visibility: this.layerVisibility.carroyage ? 'visible' : 'none' },
+            paint: { 'text-color': '#5b21b6', 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 },
+          } as maplibregl.LayerSpecification);
+        });
+      },
+      error: () => { this.carroyageCharge = false; this.noteCarroyage = 'carroyage indisponible pour le moment'; },
+    });
+  }
+
   // ══ Personnes vulnérables : des secteurs, jamais des points ═══════════════════════════════
   private secteursVulnerablesCharges = false;
   /** Ce que la carte dit du calque une fois chargé (fiches non situées, relevé manquant). */

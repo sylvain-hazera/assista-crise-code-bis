@@ -42,3 +42,25 @@ textarea { width: 100%; box-sizing: border-box; }
   li[data-genre="JALON"] .genre { background: #fef3c7; color: #92400e; } }
 label { display: flex; flex-direction: column; gap: 4px; font-size: .9rem; }
 .alerte { color: #b91c1c; }
+
+/* 29/11/2026 : formulaires à sections, priorité, anticipation, exercice, compte rendu */
+.grille { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 8px; .large { grid-column: 1 / -1; } }
+input[type=number], input[type=date] { font: inherit; font-size: 16px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--ac-border, #d1d5db); }
+.en-ligne { flex-direction: row; align-items: center; gap: 6px; }
+.prio { font-size: .72rem; font-weight: 700; border-radius: 4px; padding: 1px 6px; background: #e2e8f0;
+  &[data-prio="P1"] { background: #fee2e2; color: #991b1b; } &[data-prio="P3"] { background: #f1f5f9; color: #64748b; } }
+.action-saisie { padding: 6px; border: 1px dashed var(--ac-border, #e5e7eb); border-radius: 8px; }
+.decisions-du-point { border: 1px solid var(--ac-border, #e5e7eb); border-radius: 8px; padding: 8px; display: flex; flex-direction: column; gap: 2px;
+  legend { font-size: .85rem; font-weight: 600; padding: 0 4px; } .case { margin: 0; flex-direction: row; } }
+.boutons-ligne { display: inline-flex; flex-wrap: wrap; gap: 10px; }
+.message-cr { background: var(--ac-bg-muted, #f8fafc); border-radius: 8px; padding: 8px;
+  pre { white-space: pre-wrap; margin: 0 0 6px; font: inherit; font-size: .9rem; } }
+.envoi { border-top: 1px solid var(--ac-border, #e5e7eb); padding-top: 8px; display: flex; flex-direction: column; gap: 4px; .case { flex-direction: row; margin: 0; } }
+.bouton-lien { text-decoration: none; display: inline-flex; align-items: center; }
+article.retenue, article.joue { opacity: .75; }
+.case { flex-direction: row; }
+.frise {
+  li[data-genre="POSTURE"] .genre, li[data-genre="DOS"] .genre { background: #fee2e2; color: #991b1b; }
+  li[data-genre="RECUEIL"] .genre, li[data-genre="FR_ALERTE"] .genre { background: #ffedd5; color: #9a3412; }
+  li[data-genre="POINT"] .genre { background: #dcfce7; color: #166534; }
+  li[data-genre="INJECT"] .genre { background: #ede9fe; color: #5b21b6; } }

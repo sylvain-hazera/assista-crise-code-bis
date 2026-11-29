@@ -229,6 +229,17 @@ TYPES_FICHES = {
     'PointOperationnel': ("Point opérationnel", ('nom',), ('nom',), ()),
     'DeclarationSecurite': ("Déclaration de sécurité", ('nom_referent',), (), ('nom_referent', 'contact_referent', 'telephone_referent')),
     'InterlocuteurAlertePCS': ("Interlocuteur PCS", ('nom',), (), ('nom', 'email', 'telephone')),
+    # Cellule conforme aux guides (29/11/2026) : des libellés sans texte saisi (décision, recueil…).
+    'PointSituation': ("Compte rendu d'actions communales", ('numero',), (), ()),
+    'EtatCellule': ("Posture de la cellule", ('posture', 'dos'), (), ()),
+    'TenuePoste': ("Tenue d'un poste de la cellule", ('poste',), (), ()),
+    'RecueilFaits': ("Recueil des faits", ('cree_le',), (), ()),
+    'MesureRetex': ("Mesure de retour d'expérience", ('nature',), (), ()),
+    'SituationEnvisageable': ("Situation envisageable", ('cree_le',), (), ()),
+    'InjectExercice': ("Injection d'exercice", ('vecteur',), (), ()),
+    'DecisionCellule': ("Décision de la cellule", ('decidee_le',), (), ()),
+    'ActionCellule': ("Action de la cellule", ('priorite', 'statut'), (), ()),
+    'CarreSecours': ("Carroyage des sapeurs-pompiers", ('nom',), (), ()),
 }
 FICHE_SUPPRIMEE = "fiche supprimée"
 # Plafond du déchiffrement pour une recherche sur champ chiffré (les plus récentes d'abord

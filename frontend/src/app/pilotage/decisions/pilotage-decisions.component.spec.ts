@@ -40,4 +40,40 @@ describe('PilotageDecisionsComponent', () => {
     expect(c.actions[0].statut).toBe('FAIT');
     http.verify();
   });
+
+  it('diffuse un compte rendu à sections avec les décisions de la réunion (29/11/2026)', () => {
+    TestBed.configureTestingModule({
+      imports: [PilotageDecisionsComponent],
+      providers: [...fournisseursDeTest(), provideHttpClientTesting(),
+                  { provide: AuthService, useValue: { getCurrentUser: () => ({ institution_id: null }) } }],
+    });
+    TestBed.inject(PilotageService).choisir('c1');
+    const http = TestBed.inject(HttpTestingController);
+    const fixture = TestBed.createComponent(PilotageDecisionsComponent);
+    fixture.detectChanges();
+    http.match(() => true).forEach(r => r.flush([]));
+    const c = fixture.componentInstance;
+    c.sections.situation = 'Eau à 1,20 m';
+    c.sections.besoins = 'Deux pompes';
+    c.basculerDecisionDuPoint('d1');
+    c.diffuserPoint();
+    const req = http.expectOne(r => r.method === 'POST' && r.url.endsWith('/cellule/points/'));
+    expect(req.request.body).toEqual(jasmine.objectContaining({ crise: 'c1', situation: 'Eau à 1,20 m', besoins: 'Deux pompes', decisions: ['d1'] }));
+  });
+
+  it('trie le tableau de suivi par priorité puis échéance', () => {
+    TestBed.configureTestingModule({
+      imports: [PilotageDecisionsComponent],
+      providers: [...fournisseursDeTest(), provideHttpClientTesting(),
+                  { provide: AuthService, useValue: { getCurrentUser: () => ({ institution_id: null }) } }],
+    });
+    const c = TestBed.createComponent(PilotageDecisionsComponent).componentInstance;
+    c.actions = [
+      { id: 'a', priorite: 'P3', statut: 'A_FAIRE', echeance: null },
+      { id: 'b', priorite: 'P1', statut: 'A_FAIRE', echeance: '2026-11-29T15:00:00Z' },
+      { id: 'c', priorite: 'P1', statut: 'A_FAIRE', echeance: '2026-11-29T12:00:00Z' },
+      { id: 'd', priorite: 'P1', statut: 'FAIT', echeance: null },
+    ] as any;
+    expect(c.actionsTriees.map(a => a.id)).toEqual(['c', 'b', 'a', 'd']);
+  });
 });

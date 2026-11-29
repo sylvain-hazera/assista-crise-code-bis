@@ -200,6 +200,8 @@ export const NAV_ITEMS: NavItem[] = [
   { icon: 'account_tree', label: 'Poste de commandement', route: '/admin/pcs-organisation', groupe: 'preparation', sousGroupe: 'prep-organiser' },
   { icon: 'menu_book', label: 'Fiches réflexes et conseils', route: '/admin/pcs-fiches', groupe: 'preparation', sousGroupe: 'prep-organiser' },
   { icon: 'contact_phone', label: 'Annuaire de crise', route: '/admin/pcs-annuaire', groupe: 'preparation', sousGroupe: 'prep-organiser' },
+  // Astreinte de la commune (guide PCS 2024 fiche 13), 29/11/2026.
+  { icon: 'phone_callback', label: 'Astreinte', route: '/admin/pcs-astreinte', groupe: 'preparation', sousGroupe: 'prep-organiser' },
   { icon: 'workspaces', label: 'Équipes', route: '/admin/equipes', groupe: 'preparation', sousGroupe: 'prep-organiser' },
   { icon: 'category', label: 'Compétences', route: '/admin/competences', groupe: 'preparation', sousGroupe: 'prep-organiser' },
   { icon: 'event_repeat', label: 'Campagnes de disponibilité', route: '/admin/campagnes-disponibilite', groupe: 'preparation', sousGroupe: 'prep-organiser', visibilite: 'campagnes' },

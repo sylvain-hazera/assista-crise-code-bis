@@ -1,0 +1,15 @@
+.saisie { display: flex; flex-direction: column; gap: 0.5rem; }
+.masque { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 0.5rem; border: 1px solid #cbd5e1; border-radius: 6px; resize: vertical; }
+.ligne { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.segments { display: inline-flex; border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden; }
+.segments button { border: 0; background: #fff; padding: 0.35rem 0.6rem; font: inherit; font-size: 0.85rem; cursor: pointer; }
+.segments button + button { border-left: 1px solid #cbd5e1; }
+.segments button.actif { background: #1e3a8a; color: #fff; }
+select, input[type="text"] { font: inherit; font-size: 0.85rem; padding: 0.35rem 0.5rem; border: 1px solid #cbd5e1; border-radius: 6px; }
+input[type="text"] { flex: 1 1 10rem; min-width: 0; }
+select.imp-IMPORTANTE { border-color: #d97706; }
+select.imp-CRITIQUE { border-color: #dc2626; color: #b91c1c; font-weight: 600; }
+.ajouter { margin-left: auto; background: #1e3a8a; color: #fff; border: 0; border-radius: 6px; padding: 0.45rem 0.9rem; font: inherit; cursor: pointer; }
+.ajouter:disabled { opacity: 0.5; cursor: default; }
+@media (max-width: 520px) { .ajouter { width: 100%; margin-left: 0; } }

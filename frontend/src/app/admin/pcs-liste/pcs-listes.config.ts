@@ -50,14 +50,18 @@ export const PARAGRAPHES_EN_LISTE: Record<string, ParagrapheListe> = {
       + "Tant que vous n'écrivez pas la vôtre, c'est la fiche type de la trame de l'État qui est reprise.",
     ressource: 'pcs-fonctions',
     ajouter: 'Ajouter une fonction',
-    vide: "L'organigramme est vide. Commencez par le maire et le coordinateur.",
+    vide: "L'organigramme est vide. Commencez par le maire et le responsable des actions communales.",
     champs: [
       { cle: 'fonction', libelle: 'Fonction', type: 'choix', options: [
         { valeur: 'DOS', libelle: 'Maire — directeur des opérations de secours' },
-        { valeur: 'COORDINATION', libelle: 'Coordinateur des moyens et des actions' },
+        { valeur: 'COORDINATION', libelle: 'Responsable des actions communales (RAC)' },
         { valeur: 'ALERTE', libelle: "Responsable de l'alerte de la population" },
         { valeur: 'SOUTIEN', libelle: 'Responsable du soutien des populations' },
         { valeur: 'LOGISTIQUE', libelle: 'Responsable logistique' },
+        // Ajoutées le 29/11/2026 (organigrammes types du guide PCS 2024, annexe 7).
+        { valeur: 'COMMUNICATION', libelle: 'Responsable de la communication' },
+        { valeur: 'EVALUATION', libelle: 'Évaluation et renseignement' },
+        { valeur: 'LIAISON', libelle: 'Liaison avec le commandant des opérations de secours et la préfecture' },
         { valeur: 'SECRETARIAT', libelle: 'Secrétariat' },
         { valeur: 'AUTRE', libelle: 'Autre fonction' },
       ] },
@@ -119,6 +123,25 @@ export const PARAGRAPHES_EN_LISTE: Record<string, ParagrapheListe> = {
       l['consignes'] ? 'fiche propre à la commune' : 'fiche type') || 'Sans précision',
   },
 
+  astreinte: {
+    fil: 'paragraphe 2.4',
+    titre: 'Astreinte',
+    icone: 'phone_in_talk',
+    aQuoiCaSert: "Qui reçoit l'alerte la nuit, le week-end, en congés (guide PCS 2024, fiche 13). Pendant une crise, la personne "
+      + "d'astreinte du jour s'affiche au pilotage. Transmettez son contact à la préfecture : sans lui, elle ne saura pas qui alerter.",
+    ressource: 'pcs-astreintes',
+    ajouter: 'Ajouter une période',
+    vide: "Aucune astreinte n'est organisée.",
+    champs: [
+      { cle: 'personne', libelle: "Personne d'astreinte", type: 'personne', telephone: 'telephone' },
+      { cle: 'telephone', libelle: 'Téléphone joignable 24 h/24', type: 'telephone' },
+      { cle: 'debut', libelle: 'Du', type: 'date' },
+      { cle: 'fin', libelle: 'Au', type: 'date' },
+    ],
+    titreLigne: (l) => `${date(l['debut'])} → ${date(l['fin'])} — ${l['personne']}`,
+    detailLigne: (l) => l['telephone'] || 'Pas de téléphone',
+  },
+
   exercices: {
     fil: 'annexe 4.5',
     titre: 'Exercices',
@@ -132,11 +155,21 @@ export const PARAGRAPHES_EN_LISTE: Record<string, ParagrapheListe> = {
     champs: [
       { cle: 'date', libelle: 'Date', type: 'date' },
       { cle: 'theme', libelle: 'Thème ou scénario', type: 'texte' },
+      // Guide PCS 2024 fiche 29 (29/11/2026) : format, objectifs mesurables, observateurs.
+      { cle: 'type', libelle: 'Format', type: 'choix', options: [
+        { valeur: 'TABLE', libelle: 'Exercice sur table' },
+        { valeur: 'TERRAIN', libelle: 'Exercice de terrain' },
+        { valeur: 'TEST_ALERTE', libelle: "Test de procédure (chaîne d'alerte, armement du PCC)" },
+        { valeur: 'INOPINE', libelle: 'Exercice inopiné' },
+      ] },
+      { cle: 'objectifs', libelle: 'Objectifs mesurables', type: 'long',
+        indication: "« Que recherche-t-on ? » Ils servent de base au retour d'expérience." },
+      { cle: 'observateurs', libelle: 'Observateurs', type: 'texte' },
       { cle: 'deroulement', libelle: 'Déroulement', type: 'long' },
       { cle: 'enseignements', libelle: 'Enseignements', type: 'long' },
       { cle: 'actions', libelle: 'Ce qui doit changer dans le plan', type: 'long' },
     ],
-    titreLigne: (l) => `${date(l['date'])} — ${l['theme']}`,
+    titreLigne: (l) => `${date(l['date'])} — ${l['theme']}${l['type_libelle'] ? ' (' + l['type_libelle'].toLowerCase() + ')' : ''}`,
     detailLigne: (l) => l['actions'] ? `À changer : ${l['actions']}` : (l['enseignements'] || 'Pas encore de retour d’expérience'),
   },
 };

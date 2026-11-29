@@ -27,6 +27,8 @@ export interface DossierPcs {
   lieu_pcc: string;
   lieu_pcc_repli: string;
   modalites_activation: string;
+  /** Contact d'astreinte transmis à la préfecture (guide PCS 2024 fiche 13), 29/11/2026. */
+  astreinte_transmise_prefecture_le: string | null;
   paragraphes: ParagraphePcs[];
   /** Équipe permanente désignée par l'organigramme pour chaque point proposé au démarrage d'une
    * crise (code du type de point -> équipe). L'équipe de la crise en reprend les membres. */
@@ -40,7 +42,7 @@ export interface DossierPcs {
 }
 
 export type PartieAdministrative = Pick<DossierPcs,
-  'arrete_numero' | 'arrete_date' | 'lieu_pcc' | 'lieu_pcc_repli' | 'modalites_activation'>;
+  'arrete_numero' | 'arrete_date' | 'lieu_pcc' | 'lieu_pcc_repli' | 'modalites_activation' | 'astreinte_transmise_prefecture_le'>;
 
 /** Le dossier du plan communal de sauvegarde (core/views_pcs.py côté serveur). Le document
  * lui-même n'est jamais stocké : il est construit à chaque demande depuis les données du jour. */
@@ -63,6 +65,11 @@ export class DossierPcsService {
   }
 
   /** `fondIgn` : les cartes d'annexe posées sur le Plan IGN plutôt qu'en schéma. */
+  /** Le kit papier du poste de commandement, vierge, pour le mode dégradé (29/11/2026). */
+  kitPapier(): Observable<Blob> {
+    return this.http.get(`${this.url}/kit-papier/`, { responseType: 'blob' });
+  }
+
   document(fondIgn = false): Observable<Blob> {
     const params: Record<string, string> = fondIgn ? { fond: 'ign' } : {};
     return this.http.get(`${this.url}/document/`, { responseType: 'blob', params });

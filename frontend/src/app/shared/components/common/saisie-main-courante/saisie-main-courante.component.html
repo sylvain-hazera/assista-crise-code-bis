@@ -1,0 +1,21 @@
+<form class="saisie" (submit)="$event.preventDefault(); valider()">
+  <label class="masque" for="mc-contenu">Nouvelle entrée de la main courante</label>
+  <textarea id="mc-contenu" name="contenu" rows="2" maxlength="4000" [(ngModel)]="contenu"
+            [placeholder]="placeholder" [disabled]="desactive"></textarea>
+  <div class="ligne">
+    <div class="segments" role="radiogroup" aria-label="Catégorie">
+      @for (c of categories; track c.valeur) {
+        <button type="button" role="radio" [attr.aria-checked]="categorie === c.valeur" [class.actif]="categorie === c.valeur"
+                (click)="categorie = c.valeur">{{ c.libelle }}</button>
+      }
+    </div>
+    <select name="importance" [(ngModel)]="importance" aria-label="Importance" [class]="'imp-' + importance">
+      @for (i of importances; track i.valeur) { <option [value]="i.valeur">{{ i.libelle }}</option> }
+    </select>
+    <input type="text" name="origine" maxlength="300" [(ngModel)]="origine" placeholder="Origine (qui informe ?)"
+           aria-label="Origine de l'information">
+    <button type="submit" class="ajouter" [disabled]="!contenu.trim() || enCours || desactive">
+      {{ enCours ? 'Enregistrement…' : 'Ajouter' }}
+    </button>
+  </div>
+</form>
