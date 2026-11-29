@@ -1,0 +1,33 @@
+diff --git a/examples/companion_radio/MyMesh.cpp b/examples/companion_radio/MyMesh.cpp
+index f32ea67..abedf39 100644
+--- a/examples/companion_radio/MyMesh.cpp
++++ b/examples/companion_radio/MyMesh.cpp
+@@ -932,7 +932,11 @@ MyMesh::MyMesh(mesh::Radio &radio, mesh::RNG &rng, mesh::RTCClock &rtc, SimpleMe
+   _prefs.radio_fem_txgain = 0;
+ #endif
+   //_prefs.rx_delay_base = 10.0f;  enable once new algo fixed
++#ifdef CLIENT_REPEAT_ON_BY_DEFAULT
++  _prefs.setRepeatEn(true);   // hybride : repeteur des le premier demarrage
++#else
+   _prefs.setRepeatEn(false);
++#endif
+ #if defined(USE_SX1262) || defined(USE_SX1268)
+ #ifdef SX126X_RX_BOOSTED_GAIN
+   _prefs.rx_boosted_gain = SX126X_RX_BOOSTED_GAIN;
+diff --git a/variants/heltec_v3/platformio.ini b/variants/heltec_v3/platformio.ini
+index 06c0285..38725d9 100644
+--- a/variants/heltec_v3/platformio.ini
++++ b/variants/heltec_v3/platformio.ini
+@@ -383,3 +383,12 @@ lib_deps =
+ extends = Heltec_lora32_v3
+ build_src_filter = ${Heltec_lora32_v3.build_src_filter}
+   +<../examples/kiss_modem/>
++
++; Hybride assista-crise (29/11/2026) : compagnon USB + repetition sur la frequence du reseau.
++[env:Heltec_v3_companion_radio_usb_hybride]
++extends = env:Heltec_v3_companion_radio_usb
++build_flags =
++  ${env:Heltec_v3_companion_radio_usb.build_flags}
++  -D LORA_CR=8
++  -D CLIENT_REPEAT_ON_BY_DEFAULT=1
++  -D 'ALLOWED_REPEAT_FREQ_RANGE={ 869618, 869618 },'
