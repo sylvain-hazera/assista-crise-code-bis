@@ -162,6 +162,40 @@ object Itineraire {
         return anneau + listOf(anneau.first())
     }
 
+    /** L'identifiant de la tuile de niveau 2 (0,25°) qui contient le point. */
+    fun tuileNiveau2(longitude: Double, latitude: Double): Long =
+        ((latitude + 90) / 0.25).toLong() * 1440 + ((longitude + 180) / 0.25).toLong()
+
+    /** L'identifiant d'une tuile de niveau 2 d'après son chemin (« 2/000/776/877.gph[.gz] »). */
+    fun idTuile(chemin: String): Long? =
+        chemin.takeIf { it.startsWith("2/") }?.removePrefix("2/")?.substringBefore('.')?.replace("/", "")?.toLongOrNull()
+
+    /**
+     * Les fermetures à donner au moteur (29/11/2026). Valhalla 3.9.2 plante (erreur native) quand
+     * une zone exclue recouvre un endroit sans tuile : on ne garde que les contours dont toutes les
+     * tuiles de niveau 2 sont sur le téléphone. Et seulement ceux qui touchent le couloir du trajet
+     * (cadre départ-arrivée élargi de la moitié de la distance, 15 km au moins), pour que le calcul
+     * reste rapide avec des centaines d'arrêtés.
+     */
+    fun fermeturesUtiles(fermetures: List<Fermeture>, tuiles: Set<Long>, depart: Point2, arrivee: Point2): List<Fermeture> {
+        val margeKm = max(15.0, distanceM(depart, arrivee) / 2000)
+        val dLat = margeKm / 111.0
+        val dLon = margeKm / (111.0 * max(0.2, cos((depart.latitude + arrivee.latitude) / 2 * PI / 180)))
+        val o = min(depart.longitude, arrivee.longitude) - dLon; val e = max(depart.longitude, arrivee.longitude) + dLon
+        val s = min(depart.latitude, arrivee.latitude) - dLat; val n = max(depart.latitude, arrivee.latitude) + dLat
+        fun garde(anneau: List<List<Double>>): Boolean {
+            if (anneau.size < 4) return false
+            val ao = anneau.minOf { it[0] }; val ae = anneau.maxOf { it[0] }
+            val asud = anneau.minOf { it[1] }; val an = anneau.maxOf { it[1] }
+            if (ae < o || ao > e || an < s || asud > n) return false
+            val c0 = ((ao + 180) / 0.25).toLong(); val c1 = ((ae + 180) / 0.25).toLong()
+            val r0 = ((asud + 90) / 0.25).toLong(); val r1 = ((an + 90) / 0.25).toLong()
+            for (r in r0..r1) for (c in c0..c1) if (r * 1440 + c !in tuiles) return false
+            return true
+        }
+        return fermetures.mapNotNull { f -> f.anneaux.filter(::garde).takeIf { it.isNotEmpty() }?.let { f.copy(anneaux = it) } }
+    }
+
     /**
      * Le contour de la zone réellement téléchargée (essais, 29/11/2026) : les tuiles de niveau 2
      * (0,25°, toutes les routes ; chemin « 2/000/776/877.gph.gz », identifiant = rangée × 1440 +
@@ -169,8 +203,7 @@ object Itineraire {
      * [[lon, lat], [lon, lat]].
      */
     fun contourTuiles(chemins: List<String>): List<List<List<Double>>> {
-        val ids = chemins.filter { it.startsWith("2/") }
-            .mapNotNull { it.removePrefix("2/").substringBefore('.').replace("/", "").toLongOrNull() }.toSet()
+        val ids = chemins.mapNotNull(::idTuile).toSet()
         val segments = mutableListOf<List<List<Double>>>()
         for (id in ids) {
             val colonne = id % 1440

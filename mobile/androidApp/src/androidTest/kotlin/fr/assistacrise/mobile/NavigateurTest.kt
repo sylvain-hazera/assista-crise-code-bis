@@ -73,6 +73,16 @@ class NavigateurTest {
         assertTrue(prudent.deconseillesEvites)
         assertFalse(prudent.traverse.any { it.id == "r-1" })
 
+        // 29/11/2026 : 200 arrêtés (2 600 sommets, la limite d'origine était 100) et un arrêté hors
+        // des tuiles téléchargées (Valhalla 3.9.2 plantait) : le calcul passe quand même.
+        val nombreux = (0 until 200).map { k -> Fermeture("a-n$k", Fermeture.ADMINISTRATIF,
+            anneaux = listOf(Itineraire.cercle(44.70 + (k / 20) * 0.01, -0.75 + (k % 20) * 0.02, 20.0))) }
+        val horsTuiles = Fermeture("a-charente", Fermeture.ADMINISTRATIF, anneaux = listOf(Itineraire.cercle(45.71, 0.05, 25.0)))
+        debut = System.nanoTime()
+        val charge = nav.calculerDans(tuiles, bourse, merignac, nombreux + horsTuiles, null)
+        Log.i("EssaiNavigateur", "201 arrêtés : ${charge.trajet.distanceKm} km en ${(System.nanoTime() - debut) / 1_000_000} ms")
+        assertTrue(charge.trajet.distanceKm in 4.0..20.0)
+
         // Suivi : sur le trajet au départ, hors trajet à 300 m.
         val p = Itineraire.progression(normal.trajet, bourse)
         assertFalse(p.horsTrajet)

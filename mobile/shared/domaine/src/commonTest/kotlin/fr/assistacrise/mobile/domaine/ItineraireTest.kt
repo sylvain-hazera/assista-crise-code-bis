@@ -123,4 +123,22 @@ class ItineraireTest {
         assertEquals(6, deux.size)
         assertFalse(listOf(listOf(-0.5, 44.75), listOf(-0.5, 45.0)) in deux)
     }
+
+    @Test fun seulesLesFermeturesSurLesTuilesEtPresDuTrajet() {
+        val bordeaux = Itineraire.tuileNiveau2(-0.58, 44.84)
+        assertEquals(776877L, bordeaux)
+        assertEquals(bordeaux, Itineraire.idTuile("2/000/776/877.gph"))
+        val tuiles = setOf(bordeaux)
+        val ici = Fermeture("a-1", Fermeture.ADMINISTRATIF, anneaux = listOf(Itineraire.cercle(44.84, -0.60, 25.0)))
+        // Hors des tuiles téléchargées (Charente) : Valhalla planterait.
+        val ailleurs = Fermeture("a-2", Fermeture.ADMINISTRATIF, anneaux = listOf(Itineraire.cercle(45.71, 0.05, 25.0)))
+        // À cheval sur une tuile absente (bord ouest à -0,75°).
+        val aCheval = Fermeture("a-3", Fermeture.ADMINISTRATIF, anneaux = listOf(Itineraire.cercle(44.84, -0.75, 50.0)))
+        val gardees = Itineraire.fermeturesUtiles(listOf(ici, ailleurs, aCheval), tuiles, bourse, merignac)
+        assertEquals(listOf("a-1"), gardees.map { it.id })
+        // Loin du trajet (plus de 15 km), même sur une tuile présente : inutile.
+        val loin = Fermeture("a-4", Fermeture.ADMINISTRATIF, anneaux = listOf(Itineraire.cercle(44.80, -0.55, 25.0)))
+        assertEquals(1, Itineraire.fermeturesUtiles(listOf(loin), tuiles, bourse, merignac).size)
+        assertTrue(Itineraire.fermeturesUtiles(listOf(loin), tuiles, Point2(44.99, -0.74), Point2(44.99, -0.73)).isEmpty())
+    }
 }

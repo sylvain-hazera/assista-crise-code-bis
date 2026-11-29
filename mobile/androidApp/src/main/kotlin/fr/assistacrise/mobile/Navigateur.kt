@@ -28,6 +28,8 @@ class Navigateur(private val app: Application) {
     private val verrou = Mutex()
     private var moteur: Valhalla? = null
     private var versionMoteur: String? = null
+    /** Les tuiles de niveau 2 présentes dans le dossier du moteur (voir Itineraire.fermeturesUtiles). */
+    private var tuilesMoteur: Set<Long> = emptySet()
 
     private fun moteurPour(dossierTuiles: File): Valhalla {
         val version = dossierTuiles.absolutePath
@@ -39,6 +41,8 @@ class Navigateur(private val app: Application) {
         val config = JSONObject(modele)
         config.getJSONObject("mjolnir").put("tile_dir", dossierTuiles.absolutePath)
         val fichier = File(app.filesDir, "valhalla.json").apply { writeText(config.toString()) }
+        tuilesMoteur = File(dossierTuiles, "2").walkTopDown().filter { it.isFile && it.name.endsWith(".gph") }
+            .mapNotNull { Itineraire.idTuile(it.relativeTo(dossierTuiles).invariantSeparatorsPath) }.toSet()
         return Valhalla(fichier.absolutePath).also { moteur = it; versionMoteur = version }
     }
 
@@ -51,13 +55,15 @@ class Navigateur(private val app: Application) {
         calculerDans(app.itineraire.dossierTuiles() ?: error("Pas de carte d'itinéraire sur ce téléphone."), depart, arrivee, fermetures, secours, cap)
 
     /** Le calcul sur un dossier de tuiles donné (aussi l'essai instrumenté sur l'émulateur). */
-    suspend fun calculerDans(dossier: File, depart: Point2, arrivee: Point2, fermetures: List<Fermeture>, secours: OptionsSecours?,
+    suspend fun calculerDans(dossier: File, depart: Point2, arrivee: Point2, toutes: List<Fermeture>, secours: OptionsSecours?,
                              cap: Double? = null): Resultat = withContext(Dispatchers.Default) {
         verrou.withLock {
             val v = moteurPour(dossier)
+            val fermetures = Itineraire.fermeturesUtiles(toutes, tuilesMoteur, depart, arrivee)
             fun trajet(eviter: Boolean): Trajet = Itineraire.lire(v.routeRaw(Itineraire.requete(depart, arrivee, fermetures, eviter, secours, cap)))
             val normal = try { trajet(false) } catch (e: Exception) {
-                throw IllegalStateException("Aucun trajet par la route : départ ou arrivée hors des cartes téléchargées, ou tous les passages sont fermés.", e)
+                throw IllegalStateException("Aucun trajet par la route : départ ou arrivée hors des cartes téléchargées, ou tous les passages sont fermés." +
+                    (e.message?.takeIf { it.isNotBlank() }?.let { " (moteur : ${it.take(160)})" } ?: ""), e)
             }
             val deconseillees = fermetures.filter { it.deconseillee }
             val (retenu, evites) = if (deconseillees.isEmpty()) normal to false
