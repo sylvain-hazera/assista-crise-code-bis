@@ -21,7 +21,9 @@ import org.maplibre.android.offline.OfflineTilePyramidRegionDefinition
  * téléchargées sont celles que la carte réclamera sans réseau.
  */
 class CartesHorsLigne(private val contexte: Context) {
-    data class Region(val id: Long, val nom: String, val tuiles: Long, val terminee: Boolean, val octets: Long)
+    data class Region(val id: Long, val nom: String, val tuiles: Long, val terminee: Boolean, val octets: Long,
+                      /** ouest, sud, est, nord : pour tracer son contour sur la carte (essais, 29/11/2026). */
+                      val cadre: List<Double>? = null)
     data class Telechargement(val nom: String, val faites: Long, val attendues: Long, val erreur: String? = null, val termine: Boolean = false)
 
     private val _regions = MutableStateFlow<List<Region>>(emptyList())
@@ -55,8 +57,10 @@ class CartesHorsLigne(private val contexte: Context) {
                 toutes.forEach { r ->
                     r.getStatus(object : OfflineRegion.OfflineRegionStatusCallback {
                         override fun onStatus(status: OfflineRegionStatus?) {
+                            val b = runCatching { r.definition.bounds }.getOrNull()
                             liste += Region(r.id, String(r.metadata), status?.requiredResourceCount ?: 0,
-                                status?.isComplete == true, status?.completedResourceSize ?: 0)
+                                status?.isComplete == true, status?.completedResourceSize ?: 0,
+                                b?.let { listOf(it.longitudeWest, it.latitudeSouth, it.longitudeEast, it.latitudeNorth) })
                             if (liste.size == toutes.size) _regions.value = liste.sortedBy { it.nom }
                         }
                         override fun onError(error: String?) = Unit

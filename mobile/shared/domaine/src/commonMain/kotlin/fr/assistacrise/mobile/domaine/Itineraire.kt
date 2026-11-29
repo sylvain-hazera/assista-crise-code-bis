@@ -163,6 +163,27 @@ object Itineraire {
     }
 
     /**
+     * Le contour de la zone réellement téléchargée (essais, 29/11/2026) : les tuiles de niveau 2
+     * (0,25°, toutes les routes ; chemin « 2/000/776/877.gph.gz », identifiant = rangée × 1440 +
+     * colonne). On garde les côtés qu'une tuile ne partage avec aucune autre. Segments
+     * [[lon, lat], [lon, lat]].
+     */
+    fun contourTuiles(chemins: List<String>): List<List<List<Double>>> {
+        val ids = chemins.filter { it.startsWith("2/") }
+            .mapNotNull { it.removePrefix("2/").substringBefore('.').replace("/", "").toLongOrNull() }.toSet()
+        val segments = mutableListOf<List<List<Double>>>()
+        for (id in ids) {
+            val colonne = id % 1440
+            val o = -180 + colonne * 0.25; val s = -90 + (id / 1440) * 0.25; val e = o + 0.25; val n = s + 0.25
+            if (id - 1440 !in ids) segments += listOf(listOf(o, s), listOf(e, s))
+            if (id + 1440 !in ids) segments += listOf(listOf(o, n), listOf(e, n))
+            if (colonne == 0L || id - 1 !in ids) segments += listOf(listOf(o, s), listOf(o, n))
+            if (colonne == 1439L || id + 1 !in ids) segments += listOf(listOf(e, s), listOf(e, n))
+        }
+        return segments
+    }
+
+    /**
      * La requête Valhalla. Exclus : les fermetures PHYSIQUES toujours ; les ADMINISTRATIVES sauf
      * en mode secours avec cette option ; les DÉCONSEILLÉES seulement si `eviterDeconseillees`.
      * Mode secours : accès réservés (`ignore_access`) et sens uniques (`ignore_oneways`).

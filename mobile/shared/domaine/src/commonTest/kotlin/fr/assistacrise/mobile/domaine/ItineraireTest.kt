@@ -111,4 +111,16 @@ class ItineraireTest {
         assertEquals("12 min", Itineraire.dureeLisible(720.0))
         assertEquals(20.0, Itineraire.ecartCap(350.0, 10.0), 1e-9)
     }
+
+    @Test fun leContourDesTuilesTelechargees() {
+        // Bordeaux : rangée 539, colonne 717 (0,25°), soit -0,75..-0,5 / 44,75..45.
+        val une = Itineraire.contourTuiles(listOf("2/000/776/877.gph.gz", "1/048/780.gph.gz", "0/003/015.gph.gz"))
+        assertEquals(4, une.size)
+        assertTrue(listOf(listOf(-0.75, 44.75), listOf(-0.75, 45.0)) in une)
+        assertTrue(listOf(listOf(-0.75, 44.75), listOf(-0.5, 44.75)) in une)
+        // Deux voisines d'est en ouest : le côté commun disparaît.
+        val deux = Itineraire.contourTuiles(listOf("2/000/776/877.gph.gz", "2/000/776/878.gph.gz"))
+        assertEquals(6, deux.size)
+        assertFalse(listOf(listOf(-0.5, 44.75), listOf(-0.5, 45.0)) in deux)
+    }
 }

@@ -103,7 +103,9 @@ internal val FRANCE = LatLng(46.6, 2.4)
 /** Une couche que l'on peut masquer : ses calques MapLibre, et sa couleur pour la légende. */
 internal class CoucheCarte(val cle: String, val libelle: String, val couleur: Long, val calques: List<String>,
                            /** Couche météo : masquée tant qu'on ne la coche pas, lue seulement avec Internet. */
-                           val meteo: DepotMeteo.Couche? = null)
+                           val meteo: DepotMeteo.Couche? = null,
+                           /** Contour d'une zone téléchargée (essais, 29/11/2026) : masqué tant qu'on ne le coche pas. */
+                           val telechargee: Boolean = false)
 
 /** Ma position et le point touché restent toujours visibles. */
 internal val COUCHES = listOf(
@@ -119,6 +121,10 @@ internal val COUCHES = listOf(
     CoucheCarte("meteo-rafales", "Rafales prévues", 0xFF0891B2, listOf("meteo-rafales"), DepotMeteo.Couche.RAFALES),
     CoucheCarte("meteo-orages", "Orages (et couloir estimé)", 0xFFDC2626, listOf("meteo-orages-fond", "meteo-orages-bord", "meteo-couloirs"), DepotMeteo.Couche.ORAGES),
     CoucheCarte("meteo-eclairs", "Éclairs (dernière heure)", 0xFFEAB308, listOf("meteo-eclairs"), DepotMeteo.Couche.ECLAIRS),
+    // Zones téléchargées (29/11/2026), pour les essais : où le navigateur et le fond de carte marchent sans réseau.
+    CoucheCarte("dl-itineraire", "Cartes d'itinéraire (trait : routes ; tirets : zone demandée)", 0xFF047857,
+        listOf("dl-itineraire-tuiles", "dl-itineraire-cadre"), telechargee = true),
+    CoucheCarte("dl-fond", "Fond de carte hors ligne", 0xFF4B5563, listOf("dl-fond-bord"), telechargee = true),
 )
 
 @SuppressLint("MissingPermission")   // chaque lecture est précédée de ServiceTerrain.autorise
@@ -166,6 +172,7 @@ fun EcranCarte(modele: ModeleApplication) {
     var menuCouches by remember { mutableStateOf(false) }
     // Couches météo cochées (aucune par défaut) ; ce qu'on en a lu ; où regarde la carte.
     var couchesMeteo by remember { mutableStateOf(reglages.getStringSet("couches-meteo", emptySet())!!.toSet()) }
+    var couchesTelechargees by remember { mutableStateOf(reglages.getStringSet("couches-telechargees", emptySet())!!.toSet()) }
     var meteo by remember { mutableStateOf<DepotMeteo.Resultat?>(null) }
     var emprise by remember { mutableStateOf<DepotMeteo.Emprise?>(null) }
     var capGps by remember { mutableStateOf<Float?>(null) }
@@ -213,6 +220,8 @@ fun EcranCarte(modele: ModeleApplication) {
                 style.addSource(GeoJsonSource("membres"))
                 style.addSource(GeoJsonSource("moi"))
                 style.addSource(GeoJsonSource("itineraire"))
+                style.addSource(GeoJsonSource("dl-itineraire"))
+                style.addSource(GeoJsonSource("dl-fond"))
                 style.addSource(GeoJsonSource("radio-noeuds"))
                 style.addSource(GeoJsonSource("radio-marqueurs"))
                 style.addSource(GeoJsonSource("manif-points"))
@@ -238,6 +247,14 @@ fun EcranCarte(modele: ModeleApplication) {
                 // Dessous d'abord : les périmètres de crise, puis les dossiers, puis les personnes.
                 style.addLayer(FillLayer("zones-fond", "zones").withProperties(fillColor("#b91c1c"), fillOpacity(0.10f)))
                 style.addLayer(LineLayer("zones-bord", "zones").withProperties(lineColor("#b91c1c"), lineWidth(2f)))
+                // Contours des zones téléchargées (essais), masqués tant qu'on ne les coche pas.
+                val cache = org.maplibre.android.style.layers.PropertyFactory.visibility(org.maplibre.android.style.layers.Property.NONE)
+                style.addLayer(LineLayer("dl-fond-bord", "dl-fond").withProperties(lineColor("#4b5563"), lineWidth(2.5f),
+                    org.maplibre.android.style.layers.PropertyFactory.lineDasharray(arrayOf(4f, 2f)), cache))
+                style.addLayer(LineLayer("dl-itineraire-tuiles", "dl-itineraire").withFilter(Expression.eq(Expression.get("genre"), "tuiles"))
+                    .withProperties(lineColor("#047857"), lineWidth(2.5f), cache))
+                style.addLayer(LineLayer("dl-itineraire-cadre", "dl-itineraire").withFilter(Expression.eq(Expression.get("genre"), "cadre"))
+                    .withProperties(lineColor("#047857"), lineWidth(2f), org.maplibre.android.style.layers.PropertyFactory.lineDasharray(arrayOf(2f, 2f)), cache))
                 // Le trajet du navigateur (28/11/2026), sous les points et les dossiers.
                 style.addLayer(LineLayer("itineraire-ligne", "itineraire").withProperties(lineColor("#1d4ed8"), lineWidth(7f),
                     org.maplibre.android.style.layers.PropertyFactory.lineOpacity(0.85f),
@@ -368,12 +385,16 @@ fun EcranCarte(modele: ModeleApplication) {
     }
 
     // Les fermetures du navigateur relues à chaque ouverture de la carte (si réseau).
-    LaunchedEffect(Unit) { modele.chargerLesPositions(); modele.rafraichirFermetures() }
+    LaunchedEffect(Unit) { modele.chargerLesPositions(); modele.rafraichirFermetures(); modele.cartesHorsLigne.relire() }
     // Une couche masquée ne se dessine plus, et ne répond plus au toucher.
-    LaunchedEffect(carte, couchesMasquees) {
+    LaunchedEffect(carte, couchesMasquees, couchesTelechargees) {
         val style = carte?.style ?: return@LaunchedEffect
         for (couche in COUCHES) {
-            val masquee = if (couche.meteo != null) couche.cle !in couchesMeteo else couche.cle in couchesMasquees
+            val masquee = when {
+                couche.meteo != null -> couche.cle !in couchesMeteo
+                couche.telechargee -> couche.cle !in couchesTelechargees
+                else -> couche.cle in couchesMasquees
+            }
             val etat = if (masquee) org.maplibre.android.style.layers.Property.NONE else org.maplibre.android.style.layers.Property.VISIBLE
             couche.calques.forEach { id -> style.getLayer(id)?.setProperties(org.maplibre.android.style.layers.PropertyFactory.visibility(etat)) }
         }
@@ -411,6 +432,28 @@ fun EcranCarte(modele: ModeleApplication) {
         (style.getSource("manif-points") as? GeoJsonSource)?.setGeoJson(FeatureCollection.fromFeatures(pointsManif.mapIndexed { i, p ->
             Feature.fromGeometry(Point.fromLngLat(p.longitude, p.latitude)).apply { addNumberProperty("rang", i); addStringProperty("pc", if (p.pc) "oui" else "non") }
         }))
+    }
+
+    // Contours des zones téléchargées (essais, 29/11/2026). Itinéraire : en trait, les tuiles de
+    // toutes les routes réellement présentes ; en tirets, les cadres demandés au serveur (hors de
+    // ces cadres, la destination passe « à vol d'oiseau »). Fond de carte : les régions MapLibre.
+    val etatItineraire by modele.itineraire.collectAsStateWithLifecycle()
+    val regionsFond by modele.cartesHorsLigne.regions.collectAsStateWithLifecycle()
+    LaunchedEffect(carte, etatItineraire.couverture, etatItineraire.version, regionsFond) {
+        val style = carte?.style ?: return@LaunchedEffect
+        fun anneau(c: List<Double>) = org.maplibre.geojson.LineString.fromLngLats(listOf(
+            Point.fromLngLat(c[0], c[1]), Point.fromLngLat(c[2], c[1]), Point.fromLngLat(c[2], c[3]),
+            Point.fromLngLat(c[0], c[3]), Point.fromLngLat(c[0], c[1])))
+        val couverture = etatItineraire.couverture?.takeIf { etatItineraire.version != null }
+        val itineraire = couverture?.let { cv ->
+            val tuiles = org.maplibre.geojson.MultiLineString.fromLngLats(
+                fr.assistacrise.mobile.domaine.Itineraire.contourTuiles(cv.tuiles.map { it.chemin }).map { seg -> seg.map { Point.fromLngLat(it[0], it[1]) } })
+            listOf(Feature.fromGeometry(tuiles).apply { addStringProperty("genre", "tuiles") }) +
+                cv.zones.filter { it.cadre.size == 4 }.map { z -> Feature.fromGeometry(anneau(z.cadre)).apply { addStringProperty("genre", "cadre") } }
+        }.orEmpty()
+        (style.getSource("dl-itineraire") as? GeoJsonSource)?.setGeoJson(FeatureCollection.fromFeatures(itineraire))
+        (style.getSource("dl-fond") as? GeoJsonSource)?.setGeoJson(FeatureCollection.fromFeatures(
+            regionsFond.mapNotNull { r -> r.cadre?.takeIf { it.size == 4 }?.let { Feature.fromGeometry(anneau(it)) } }))
     }
 
     // Le trajet sur la carte, et la carte qui suit la position pendant la navigation.
@@ -493,11 +536,11 @@ fun EcranCarte(modele: ModeleApplication) {
             TextButton(onClick = { signalementPei = fr.assistacrise.mobile.domaine.GenreSignalementPei.NOUVEAU to null }) { Text("Point d'eau") }
             Box {
                 TextButton(onClick = { menuCouches = true }) {
-                    val dessus = COUCHES.filter { it.meteo == null }
+                    val dessus = COUCHES.filter { it.meteo == null && !it.telechargee }
                     Text(if (couchesMasquees.isEmpty()) "Couches ▾" else "Couches (${dessus.size - couchesMasquees.size}/${dessus.size}) ▾")
                 }
                 androidx.compose.material3.DropdownMenu(expanded = menuCouches, onDismissRequest = { menuCouches = false }) {
-                    COUCHES.filter { it.meteo == null }.forEach { couche ->
+                    COUCHES.filter { it.meteo == null && !it.telechargee }.forEach { couche ->
                         val visible = couche.cle !in couchesMasquees
                         androidx.compose.material3.DropdownMenuItem(
                             text = { Text(couche.libelle) },
@@ -528,6 +571,21 @@ fun EcranCarte(modele: ModeleApplication) {
                             onClick = {
                                 couchesMeteo = if (cochee) couchesMeteo - couche.cle else couchesMeteo + couche.cle
                                 reglages.edit().putStringSet("couches-meteo", couchesMeteo).apply()
+                            },
+                        )
+                    }
+                    HorizontalDivider()
+                    Text("Zones téléchargées (essais)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+                    COUCHES.filter { it.telechargee }.forEach { couche ->
+                        val cochee = couche.cle in couchesTelechargees
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text(couche.libelle) },
+                            leadingIcon = { androidx.compose.material3.Checkbox(checked = cochee, onCheckedChange = null) },
+                            trailingIcon = { Box(Modifier.size(12.dp).clip(CircleShape).background(androidx.compose.ui.graphics.Color(couche.couleur))) },
+                            onClick = {
+                                couchesTelechargees = if (cochee) couchesTelechargees - couche.cle else couchesTelechargees + couche.cle
+                                reglages.edit().putStringSet("couches-telechargees", couchesTelechargees).apply()
                             },
                         )
                     }
