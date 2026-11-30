@@ -39,12 +39,12 @@ describe('Terrain, lot 5 : règles du suivi de position (comme Android)', () => 
     expect(motifArret(actif, engagee, 1000)).toBeNull();
   });
 
-  it('cadence : pas plus d\'une position par 30 s ; à l\'arrêt, une toutes les 5 min', () => {
+  it('cadence : une position toutes les 5 min au plus, en mouvement comme à l\'arrêt (30/11/2026)', () => {
     const a = releve(45, 1, 0);
     expect(doitEnvoyer(null, a)).toBeTrue();
-    expect(doitEnvoyer(a, releve(45.001, 1, 20_000))).toBeFalse();          // a bougé, mais trop tôt
-    expect(doitEnvoyer(a, releve(45.001, 1, 40_000))).toBeTrue();           // ~111 m
-    expect(doitEnvoyer(a, releve(45.00001, 1, 40_000))).toBeFalse();        // ~1 m : bruit du GPS
+    expect(doitEnvoyer(a, releve(45.001, 1, 40_000))).toBeFalse();          // a bougé, mais trop tôt
+    expect(doitEnvoyer(a, releve(45.001, 1, 4 * 60_000))).toBeFalse();      // 4 min : pas encore
+    expect(doitEnvoyer(a, releve(45.001, 1, 5 * 60_000))).toBeTrue();
     expect(doitEnvoyer(a, releve(45.00001, 1, INTERVALLE_IMMOBILE_MS))).toBeTrue();
   });
 });

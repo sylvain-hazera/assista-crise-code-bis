@@ -8,20 +8,26 @@ from core.models import Conversation, Crisis, Dossier, MessageConversation, Miss
 
 
 class FauxRedis:
+    """Comme Redis pour ce qui nous sert : script de numérotation, tuyau, publication."""
     def __init__(self):
         self.publies = []
+        self.compteurs = {}
 
     def pipeline(self, transaction=False):
         return self
 
-    def publish(self, canal, message):
-        self.publies.append((canal, json.loads(message)))
+    def register_script(self, source):
+        def script(keys, args, client=None):
+            n = self.compteurs[keys[0]] = self.compteurs.get(keys[0], 0) + 1
+            self.publies.append((args[0], {**json.loads(args[1]), "n": n}))
+        return script
 
     def execute(self):
         pass
 
-    def pour(self, uid):
-        return [m for c, m in self.publies if c == f"sonnette:{uid}"]
+    def pour(self, uid, avec_numero=False):
+        return [m if avec_numero else {k: v for k, v in m.items() if k != "n"}
+                for c, m in self.publies if c == f"sonnette:{uid}"]
 
 
 @pytest.fixture
@@ -106,3 +112,21 @@ class TestSonnette:
     def test_un_sujet_inconnu_est_refuse(self):
         with pytest.raises(ValueError):
             sonnette.sonner(["x"], "n_importe_quoi")
+
+
+@pytest.mark.django_db
+class TestNumerotationEtEtalement:
+
+    def test_chaque_coup_est_numerote_par_personne(self, cloche, create_user, django_capture_on_commit_callbacks):
+        u = create_user(username="num@exemple.fr", email="num@exemple.fr", type="UTIL_SIMPLE")
+        with django_capture_on_commit_callbacks(execute=True):
+            sonnette.sonner([u.pk], "notifications")
+            sonnette.sonner([u.pk], "missions")
+        assert [m["n"] for m in cloche.pour(u.pk, avec_numero=True)] == [1, 2]
+
+    def test_une_sonnerie_de_masse_est_etalee(self, cloche, django_capture_on_commit_callbacks):
+        ids = [f"00000000-0000-0000-0000-{i:012d}" for i in range(500)]
+        with django_capture_on_commit_callbacks(execute=True):
+            sonnette.sonner(ids, "messages")
+        assert cloche.pour(ids[0])[0]["etaler"] == 7
+        assert sonnette.etalement(10) == 0 and sonnette.etalement(100_000) == 60

@@ -84,7 +84,7 @@ export class MatrixSalonChatComponent implements OnChanges, OnDestroy {
       this.relever();
       this.sonnetteSub?.unsubscribe();
       this.sonnetteSub = this.sonnette.coups$.pipe(
-        filter(c => c.sujet === 'messages' && (!c.equipe || c.equipe === this.cle)),
+        filter(c => c.sujet === 'trou' || (c.sujet === 'messages' && (!c.equipe || c.equipe === this.cle))),
         switchMap(() => this.rafraichir()),
       ).subscribe();
     }

@@ -562,11 +562,12 @@ class SuiviTest {
         val banc = banc(); val suivi = suivi(banc)
         banc.api.connecter("c@exemple.fr", "secret")
         suivi.consentir(true); suivi.demarrerSiBesoin(listOf(engagee))
+        // Une position toutes les 5 min au plus, en mouvement comme à l'arrêt (30/11/2026).
         assertTrue(suivi.relever(releve(45.7500, 0)))                  // premier relevé
-        assertTrue(!suivi.relever(releve(45.7600, 10_000)))            // trop tôt, même loin
-        assertTrue(!suivi.relever(releve(45.7501, 60_000)))            // 11 m : immobile
-        assertTrue(suivi.relever(releve(45.7510, 60_000)))             // 111 m : en mouvement
-        assertTrue(suivi.relever(releve(45.7510, 60_000 + 5 * 60_000)))// immobile, mais 5 min
+        assertTrue(!suivi.relever(releve(45.7600, 60_000)))            // trop tôt, même loin
+        assertTrue(!suivi.relever(releve(45.7510, 4 * 60_000)))        // en mouvement, mais 4 min
+        assertTrue(suivi.relever(releve(45.7510, 5 * 60_000)))         // 5 min : part
+        assertTrue(suivi.relever(releve(45.7510, 10 * 60_000)))        // immobile : 5 min de plus
         // Trois relevés retenus, une seule action en file : la dernière.
         assertEquals(1, banc.file.actions.value.size)
         assertEquals(1, banc.synchro.envoyerLaFile(force = true))

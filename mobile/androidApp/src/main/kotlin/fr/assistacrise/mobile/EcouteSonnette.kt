@@ -19,9 +19,14 @@ import kotlinx.coroutines.launch
  * seule après une coupure. Chaque coup de sonnette fait relire la seule partie concernée
  * (Veille.surSonnette), qui fait sonner ce qui est nouveau.
  *
- * Tant qu'elle est ouverte, la relève complète n'a plus lieu que toutes les 15 min, par
- * sécurité (RythmeReleve). Un serveur sans sonnette (satellite, central plus ancien) : on
- * n'insiste pas avant 30 min, et la relève reprend son rythme habituel.
+ * Les coups sont numérotés : tant qu'ils se suivent, rien n'a été manqué ; un trou (numéro qui
+ * saute, compteur plus loin à la reconnexion) déclenche une relève complète (`surTrou`). Sinon
+ * la relève complète n'a lieu qu'une fois par heure, par sécurité (RythmeReleve).
+ *
+ * Pour des dizaines de milliers de téléphones : la reconnexion après une coupure du serveur est
+ * étalée au hasard sur une minute, et la relecture qui suit une sonnerie de masse aussi (`etaler`).
+ * Un serveur sans sonnette (satellite, central plus ancien) : on n'insiste pas avant 30 min, et
+ * la relève reprend son rythme habituel.
  */
 class EcouteSonnette(private val app: Application) {
     private val portee = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -35,6 +40,10 @@ class EcouteSonnette(private val app: Application) {
     @Volatile var surCoup: (suspend (CoupDeSonnette) -> Unit)? = null
     /** Comment faire sonner une alerte : l'écran ne fait pas sonner ce qu'on a sous les yeux. */
     @Volatile var afficheur: (suspend (Alerte) -> Boolean)? = null
+    /** Un coup a été manqué : relève complète (l'écran sait la faire ; sinon, la veille). */
+    @Volatile var surTrou: (suspend () -> Unit)? = null
+
+    private val numeros = fr.assistacrise.mobile.donnees.SuiteDeNumeros()
 
     /** Le serveur dont on sait qu'il n'a pas de sonnette, et jusqu'à quand on le laisse tranquille. */
     @Volatile private var absente: Pair<String, Long>? = null
@@ -54,24 +63,40 @@ class EcouteSonnette(private val app: Application) {
         while (portee.isActive) {
             val racine = app.serveur.urlApi()
             val sansSonnette = absente?.takeIf { it.first == racine && it.second > System.currentTimeMillis() }
-            if (app.session.compte.value == null || sansSonnette != null) { delay(60_000); continue }
+            if (app.session.compte.value == null || sansSonnette != null) { numeros.oublier(); delay(60_000); continue }
             val debut = System.currentTimeMillis()
             val r = app.sonnette.ecouter(surOuverte = { _ouverte.value = true }) { coup -> traiter(coup) }
             _ouverte.value = false
             val tenue = System.currentTimeMillis() - debut
             when {
-                r is Reponse.Refus && (r.code == 404 || r.code == 405) -> absente = racine to System.currentTimeMillis() + ABSENTE_MS
+                r is Reponse.Refus && (r.code == 404 || r.code == 405) -> { absente = racine to System.currentTimeMillis() + ABSENTE_MS; numeros.oublier() }
                 r is Reponse.Refus -> delay(60_000)
-                // Fermée par le serveur après avoir tenu (jeton expiré, redémarrage) : on rouvre aussitôt.
-                tenue > 30_000 -> { attente = 2_000L; continue }
+                // Fermée par le serveur après avoir tenu (jeton expiré, redémarrage du service) :
+                // on rouvre, mais à un moment pris au hasard dans la minute — des dizaines de
+                // milliers de téléphones ne doivent pas revenir dans la même seconde.
+                tenue > 30_000 -> { attente = 2_000L; delay(kotlin.random.Random.nextLong(1_000, 60_000)); continue }
             }
-            delay(attente)
+            delay(attente + kotlin.random.Random.nextLong(0, attente))
             attente = (attente * 2).coerceAtMost(120_000L)
         }
     }
 
-    private suspend fun traiter(coup: CoupDeSonnette) {
+    /** Noté tout de suite (l'ordre des numéros compte), traité à part : une relecture étalée ne
+     * doit pas bloquer la lecture du flux. */
+    private fun traiter(coup: CoupDeSonnette) {
+        val trou = numeros.noter(coup)
+        portee.launch { relire(coup, trou) }
+    }
+
+    private suspend fun relire(coup: CoupDeSonnette, trou: Boolean) {
         val afficher = afficheur ?: { alerte: Alerte -> app.alertes.afficher(alerte) }
+        if (coup.etaler > 0) delay(kotlin.random.Random.nextLong(0, coup.etaler * 1_000L))
+        if (trou) {
+            val relire = surTrou ?: { app.veille.relever { app.alertes.afficher(it) }; Unit }
+            runCatching { relire() }
+            return
+        }
+        if (coup.sujet == "etat") return
         runCatching { app.veille.surSonnette(coup, afficher) }
         runCatching { surCoup?.invoke(coup) }
     }

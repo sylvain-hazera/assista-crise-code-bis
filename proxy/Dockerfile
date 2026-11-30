@@ -6,4 +6,7 @@ RUN rm /etc/nginx/conf.d/default.conf
 
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 
+# Limites de connexions relevées pour la sonnette (voir nginx-principal.conf).
+COPY nginx-principal.conf /etc/nginx/nginx.conf
+
 EXPOSE 80

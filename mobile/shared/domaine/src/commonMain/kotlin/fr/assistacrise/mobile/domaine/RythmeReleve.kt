@@ -7,8 +7,9 @@ package fr.assistacrise.mobile.domaine
  * leur arrivent par la veille (toutes les 5 min, service de terrain) et par la radio.
  *
  * - quelque chose attend d'être envoyé, ou le dernier échange a échoué : tout de suite (15 s) ;
- * - la sonnette est ouverte (le serveur prévient de ce qui change) : relève de sécurité toutes
- *   les 15 min seulement ; le reste du temps, on relit à la demande (ouverture, Actualiser) ;
+ * - la sonnette est ouverte (le serveur prévient de ce qui change, coups numérotés : un coup
+ *   manqué déclenche une relève) : relève de sécurité une fois par heure seulement ; le reste du
+ *   temps, on relit à la demande (ouverture, Actualiser) ;
  * - sans sonnette (satellite, serveur plus ancien), engagé (suivi de mission en cours) : toutes les minutes, même écran éteint ;
  * - à l'écran pendant une crise de son périmètre : toutes les minutes ;
  * - à l'écran, sans crise : toutes les 2 min ;
@@ -22,7 +23,7 @@ object RythmeReleve {
     fun tours(enAttente: Boolean, enDoute: Boolean, aLEcran: Boolean, engage: Boolean, criseOuverte: Boolean,
               sonnette: Boolean = false): Int = when {
         enAttente || enDoute -> 1
-        sonnette -> 60
+        sonnette -> 240
         engage -> 4
         aLEcran && criseOuverte -> 4
         aLEcran -> 8

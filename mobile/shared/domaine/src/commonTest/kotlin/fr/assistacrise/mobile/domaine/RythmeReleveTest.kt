@@ -22,8 +22,8 @@ class RythmeReleveTest {
         assertEquals(1, RythmeReleve.tours(enAttente = false, enDoute = true, aLEcran = false, engage = false, criseOuverte = false))
     }
 
-    @Test fun sonnetteOuverteReleveDeSecuriteToutesLesQuinzeMinutes() {
-        assertEquals(15.0, minutes(RythmeReleve.tours(false, false, aLEcran = true, engage = true, criseOuverte = true, sonnette = true)))
+    @Test fun sonnetteOuverteReleveDeSecuriteUneFoisParHeure() {
+        assertEquals(60.0, minutes(RythmeReleve.tours(false, false, aLEcran = true, engage = true, criseOuverte = true, sonnette = true)))
         assertEquals(1, RythmeReleve.tours(enAttente = true, enDoute = false, aLEcran = true, engage = true, criseOuverte = true, sonnette = true))
     }
 }

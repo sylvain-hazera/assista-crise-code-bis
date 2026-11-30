@@ -24,8 +24,8 @@ export type MotifArret = 'FIN_D_ENGAGEMENT' | 'PLAFOND' | 'MANUEL';
 
 /** Plafond dur : au-delà, le suivi s'arrête quoi qu'il arrive. */
 export const PLAFOND_MS = 12 * 3_600_000;
-/** On n'envoie pas plus souvent, même en mouvement. */
-export const INTERVALLE_MIN_MS = 30_000;
+/** Toutes les 5 min au plus, même en mouvement (30/11/2026, 30 s auparavant), comme l'application. */
+export const INTERVALLE_MIN_MS = 5 * 60_000;
 /** À l'arrêt, on confirme tout de même sa présence à ce rythme. */
 export const INTERVALLE_IMMOBILE_MS = 5 * 60_000;
 /** En deçà, on considère que la personne n'a pas bougé (bruit du GPS). */

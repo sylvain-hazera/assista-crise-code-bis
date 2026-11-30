@@ -72,7 +72,8 @@ class ServiceTerrain : Service(), LocationListener {
         app.restaurer()
         app.radio.reprendre()
         // La sonnette tenue tant que le service vit (30/11/2026) : messages et missions arrivent
-        // aussitôt, écran éteint ; la veille complète ne passe plus que toutes les 15 min.
+        // aussitôt, écran éteint ; la veille complète ne passe plus qu'une fois par heure (ou dès
+        // qu'un coup de sonnette manque, voir EcouteSonnette).
         app.ecouteSonnette.demander(SONNETTE_SERVICE)
         portee.launch { app.radio.etats.collectLatest { mettreAJour() } }
         portee.launch { app.suivi.etat.collectLatest { mettreAJour() } }
@@ -214,7 +215,7 @@ class ServiceTerrain : Service(), LocationListener {
         /** Relève du serveur : en mission, une libération doit couper la position vite. */
         private const val PERIODE_MISSION_MS = 60_000L
         private const val SONNETTE_SERVICE = "service"
-        private const val VEILLE_AVEC_SONNETTE_MS = 15 * 60_000L
+        private const val VEILLE_AVEC_SONNETTE_MS = 60 * 60_000L
         private const val PERIODE_RADIO_MS = 300_000L
 
         fun positionAutorisee(contexte: Context): Boolean =

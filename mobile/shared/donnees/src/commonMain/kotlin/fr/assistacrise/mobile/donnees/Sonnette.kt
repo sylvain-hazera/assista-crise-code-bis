@@ -15,8 +15,16 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 
-/** Un coup de sonnette : ce qui a changé pour moi, et où (30/11/2026). */
-data class CoupDeSonnette(val sujet: String, val equipe: String? = null, val dossier: String? = null, val mission: String? = null)
+/**
+ * Un coup de sonnette : ce qui a changé pour moi, et où (30/11/2026). `n` : son numéro, par
+ * personne (un numéro qui saute = un coup manqué) ; le sujet « etat », envoyé à l'ouverture, ne
+ * porte que le dernier numéro. `etaler` : secondes sur lesquelles étaler la relecture (sonnerie
+ * envoyée à beaucoup de monde).
+ */
+data class CoupDeSonnette(
+    val sujet: String, val equipe: String? = null, val dossier: String? = null, val mission: String? = null,
+    val n: Long? = null, val etaler: Int = 0,
+)
 
 /**
  * La sonnette (30/11/2026) : une connexion silencieuse vers le serveur, qui prévient de ce qui
@@ -85,6 +93,28 @@ class Sonnette(private val api: ClientApi) {
     private fun lire(evenement: String, donnees: String): CoupDeSonnette? {
         val o = runCatching { json.parseToJsonElement(donnees).jsonObject }.getOrNull() ?: JsonObject(emptyMap())
         fun champ(nom: String) = (o[nom] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
-        return CoupDeSonnette(champ("sujet") ?: evenement, champ("equipe"), champ("dossier"), champ("mission"))
+        return CoupDeSonnette(champ("sujet") ?: evenement, champ("equipe"), champ("dossier"), champ("mission"),
+                              n = champ("n")?.toLongOrNull(), etaler = champ("etaler")?.toIntOrNull()?.coerceIn(0, 120) ?: 0)
     }
+}
+
+/**
+ * Les numéros des coups de sonnette (30/11/2026) : tant qu'ils se suivent, le téléphone sait
+ * qu'il n'a rien manqué et n'a pas besoin de relire tout le serveur. Un numéro qui saute, ou un
+ * compteur retrouvé plus loin à la reconnexion (« etat »), signale un trou : relève complète.
+ */
+class SuiteDeNumeros {
+    private var dernier: Long? = null
+
+    /** @return vrai s'il manque au moins un coup avant celui-ci. */
+    fun noter(coup: CoupDeSonnette): Boolean {
+        val n = coup.n ?: return false
+        val avant = dernier
+        dernier = if (avant == null || n > avant) n else avant
+        if (avant == null) return false
+        return if (coup.sujet == "etat") n > avant else n > avant + 1
+    }
+
+    /** Session fermée, autre serveur : on repart de zéro (le prochain « etat » sert de repère). */
+    fun oublier() { dernier = null }
 }

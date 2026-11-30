@@ -229,6 +229,8 @@ class ModeleApplication(private val app: Application) : ViewModel() {
         // La sonnette : à l'écran, ce qu'on a sous les yeux ne sonne pas ; une équipe ou une mission
         // qui change peut démarrer ou arrêter le suivi : relève complète.
         app.ecouteSonnette.afficheur = { alerte -> faireSonner(alerte).also { nonVues = app.notifications.nonVues() } }
+        // Un coup de sonnette manqué : relève complète, comme à l'ouverture.
+        app.ecouteSonnette.surTrou = { synchroniser(force = false, bavard = false) }
         app.ecouteSonnette.surCoup = { coup ->
             if (coup.sujet == "equipes" || coup.sujet == "missions") synchroniser(force = false, bavard = false)
         }
@@ -2390,6 +2392,7 @@ class ModeleApplication(private val app: Application) : ViewModel() {
     override fun onCleared() {
         app.ecouteSonnette.afficheur = null
         app.ecouteSonnette.surCoup = null
+        app.ecouteSonnette.surTrou = null
         app.ecouteSonnette.relacher(SONNETTE_ECRAN)
         super.onCleared()
     }

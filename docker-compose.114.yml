@@ -59,13 +59,19 @@ services:
     #  - MODSEC_RESP_BODY_ACCESS Off : seules les pages HTML etaient lues (le JSON de l'API ne
     #    l'est pas) ; aucune regle de blocage n'en depend en paranoia 1.
     #  - WORKER_CONNECTIONS + nofile : place pour les connexions gardees ouvertes plus longtemps
-    #    (1024 descripteurs par processus nginx jusqu'ici).
+    #    (1024 descripteurs par processus nginx jusqu'ici). 32768 depuis la sonnette (30/11/2026) :
+    #    une connexion ouverte par telephone, deux ici (client et proxy), cible 40 000 telephones.
+    #  - ip_local_port_range : chaque connexion vers le proxy prend un port de sortie ; la plage
+    #    par defaut (28 000 ports) plafonnait a 28 000 telephones connectes.
     environment:
       KEEPALIVE_TIMEOUT: 120s
       MODSEC_RESP_BODY_ACCESS: "Off"
-      WORKER_CONNECTIONS: "4096"
+      WORKER_CONNECTIONS: "32768"
     ulimits:
-      nofile: { soft: 65536, hard: 65536 }
+      nofile: { soft: 262144, hard: 262144 }
+    sysctls:
+      net.ipv4.ip_local_port_range: "1024 65535"
+      net.core.somaxconn: "8192"
     ports: ["80:8080", "443:8443"]
     volumes:
       - ./proxy/waf-fix-log-symlinks.sh:/docker-entrypoint.d/99-fix-log-symlinks.sh
@@ -91,6 +97,13 @@ services:
     image: assista-crise-proxy:prod
     build: ./proxy
     container_name: ac_proxy
+    # Sonnette (30/11/2026) : une connexion ouverte par téléphone, deux ici ; ports de sortie vers
+    # le service élargis (28 000 par défaut), descripteurs relevés (voir proxy/nginx-principal.conf).
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+    sysctls:
+      net.ipv4.ip_local_port_range: "1024 65535"
+      net.core.somaxconn: "8192"
     volumes:
       - proxy_nginx_logs:/var/log/nginx-real
       # Fichiers publics servis en direct par nginx (voir location = /prefecture dans
@@ -199,14 +212,18 @@ services:
     image: assista-crise-backend:prod
     container_name: ac_sonnette
     entrypoint: ["uvicorn"]
-    command: ["sonnette_asgi:app", "--host", "0.0.0.0", "--port", "8001", "--workers", "2",
-              "--no-access-log", "--timeout-keep-alive", "5", "--limit-concurrency", "20000"]
+    # 4 processus de 12 000 connexions au plus : 40 000 téléphones avec de la marge.
+    command: ["sonnette_asgi:app", "--host", "0.0.0.0", "--port", "8001", "--workers", "4",
+              "--no-access-log", "--timeout-keep-alive", "5", "--limit-concurrency", "12000",
+              "--backlog", "8192"]
     env_file:
       - { path: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/backend.env", format: raw }
     environment:
       - SONNETTE_REDIS_URL=redis://redis:6379/2
     ulimits:
-      nofile: { soft: 65536, hard: 65536 }
+      nofile: { soft: 262144, hard: 262144 }
+    sysctls:
+      net.core.somaxconn: "8192"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/sante', timeout=3)"]
       interval: 30s

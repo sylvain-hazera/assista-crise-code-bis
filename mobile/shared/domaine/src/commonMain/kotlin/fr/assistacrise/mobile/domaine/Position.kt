@@ -64,8 +64,10 @@ object ReglesSuivi {
     /** Plafond dur : au-delà, le suivi s'arrête quoi qu'il arrive. */
     const val PLAFOND_MS = 12 * 3_600_000L
 
-    /** On n'envoie pas plus souvent, même en mouvement. */
-    const val INTERVALLE_MIN_MS = 30_000L
+    /** On n'envoie pas plus souvent, même en mouvement : toutes les 5 min (30/11/2026, 30 s
+     * auparavant ; décision de Sylvain pour tenir des dizaines de milliers d'engagés). Le GPS
+     * continue d'écouter plus souvent sur le téléphone : la distance parcourue reste juste. */
+    const val INTERVALLE_MIN_MS = 5 * 60_000L
 
     /** À l'arrêt, on confirme tout de même sa présence à ce rythme. */
     const val INTERVALLE_IMMOBILE_MS = 5 * 60_000L

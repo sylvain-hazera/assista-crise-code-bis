@@ -41,4 +41,16 @@ describe('SonnetteService', () => {
     expect(statut).toBe(404);
     expect(service.ouverte()).toBeFalse();
   });
+
+  it('signale un coup manqué comme un « trou », et se tait sur un état sans trou', () => {
+    const recus: CoupDeSonnette[] = [];
+    service.coups$.subscribe(c => recus.push(c));
+    const recevoir = (c: CoupDeSonnette) => (service as unknown as { recevoir(c: CoupDeSonnette): void }).recevoir(c);
+    recevoir({ sujet: 'etat', n: 3 });
+    recevoir({ sujet: 'messages', n: 4 });
+    recevoir({ sujet: 'messages', n: 6 });
+    recevoir({ sujet: 'etat', n: 6 });
+    recevoir({ sujet: 'etat', n: 9 });
+    expect(recus.map(c => c.sujet)).toEqual(['messages', 'trou', 'trou']);
+  });
 });

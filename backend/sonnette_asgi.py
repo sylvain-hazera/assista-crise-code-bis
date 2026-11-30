@@ -46,6 +46,19 @@ PREFIXE = "sonnette:"
 _abonnes: dict[str, set] = {}
 _actifs: dict[str, tuple] = {}
 _distributeur = None
+_lecture = None
+
+
+async def _compteur_actuel(uid):
+    """Le numéro du dernier coup de sonnette de cette personne : le téléphone qui retrouve un
+    numéro plus loin que le dernier reçu sait qu'il a manqué quelque chose pendant la coupure."""
+    global _lecture
+    try:
+        if _lecture is None:
+            _lecture = aioredis.Redis.from_url(os.environ["SONNETTE_REDIS_URL"])
+        return int(await _lecture.get(f"sonnette-n:{uid}") or 0)
+    except Exception:
+        return None
 
 
 async def _distribuer():
@@ -162,7 +175,9 @@ async def app(scope, receive, send):
         await send({"type": "http.response.start", "status": 200, "headers": [
             (b"content-type", b"text/event-stream"), (b"cache-control", b"no-cache"),
             (b"x-accel-buffering", b"no")]})
-        await send({"type": "http.response.body", "body": b"retry: 5000\n: ouverte\n\n", "more_body": True})
+        n = await _compteur_actuel(uid)
+        etat = f"retry: 5000\n: ouverte\n\nevent: etat\ndata: {json.dumps({'sujet': 'etat', 'n': n})}\n\n"
+        await send({"type": "http.response.body", "body": etat.encode(), "more_body": True})
         while not fini.is_set():
             reste = expiration - time.time()
             if reste <= 0:

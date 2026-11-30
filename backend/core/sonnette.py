@@ -41,14 +41,36 @@ def canal(utilisateur_id):
     return f"sonnette:{utilisateur_id}"
 
 
+def compteur(utilisateur_id):
+    return f"sonnette-n:{utilisateur_id}"
+
+
+# Chaque coup de sonnette est numéroté, par personne (30/11/2026) : le téléphone qui voit un
+# numéro sauter, ou qui retrouve à la reconnexion un compteur plus loin que le dernier reçu,
+# sait qu'il a manqué quelque chose et relit tout ; sinon il n'a jamais besoin de relire.
+# Numéro et publication dans le même script : jamais deux coups avec le même numéro.
+_SONNER = """
+local n = redis.call('INCR', KEYS[1])
+redis.call('EXPIRE', KEYS[1], 1209600)
+redis.call('PUBLISH', ARGV[1], string.sub(ARGV[2], 1, -2) .. ',"n":' .. n .. '}')
+return n
+"""
+
+# Une sonnerie pour beaucoup de monde (message à toute une crise) : chaque téléphone attend un
+# moment au hasard avant de relire, sinon des milliers de lectures tomberaient dans la même seconde.
+def etalement(nombre):
+    return 0 if nombre < 50 else min(60, 2 + nombre // 100)
+
+
 def _publier(destinataires, message):
     client = _redis()
     if client is None or not destinataires:
         return
     try:
+        script = client.register_script(_SONNER)
         tuyau = client.pipeline(transaction=False)
         for uid in destinataires:
-            tuyau.publish(canal(uid), message)
+            script(keys=[compteur(uid)], args=[canal(uid), message], client=tuyau)
         tuyau.execute()
     except Exception:
         logger.warning("Sonnette injoignable : %d destinataire(s) préviendront à la relève de sécurité.",
@@ -64,7 +86,10 @@ def sonner(destinataires, sujet, **details):
     ids = sorted({str(d) for d in destinataires if d})
     if not ids or _redis() is None:
         return
-    message = json.dumps({"sujet": sujet, **{k: str(v) for k, v in details.items() if v}})
+    contenu = {"sujet": sujet, **{k: str(v) for k, v in details.items() if v}}
+    if etalement(len(ids)):
+        contenu["etaler"] = etalement(len(ids))
+    message = json.dumps(contenu)
     transaction.on_commit(lambda: _publier(ids, message))
 
 

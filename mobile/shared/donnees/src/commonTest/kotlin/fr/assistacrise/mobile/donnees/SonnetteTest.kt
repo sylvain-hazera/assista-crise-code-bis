@@ -63,3 +63,33 @@ class SonnetteTest {
         assertEquals(listOf(CoupDeSonnette("dossiers", dossier = "d1")), coups)
     }
 }
+
+class SuiteDeNumerosTest {
+    @Test fun desNumerosQuiSeSuiventNeSignalentRien() {
+        val s = SuiteDeNumeros()
+        assertEquals(false, s.noter(CoupDeSonnette("etat", n = 4)))
+        assertEquals(false, s.noter(CoupDeSonnette("messages", n = 5)))
+        assertEquals(false, s.noter(CoupDeSonnette("missions", n = 6)))
+    }
+
+    @Test fun unNumeroQuiSauteSignaleUnTrou() {
+        val s = SuiteDeNumeros()
+        s.noter(CoupDeSonnette("etat", n = 4))
+        assertEquals(true, s.noter(CoupDeSonnette("messages", n = 6)))
+        assertEquals(false, s.noter(CoupDeSonnette("messages", n = 7)))
+    }
+
+    @Test fun unCompteurPlusLoinALaReconnexionSignaleUnTrou() {
+        val s = SuiteDeNumeros()
+        s.noter(CoupDeSonnette("etat", n = 4)); s.noter(CoupDeSonnette("messages", n = 5))
+        assertEquals(false, s.noter(CoupDeSonnette("etat", n = 5)))      // rien pendant la coupure
+        assertEquals(true, s.noter(CoupDeSonnette("etat", n = 9)))       // quatre coups manqués
+    }
+
+    @Test fun sansNumeroOnNeConclutRien() {
+        val s = SuiteDeNumeros()
+        assertEquals(false, s.noter(CoupDeSonnette("etat", n = null)))
+        assertEquals(false, s.noter(CoupDeSonnette("messages", n = 3)))
+        assertEquals(false, s.noter(CoupDeSonnette("messages", n = 4)))
+    }
+}
