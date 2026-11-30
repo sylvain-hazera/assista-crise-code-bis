@@ -737,3 +737,31 @@ class TestDemandePosition(unittest.TestCase):
         import asyncio
         self.assertTrue(asyncio.run(echange.demander_position(0x1A2B3C4D)))
         self.assertEqual(publies, [("Equipe", 0x1A2B3C4D)])
+
+
+class TestCanauxParLots(unittest.TestCase):
+    """30/11/2026 : ~150 canaux dans une seule adresse donnaient 414 ; plus rien ne partait."""
+
+    def test_les_canaux_sont_demandes_par_lots(self):
+        import asyncio
+        appels = []
+
+        class Reponse:
+            def __init__(self, n):
+                self.n = n
+
+            def json(self):
+                return [{"id": f"m{self.n}"}]
+
+        client = bridge.DjangoClient.__new__(bridge.DjangoClient)
+
+        async def requete(methode, chemin, params=None, **k):
+            appels.append(params["canaux"].count(",") + 1)
+            return Reponse(len(appels))
+        client._request = requete
+        ids = [f"00000000-0000-0000-0000-{i:012d}" for i in range(150)]
+        messages = asyncio.run(client.canaux_a_envoyer(ids, "c1"))
+        self.assertEqual(appels, [30, 30, 30, 30, 30])
+        self.assertEqual(len(messages), 5)
+        for n in appels:
+            self.assertLess(len(",".join(ids[:n])), 1200)

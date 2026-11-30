@@ -377,13 +377,20 @@ class DjangoClient:
         response = await self._request("GET", "/messages-canal-meshtastic/a-envoyer/", params=params)
         return response.json()
 
+    # 30 identifiants par appel (30/11/2026) : avec les canaux d'équipe créés d'office, un
+    # companion en portait ~150 ; l'adresse dépassait la limite du serveur (414, 4 094 octets
+    # pour la ligne de requête de gunicorn) et AUCUN message de canal ne partait plus.
+    CANAUX_PAR_APPEL = 30
+
     async def canaux_a_envoyer(self, canal_ids, compagnon_id):
-        """Les messages de TOUS ces canaux en un appel (19/11/2026) ; chacun porte son `canal`."""
-        if not canal_ids:
-            return []
-        response = await self._request("GET", "/messages-canal-meshtastic/a-envoyer/", params={
-            "canaux": ",".join(str(c) for c in canal_ids), "compagnon": compagnon_id})
-        return response.json()
+        """Les messages de tous ces canaux, par lots (19/11/2026) ; chacun porte son `canal`."""
+        canal_ids = [str(c) for c in canal_ids]
+        messages = []
+        for i in range(0, len(canal_ids), self.CANAUX_PAR_APPEL):
+            response = await self._request("GET", "/messages-canal-meshtastic/a-envoyer/", params={
+                "canaux": ",".join(canal_ids[i:i + self.CANAUX_PAR_APPEL]), "compagnon": compagnon_id})
+            messages.extend(response.json())
+        return messages
 
     async def marquer_message_canal(self, message_id, statut, erreur=None):
         payload = {"statut": statut}
