@@ -182,7 +182,14 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
         return ancien
     }
 
-    private fun ouvrir(radio: RadioTrouvee) {
+    /** Ouvrir et fermer ne se croisent pas (30/11/2026) : la boucle de reconnexion, le service de
+     * terrain et l'écran peuvent rouvrir en même temps, et une liaison ouverte deux fois laissait
+     * une connexion orpheline. */
+    private val verrou = Any()
+
+    private fun ouvrir(radio: RadioTrouvee) { synchronized(verrou) { ouvrirVerrouille(radio) } }
+
+    private fun ouvrirVerrouille(radio: RadioTrouvee) {
         if (radio.reseau) { ouvrirParLeReseau(radio); return }
         val appareil = runCatching { adaptateur?.takeIf { it.isEnabled }?.getRemoteDevice(radio.adresse) }.getOrNull()
         if (appareil == null || !autorise(app)) {
@@ -202,6 +209,10 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
     }
 
     private fun fermer(erreur: String?, garderVoulue: Boolean = false, rapide: Boolean = false) {
+        synchronized(verrou) { fermerVerrouille(erreur, garderVoulue, rapide) }
+    }
+
+    private fun fermerVerrouille(erreur: String?, garderVoulue: Boolean, rapide: Boolean) {
         preteDepuis = null
         session?.cancel(); session = null
         operations.close()
@@ -327,8 +338,31 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
                 }
             }
         }
-        p.ouverture(System.currentTimeMillis() / 1000).forEach { ecrire(it) }
+        ecrireTout(p, p.ouverture(System.currentTimeMillis() / 1000))
         battre(p)
+    }
+
+    /**
+     * Plusieurs trames à la suite. MeshCore n'a que quatre places par sens et jette ce qui déborde
+     * (30/11/2026) : on laisse 80 ms entre deux trames, le temps qu'il en traite une et envoie sa
+     * réponse (il en envoie une toutes les 60 ms au plus).
+     */
+    private suspend fun ecrireTout(p: PiloteRadio, trames: List<ByteArray>) {
+        trames.forEachIndexed { i, t ->
+            if (i > 0 && p.protocole == Protocole.MESHCORE) delay(ESPACEMENT_MESHCORE_MS)
+            ecrire(t)
+        }
+    }
+
+    /** La radio ne répond plus alors que la liaison tient (30/11/2026) : on la rouvre, comme
+     * après une coupure, et on le note avec les coupures. */
+    private fun muette(p: PiloteRadio) {
+        if (pilote !== p) return
+        val maintenant = System.currentTimeMillis()
+        val tenue = preteDepuis?.let { maintenant - it }
+        _coupures.value = (_coupures.value + Coupure(maintenant, CODE_MUETTE, tenue)).takeLast(50)
+        android.util.Log.i("RadioBluetooth", "radio muette : liaison rouverte, liaison tenue ${tenue?.div(1000)} s")
+        fermer("La radio ne répondait plus. Reconnexion…", rapide = true)
     }
 
     /** Chaque seconde (28/11/2026) : le pilote renvoie un message direct resté sans accusé, ou
@@ -340,8 +374,9 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
                 delay(1_000)
                 file.trySend {
                     val r = p.tic(System.currentTimeMillis())
+                    if (p.muette) { portee.launch { muette(p) }; return@trySend }
                     app.messagerieRadio.accuser(r.accuses)
-                    r.aEcrire.forEach { ecrire(it) }
+                    ecrireTout(p, r.aEcrire)
                 }
             }
         }
@@ -389,7 +424,7 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
             file.trySend {
                 ecrireBrut(c.reveil())
                 if (c.reveil().isNotEmpty()) delay(100)
-                p.ouverture(System.currentTimeMillis() / 1000).forEach { ecrire(it) }
+                ecrireTout(p, p.ouverture(System.currentTimeMillis() / 1000))
                 battre(p)
             }
             // La radio pousse ses trames d'elle-même : on lit le flux jusqu'à sa fermeture.
@@ -513,7 +548,7 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
         app.messagerieRadio.accuser(reaction.accuses)
         app.messagerieRadio.joindreChemins(reaction.chemins)
         app.messagerieRadio.joindreEchos(reaction.echos)
-        reaction.aEcrire.forEach { ecrire(it) }
+        ecrireTout(p, reaction.aEcrire)
     }
 
     // --- Utilisateur radio avancé (22/11/2026) ---------------------------------------------
@@ -595,6 +630,7 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
             34 -> "la radio n'a pas répondu à temps"
             62 -> "connexion impossible à établir"
             133 -> "erreur Bluetooth du téléphone"
+            CODE_MUETTE -> "la radio ne répondait plus, liaison rouverte"
             else -> "code $code"
         }
         /** AES-128 ECB de la plate-forme : reconnaître les copies relayées de mes messages de canal MeshCore. */
@@ -607,6 +643,9 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
         private const val RESEAU = "reseau"
         private const val BLUETOOTH = "bluetooth"
         private const val CCCD = "00002902-0000-1000-8000-00805f9b34fb"
+        /** Pas un code d'Android : la radio s'est tue alors que la liaison tenait (30/11/2026). */
+        const val CODE_MUETTE = -1
+        private const val ESPACEMENT_MESHCORE_MS = 80L
 
         val PERMISSIONS: Array<String> =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)

@@ -102,6 +102,10 @@ abstract class PiloteRadio(val protocole: Protocole) {
     /** Appelé chaque seconde par la liaison (28/11/2026) : nouveaux essais et délais dépassés. */
     open fun tic(maintenant: Long): Reaction = Reaction()
 
+    /** La radio ne répond plus alors que la liaison semble tenir (30/11/2026) : la liaison doit
+     * être rouverte. Vu par la liaison après chaque `tic`. */
+    open val muette: Boolean get() = false
+
     /** À écrire toutes les `periodeBattementMs`, ou rien si le protocole n'en veut pas. */
     open fun battement(): ByteArray? = null
     open val periodeBattementMs: Long get() = 0
@@ -276,9 +280,48 @@ class PiloteMeshCore(private val aes: AesEcb? = null, private val horloge: () ->
         return MeshCore.envoyerMessage(pubkeyHex, texte, secondesUnix)
     }
 
+    // --- Liaison figée (30/11/2026) ---------------------------------------------------------
+    // « Reconnecté, mais les messages restaient sur le T-Deck » : le firmware n'a que quatre places
+    // par sens (SerialBLEInterface, FRAME_QUEUE_SIZE) et jette en silence ce qui déborde, réponse
+    // ou signal « message en attente » (0x83). Une demande de canal perdue figeait la lecture des
+    // canaux, un signal perdu laissait les messages dans la radio. On relance donc la demande
+    // restée sans réponse, on vide la file de la radio toutes les 30 s, et une radio qui ne dit
+    // plus rien rend la liaison « muette » : elle est rouverte.
+
+    /** Dernière trame reçue de la radio. */
+    private var derniereTrameMs = 0L
+    /** L'emplacement de canal demandé pendant la lecture d'ouverture, et depuis quand. */
+    private var canalDemande: Int? = null
+    private var canalDemandeMs = 0L
+    private var relancesCanal = 0
+    /** La réponse au réglage de l'heure n'est pas encore venue : un refus la concerne. */
+    private var heureEnAttente = false
+    private var dernierVidageMs = 0L
+    private var _muette = false
+    override val muette: Boolean get() = _muette
+
+    private fun demanderCanal(index: Int, maintenant: Long = horloge()): ByteArray {
+        canalDemande = index; canalDemandeMs = maintenant
+        return MeshCore.demanderCanal(index)
+    }
+
+    /** La liaison vit-elle ? Relance de la lecture des canaux, vidage régulier, radio muette. */
+    private fun veiller(maintenant: Long, ecrire: MutableList<ByteArray>) {
+        if (!prete) {
+            val index = canalDemande ?: return
+            if (maintenant - canalDemandeMs < RELANCE_CANAL_MS) return
+            if (++relancesCanal > RELANCES_CANAL) { _muette = true; return }
+            ecrire += demanderCanal(index, maintenant)
+            return
+        }
+        if (maintenant - derniereTrameMs > SILENCE_MAX_MS) { _muette = true; return }
+        if (maintenant - dernierVidageMs >= PERIODE_VIDAGE_MS) { dernierVidageMs = maintenant; ecrire += suivant() }
+    }
+
     override fun tic(maintenant: Long): Reaction {
         val ecrire = ArrayList<ByteArray>()
         val accuses = ArrayList<Accuse>()
+        veiller(maintenant, ecrire)
         for (e in envoisDirects.values.toList()) {
             // Sans `MSG_SENT` (radio muette), on attend quinze secondes avant de conclure.
             if (maintenant < (e.echeanceMs ?: (e.envoyeMs + 15_000))) continue
@@ -515,14 +558,14 @@ class PiloteMeshCore(private val aes: AesEcb? = null, private val horloge: () ->
         noter { a -> a.tracesMeshCore[cle]?.let { a.copy(tracesMeshCore = a.tracesMeshCore + (cle to maj(it))) } ?: a }
     }
 
-    override fun ouverture(secondesUnix: Long): List<ByteArray> = listOf(
-        MeshCore.appStart(),
-        MeshCore.reglerHeure(secondesUnix),
-        MeshCore.demanderCanal(0),
-    )
+    override fun ouverture(secondesUnix: Long): List<ByteArray> {
+        derniereTrameMs = horloge(); relancesCanal = 0; heureEnAttente = true
+        return listOf(MeshCore.appStart(), MeshCore.reglerHeure(secondesUnix), demanderCanal(0))
+    }
 
     override fun recevoir(trame: ByteArray): Reaction {
         if (trame.isEmpty()) return Reaction()
+        derniereTrameMs = horloge()
         return when (trame[0].toInt() and 0xff) {
             MeshCore.Rep.SELF_INFO -> {
                 identite = MeshCore.lireSelfInfo(trame)?.nom
@@ -595,7 +638,7 @@ class PiloteMeshCore(private val aes: AesEcb? = null, private val horloge: () ->
                 Reaction()
             }
             AdminMeshCore.Rep.CONTACT_URI -> { AdminMeshCore.lireCarte(trame)?.let { c -> noter { it.copy(carte = c) } }; Reaction() }
-            MeshCore.Rep.OK -> { if (prete) noter { it.copy(derniereReponse = "OK") }; Reaction() }
+            MeshCore.Rep.OK -> { if (!prete) heureEnAttente = false; if (prete) noter { it.copy(derniereReponse = "OK") }; Reaction() }
             MeshCore.Rep.CHANNEL_INFO -> {
                 val canal = MeshCore.lireCanal(trame) ?: return Reaction()
                 AdminMeshCore.lireCanalComplet(trame)?.let { c ->
@@ -604,13 +647,24 @@ class PiloteMeshCore(private val aes: AesEcb? = null, private val horloge: () ->
                 if (canal.nom.isNotBlank()) canauxConnus[canal.index] = canal.nom else canauxConnus.remove(canal.index)
                 // Après l'ouverture, une relecture isolée d'un emplacement ne relance pas le balayage.
                 if (prete) return Reaction()
+                // La réponse à l'heure vient avant celle d'un canal : perdue, elle ne viendra plus.
+                heureEnAttente = false
+                // Une réponse en double (demande relancée alors que la première n'était que lente)
+                // ne relance pas le balayage une seconde fois.
+                if (canalDemande != null && canal.index != canalDemande) return Reaction()
+                relancesCanal = 0
                 // On lit les emplacements un par un : un emplacement vide n'arrête rien, les
                 // canaux ne sont pas forcément rangés à la suite.
-                if (canal.index + 1 < MeshCore.EMPLACEMENTS) Reaction(listOf(MeshCore.demanderCanal(canal.index + 1)))
+                if (canal.index + 1 < MeshCore.EMPLACEMENTS) Reaction(listOf(demanderCanal(canal.index + 1)))
                 else finDeLecture()
             }
-            // La radio refuse l'emplacement suivant : elle en a moins que prévu.
-            MeshCore.Rep.ERROR -> if (!prete) finDeLecture() else {
+            // Pendant l'ouverture, un refus juste après le réglage de l'heure le concerne : la
+            // radio refuse de reculer son horloge (MyMesh, CMD_SET_DEVICE_TIME), ce qui arrive dès
+            // qu'elle avance d'une seconde sur le téléphone (heure GPS du T-Deck). Ce refus
+            // terminait la lecture des canaux avant le premier : connectée, mais sourde aux canaux
+            // d'équipe (30/11/2026). Sinon, la radio refuse l'emplacement suivant : elle en a moins.
+            MeshCore.Rep.ERROR -> if (!prete && heureEnAttente) { heureEnAttente = false; Reaction() }
+            else if (!prete) finDeLecture() else {
                 noter { it.copy(derniereReponse = "Refusée par la radio") }
                 // Un refus juste après une demande de trace la concerne (chemin trop long, file pleine).
                 val cle = traceEnCours?.second
@@ -734,6 +788,8 @@ class PiloteMeshCore(private val aes: AesEcb? = null, private val horloge: () ->
     /** Les canaux sont connus : on vide ce que la radio a reçu pendant qu'on n'écoutait pas. */
     private fun finDeLecture(): Reaction {
         prete = true
+        canalDemande = null
+        dernierVidageMs = horloge()
         return Reaction(listOf(suivant(), AdminMeshCore.demanderContacts(), demanderBatterie(), OutilsMeshCore.demanderAjoutAuto(),
             OutilsMeshCore.demanderInfos(), OutilsMeshCore.demanderRegion()))
     }
@@ -755,6 +811,13 @@ class PiloteMeshCore(private val aes: AesEcb? = null, private val horloge: () ->
     companion object {
         /** Un essai puis trois nouveaux essais, le dernier en inondation (FAQ MeshCore § 5.3). */
         const val TENTATIVES = 4
+        /** Une demande de canal sans réponse repart au bout de 4 s, cinq fois au plus. */
+        const val RELANCE_CANAL_MS = 4_000L
+        const val RELANCES_CANAL = 5
+        /** La file de la radio est vidée toutes les 30 s, même sans signal « message en attente ». */
+        const val PERIODE_VIDAGE_MS = 30_000L
+        /** Deux vidages et demi sans aucune réponse : la radio n'écoute plus. */
+        const val SILENCE_MAX_MS = 75_000L
         private const val GENRE_SESSION = "session"
         private const val GENRE_TELEMETRIE = "telemetrie"
         private const val GENRE_DECOUVERTE = "decouverte"
