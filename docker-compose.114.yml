@@ -77,6 +77,9 @@ services:
       - ./proxy/waf-fix-log-symlinks.sh:/docker-entrypoint.d/99-fix-log-symlinks.sh
       - /etc/letsencrypt:/etc/letsencrypt
       - ./proxy/modsecurity-override.conf:/etc/nginx/templates/modsecurity.d/modsecurity-override.conf.template:ro
+      # La sonnette directement vers ac_sonnette, sans le détour par ac_proxy (30/11/2026, ~45 Ko
+      # par téléphone connecté) : modèle de location_common.conf de l'image + cette route.
+      - ./proxy/waf-location-common.conf:/etc/nginx/templates/includes/location_common.conf.template:ro
       # Marque blanche : validation ACME des domaines partenaires (voir proxy/README.md).
       - ./proxy/waf-partenaires-acme.conf:/etc/nginx/templates/conf.d/partenaires-acme.conf.template:ro
       - certbot_webroot:/var/www/certbot
