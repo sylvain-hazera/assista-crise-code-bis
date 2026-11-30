@@ -94,7 +94,9 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
 
   // --- Barre « Messages » de la cellule ---
   messagesOuvert = false;
-  urgencesOuvert = false;
+  /** Blocs repliés à la main (urgences, affectations à confirmer, signalements…), retenus par
+   * personne : ouverts par défaut, pour que rien n'échappe à qui arrive dans la cellule. */
+  sousBlocsReplies = new Set<string>();
   messagesUrgents: MessageUrgent[] = [];
 
   // --- Posture et postes ---
@@ -115,7 +117,9 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
   offresDisponibles: Offer[] = [];
   seulementBenevoles = false;
   selectionBenevoles = new Set<string>();
-  equipeBenevoles: { nom: string; couleur: string; description: string } | null = null;
+  /** Création d'équipe depuis la cellule : à partir des bénévoles cochés, ou vide (« Nouvelle
+   * équipe », 30/11/2026), éventuellement rattachée à une équipe comme sous-équipe. */
+  equipeBenevoles: { nom: string; couleur: string; description: string; parente: string; avecBenevoles: boolean } | null = null;
   creationEquipeEnCours = false;
   disponibilites: DisponibiliteOffre[] = [];
   retoursExternes: Offer[] = [];
@@ -182,7 +186,9 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
     try {
       const exclues = localStorage.getItem(`${this.cleStorage}-exclusions`);
       if (exclues) this.categoriesExclues = new Set(JSON.parse(exclues));
-    } catch { /* stockage indisponible : rien d'exclu */ }
+      const replis = localStorage.getItem(`${this.cleStorage}-sous-blocs`);
+      if (replis) this.sousBlocsReplies = new Set(JSON.parse(replis));
+    } catch { /* stockage indisponible : rien d'exclu, tout ouvert */ }
 
     if (!this.dansPilotage) {
       this.crisisService.getAll().subscribe({
@@ -293,8 +299,16 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
     try { localStorage.setItem(this.cleRepli(), JSON.stringify(this.panneaux)); } catch { /* ignore */ }
   }
 
-  ouvrir(poste: PosteCellule, cible?: string): void {
+  sousBlocOuvert(cle: string): boolean { return !this.sousBlocsReplies.has(cle); }
+
+  basculerSousBloc(cle: string): void {
+    if (this.sousBlocsReplies.has(cle)) this.sousBlocsReplies.delete(cle); else this.sousBlocsReplies.add(cle);
+    try { localStorage.setItem(`${this.cleStorage}-sous-blocs`, JSON.stringify([...this.sousBlocsReplies])); } catch { /* ignore */ }
+  }
+
+  ouvrir(poste: PosteCellule, cible?: string, sousBloc?: string): void {
     this.panneaux[poste] = true;
+    if (sousBloc && this.sousBlocsReplies.has(sousBloc)) this.basculerSousBloc(sousBloc);
     setTimeout(() => document.getElementById(cible || `poste-${poste}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   }
 
@@ -378,10 +392,10 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
 
   allerA(p: Pastille): void {
     switch (p.cle) {
-      case 'urgences': this.urgencesOuvert = true; this.ouvrir('COORDINATION', 'bloc-urgences'); break;
+      case 'urgences': this.ouvrir('COORDINATION', 'bloc-urgences', 'urgences'); break;
       case 'alertes': this.router.navigate(['/pilotage/terrain']); break;
-      case 'a-confirmer': this.ouvrir('COORDINATION', 'bloc-a-confirmer'); break;
-      case 'signalements': this.ouvrir('COORDINATION', 'bloc-signalements'); break;
+      case 'a-confirmer': this.ouvrir('COORDINATION', 'bloc-a-confirmer', 'a-confirmer'); break;
+      case 'signalements': this.ouvrir('COORDINATION', 'bloc-signalements', 'signalements'); break;
       case 'urgents-soutien': case 'soutien': this.ouvrir('SOUTIEN'); break;
       case 'materiel': this.ongletLogistique = 'materiel'; this.ouvrir('LOGISTIQUE'); break;
       case 'retard': this.router.navigate(['/pilotage/decisions'], { queryParams: { onglet: 'actions' } }); break;
@@ -724,23 +738,46 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
     const choisies = this.offresDisponibles.filter(o => this.selectionBenevoles.has(o.id!));
     const communes = choisies.map(o => o.commune).filter((c): c is string => !!c);
     const plusFrequente = communes.sort((a, b) => communes.filter(c => c === b).length - communes.filter(c => c === a).length)[0];
-    this.equipeBenevoles = { nom: `Bénévoles${plusFrequente ? ' — ' + plusFrequente : ''}`, couleur: '#16a34a', description: '' };
+    this.equipeBenevoles = { nom: `Bénévoles${plusFrequente ? ' — ' + plusFrequente : ''}`, couleur: '#16a34a', description: '',
+                             parente: '', avecBenevoles: true };
+  }
+
+  /** « Nouvelle équipe » (vide) ou « Sous-équipe » d'une équipe existante. */
+  ouvrirNouvelleEquipe(parente?: Team): void {
+    this.equipeBenevoles = {
+      nom: parente ? `${teamDisplayName(parente)} — ` : '', couleur: parente?.color || '#3b82f6', description: '',
+      parente: parente?.id || '', avecBenevoles: false,
+    };
   }
 
   creerEquipeBenevoles(): void {
     const e = this.equipeBenevoles;
     if (!e || !e.nom.trim() || !this.criseId || this.creationEquipeEnCours) return;
     this.creationEquipeEnCours = true;
-    const offres = [...this.selectionBenevoles];
-    this.teamService.depuisOffres({ nom: e.nom.trim(), couleur: e.couleur, description: e.description.trim(), crise: this.criseId, offres })
+    const offres = e.avecBenevoles ? [...this.selectionBenevoles] : [];
+    const parente = e.parente ? this.equipes.find(x => x.team.id === e.parente)?.team : undefined;
+    this.teamService.depuisOffres({ nom: e.nom.trim(), couleur: e.couleur, description: e.description.trim(), crise: this.criseId, offres,
+                                    sans_benevoles: !e.avecBenevoles })
       .subscribe({
         next: (equipe) => {
           this.creationEquipeEnCours = false;
           this.equipeBenevoles = null;
-          this.selectionBenevoles.clear();
-          this.offresDisponibles = this.offresDisponibles.filter(o => !offres.includes(o.id!));
-          this.afficherToast(`Équipe « ${teamDisplayName(equipe)} » créée avec ${offres.length} bénévole(s) : ils sont prévenus et invités à confirmer.`);
-          this.chargerEquipes();
+          if (e.avecBenevoles) {
+            this.selectionBenevoles.clear();
+            this.offresDisponibles = this.offresDisponibles.filter(o => !offres.includes(o.id!));
+          }
+          const cree = e.avecBenevoles
+            ? `Équipe « ${teamDisplayName(equipe)} » créée avec ${offres.length} bénévole(s) : ils sont prévenus et invités à confirmer.`
+            : `Équipe « ${teamDisplayName(equipe)} » créée.`;
+          if (!parente) { this.afficherToast(cree); this.chargerEquipes(); return; }
+          // Sous-équipe : le rattachement passe par l'action dédiée et ses contrôles (anti-boucle, droits).
+          this.teamService.rattacherEquipe(parente.id!, equipe.id!).subscribe({
+            next: () => { this.afficherToast(`${cree} Rattachée à « ${teamDisplayName(parente)} ».`); this.chargerEquipes(); },
+            error: (err) => {
+              this.chargerEquipes();
+              alert(this.messageErreur(err, `L'équipe est créée, mais n'a pas pu être rattachée à « ${teamDisplayName(parente)} ».`));
+            },
+          });
         },
         error: (err) => {
           this.creationEquipeEnCours = false;

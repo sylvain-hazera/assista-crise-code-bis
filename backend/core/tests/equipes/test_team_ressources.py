@@ -772,6 +772,33 @@ class TestEquipeDepuisBenevolesSpontanes:
         assert not Team.objects.filter(name='Equipe').exists()
         assert Offer.objects.get(pk=offres[0].pk).status == 'DISPONIBLE'
 
+    def test_nouvelle_equipe_vide_depuis_le_poste_logistique(self, mairie_client, institution_a):
+        """30/11/2026 : « Nouvelle équipe » sans bénévole, rattachable ensuite comme sous-équipe."""
+        client, user = mairie_client
+        user.institution = institution_a
+        user.save()
+        crise = Crisis.objects.create(name='Crue test equipe vide', type='INONDATION', location='POINT(4.5 45.4)')
+        r = client.post(reverse('team-depuis-offres'), {
+            'nom': 'Secteur nord', 'crise': str(crise.id), 'offres': [], 'sans_benevoles': True}, format='json')
+        assert r.status_code == 201, r.data
+        mere = Team.objects.get(pk=r.data['id'])
+        assert mere.institution == institution_a and crise in mere.assigned_crises.all()
+        r = client.post(reverse('team-depuis-offres'), {
+            'nom': 'Secteur nord — binôme 1', 'crise': str(crise.id), 'offres': [], 'sans_benevoles': True}, format='json')
+        fille = Team.objects.get(pk=r.data['id'])
+        r = client.post(f'/api/teams/{mere.id}/rattacher-equipe/', {'equipe_id': str(fille.id)}, format='json')
+        assert r.status_code == 200, r.data
+        fille.refresh_from_db()
+        assert fille.equipe_parente_id == mere.id
+
+    def test_sans_le_drapeau_une_liste_vide_reste_refusee(self, mairie_client, institution_a):
+        client, user = mairie_client
+        user.institution = institution_a
+        user.save()
+        crise = Crisis.objects.create(name='Crue test equipe vide 2', type='INONDATION', location='POINT(4.5 45.4)')
+        r = client.post(reverse('team-depuis-offres'), {'nom': 'X', 'crise': str(crise.id), 'offres': []}, format='json')
+        assert r.status_code == 400
+
     def test_reserve_aux_acteurs_institutionnels(self, create_user):
         citoyen = create_user(username='cit-spont@test.fr', email='cit-spont@test.fr', type='UTIL_SIMPLE')
         client = APIClient()

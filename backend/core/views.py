@@ -11030,7 +11030,10 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
             return Response({"error": "Donnez un nom à l'équipe."}, status=status.HTTP_400_BAD_REQUEST)
         if crise is None:
             return Response({"error": "Crise introuvable."}, status=status.HTTP_400_BAD_REQUEST)
-        if not isinstance(offre_ids, list) or not offre_ids:
+        # « Nouvelle équipe » depuis le poste Logistique (30/11/2026) : une équipe sans bénévole au
+        # départ, que l'on complète ensuite (ou que l'on rattache à une équipe comme sous-équipe).
+        sans_benevoles = request.data.get('sans_benevoles') is True
+        if not isinstance(offre_ids, list) or (not offre_ids and not sans_benevoles):
             return Response({"error": "Sélectionnez au moins un bénévole."}, status=status.HTTP_400_BAD_REQUEST)
         try:
             offres = list(Offer.objects.filter(pk__in=offre_ids, environment=get_active_environment(request)))
@@ -11054,7 +11057,8 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
             for offre in offres:
                 _affecter_ressource(request, team, offre)
             audit_log(request=request, action_code="CREATION", objet_type="Team", objet_id=team.id, crise=crise,
-                      commentaire=f"Équipe « {team.name} » constituée de {len(offres)} bénévole(s) spontané(s)")
+                      commentaire=(f"Équipe « {team.name} » constituée de {len(offres)} bénévole(s) spontané(s)" if offres
+                                   else f"Équipe « {team.name} » créée depuis la cellule de crise"))
         team.refresh_from_db()
         return Response(TeamSerializer(team, context=self.get_serializer_context()).data, status=status.HTTP_201_CREATED)
 

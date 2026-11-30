@@ -120,8 +120,11 @@ interface Onglet { lien: string; libelle: string; icone: string; avecCrise?: boo
        défilait pas : Eau, Décisions, Carte… étaient hors d'atteinte. */
     /* Fixée aux bords de la fenêtre plutôt que height: 100dvh : au lancement de la PWA Android,
        100dvh comptait encore la barre de navigation du système et les onglets du bas passaient
-       dessous (30/11/2026). inset: 0 suit la fenêtre réelle, rotation et clavier compris. */
-    .pilotage { position: fixed; inset: 0; display: flex; flex-direction: column; overflow: hidden;
+       dessous (30/11/2026). inset: 0 suit la fenêtre réelle, rotation et clavier compris.
+       overflow: clip et non hidden : un conteneur « hidden » reste défilable par scrollIntoView,
+       et toute la coquille remontait (en-tête caché, bande vide en bas) dès qu'une page faisait
+       venir un bloc à l'écran (pastilles « à traiter » de la cellule). */
+    .pilotage { position: fixed; inset: 0; display: flex; flex-direction: column; overflow: hidden; overflow: clip;
                 background: var(--ac-bg, #f3f4f6); color: var(--ac-text, #1f2937); }
     .entete {
       flex: none; z-index: 10; display: flex; align-items: center; gap: 10px; flex-wrap: nowrap;

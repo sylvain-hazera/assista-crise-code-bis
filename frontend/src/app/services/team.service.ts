@@ -84,7 +84,7 @@ export class TeamService {
   }
 
   /** Crée une équipe à partir de bénévoles spontanés (offres d'aide), en un geste (23/11/2026). */
-  depuisOffres(corps: { nom: string; couleur?: string; description?: string; crise: string; offres: string[] }): Observable<Team> {
+  depuisOffres(corps: { nom: string; couleur?: string; description?: string; crise: string; offres: string[]; sans_benevoles?: boolean }): Observable<Team> {
     return this.http.post<Team>(`${this.url}/depuis-offres/`, corps);
   }
 

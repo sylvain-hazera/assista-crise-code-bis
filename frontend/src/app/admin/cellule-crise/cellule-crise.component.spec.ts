@@ -115,4 +115,68 @@ describe('CelluleCriseComponent', () => {
     (component as any).appliquerPostes({ postes: [], mes_postes: [], personne: true });
     expect(component.panneaux).toEqual({ COORDINATION: true, SOUTIEN: true, LOGISTIQUE: true });
   });
+
+  // ── 30/11/2026 : Coordination repliable, affectations détaillées, nouvelle équipe ──
+  it('les blocs de la Coordination se replient, gardent leur bulle et rouvrent depuis la pastille', () => {
+    component.criseId = 'c1';
+    component.panneaux = { COORDINATION: true, SOUTIEN: false, LOGISTIQUE: false };
+    component.equipes = [{ team: { id: 'eq-1', name: 'Alpha' } } as any];
+    component.dossiersEnAttente = [dossier('ac', { equipe: 'eq-1', equipe_nom: 'Alpha', latitude: 45.5, longitude: 4.5 }),
+                                   dossier('sig', { information: 'i1' })];
+    component.messagesUrgents = [{ event_id: 'm1', equipe_nom: 'Alpha', expediteur_nom: 'Léa', horodatage: '2026-11-30T10:00:00Z', texte: 'Mur fissuré' } as any];
+    (component as any).sousBlocsReplies = new Set<string>();
+    fixture.detectChanges();
+    const el: HTMLElement = fixture.nativeElement;
+    const titres = Array.from(el.querySelectorAll('h3.sous-bloc')).map(h => h.textContent!.replace(/\s+/g, ' ').trim());
+    expect(titres[0]).toContain('Messages urgents');           // les urgences en tête
+    expect(titres[1]).toContain('Affectations à confirmer');
+    expect(titres[1]).toContain('1');                           // la bulle du restant
+    expect(el.textContent).toContain('Mur fissuré');
+
+    component.basculerSousBloc('urgences');
+    fixture.detectChanges();
+    expect(el.textContent).not.toContain('Mur fissuré');
+    expect(el.querySelector('#bloc-urgences .bulle')?.textContent?.trim()).toBe('1');
+    component.allerA({ cle: 'urgences' } as any);
+    expect(component.sousBlocOuvert('urgences')).toBeTrue();
+  });
+
+  it('une affectation à confirmer se déplie comme un signalement : détail, carte, autre équipe', () => {
+    component.criseId = 'c1';
+    component.panneaux = { COORDINATION: true, SOUTIEN: false, LOGISTIQUE: false };
+    component.equipes = [{ team: { id: 'eq-1', name: 'Alpha' } } as any, { team: { id: 'eq-2', name: 'Bravo' } } as any];
+    component.dossiersEnAttente = [dossier('ac', { equipe: 'eq-1', equipe_nom: 'Alpha', latitude: 45.5, longitude: 4.5,
+                                                   description_origine: 'Cave inondée, deux personnes âgées' })];
+    (component as any).sousBlocsReplies = new Set<string>();
+    fixture.detectChanges();
+    const bloc = () => fixture.nativeElement.querySelector('#bloc-a-confirmer')!.nextElementSibling as HTMLElement;
+    const ligne = fixture.nativeElement.querySelector('#bloc-a-confirmer ~ table .ligne-fiche') as HTMLElement;
+    expect(ligne.querySelector('.affecter-suggere')?.textContent).toContain('Confirmer Alpha');
+    expect(Array.from(ligne.querySelectorAll('.autre-equipe option')).map(o => o.textContent)).toContain('Bravo');
+    (ligne.querySelector('.cellule-titre') as HTMLElement).click();
+    fixture.detectChanges();
+    expect(component.estOuvert('a-confirmer:ac')).toBeTrue();
+    expect(fixture.nativeElement.textContent).toContain('Cave inondée, deux personnes âgées');
+    expect(fixture.nativeElement.querySelector('.ligne-apercu app-minimap')).not.toBeNull();
+    expect(bloc()).toBeTruthy();
+  });
+
+  it('crée une équipe vide, puis une sous-équipe rattachée à son équipe de tête', () => {
+    const equipes = TestBed.inject(TeamService);
+    const creer = spyOn(equipes, 'depuisOffres').and.returnValue(of({ id: 'eq-9', name: 'Alpha — binôme 1' } as any));
+    const rattacher = spyOn(equipes, 'rattacherEquipe').and.returnValue(of({ id: 'eq-1' } as any));
+    spyOn(component as any, 'chargerEquipes');
+    component.criseId = 'crise-1';
+    const alpha = { id: 'eq-1', name: 'Alpha', color: '#ff0000' } as any;
+    component.equipes = [{ team: alpha } as any];
+    component.selectionBenevoles.add('b1');                     // une sélection en cours n'est pas emportée
+    component.ouvrirNouvelleEquipe(alpha);
+    expect(component.equipeBenevoles).toEqual(jasmine.objectContaining({ parente: 'eq-1', avecBenevoles: false, couleur: '#ff0000' }));
+    component.equipeBenevoles!.nom = 'Alpha — binôme 1';
+    component.creerEquipeBenevoles();
+    expect(creer).toHaveBeenCalledWith(jasmine.objectContaining({ crise: 'crise-1', offres: [], sans_benevoles: true }));
+    expect(rattacher).toHaveBeenCalledWith('eq-1', 'eq-9');
+    expect(component.selectionBenevoles.has('b1')).toBeTrue();
+    expect(component.equipeBenevoles).toBeNull();
+  });
 });

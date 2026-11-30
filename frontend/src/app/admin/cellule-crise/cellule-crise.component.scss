@@ -497,3 +497,24 @@
   .table-dense:not(.table-fiches) { display: block; overflow-x: auto; }
   .panneau-entete .tenir { margin-left: 0; }
 }
+
+/* Blocs repliables de la Coordination (30/11/2026) : titre, bulle du nombre restant, chevron. */
+.panneau-corps h3.sous-bloc { margin: 1rem 0 0.4rem; }
+.sous-bloc-entete {
+  display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.2rem 0.3rem 0.2rem 0; border: 0; background: none;
+  font: inherit; font-weight: 600; color: inherit; cursor: pointer; text-align: left; min-height: 36px;
+  .chevron { font-size: 20px; color: var(--ac-text-muted, #6b7280); }
+}
+.sous-bloc-entete:focus-visible { outline: 2px solid var(--brand-primary, #2563eb); outline-offset: 2px; border-radius: 6px; }
+.bulle {
+  min-width: 1.4rem; height: 1.4rem; padding: 0 0.4rem; border-radius: 999px; display: inline-flex; align-items: center;
+  justify-content: center; font-size: 0.75rem; font-weight: 700; background: #b45309; color: #fff;
+  &.critique { background: #b91c1c; }
+}
+.barre-confirmer { margin: 0 0 0.4rem; .secondaire { font-size: 0.8rem; padding: 0.3rem 0.7rem; border-radius: 6px;
+  border: 1px solid var(--brand-primary, #2563eb); background: #fff; color: var(--brand-primary, #2563eb); cursor: pointer; } }
+.barre-equipes { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; margin: 0 0 0.6rem; }
+.sous-equipe-de { font-size: 0.75rem; color: var(--ac-text-muted, #6b7280); }
+
+/* Un bloc atteint par une pastille s'arrête sous la barre « à traiter », qui reste collée en haut. */
+.panneau, h3.sous-bloc { scroll-margin-top: 4.5rem; }
