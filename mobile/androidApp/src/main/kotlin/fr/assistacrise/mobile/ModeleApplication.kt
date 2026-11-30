@@ -1585,7 +1585,7 @@ class ModeleApplication(private val app: Application) : ViewModel() {
      * de lire, c'est lui apprendre à couper les notifications.
      */
     private suspend fun veiller() {
-        app.notifications.presenter("ANDROID", BuildConfig.VERSION_NAME, app.alertes.autorisees)
+        app.notifications.presenter("ANDROID", BuildConfig.VERSION_NAME, app.alertes.autorisees, compte.value?.id.orEmpty())
         app.veille.relever(relire = false) { alerte ->
             val sousLesYeux = visible && when (alerte.genre) {
                 Alerte.Genre.MESSAGE -> ecran == Ecran.MESSAGERIE && equipeOuverte == alerte.cible

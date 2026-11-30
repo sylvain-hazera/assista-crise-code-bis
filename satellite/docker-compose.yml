@@ -345,7 +345,9 @@ services:
   # commande échoue proprement toute seule si le central est injoignable, voir sa docstring.
   sync-sortant:
     build: ../backend
-    command: ["sh", "-c", "while true; do python manage.py synchroniser_sortant; sleep ${SATELLITE_SYNC_SORTANT_INTERVALLE_S:-300}; done"]
+    # Boucle dans le processus (30/11/2026) : le jeton d'accès est réutilisé (core/jeton_central.py).
+    # Si le processus tombe, Docker le relance (restart: unless-stopped).
+    command: ["sh", "-c", "python manage.py synchroniser_sortant --boucle ${SATELLITE_SYNC_SORTANT_INTERVALLE_S:-300}"]
     environment:
       - DB_HOST=db
       - DB_NAME=assista-db
@@ -379,7 +381,9 @@ services:
   # transporte que des ordres d'envoi, elle est donc assez légère pour 30 s.
   sync-mesh:
     build: ../backend
-    command: ["sh", "-c", "while true; do python manage.py synchroniser_mesh; sleep ${SATELLITE_SYNC_MESH_INTERVALLE_S:-30}; done"]
+    # Boucle dans le processus (30/11/2026) : le jeton d'accès est réutilisé (core/jeton_central.py).
+    # Si le processus tombe, Docker le relance (restart: unless-stopped).
+    command: ["sh", "-c", "python manage.py synchroniser_mesh --boucle ${SATELLITE_SYNC_MESH_INTERVALLE_S:-30}"]
     environment:
       - DB_HOST=db
       - DB_NAME=assista-db
@@ -411,7 +415,9 @@ services:
   # renvoyés par /donnees/) restent hors périmètre de cette commande, voir sa docstring.
   sync-entrant:
     build: ../backend
-    command: ["sh", "-c", "while true; do python manage.py synchroniser_entrant; sleep ${SATELLITE_SYNC_ENTRANT_INTERVALLE_S:-300}; done"]
+    # Boucle dans le processus (30/11/2026) : le jeton d'accès est réutilisé (core/jeton_central.py).
+    # Si le processus tombe, Docker le relance (restart: unless-stopped).
+    command: ["sh", "-c", "python manage.py synchroniser_entrant --boucle ${SATELLITE_SYNC_ENTRANT_INTERVALLE_S:-300}"]
     environment:
       - DB_HOST=db
       - DB_NAME=assista-db

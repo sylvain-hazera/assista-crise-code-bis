@@ -9,6 +9,14 @@ import pytest
 import etat_connectivite as ec
 
 
+@pytest.fixture(autouse=True)
+def _jeton_oublie():
+    """Le jeton d'accès est gardé en mémoire d'un appel à l'autre : chaque test part sans."""
+    ec._jeton.update(valeur=None, obtenu=0.0)
+    yield
+    ec._jeton.update(valeur=None, obtenu=0.0)
+
+
 def _client_toujours_en_ligne():
     def handler(request):
         return httpx.Response(200, json={"ok": True})
@@ -185,3 +193,57 @@ async def test_ancien_central_sans_sonde_reste_en_ligne():
     # joignable -- le satellite ne doit pas se croire hors ligne pour autant.
     async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(404))) as client:
         assert await ec.verifier_une_fois(client) is True
+
+
+@pytest.mark.asyncio
+async def test_le_jeton_est_reutilise_et_oublie_apres_un_refus(monkeypatch):
+    """30/11/2026 : une connexion par signal de vie, c'était autant de passages par le WAF. Le
+    jeton est réutilisé ; un 401 le fait oublier, le signal suivant en redemande un."""
+    monkeypatch.setattr(ec, "SATELLITE_ID", "sat-1")
+    monkeypatch.setattr(ec, "SATELLITE_EMAIL", "x")
+    monkeypatch.setattr(ec, "SATELLITE_PASSWORD", "y")
+    connexions = []
+    refuser = {"oui": False}
+
+    def handler(request):
+        if request.url.path == "/api/token/":
+            connexions.append(1)
+            return httpx.Response(200, json={"access": f"j{len(connexions)}"})
+        if refuser["oui"]:
+            return httpx.Response(401, json={"detail": "jeton invalide"})
+        return httpx.Response(200, json={})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        assert await ec.signaler_contact(client)
+        assert await ec.signaler_contact(client)
+        assert len(connexions) == 1
+        refuser["oui"] = True
+        assert not await ec.signaler_contact(client)
+        refuser["oui"] = False
+        assert await ec.signaler_contact(client)
+        assert len(connexions) == 2
+
+
+@pytest.mark.asyncio
+async def test_le_jeton_est_renouvele_avant_son_expiration(monkeypatch):
+    monkeypatch.setattr(ec, "SATELLITE_ID", "sat-1")
+    monkeypatch.setattr(ec, "SATELLITE_EMAIL", "x")
+    monkeypatch.setattr(ec, "SATELLITE_PASSWORD", "y")
+    horloge = {"t": 1000.0}
+    monkeypatch.setattr(ec.time, "monotonic", lambda: horloge["t"])
+    connexions = []
+
+    def handler(request):
+        if request.url.path == "/api/token/":
+            connexions.append(1)
+            return httpx.Response(200, json={"access": "j"})
+        return httpx.Response(200, json={})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        await ec.signaler_contact(client)
+        horloge["t"] += ec.DUREE_JETON_S - 1
+        await ec.signaler_contact(client)
+        assert len(connexions) == 1
+        horloge["t"] += 2
+        await ec.signaler_contact(client)
+        assert len(connexions) == 2

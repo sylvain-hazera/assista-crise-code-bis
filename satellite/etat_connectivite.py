@@ -50,29 +50,46 @@ def lire_adresses_locales(fichier=None):
         return None
 
 
+# Le jeton d'accès est gardé en mémoire et réutilisé (30/11/2026) au lieu d'une connexion à
+# chaque signal de vie. Le central le fait vivre une heure : renouvelé au bout de 50 min, ou dès
+# un refus 401.
+DUREE_JETON_S = 50 * 60
+_jeton = {"valeur": None, "obtenu": 0.0}
+
+
+async def _jeton_d_acces(client: httpx.AsyncClient) -> str:
+    if _jeton["valeur"] and time.monotonic() - _jeton["obtenu"] < DUREE_JETON_S:
+        return _jeton["valeur"]
+    reponse = await client.post(
+        f"{CENTRAL_URL}/api/token/", json={"email": SATELLITE_EMAIL, "password": SATELLITE_PASSWORD},
+        timeout=TIMEOUT_VERIFICATION_SECONDES,
+    )
+    reponse.raise_for_status()
+    _jeton.update(valeur=reponse.json()["access"], obtenu=time.monotonic())
+    return _jeton["valeur"]
+
+
 async def signaler_contact(client: httpx.AsyncClient) -> bool:
-    """Connexion avec le compte de service du satellite puis signal de vie. Jamais d'exception :
-    un échec est journalisé et retenté au prochain intervalle."""
+    """Signal de vie avec le compte de service du satellite. Jamais d'exception : un échec est
+    journalisé et retenté au prochain intervalle."""
     if not (SATELLITE_ID and SATELLITE_EMAIL and SATELLITE_PASSWORD):
         return False
     try:
-        jeton = await client.post(
-            f"{CENTRAL_URL}/api/token/", json={"email": SATELLITE_EMAIL, "password": SATELLITE_PASSWORD},
-            timeout=TIMEOUT_VERIFICATION_SECONDES,
-        )
-        jeton.raise_for_status()
+        jeton = await _jeton_d_acces(client)
         corps = {"version_logicielle": VERSION_LOGICIELLE} if VERSION_LOGICIELLE else {}
         adresses = lire_adresses_locales()
         if adresses:
             corps["adresses_locales"] = adresses
         reponse = await client.post(
             f"{CENTRAL_URL}/api/satellites/{SATELLITE_ID}/contact/", json=corps,
-            headers={"Authorization": f"Bearer {jeton.json()['access']}"},
+            headers={"Authorization": f"Bearer {jeton}"},
             timeout=TIMEOUT_VERIFICATION_SECONDES,
         )
         reponse.raise_for_status()
         return True
     except (httpx.HTTPError, KeyError, ValueError) as exc:
+        if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 401:
+            _jeton["valeur"] = None
         logger.warning("Signal de vie au central refusé ou impossible : %s", exc)
         return False
 

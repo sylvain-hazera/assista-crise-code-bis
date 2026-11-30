@@ -5,9 +5,8 @@ satellite/docker-compose.yml), toujours tenté que le central soit vu en ligne o
 etat_connectivite.py (décision utilisateur du 2026-09-18 : la synchro sortante ne dépend pas de
 cet indicateur, elle échoue proprement toute seule si le central est injoignable).
 
-Un coup par exécution (pas de boucle interne) — la boucle vit dans le conteneur, pas ici, même
-esprit que les autres scripts satellite/ (etat_connectivite.py excepté, qui boucle lui-même
-pour des raisons historiques propres à son usage direct hors Docker)."""
+Un coup par exécution, ou en boucle avec `--boucle SECONDES` (30/11/2026) : le jeton d'accès est
+alors réutilisé d'un passage à l'autre au lieu d'une connexion par passage (core/jeton_central.py)."""
 import logging
 
 import requests
@@ -15,6 +14,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
+from core import jeton_central
 from core.models import EtatEvenementSynchronisation, EvenementSynchronisation
 
 logger = logging.getLogger(__name__)
@@ -33,10 +33,10 @@ def _serialiser_evenement(evenement):
     }
 
 
-class Command(BaseCommand):
+class Command(jeton_central.CommandeEnBoucle, BaseCommand):
     help = "Pousse les événements de synchronisation locale en attente vers le central."
 
-    def handle(self, *args, **options):
+    def un_passage(self, *args, **options):
         central_url = settings.SATELLITE_CENTRAL_URL
         satellite_id = settings.SATELLITE_ID
         email = settings.SATELLITE_EMAIL
@@ -59,12 +59,9 @@ class Command(BaseCommand):
         if not evenements and not sync_pieces.a_envoyer().exists():
             return
 
+        compte = jeton_central.pour(central_url, email, password)
         try:
-            reponse_token = requests.post(
-                f"{central_url.rstrip('/')}/api/token/", json={"email": email, "password": password}, timeout=15,
-            )
-            reponse_token.raise_for_status()
-            jeton = reponse_token.json()["access"]
+            jeton = compte.jeton()
         except requests.RequestException as exc:
             logger.warning("Synchronisation sortante échouée (%s) — retentée au prochain passage.", exc)
             self.stdout.write(f"Échec de connexion au central : {exc}")

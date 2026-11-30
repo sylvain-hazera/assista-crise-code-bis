@@ -3,8 +3,9 @@ import { appConfig } from './app/app.config';
 import { AppComponent } from './app/app.component';
 import { definirConfigInstance } from './app/shared/utils/config-instance';
 
-// Sur un satellite, /config-instance.json décrit l'instance (fond de carte local) ; sur le
-// central il n'existe pas (la page HTML renvoyée n'est pas du JSON) : configuration vide.
+// Sur un satellite, /config-instance.json décrit l'instance (fond de carte local, rendu par son
+// nginx) ; sur le central, c'est le fichier vide de public/ (30/11/2026 : son absence faisait une
+// erreur 404 à chaque chargement de page). Illisible ou absent : configuration vide.
 fetch('/config-instance.json', { cache: 'no-store' })
   .then(r => (r.ok ? r.json() : {}))
   .catch(() => ({}))

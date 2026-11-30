@@ -29,6 +29,7 @@ from django.apps import apps
 from django.conf import settings
 from django.core.management.base import BaseCommand
 
+from core import jeton_central
 from core.models import CanalMeshtastic, StatutMessageMesh
 
 logger = logging.getLogger(__name__)
@@ -44,10 +45,10 @@ CHAMPS_CANAL = (
 )
 
 
-class Command(BaseCommand):
+class Command(jeton_central.CommandeEnBoucle, BaseCommand):
     help = "Récupère et rapporte les messages mesh à émettre pour ce satellite."
 
-    def handle(self, *args, **options):
+    def un_passage(self, *args, **options):
         central_url = settings.SATELLITE_CENTRAL_URL
         satellite_id = settings.SATELLITE_ID
         email = settings.SATELLITE_EMAIL
@@ -60,13 +61,9 @@ class Command(BaseCommand):
             return
 
         base = central_url.rstrip('/')
+        compte = jeton_central.pour(base, email, password)
         try:
-            reponse_token = requests.post(
-                f"{base}/api/token/", json={"email": email, "password": password}, timeout=15,
-            )
-            reponse_token.raise_for_status()
-            jeton = reponse_token.json()["access"]
-            entetes = {"Authorization": f"Bearer {jeton}"}
+            entetes = {"Authorization": f"Bearer {compte.jeton()}"}
 
             reponse = requests.get(
                 f"{base}/api/satellites/{satellite_id}/mesh-a-emettre/", headers=entetes, timeout=30,
@@ -74,6 +71,7 @@ class Command(BaseCommand):
             reponse.raise_for_status()
             donnees = reponse.json()
         except requests.RequestException as exc:
+            compte.oublier_si_refuse(exc)
             # Central injoignable : rien à faire, on retentera. Jamais bloquant — le satellite
             # doit continuer à fonctionner coupé, c'est sa raison d'être.
             logger.warning("Récupération des messages mesh échouée (%s) — retentée au prochain passage.", exc)

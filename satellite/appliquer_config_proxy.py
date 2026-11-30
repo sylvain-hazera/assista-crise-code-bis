@@ -70,12 +70,22 @@ def ecrire_env(valeurs_completes):
     os.replace(fichier_tmp, FICHIER_ENV)
 
 
+# Le jeton d'accès est gardé en mémoire et réutilisé (30/11/2026) : une connexion par minute
+# pour lire une configuration qui ne change presque jamais, c'était 700 connexions en 12 h. Le
+# central le fait vivre une heure : on le renouvelle au bout de 50 min, ou dès un refus 401.
+DUREE_JETON_S = 50 * 60
+_jeton = {"valeur": None, "obtenu": 0.0}
+
+
 def authentifier():
+    if _jeton["valeur"] and time.monotonic() - _jeton["obtenu"] < DUREE_JETON_S:
+        return _jeton["valeur"]
     reponse = requests.post(
         f"{CENTRAL_URL}/api/token/", json={"email": SATELLITE_EMAIL, "password": SATELLITE_PASSWORD}, timeout=15,
     )
     reponse.raise_for_status()
-    return reponse.json()["access"]
+    _jeton.update(valeur=reponse.json()["access"], obtenu=time.monotonic())
+    return _jeton["valeur"]
 
 
 def config_attendue(jeton):
@@ -119,6 +129,8 @@ def verifier_une_fois():
         jeton = authentifier()
         config_centrale = config_attendue(jeton)
     except requests.RequestException as exc:
+        if getattr(getattr(exc, "response", None), "status_code", None) == 401:
+            _jeton["valeur"] = None
         logger.warning("Central injoignable (%s) — retenté au prochain passage.", exc)
         return
 

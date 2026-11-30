@@ -14,7 +14,7 @@ class FakeReponse:
 
     def raise_for_status(self):
         if self.status_code >= 400:
-            raise acp.requests.HTTPError(f"HTTP {self.status_code}")
+            raise acp.requests.HTTPError(f"HTTP {self.status_code}", response=self)
 
     def json(self):
         return self._data
@@ -26,6 +26,8 @@ def _config_defaut(monkeypatch, tmp_path):
     monkeypatch.setattr(acp, "SATELLITE_PASSWORD", "secret")
     monkeypatch.setattr(acp, "MESHCORE_COMPAGNON_ID", "compagnon-1")
     monkeypatch.setattr(acp, "FICHIER_ENV", str(tmp_path / ".env"))
+    # Le jeton d'accès est gardé en mémoire d'un passage à l'autre : chaque test part sans.
+    acp._jeton.update(valeur=None, obtenu=0.0)
 
 
 def test_lire_env_puis_ecrire_env_round_trip(tmp_path):
@@ -119,3 +121,19 @@ def test_recreer_proxy_invoque_docker_compose_up_no_deps(monkeypatch, tmp_path):
     monkeypatch.setattr(acp.subprocess, "run", fake_run)
     acp.recreer_proxy()
     assert appels == [["docker", "compose", "up", "-d", "--no-deps", "meshcore-proxy"]]
+
+
+def test_le_jeton_est_reutilise_d_un_passage_a_l_autre_et_oublie_apres_un_refus(monkeypatch):
+    """30/11/2026 : une connexion par minute pour une configuration qui ne change presque
+    jamais. Le jeton est réutilisé ; un 401 le fait oublier."""
+    connexions, statut = [], {"code": 200}
+    monkeypatch.setattr(acp.requests, "post", lambda *a, **k: connexions.append(1) or FakeReponse({"access": "jeton"}))
+    monkeypatch.setattr(acp.requests, "get", lambda *a, **k: FakeReponse({}, status=statut["code"]))
+    acp.verifier_une_fois()
+    acp.verifier_une_fois()
+    assert len(connexions) == 1
+    statut["code"] = 401
+    acp.verifier_une_fois()
+    statut["code"] = 200
+    acp.verifier_une_fois()
+    assert len(connexions) == 2

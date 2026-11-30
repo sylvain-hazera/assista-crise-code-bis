@@ -11,6 +11,9 @@ import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.SetSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /**
  * Mes notifications, et ce que ce téléphone doit encore en dire au serveur.
@@ -22,6 +25,7 @@ import kotlinx.serialization.json.Json
 class DepotNotifications(
     private val api: ClientApi,
     private val magasin: Magasin,
+    private val horloge: TimeSource = TimeSource.Monotonic,
     /** Tire un identifiant d'installation au hasard. Aucun identifiant du matériel. */
     private val nouvelIdentifiant: () -> String,
 ) {
@@ -47,8 +51,25 @@ class DepotNotifications(
     suspend fun installation(): String =
         magasin.lire(FICHIER_INSTALLATION) ?: nouvelIdentifiant().also { magasin.ecrire(FICHIER_INSTALLATION, it) }
 
-    suspend fun presenter(plateforme: String, version: String, notificationsAutorisees: Boolean): Reponse<Unit> =
-        api.presenterAppareil(installation(), plateforme, version, notificationsAutorisees)
+    /** Ce qui a été dit au serveur la dernière fois, et quand (en mémoire seulement : au
+     * redémarrage de l'application, le téléphone se présente de nouveau). */
+    private var dejaPresente: Pair<String, TimeMark>? = null
+
+    /**
+     * Le téléphone se présente au serveur. À chaque relève jusqu'au 30/11/2026, soit une requête
+     * et une ligne de main courante par minute et par téléphone pour dire la même chose : il ne
+     * se présente plus que si quelque chose a changé (version, autorisation des notifications,
+     * compte) ou toutes les 30 min, ce qui suffit à « vu pour la dernière fois » (le serveur
+     * compte en jours qui est joignable).
+     */
+    suspend fun presenter(plateforme: String, version: String, notificationsAutorisees: Boolean, compte: String = ""): Reponse<Unit> {
+        val installation = installation()
+        val signature = "$installation|$plateforme|$version|$notificationsAutorisees|$compte"
+        dejaPresente?.let { (s, quand) -> if (s == signature && quand.elapsedNow() < PRESENTATION_MAX) return Reponse.Ok(Unit) }
+        val r = api.presenterAppareil(installation, plateforme, version, notificationsAutorisees)
+        dejaPresente = if (r is Reponse.Ok) signature to horloge.markNow() else null
+        return r
+    }
 
     /** Envoie les accusés qui attendent, puis relit la liste. */
     suspend fun rafraichir(): Reponse<Unit> {
@@ -98,6 +119,7 @@ class DepotNotifications(
 
     /** À la déconnexion. L'identifiant d'installation, lui, reste : c'est celui du téléphone. */
     suspend fun toutEffacer() {
+        dejaPresente = null
         api.oublierAppareil(installation())
         magasin.effacer(FICHIER); magasin.effacer(FICHIER_ACCUSES)
         _notifications.value = emptyList()
@@ -115,5 +137,7 @@ class DepotNotifications(
         const val FICHIER_ACCUSES = "notifications-accuses"
         const val FICHIER_INSTALLATION = "installation"
         val FORME_ACCUSES = MapSerializer(String.serializer(), SetSerializer(String.serializer()))
+        /** Sans changement, le téléphone se présente de nouveau au bout de 30 min. */
+        val PRESENTATION_MAX = 30.minutes
     }
 }

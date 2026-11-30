@@ -32,6 +32,7 @@ import requests
 from django.conf import settings
 from django.core.management.base import BaseCommand
 
+from core import jeton_central
 from core.models import EtatEvenementSynchronisation, EvenementSynchronisation
 
 logger = logging.getLogger(__name__)
@@ -84,10 +85,10 @@ def appliquer_objet_mutable(apps_get_model, nom_modele, item):
     return "applique"
 
 
-class Command(BaseCommand):
+class Command(jeton_central.CommandeEnBoucle, BaseCommand):
     help = "Applique localement le rafraîchissement central -> local (SatelliteViewSet.donnees)."
 
-    def handle(self, *args, **options):
+    def un_passage(self, *args, **options):
         central_url = settings.SATELLITE_CENTRAL_URL
         satellite_id = settings.SATELLITE_ID
         email = settings.SATELLITE_EMAIL
@@ -100,12 +101,9 @@ class Command(BaseCommand):
             return
 
         base = f"{central_url.rstrip('/')}/api/satellites/{satellite_id}"
+        compte = jeton_central.pour(central_url, email, password)
         try:
-            reponse_token = requests.post(
-                f"{central_url.rstrip('/')}/api/token/", json={"email": email, "password": password}, timeout=15,
-            )
-            reponse_token.raise_for_status()
-            jeton = reponse_token.json()["access"]
+            jeton = compte.jeton()
         except requests.RequestException as exc:
             logger.warning("Synchronisation entrante échouée (%s) — retentée au prochain passage.", exc)
             self.stdout.write(f"Échec de connexion au central : {exc}")
@@ -130,6 +128,7 @@ class Command(BaseCommand):
                 )
                 reponse.raise_for_status()
             except requests.RequestException as exc:
+                compte.oublier_si_refuse(exc)
                 logger.warning("Synchronisation entrante %s échouée (%s) — retentée au prochain passage.", environnement, exc)
                 self.stdout.write(f"Échec de la synchronisation {environnement} : {exc}")
                 continue

@@ -37,6 +37,17 @@ def _inscription_sans_controle_anti_robot(settings):
 
 
 @pytest.fixture(autouse=True)
+def _jetons_centraux_oublies():
+    """Les synchronisations du satellite gardent leur jeton d'accès en mémoire tout au long du
+    processus (core/jeton_central.py, 30/11/2026). Chaque test repart sans : sinon un jeton
+    obtenu par un test servirait au suivant, qui ne verrait jamais sa propre connexion."""
+    from core import jeton_central
+    jeton_central._jetons.clear()
+    yield
+    jeton_central._jetons.clear()
+
+
+@pytest.fixture(autouse=True)
 def _reset_geo_resolution_budget():
     """core.geo_lookup._budget est un threading.local posé par GeoResolutionBudgetMiddleware à
     CHAQUE requête HTTP réelle (donc jamais un problème en production) — mais pytest exécute
