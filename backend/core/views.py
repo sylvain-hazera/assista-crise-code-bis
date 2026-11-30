@@ -21606,6 +21606,11 @@ class CompagnonMeshCoreViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelView
                 defaults={**defaults, 'environment': get_active_environment(request)},
             )
             synchronises += 1
+            if 'location' in defaults:
+                # Nœud personnel d'un intervenant sans contact data : la radio prend le relais.
+                from .relais_radio import position_radio_recue
+                for uid in NoeudMeshUtilisateur.objects.filter(actif=True, pubkey_hex=pubkey_hex).values_list('utilisateur_id', flat=True):
+                    position_radio_recue(uid, defaults['location'], get_active_environment(request))
 
             # Import automatique des répéteurs détectés — avant ce correctif, il fallait
             # cliquer "Importer" manuellement (voir relaisDetectes côté front), sans protection
@@ -21635,18 +21640,20 @@ class CompagnonMeshCoreViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelView
         d'utilisateurs membres d'une équipe dont la mission courante est EN_COURS. En dehors
         d'une mission, aucun nœud personnel n'est suivi activement — voir doc de conception
         « Maillage Terrain »."""
+        # Depuis le 30/11/2026 (core/relais_radio.py) : seulement quand le contact data avec le
+        # téléphone est perdu depuis 5 min (ou que la personne n'a pas l'application), une fois
+        # toutes les 5 min au plus par nœud ; engagement déclaré compris. Le pont appelle chaque
+        # minute : la première demande part 5 à 6 min après la perte du contact.
+        from .relais_radio import a_interroger, utilisateurs_engages_q
         compagnon = self.get_object()
         pubkeys_connus = compagnon.contacts.values_list('pubkey_hex', flat=True)
-        pubkeys_cibles = (
-            NoeudMeshUtilisateur.objects.filter(
-                actif=True,
-                pubkey_hex__in=list(pubkeys_connus),
-                utilisateur__teams__mission_active__statut=Mission.Statut.EN_COURS,
-            )
-            .values_list('pubkey_hex', flat=True)
+        paires = (
+            NoeudMeshUtilisateur.objects.filter(actif=True, pubkey_hex__in=list(pubkeys_connus))
+            .filter(utilisateurs_engages_q())
+            .values_list('pubkey_hex', 'utilisateur_id')
             .distinct()
         )
-        return Response({'pubkeys': sorted(pubkeys_cibles)})
+        return Response({'pubkeys': a_interroger(list(paires))})
 
     @action(detail=True, methods=['get'], url_path='canaux-a-provisionner')
     def canaux_a_provisionner(self, request, pk=None):
@@ -22860,11 +22867,28 @@ class CompagnonMeshtasticViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelVi
         # Ces deux actions livrent des SECRETS en clair (mot de passe MQTT, clé privée X25519) :
         # « authentifié » ne suffit pas, voir EstComptePont.
         if self.action in ('avec_cle_privee', 'actifs_avec_identifiants', 'annuaire_cles',
-                           'rapporter_telemetrie'):
+                           'rapporter_telemetrie', 'positions_a_demander'):
             return [EstComptePont()]
         if self.action == 'tableau':
             return [PeutAccederRadio()]
         return [permissions.IsAuthenticated()]
+
+    @action(detail=True, methods=['get'], url_path='positions-a-demander')
+    def positions_a_demander(self, request, pk=None):
+        """Nœuds personnels à qui demander leur position par radio (30/11/2026,
+        core/relais_radio.py) : intervenants engagés dont le contact data est perdu depuis
+        5 min (ou sans application), entendus par CE companion, une fois toutes les 5 min au
+        plus. Le pont appelle chaque minute."""
+        from .relais_radio import a_interroger, utilisateurs_engages_q
+        compagnon = self.get_object()
+        entendus = ContactMeshtastic.objects.filter(compagnon=compagnon).values_list('node_num', flat=True)
+        paires = (
+            NoeudUtilisateurMeshtastic.objects.filter(actif=True, node_num__in=list(entendus))
+            .filter(utilisateurs_engages_q())
+            .values_list('node_num', 'utilisateur_id')
+            .distinct()
+        )
+        return Response({'noeuds': a_interroger(list(paires))})
 
     @action(detail=True, methods=['get'], url_path='annuaire-cles')
     def annuaire_cles(self, request, pk=None):
@@ -23201,6 +23225,11 @@ class CompagnonMeshtasticViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelVi
                 defaults={**defaults, 'environment': get_active_environment(request)},
             )
             synchronises += 1
+            if 'location' in defaults:
+                # Nœud personnel d'un intervenant sans contact data : la radio prend le relais.
+                from .relais_radio import position_radio_recue
+                for uid in NoeudUtilisateurMeshtastic.objects.filter(actif=True, node_num=node_num).values_list('utilisateur_id', flat=True):
+                    position_radio_recue(uid, defaults['location'], get_active_environment(request))
 
         return Response({'synchronises': synchronises})
 

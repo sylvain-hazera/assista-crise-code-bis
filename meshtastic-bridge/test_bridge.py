@@ -712,3 +712,28 @@ class TestTamponGardeSiCentralCoupe(unittest.TestCase):
         tampon.remettre([{"node_num": 1}] * 6000, compteurs)
         self.assertEqual(len(tampon.mesures), 5000)
         self.assertEqual(sum(tampon.compteurs.values()), 2)
+
+
+class TestDemandePosition(unittest.TestCase):
+    """Relais radio de la position (30/11/2026) : la demande que le firmware reconnaît."""
+
+    def test_demande_adressee_avec_reponse_attendue(self):
+        import crypto
+        paquet = bridge.construire_demande_position(_compagnon(), "Equipe", {"psk": PSK}, 0x1A2B3C4D)
+        self.assertEqual(paquet.to, 0x1A2B3C4D)
+        data = mesh_pb2.Data()
+        data.ParseFromString(crypto.dechiffrer(PSK, paquet.id, getattr(paquet, "from"), bytes(paquet.encrypted)))
+        self.assertEqual(data.portnum, portnums_pb2.PortNum.POSITION_APP)
+        self.assertTrue(data.want_response)
+        self.assertTrue(data.bitfield & bridge.BITFIELD_WANT_RESPONSE)
+        position = mesh_pb2.Position(); position.ParseFromString(data.payload)
+        self.assertEqual(position.latitude_i, 0)                  # on ne donne pas la nôtre
+
+    def test_demander_position_prend_le_canal_ou_le_noeud_a_ete_entendu(self):
+        echange, _ = _echange()
+        publies = []
+        echange.publier = lambda canal_nom, paquet: publies.append((canal_nom, paquet.to))
+        echange.annuaire.entendu(0x1A2B3C4D, "Equipe")
+        import asyncio
+        self.assertTrue(asyncio.run(echange.demander_position(0x1A2B3C4D)))
+        self.assertEqual(publies, [("Equipe", 0x1A2B3C4D)])

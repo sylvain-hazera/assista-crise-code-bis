@@ -60,13 +60,23 @@ class EcouteSonnette(private val app: Application) {
 
     private suspend fun tenir() {
         var attente = 2_000L
+        var fermeeDepuis: Long? = null
         while (portee.isActive) {
             val racine = app.serveur.urlApi()
             val sansSonnette = absente?.takeIf { it.first == racine && it.second > System.currentTimeMillis() }
             if (app.session.compte.value == null || sansSonnette != null) { numeros.oublier(); delay(60_000); continue }
             val debut = System.currentTimeMillis()
-            val r = app.sonnette.ecouter(surOuverte = { _ouverte.value = true }) { coup -> traiter(coup) }
+            val r = app.sonnette.ecouter(surOuverte = {
+                _ouverte.value = true
+                // Plus de 5 min sans contact data : le serveur a pu passer par la radio (relais
+                // radio de la position) ; on lui redonne la position du téléphone sans attendre.
+                if (fermeeDepuis?.let { System.currentTimeMillis() - it > 5 * 60_000L } == true) {
+                    portee.launch { runCatching { app.suivi.envoyerLaProchaine() } }
+                }
+                fermeeDepuis = null
+            }) { coup -> traiter(coup) }
             _ouverte.value = false
+            if (fermeeDepuis == null) fermeeDepuis = System.currentTimeMillis()
             val tenue = System.currentTimeMillis() - debut
             when {
                 r is Reponse.Refus && (r.code == 404 || r.code == 405) -> { absente = racine to System.currentTimeMillis() + ABSENTE_MS; numeros.oublier() }

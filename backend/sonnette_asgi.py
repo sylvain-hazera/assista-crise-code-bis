@@ -49,6 +49,27 @@ _distributeur = None
 _lecture = None
 
 
+_vus: dict[str, float] = {}
+
+
+async def _noter_vu(uid):
+    """Contact data vivant (core/relais_radio.py) : noté à l'ouverture puis au plus une fois par
+    minute et par personne. Sans nouvelle depuis 5 min, sa position est demandée par radio."""
+    global _lecture
+    maintenant = time.time()
+    if maintenant - _vus.get(uid, 0) < 60:
+        return
+    _vus[uid] = maintenant
+    if len(_vus) > 100_000:
+        _vus.clear()
+    try:
+        if _lecture is None:
+            _lecture = aioredis.Redis.from_url(os.environ["SONNETTE_REDIS_URL"])
+        await _lecture.set(f"sonnette-vu:{uid}", str(maintenant), ex=12 * 3600)
+    except Exception:
+        pass
+
+
 async def _compteur_actuel(uid):
     """Le numéro du dernier coup de sonnette de cette personne : le téléphone qui retrouve un
     numéro plus loin que le dernier reçu sait qu'il a manqué quelque chose pendant la coupure."""
@@ -175,6 +196,7 @@ async def app(scope, receive, send):
         await send({"type": "http.response.start", "status": 200, "headers": [
             (b"content-type", b"text/event-stream"), (b"cache-control", b"no-cache"),
             (b"x-accel-buffering", b"no")]})
+        await _noter_vu(uid)
         n = await _compteur_actuel(uid)
         etat = f"retry: 5000\n: ouverte\n\nevent: etat\ndata: {json.dumps({'sujet': 'etat', 'n': n})}\n\n"
         await send({"type": "http.response.body", "body": etat.encode(), "more_body": True})
@@ -187,6 +209,7 @@ async def app(scope, receive, send):
                 donnees = await asyncio.wait_for(file.get(), timeout=min(BATTEMENT_S, reste))
             except asyncio.TimeoutError:
                 await send({"type": "http.response.body", "body": b": .\n\n", "more_body": True})
+                await _noter_vu(uid)
                 continue
             if donnees is None:
                 break

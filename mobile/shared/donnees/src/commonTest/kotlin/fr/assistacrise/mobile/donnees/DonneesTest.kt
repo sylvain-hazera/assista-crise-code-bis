@@ -558,21 +558,32 @@ class SuiviTest {
         assertEquals(banc.maintenant, relance.etat.value.depuis)
     }
 
+    @Test fun auRetourDeLaDataLaProchainePositionPartToutDeSuite() = runTest {
+        val banc = banc(); val suivi = suivi(banc)
+        banc.api.connecter("c@exemple.fr", "secret")
+        suivi.consentir(true); suivi.demarrerSiBesoin(listOf(engagee))
+        assertTrue(suivi.relever(releve(45.7500, 0)))
+        assertTrue(!suivi.relever(releve(45.7500, 60_000)))            // immobile : pas avant 30 min
+        suivi.envoyerLaProchaine()                                      // la data revient
+        assertTrue(suivi.relever(releve(45.7500, 70_000)))
+    }
+
     @Test fun laCadenceSuitLeDeplacementEtSeuleLaDernierePositionAttend() = runTest {
         val banc = banc(); val suivi = suivi(banc)
         banc.api.connecter("c@exemple.fr", "secret")
         suivi.consentir(true); suivi.demarrerSiBesoin(listOf(engagee))
-        // Une position toutes les 5 min au plus, en mouvement comme à l'arrêt (30/11/2026).
+        // Toutes les 5 min en mouvement, toutes les 30 min à l'arrêt (30/11/2026).
         assertTrue(suivi.relever(releve(45.7500, 0)))                  // premier relevé
         assertTrue(!suivi.relever(releve(45.7600, 60_000)))            // trop tôt, même loin
         assertTrue(!suivi.relever(releve(45.7510, 4 * 60_000)))        // en mouvement, mais 4 min
-        assertTrue(suivi.relever(releve(45.7510, 5 * 60_000)))         // 5 min : part
-        assertTrue(suivi.relever(releve(45.7510, 10 * 60_000)))        // immobile : 5 min de plus
+        assertTrue(suivi.relever(releve(45.7510, 5 * 60_000)))         // 111 m en 5 min : part
+        assertTrue(!suivi.relever(releve(45.7510, 20 * 60_000)))       // immobile depuis 15 min
+        assertTrue(suivi.relever(releve(45.7511, 35 * 60_000)))        // immobile, mais 30 min
         // Trois relevés retenus, une seule action en file : la dernière.
         assertEquals(1, banc.file.actions.value.size)
         assertEquals(1, banc.synchro.envoyerLaFile(force = true))
         val corps = banc.demandes.last().corps()
-        assertEquals("45.751", corps.getValue("latitude").jsonPrimitive.content)
+        assertEquals("45.7511", corps.getValue("latitude").jsonPrimitive.content)
     }
 }
 

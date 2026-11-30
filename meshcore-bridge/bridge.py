@@ -65,11 +65,12 @@ RECONNECT_DELAY_SECONDS = int(os.environ.get("RECONNECT_DELAY_SECONDS", "10"))
 # défaut plutôt qu'un aller simple.
 MESSAGE_SEND_MAX_ATTEMPTS = int(os.environ.get("MESSAGE_SEND_MAX_ATTEMPTS", "3"))
 CONTACTS_SYNC_INTERVAL_SECONDS = int(os.environ.get("CONTACTS_SYNC_INTERVAL_SECONDS", "300"))
-# Même cadence par défaut que la synchro de contacts : suivi de position actif pendant une
-# mission EN_COURS (voir boucle_positions_missions) — interroge activement (req_telemetry,
-# BinaryReqType.TELEMETRY) chaque nœud personnel concerné, ce qui sollicite sa radio/batterie,
-# d'où un intervalle prudent plutôt qu'un rafraîchissement continu.
-POSITIONS_MISSIONS_POLL_INTERVAL_SECONDS = int(os.environ.get("POSITIONS_MISSIONS_POLL_INTERVAL_SECONDS", "300"))
+# Relais radio de la position (30/11/2026, backend core/relais_radio.py) : le serveur ne rend un
+# nœud personnel que si le contact data avec le téléphone de son porteur engagé est perdu depuis
+# 5 min (ou s'il n'a pas l'application), et au plus une fois toutes les 5 min par nœud. On lui
+# demande donc la liste chaque minute (300 s auparavant, quand il rendait tous les nœuds en
+# mission) : la première demande part 5 à 6 min après la perte du contact.
+POSITIONS_MISSIONS_POLL_INTERVAL_SECONDS = int(os.environ.get("POSITIONS_MISSIONS_POLL_INTERVAL_SECONDS", "60"))
 # Canaux d'équipe (voir TeamViewSet.provisionner_canal_meshcore) : un canal se configure
 # localement sur l'appareil (set_channel), jamais à distance — ce pont doit donc le faire pour
 # le companion partagé auquel il est connecté. Slots 1..CANAL_IDX_MAX sondés pour trouver un

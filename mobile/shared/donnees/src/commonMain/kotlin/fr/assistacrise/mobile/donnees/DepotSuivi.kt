@@ -58,6 +58,16 @@ class DepotSuivi(
     /** Reprise à la main, après un arrêt à la main. */
     suspend fun reprendre() = garder(_etat.value.copy(engagementArrete = null))
 
+    /**
+     * Retour de la data après une coupure (30/11/2026) : pendant la coupure, le serveur a pu
+     * prendre la position par la radio ; la prochaine position du téléphone part donc tout de
+     * suite, sans attendre les 5 ou 30 min habituelles.
+     */
+    suspend fun envoyerLaProchaine() {
+        val etat = _etat.value
+        if (etat.actif && etat.dernierEnvoi != null) garder(etat.copy(dernierEnvoi = null))
+    }
+
     /** Un relevé arrive du GPS : il part dans la file s'il le mérite. @return vrai s'il est retenu. */
     suspend fun relever(releve: Releve): Boolean {
         val etat = _etat.value

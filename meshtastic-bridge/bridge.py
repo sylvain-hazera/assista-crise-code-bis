@@ -110,6 +110,8 @@ NODEINFO_ANNONCE_INTERVAL_SECONDS = int(os.environ.get("NODEINFO_ANNONCE_INTERVA
 # demandeur en moins de douze heures (NodeInfoModule.cpp), redemander plus tôt ne sert à rien.
 CLES_ANNUAIRE_INTERVALLE_S = int(os.environ.get("CLES_ANNUAIRE_INTERVALLE_S", "600"))
 CLES_DEMANDE_CADENCE_S = int(os.environ.get("CLES_DEMANDE_CADENCE_S", "30"))
+# Relais radio de la position (30/11/2026) : liste demandée au serveur chaque minute.
+RELAIS_POSITIONS_INTERVALLE_S = int(os.environ.get("RELAIS_POSITIONS_INTERVALLE_S", "60"))
 CLES_DEMANDE_PAR_NOEUD_S = int(os.environ.get("CLES_DEMANDE_PAR_NOEUD_S", str(12 * 3600)))
 CLES_REPONSE_PAR_NOEUD_S = int(os.environ.get("CLES_REPONSE_PAR_NOEUD_S", "600"))
 # Data.bitfield, tel que le firmware le pose sur tout paquet qu'il émet (Router.h).
@@ -291,6 +293,12 @@ class DjangoClient:
         if not contacts:
             return
         await self._request("POST", f"/compagnons-meshtastic/{compagnon_id}/synchroniser-contacts/", json={"contacts": contacts})
+
+    async def positions_a_demander(self, compagnon_id):
+        """Nœuds personnels d'intervenants sans contact data depuis 5 min (30/11/2026,
+        CompagnonMeshtasticViewSet.positions_a_demander, backend core/relais_radio.py)."""
+        response = await self._request("GET", f"/compagnons-meshtastic/{compagnon_id}/positions-a-demander/")
+        return response.json().get("noeuds", [])
 
     async def annuaire_cles(self, compagnon_id):
         """Clés déjà connues et nœuds à qui la demander (CompagnonMeshtasticViewSet.annuaire_cles)."""
@@ -800,6 +808,25 @@ def _poser_charge(paquet, data, canal_nom, canal, compagnon):
         paquet.encrypted = chiffre
 
 
+def construire_demande_position(compagnon, canal_nom, canal, destinataire):
+    """Demande sa position à un nœud (30/11/2026) : un paquet POSITION_APP adressé, sans
+    position, avec demande de réponse -- ce que font l'application officielle et la
+    bibliothèque Python (sendPosition(..., wantResponse=True)). Le module de position du
+    firmware y répond par la sienne, qui revient par le chemin habituel (POSITION_APP reçu)."""
+    data = mesh_pb2.Data(portnum=portnums_pb2.PortNum.POSITION_APP, payload=mesh_pb2.Position().SerializeToString())
+    data.want_response = True
+    data.bitfield = BITFIELD_OK_TO_MQTT | BITFIELD_WANT_RESPONSE
+    paquet = mesh_pb2.MeshPacket()
+    setattr(paquet, "from", compagnon["node_num"])
+    paquet.to = destinataire
+    paquet.id = random.randint(1, 0xFFFFFFFF)
+    paquet.hop_limit = 7
+    paquet.hop_start = 7
+    paquet.want_ack = False
+    _poser_charge(paquet, data, canal_nom, canal, compagnon)
+    return paquet
+
+
 def construire_identite(compagnon, canal_nom, canal, cle_publique_hex, destinataire=None,
                         demander_reponse=False, en_reponse_a=0):
     """Notre NodeInfo : diffusé à tous, adressé à un nœud en lui demandant le sien
@@ -891,6 +918,31 @@ class EchangeCles:
         logger.info("[%s] Identité présentée à %08x, la sienne demandée (canal '%s').",
                     self._nom, node_num, canal_nom)
         return True
+
+    async def demander_position(self, node_num):
+        """Sur le canal où ce nœud a été entendu, sinon le canal principal."""
+        canal_nom = self.annuaire.canal_de(node_num)
+        if canal_nom is None or self.registre.get(canal_nom) is None:
+            canal_nom = self.registre.nom_principal()
+        if canal_nom is None or self.publier is None:
+            return False
+        paquet = construire_demande_position(self.compagnon, canal_nom, self.registre.get(canal_nom), node_num)
+        await asyncio.to_thread(self.publier, canal_nom, paquet)
+        logger.info("[%s] Position demandée à %08x par radio (canal '%s') : contact data perdu.",
+                    self._nom, node_num, canal_nom)
+        return True
+
+    async def boucle_relais_positions(self, django):
+        """Relais radio de la position (30/11/2026) : chaque minute, le serveur dit à quels nœuds
+        personnels demander leur position -- intervenants engagés sans contact data depuis
+        5 min ; lui-même n'en rend chacun qu'une fois toutes les 5 min."""
+        while True:
+            try:
+                for node_num in await django.positions_a_demander(self.compagnon["id"]):
+                    await self.demander_position(int(node_num))
+            except Exception:
+                logger.exception("[%s] Échec du cycle de relais radio des positions.", self._nom)
+            await asyncio.sleep(RELAIS_POSITIONS_INTERVALLE_S)
 
     async def boucle(self, django):
         """Recharge l'annuaire toutes les dix minutes ; une demande au plus par tour, pour ne
@@ -1881,6 +1933,7 @@ async def _executer_compagnon_mqtt(django, compagnon):
             boucle_annonce_position(mqtt_client, compagnon, registre),
             boucle_annonce_identite(mqtt_client, compagnon, registre, compagnon["x25519_public_key_hex"]),
             echange.boucle(django),
+            echange.boucle_relais_positions(django),
         )
     finally:
         mqtt_client.loop_stop()

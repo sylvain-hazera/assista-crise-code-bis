@@ -69,8 +69,8 @@ object ReglesSuivi {
      * continue d'écouter plus souvent sur le téléphone : la distance parcourue reste juste. */
     const val INTERVALLE_MIN_MS = 5 * 60_000L
 
-    /** À l'arrêt, on confirme tout de même sa présence à ce rythme. */
-    const val INTERVALLE_IMMOBILE_MS = 5 * 60_000L
+    /** À l'arrêt, on confirme tout de même sa présence à ce rythme : 30 min (30/11/2026). */
+    const val INTERVALLE_IMMOBILE_MS = 30 * 60_000L
 
     /** En deçà, on considère que la personne n'a pas bougé (bruit du GPS). */
     const val DEPLACEMENT_MIN_M = 25.0
