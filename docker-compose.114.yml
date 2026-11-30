@@ -50,6 +50,22 @@ services:
     user: root
     env_file:
       - { path: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/waf.env", format: raw }
+    # Reglages de capacite (30/11/2026, mesures sur une copie du WAF) : le cout est fixe par
+    # requete (regles OWASP, ~1 ms de processeur, meme pour une requete vide) ; ces reglages ne le
+    # baissent pas, ils evitent du travail inutile. `environment` l'emporte sur waf.env.
+    #  - KEEPALIVE_TIMEOUT 120s : l'application releve le serveur toutes les 60 s ; a 60 s, nginx
+    #    fermait la connexion juste avant et chaque releve refaisait la poignee de main TLS
+    #    (mesure : -30 % de debit sans reutilisation des connexions).
+    #  - MODSEC_RESP_BODY_ACCESS Off : seules les pages HTML etaient lues (le JSON de l'API ne
+    #    l'est pas) ; aucune regle de blocage n'en depend en paranoia 1.
+    #  - WORKER_CONNECTIONS + nofile : place pour les connexions gardees ouvertes plus longtemps
+    #    (1024 descripteurs par processus nginx jusqu'ici).
+    environment:
+      KEEPALIVE_TIMEOUT: 120s
+      MODSEC_RESP_BODY_ACCESS: "Off"
+      WORKER_CONNECTIONS: "4096"
+    ulimits:
+      nofile: { soft: 65536, hard: 65536 }
     ports: ["80:8080", "443:8443"]
     volumes:
       - ./proxy/waf-fix-log-symlinks.sh:/docker-entrypoint.d/99-fix-log-symlinks.sh
