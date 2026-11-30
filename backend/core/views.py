@@ -1400,17 +1400,20 @@ class DossierViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
                         | Q(information__in=Information.objects.filter(_information_zone_resolver(niveau, code)))
                         | Q(**{f"equipe__institution__{champ}": code})
                     )
-                return filter_queryset_to_viewer_zone(
-                    self.request, qs, resolver=dossier_zone_resolver,
-                ).distinct()
+                from .requetes import sans_doublons_de
+                return sans_doublons_de(qs, filter_queryset_to_viewer_zone(
+                    self.request, Dossier._base_manager.filter(environment=environment),
+                    resolver=dossier_zone_resolver,
+                ))
             return qs
         # Un chef d'équipe de terrain (leader/régulateur d'une équipe) doit voir TOUS les
         # dossiers de cette équipe, pas seulement ceux où il est lui-même participant — sinon
         # aucune vue d'ensemble possible pour coordonner plusieurs équipes à la fois.
-        return base.filter(
+        from .requetes import sans_doublons
+        return sans_doublons(
+            base.filter(environment=environment),
             Q(participants__utilisateur=user) | Q(equipe__leader=user) | Q(equipe__regulateur=user),
-            environment=environment,
-        ).distinct()
+        )
 
     def get_serializer_context(self):
         context = super().get_serializer_context()
@@ -10065,9 +10068,9 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         association). Inclut le rôle de chef/régulateur pour qu'un chef d'équipe de terrain
         pilotant plusieurs équipes les retrouve toutes, même sur celles où il n'est pas compté
         comme simple membre."""
-        equipes = self.get_queryset().filter(
-            Q(members=request.user) | Q(leader=request.user) | Q(regulateur=request.user)
-        ).distinct()
+        from .requetes import sans_doublons
+        equipes = sans_doublons(self.get_queryset(),
+                                Q(members=request.user) | Q(leader=request.user) | Q(regulateur=request.user))
         # Le canal de la crise et l'indicatif (23/11/2026) : seulement ici, où l'application les lit.
         return Response(self.get_serializer(equipes, many=True, context={**self.get_serializer_context(), "avec_canal_crise": True}).data)
 
@@ -12121,8 +12124,9 @@ class MissionViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         qs = super().get_queryset()
         if get_effective_role(self.request) not in INSTITUTIONAL_TYPES:
             # Le chef et le régulateur ne sont pas toujours inscrits parmi les membres.
-            return qs.filter(Q(equipes__members=self.request.user) | Q(equipes__leader=self.request.user)
-                             | Q(equipes__regulateur=self.request.user)).distinct()
+            from .requetes import sans_doublons
+            return sans_doublons(qs, Q(equipes__members=self.request.user) | Q(equipes__leader=self.request.user)
+                                 | Q(equipes__regulateur=self.request.user))
         # AVANT le 16/11/2026, tout acteur institutionnel listait TOUTES les missions de la
         # plateforme : une mairie voyait celles des équipes de n'importe quelle institution,
         # partout en France (signalé par Sylvain : « je vois des institutions qui ne sont pas
@@ -12139,7 +12143,9 @@ class MissionViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         # celui qui vient de l'écrire.
         crises_du_territoire = filter_queryset_to_viewer_zone(
             self.request, Crisis.objects.all(), resolver=_crisis_zone_resolver)
-        return qs.filter(
+        from .requetes import sans_doublons
+        return sans_doublons(
+            qs,
             Q(institution_id__in=visibles)
             | Q(equipes__institution_id__in=visibles)
             | Q(equipes__institution_delegataire_id__in=visibles)
@@ -12147,7 +12153,7 @@ class MissionViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
             # Missions d'avant le 16/11/2026, sans institution, sans équipe et sans crise :
             # rien ne dit à qui elles sont, on ne les fait pas disparaître.
             | Q(institution__isnull=True, equipes__isnull=True, crise__isnull=True)
-        ).distinct()
+        )
 
     def _synchroniser_equipes(self, mission):
         """Même correctif que TeamViewSet.definir_mission/assigner_crise/lier_point (doublon

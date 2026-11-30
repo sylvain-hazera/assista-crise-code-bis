@@ -37,6 +37,15 @@ def _inscription_sans_controle_anti_robot(settings):
 
 
 @pytest.fixture(autouse=True)
+def _main_courante_sans_dedoublonnage(settings):
+    """Une consultation répétée à l'identique n'écrit plus de ligne pendant 15 min
+    (AuditTraceMiddleware, 30/11/2026). Coupé pour toute la suite : de nombreux tests comptent
+    les lignes de consultations successives. Les tests du dédoublonnage le rallument
+    (tests/securite/test_main_courante_dedoublonnage.py)."""
+    settings.AUDIT_LECTURE_DEDOUBLONNAGE_S = 0
+
+
+@pytest.fixture(autouse=True)
 def _jetons_centraux_oublies():
     """Les synchronisations du satellite gardent leur jeton d'accès en mémoire tout au long du
     processus (core/jeton_central.py, 30/11/2026). Chaque test repart sans : sinon un jeton

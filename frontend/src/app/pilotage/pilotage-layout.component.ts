@@ -7,6 +7,7 @@ import { BrandingService } from '../services/branding.service';
 import { AuthService } from '../auth/services/auth.service';
 import { BoutonFormationComponent } from '../shared/components/common/bouton-formation/bouton-formation.component';
 import { PilotageService } from './pilotage.service';
+import { SonnetteService } from '../services/sonnette.service';
 
 interface Onglet { lien: string; libelle: string; icone: string; avecCrise?: boolean; }
 
@@ -249,6 +250,7 @@ export class PilotageLayoutComponent implements OnInit, OnDestroy {
   readonly pilotage = inject(PilotageService);
   private branding = inject(BrandingService);
   private auth = inject(AuthService);
+  private sonnette = inject(SonnetteService);
   readonly erreurCrises = signal<string | null>(null);
   readonly accesAdministration = this.auth.canEnterAdminArea();
   readonly onglets: Onglet[] = [
@@ -307,11 +309,19 @@ export class PilotageLayoutComponent implements OnInit, OnDestroy {
     this.pilotage.chargerCrises()
       .then(() => this.pilotage.rafraichirTerrain())
       .catch(() => this.erreurCrises.set('Crises indisponibles : vérifiez le réseau.'));
-    // Le terrain en direct : l'onglet affiche le nombre d'alertes non prises en compte.
-    this.minuterieTerrain = setInterval(() => this.pilotage.rafraichirTerrain(), 30_000);
+    // Le terrain en direct : l'onglet affiche le nombre d'alertes non prises en compte. Onglet
+    // caché, rien (30/11/2026 : une relève toutes les 30 s par poste oublié ouvert) ; au retour
+    // à l'écran, relève immédiate.
+    this.minuterieTerrain = setInterval(() => { if (!document.hidden) this.pilotage.rafraichirTerrain(); }, 30_000);
+    document.addEventListener('visibilitychange', this.auRetour);
+    // La sonnette (30/11/2026) : les messages des équipes dont on est arrivent aussitôt.
+    this.sonnette.demarrer();
   }
 
+  private auRetour = (): void => { if (!document.hidden) this.pilotage.rafraichirTerrain(); };
+
   ngOnDestroy(): void {
+    document.removeEventListener('visibilitychange', this.auRetour);
     if (this.minuterieTerrain) clearInterval(this.minuterieTerrain);
     clearInterval(this.minuterieHorloge);
   }

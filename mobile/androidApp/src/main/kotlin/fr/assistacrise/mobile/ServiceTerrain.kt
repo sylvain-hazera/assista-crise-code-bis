@@ -71,14 +71,22 @@ class ServiceTerrain : Service(), LocationListener {
         // sur disque, pas en mémoire.
         app.restaurer()
         app.radio.reprendre()
+        // La sonnette tenue tant que le service vit (30/11/2026) : messages et missions arrivent
+        // aussitôt, écran éteint ; la veille complète ne passe plus que toutes les 15 min.
+        app.ecouteSonnette.demander(SONNETTE_SERVICE)
         portee.launch { app.radio.etats.collectLatest { mettreAJour() } }
         portee.launch { app.suivi.etat.collectLatest { mettreAJour() } }
+        var derniereVeille = 0L
         while (true) {
             // Le serveur dit si une de mes équipes est engagée, ou libérée. Hors réseau, seul
             // le plafond peut arrêter le suivi (ChefDeMission le vérifie à chaque tour).
             runCatching { app.chef.releverEtPiloter() }
             runCatching { app.synchro.envoyerLaFile() }
-            runCatching { app.veille.relever { app.alertes.afficher(it) } }
+            val maintenant = System.currentTimeMillis()
+            if (!app.ecouteSonnette.ouverte.value || maintenant - derniereVeille >= VEILLE_AVEC_SONNETTE_MS) {
+                runCatching { app.veille.relever { app.alertes.afficher(it) } }
+                derniereVeille = maintenant
+            }
             // Sur le satellite du site : revenir au central dès qu'il répond (23/11/2026).
             runCatching { app.bascule.verifierRetour() }
             if (!mettreAJour()) break
@@ -153,6 +161,7 @@ class ServiceTerrain : Service(), LocationListener {
     }
 
     override fun onDestroy() {
+        app.ecouteSonnette.relacher(SONNETTE_SERVICE)
         if (ecoute) positions.removeUpdates(this)
         portee.cancel()
         super.onDestroy()
@@ -204,6 +213,8 @@ class ServiceTerrain : Service(), LocationListener {
         private const val PERIODE_IMMOBILE_MS = 300_000L
         /** Relève du serveur : en mission, une libération doit couper la position vite. */
         private const val PERIODE_MISSION_MS = 60_000L
+        private const val SONNETTE_SERVICE = "service"
+        private const val VEILLE_AVEC_SONNETTE_MS = 15 * 60_000L
         private const val PERIODE_RADIO_MS = 300_000L
 
         fun positionAutorisee(contexte: Context): Boolean =

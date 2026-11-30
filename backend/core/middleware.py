@@ -1,3 +1,5 @@
+import hashlib
+import json
 import logging
 import uuid
 
@@ -70,8 +72,50 @@ class AuditTraceMiddleware:
     # aucune liste de l'application n'en approche à ce jour (Signalements : 7 000 au plus).
     MAX_OBJETS_PAR_LIGNE = 20_000
 
+    # Consultations répétées à l'identique (30/11/2026) : la relève d'un téléphone relit les mêmes
+    # listes chaque minute, soit ~1 300 lignes par heure et par téléphone (1,7 Ko chacune) — un
+    # millier de téléphones en crise rempliraient le disque en quelques jours. Une consultation
+    # dont la personne a déjà une ligne pour la même adresse, avec exactement les mêmes fiches
+    # exposées, depuis moins de 15 min, n'en écrit pas de nouvelle : « qui a vu quoi, et quand »
+    # reste entier (toute fiche nouvelle ou disparue, tout changement de périmètre ou de recherche
+    # écrit une ligne), seules les redites de minute en minute disparaissent. Le repère gardé en
+    # cache n'est fait que d'empreintes : rien de lisible. Réglage AUDIT_LECTURE_DEDOUBLONNAGE_S
+    # (0 : une ligne par consultation, comme avant).
+    DEDOUBLONNAGE_PAR_DEFAUT_S = 900
+
     def __init__(self, get_response):
         self.get_response = get_response
+
+    @classmethod
+    def _deja_notee(cls, request, response, trace, action_code):
+        """Vrai si cette consultation redit à l'identique une ligne de moins de 15 min (et note
+        l'empreinte sinon). Jamais d'exception : en cas de doute, on écrit la ligne."""
+        try:
+            from django.conf import settings
+            delai = getattr(settings, 'AUDIT_LECTURE_DEDOUBLONNAGE_S', cls.DEDOUBLONNAGE_PAR_DEFAUT_S)
+            user = getattr(request, 'user', None)
+            if not delai or action_code != "LECTURE" or response.status_code >= 400 \
+                    or user is None or not user.is_authenticated:
+                return False
+            from .cache_partage import cache as cache_partage
+            from .permissions import get_active_environment
+            cache = cache_partage()
+            adresse = hashlib.sha256("|".join([
+                str(user.pk), get_active_environment(request) or "", request.path,
+                request.META.get('QUERY_STRING', ''),
+            ]).encode()).hexdigest()
+            contenu = hashlib.sha256(json.dumps([
+                trace['objet_type'], str(trace['objet_id'] or ''), sorted(trace['objets_ids'] or []),
+                str(trace['exposition'] or ''), str(trace['perimetre'] or ''), str(trace['crise'] or ''),
+                trace['recherche'] or '',
+            ], default=str).encode()).hexdigest()
+            cle = f"audit-lecture:{adresse}"
+            if cache.get(cle) == contenu:
+                return True
+            cache.set(cle, contenu, delai)
+        except Exception:
+            logger.exception("Dédoublonnage de la main courante indisponible (%s %s)", request.method, request.path)
+        return False
 
     def __call__(self, request):
         response = self.get_response(request)
@@ -205,6 +249,8 @@ class AuditTraceMiddleware:
                 action_code = "EXPORT"
             verbe = {"LECTURE": "Consultation", "CREATION": "Création", "MODIFICATION": "Modification",
                      "SUPPRESSION": "Suppression", "EXPORT": "Export"}[action_code]
+            if self._deja_notee(request, response, trace, action_code):
+                return
             commentaire = f"{verbe} ({action_name})" if action_name else verbe
             if request.META.get("assista.releve_groupee"):
                 commentaire += " — relève groupée"

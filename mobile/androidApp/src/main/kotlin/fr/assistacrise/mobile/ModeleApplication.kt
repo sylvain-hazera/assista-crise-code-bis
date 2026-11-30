@@ -226,6 +226,12 @@ class ModeleApplication(private val app: Application) : ViewModel() {
     var modeRadioAvance by mutableStateOf(false); private set
 
     init {
+        // La sonnette : à l'écran, ce qu'on a sous les yeux ne sonne pas ; une équipe ou une mission
+        // qui change peut démarrer ou arrêter le suivi : relève complète.
+        app.ecouteSonnette.afficheur = { alerte -> faireSonner(alerte).also { nonVues = app.notifications.nonVues() } }
+        app.ecouteSonnette.surCoup = { coup ->
+            if (coup.sujet == "equipes" || coup.sujet == "missions") synchroniser(force = false, bavard = false)
+        }
         viewModelScope.launch {
             app.restaurer()
             nonVues = app.notifications.nonVues()
@@ -277,15 +283,22 @@ class ModeleApplication(private val app: Application) : ViewModel() {
             // Tant que quelque chose attend, on retente au rythme du recul de la file. Sinon
             // on relit simplement le serveur de temps en temps : c'est ainsi qu'un engagement
             // décidé par un cadre arrive jusqu'au téléphone et démarre le suivi.
+            // Rythme adaptatif (30/11/2026, RythmeReleve) : toutes les minutes si engagé ou à l'écran
+            // pendant une crise, toutes les 5 min pour un téléphone qui dort.
             var tours = 0
             while (true) {
-                delay(15_000)
+                delay(fr.assistacrise.mobile.domaine.RythmeReleve.TOUR_MS)
                 tours++
                 if (compte.value == null) continue
                 val enAttente = file.value.any { it.etat == EtatAction.EN_ATTENTE }
-                // Un échec isolé laisse un doute : on le lève tout de suite, sans attendre
-                // le tour normal.
-                if (enAttente || app.lien.enDoute || tours % 4 == 0) synchroniser(force = app.lien.enDoute, bavard = false)
+                val attendus = fr.assistacrise.mobile.domaine.RythmeReleve.tours(
+                    enAttente = enAttente, enDoute = app.lien.enDoute, aLEcran = visible,
+                    engage = app.suivi.etat.value.actif,
+                    criseOuverte = app.carteTerrain.perimetre.value.crises.isNotEmpty(),
+                    sonnette = app.ecouteSonnette.ouverte.value,
+                )
+                // Un échec isolé laisse un doute : on le lève tout de suite, sans attendre le tour normal.
+                if (tours >= attendus) { tours = 0; synchroniser(force = app.lien.enDoute, bavard = false) }
             }
         }
     }
@@ -405,10 +418,12 @@ class ModeleApplication(private val app: Application) : ViewModel() {
     fun auPremierPlan() {
         visible = true
         app.premierPlan = true
+        app.ecouteSonnette.demander(SONNETTE_ECRAN)
         if (pret && compte.value != null) viewModelScope.launch { synchroniser(force = true, bavard = false) }
     }
 
-    fun enArrierePlan() { visible = false; app.premierPlan = false }
+    fun enArrierePlan() { visible = false; app.premierPlan = false; app.ecouteSonnette.relacher(SONNETTE_ECRAN) }
+
 
     // --- Compte --------------------------------------------------------------------------
 
@@ -1586,19 +1601,23 @@ class ModeleApplication(private val app: Application) : ViewModel() {
      */
     private suspend fun veiller() {
         app.notifications.presenter("ANDROID", BuildConfig.VERSION_NAME, app.alertes.autorisees, compte.value?.id.orEmpty())
-        app.veille.relever(relire = false) { alerte ->
-            val sousLesYeux = visible && when (alerte.genre) {
-                Alerte.Genre.MESSAGE -> ecran == Ecran.MESSAGERIE && equipeOuverte == alerte.cible
-                Alerte.Genre.NOTIFICATION -> ecran == Ecran.NOTIFICATIONS
-                Alerte.Genre.MISSION -> ecran == Ecran.MISSIONS
-                Alerte.Genre.DOSSIER -> ecran == Ecran.DOSSIER && dossierOuvert == alerte.cible
-            }
-            if (sousLesYeux) {
-                if (alerte.genre == Alerte.Genre.NOTIFICATION) app.notifications.noter(Etape.VUE, listOf(alerte.cible))
-                true
-            } else app.alertes.afficher(alerte)
-        }
+        app.veille.relever(relire = false) { alerte -> faireSonner(alerte) }
         nonVues = app.notifications.nonVues()
+    }
+
+    /** Ce qu'on a sous les yeux ne sonne pas : faire vibrer pour le message qu'on lit, c'est
+     * apprendre à couper les notifications. */
+    private suspend fun faireSonner(alerte: Alerte): Boolean {
+        val sousLesYeux = visible && when (alerte.genre) {
+            Alerte.Genre.MESSAGE -> ecran == Ecran.MESSAGERIE && equipeOuverte == alerte.cible
+            Alerte.Genre.NOTIFICATION -> ecran == Ecran.NOTIFICATIONS
+            Alerte.Genre.MISSION -> ecran == Ecran.MISSIONS
+            Alerte.Genre.DOSSIER -> ecran == Ecran.DOSSIER && dossierOuvert == alerte.cible
+        }
+        return if (sousLesYeux) {
+            if (alerte.genre == Alerte.Genre.NOTIFICATION) app.notifications.noter(Etape.VUE, listOf(alerte.cible))
+            true
+        } else app.alertes.afficher(alerte)
     }
 
     /** La personne ouvre la liste : tout ce qui y figure est désormais « vu ». */
@@ -2368,8 +2387,16 @@ class ModeleApplication(private val app: Application) : ViewModel() {
         ServiceTerrain.actualiser(app)
     }
 
+    override fun onCleared() {
+        app.ecouteSonnette.afficheur = null
+        app.ecouteSonnette.surCoup = null
+        app.ecouteSonnette.relacher(SONNETTE_ECRAN)
+        super.onCleared()
+    }
+
     companion object {
         private const val FICHIER_REPORT = "mise-a-jour-reportee"
+        private const val SONNETTE_ECRAN = "ecran"
 
         val Fabrique: ViewModelProvider.Factory = viewModelFactory {
             initializer {

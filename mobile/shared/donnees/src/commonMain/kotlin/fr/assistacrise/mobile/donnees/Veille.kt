@@ -41,8 +41,31 @@ class Veille(
         // `relire = false` : l'appelant vient de relire missions et équipes, inutile de le refaire.
         if (relire) { missions.rafraichir(); equipes.rafraichir() }
         equipes.equipes.value.forEach { equipes.rafraichirFil(it.id) }
-        val dossiers = runCatching { dossiersAFaire(true) }.getOrDefault(emptyList())
+        alerter(runCatching { dossiersAFaire(true) }.getOrDefault(emptyList()), afficher)
+    }
 
+    /**
+     * Un coup de sonnette (30/11/2026) : on ne relit que ce qui a changé, puis on fait sonner ce
+     * qui est nouveau, comme `relever`. @return faux pour un sujet inconnu (l'appelant relit tout).
+     */
+    suspend fun surSonnette(coup: CoupDeSonnette, afficher: suspend (Alerte) -> Boolean): Boolean = verrou.withLock {
+        when (coup.sujet) {
+            "messages" -> {
+                val equipe = coup.equipe?.takeIf { id -> equipes.equipes.value.any { it.id == id } }
+                if (equipe != null) equipes.rafraichirFil(equipe)
+                else { equipes.rafraichir(); equipes.equipes.value.forEach { equipes.rafraichirFil(it.id) } }
+            }
+            "notifications" -> notifications.rafraichir()
+            "missions" -> missions.rafraichir()
+            "equipes" -> { equipes.rafraichir(); missions.rafraichir() }
+            "dossiers" -> runCatching { dossiersAFaire(true) }
+            else -> return@withLock false
+        }
+        alerter(runCatching { dossiersAFaire(false) }.getOrDefault(emptyList()), afficher)
+        true
+    }
+
+    private suspend fun alerter(dossiers: List<fr.assistacrise.mobile.domaine.Dossier>, afficher: suspend (Alerte) -> Boolean): List<Alerte> {
         val presentes = presentes() + dossiers.map {
             Alerte("do:${it.id}", Alerte.Genre.DOSSIER, "Dossier confié à ${it.equipeNom ?: "votre équipe"}",
                    listOfNotNull(it.titre.ifBlank { null }, it.commune).joinToString(" · ").ifBlank { "Nouveau dossier" },
@@ -64,7 +87,7 @@ class Veille(
         else presentes.map { it.cle }.filter { it in dejaVues || it in sonnees }.toSet()
         magasin.ecrire(FICHIER, json.encodeToString(FORME, retenues))
         if (remises.isNotEmpty()) notifications.noter(Etape.REMISE, remises)
-        nouvelles.filter { it.cle in sonnees }
+        return nouvelles.filter { it.cle in sonnees }
     }
 
     suspend fun toutEffacer() = magasin.effacer(FICHIER)

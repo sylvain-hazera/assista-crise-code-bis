@@ -202,6 +202,9 @@ class Application : android.app.Application() {
         }
     }
     val alertes by lazy { Alertes(this) }
+    /** La sonnette (30/11/2026) : prévenu de ce qui me concerne, au lieu de tout relire chaque minute. */
+    val sonnette by lazy { fr.assistacrise.mobile.donnees.Sonnette(api) }
+    val ecouteSonnette by lazy { EcouteSonnette(this) }
     val chef by lazy { ChefDeMission(this) }
     /** La carte du terrain hors réseau (27/11/2026) : marqueurs du central, manifestations du jour. */
     val carteTerrain by lazy {

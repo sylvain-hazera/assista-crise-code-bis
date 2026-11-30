@@ -7,6 +7,7 @@ import { BoutonFormationComponent } from '../shared/components/common/bouton-for
 import { NotificationsPousseesService } from './notifications-poussees.service';
 import { HorsLigneService } from './hors-ligne.service';
 import { SuiviTerrainService } from './position/suivi-terrain.service';
+import { SonnetteService } from '../services/sonnette.service';
 
 /**
  * L'espace terrain, pensé pour le téléphone (DOSSIER-PWA-INTERVENANTS.md, lot 2) : un en-tête
@@ -129,6 +130,7 @@ export class TerrainLayoutComponent implements OnInit {
   private notifications = inject(NotificationsPousseesService);
   readonly horsLigne = inject(HorsLigneService);
   readonly suivi = inject(SuiviTerrainService);
+  private sonnette = inject(SonnetteService);
   private auth = inject(AuthService);
 
   enFormation(): boolean { return this.auth.getEnvironment() === 'DEMO'; }
@@ -152,5 +154,7 @@ export class TerrainLayoutComponent implements OnInit {
     this.horsLigne.demarrer();
     // Le partage de position reprend s'il était en cours (jamais sans accord donné ici).
     this.suivi.demarrer().catch(() => {});
+    // La sonnette (30/11/2026) : messages, missions, dossiers arrivent sans relève constante.
+    this.sonnette.demarrer();
   }
 }

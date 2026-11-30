@@ -95,7 +95,10 @@ class ClientApi(
 ) {
     constructor(http: HttpClient, urlApi: String, session: Session) : this(http, { urlApi }, session)
 
-    private val urlApi: String get() = racine()
+    internal val urlApi: String get() = racine()
+    internal val clientHttp: HttpClient get() = http
+    internal val sessionCourante: Session get() = session
+    internal suspend fun rafraichirPourSonnette(jetonPerime: String): Reponse<String> = rafraichir(jetonPerime)
 
     /** Prévenu à chaque appel : vrai si le serveur a répondu (même une erreur), faux s'il est injoignable. */
     var surJoignabilite: ((Boolean) -> Unit)? = null

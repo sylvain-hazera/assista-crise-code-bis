@@ -1,8 +1,9 @@
-import { Component, EventEmitter, Input, OnChanges, OnDestroy, Output, SimpleChanges } from '@angular/core';
+import { Component, EventEmitter, Input, OnChanges, OnDestroy, Output, SimpleChanges, effect, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Observable, of, Subscription } from 'rxjs';
-import { catchError, tap } from 'rxjs/operators';
+import { catchError, filter, switchMap, tap } from 'rxjs/operators';
+import { SonnetteService } from '../../../services/sonnette.service';
 
 import { MatrixMessage } from '../../../shared/models/team.model';
 import { pollWhileVisible } from '../../../shared/utils/polling.util';
@@ -11,6 +12,9 @@ import { pollWhileVisible } from '../../../shared/utils/polling.util';
 // une requête HTTP jusqu'à Synapse côté backend (voir salon_matrix_messages), pas la peine de
 // solliciter ça plus souvent qu'un chat d'équipe classique n'en a besoin.
 const INTERVALLE_POLLING_MS = 8_000;
+/** Sonnette ouverte (30/11/2026) : un message d'équipe fait relire aussitôt ; la relève régulière
+ * ne sert plus qu'à ce qui ne sonne pas chez moi (une équipe dont je ne suis pas, vue de la cellule). */
+const INTERVALLE_AVEC_SONNETTE_MS = 30_000;
 
 /** Chat Matrix intégré, générique (salon d'équipe ou d'institution) : l'appelant fournit les
  * fonctions de chargement/envoi. Relais backend avec le jeton du bot (core/matrix.py). */
@@ -61,18 +65,39 @@ export class MatrixSalonChatComponent implements OnChanges, OnDestroy {
   reactionEnCoursEventId: string | null = null;
 
   private pollingSub?: Subscription;
+  private sonnetteSub?: Subscription;
+  private sonnette = inject(SonnetteService);
+  private rythme = INTERVALLE_POLLING_MS;
+
+  constructor() {
+    // La sonnette s'ouvre ou se ferme : on change de rythme.
+    effect(() => {
+      const rythme = this.sonnette.ouverte() ? INTERVALLE_AVEC_SONNETTE_MS : INTERVALLE_POLLING_MS;
+      if (rythme !== this.rythme) { this.rythme = rythme; if (this.pollingSub) this.relever(); }
+    });
+  }
 
   ngOnChanges(changes: SimpleChanges): void {
     if ((changes['cle'] || changes['pretACharger']) && this.cle && this.pretACharger) {
       this.chargement = true;
       this.erreur = '';
-      this.pollingSub?.unsubscribe();
-      this.pollingSub = pollWhileVisible(() => this.rafraichir(), INTERVALLE_POLLING_MS).subscribe();
+      this.relever();
+      this.sonnetteSub?.unsubscribe();
+      this.sonnetteSub = this.sonnette.coups$.pipe(
+        filter(c => c.sujet === 'messages' && (!c.equipe || c.equipe === this.cle)),
+        switchMap(() => this.rafraichir()),
+      ).subscribe();
     }
+  }
+
+  private relever(): void {
+    this.pollingSub?.unsubscribe();
+    this.pollingSub = pollWhileVisible(() => this.rafraichir(), this.rythme).subscribe();
   }
 
   ngOnDestroy(): void {
     this.pollingSub?.unsubscribe();
+    this.sonnetteSub?.unsubscribe();
   }
 
   private rafraichir() {

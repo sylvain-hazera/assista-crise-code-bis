@@ -15,8 +15,8 @@ if printf '%s\n' "${SERVICES[@]}" | grep -qx backend && ! printf '%s\n' "${SERVI
   SERVICES+=(celery-worker)
 fi
 # Même image pour le worker des travaux lourds (22/11/2026), l'ingestion des observateurs
-# MeshCore et l'analyse des orages (19/11/2026).
-for meme_image in celery-worker-lourd observateurs-meshcore orages blitzortung; do
+# MeshCore, l'analyse des orages (19/11/2026) et la sonnette (30/11/2026).
+for meme_image in celery-worker-lourd observateurs-meshcore orages blitzortung sonnette; do
   if printf '%s\n' "${SERVICES[@]}" | grep -qx backend && ! printf '%s\n' "${SERVICES[@]}" | grep -qx "$meme_image"; then
     SERVICES+=("$meme_image")
   fi

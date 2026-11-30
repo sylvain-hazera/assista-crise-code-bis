@@ -95,3 +95,8 @@ class CoreConfig(AppConfig):
                                 dispatch_uid="salons_matrix_mission_equipes")
             post_save.connect(salons_matrix.rattachement_enregistre, sender=ContactInstitution,
                               dispatch_uid="salons_matrix_rattachement")
+
+        # La sonnette (30/11/2026, core/sonnette.py) : prévenir les téléphones de ce qui les
+        # concerne, au lieu d'une relève complète chaque minute.
+        from . import sonnette
+        sonnette.brancher()

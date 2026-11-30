@@ -160,10 +160,13 @@ export class PilotageCentreComponent implements OnInit, OnDestroy {
     const o = this.route.snapshot.queryParamMap.get('onglet') as Onglet | null;
     if (o && this.onglets.some(x => x.id === o)) this.onglet.set(o);
     this.charger();
-    this.minuterie = setInterval(() => this.charger(), 30_000);
+    this.minuterie = setInterval(() => { if (!document.hidden) this.charger(); }, 30_000);
+    document.addEventListener('visibilitychange', this.auRetour);
   }
 
-  ngOnDestroy(): void { clearInterval(this.minuterie); }
+  private auRetour = (): void => { if (!document.hidden) this.charger(); };
+
+  ngOnDestroy(): void { clearInterval(this.minuterie); document.removeEventListener('visibilitychange', this.auRetour); }
 
   async charger(): Promise<void> {
     try {

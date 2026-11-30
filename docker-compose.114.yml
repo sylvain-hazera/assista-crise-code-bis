@@ -157,6 +157,14 @@ services:
       # Dépôt public où les satellites prennent leur code : la page Satellites y lit le dernier
       # commit poussé pour le proposer à la signature (core/signature_satellites.py).
       - SATELLITES_DEPOT_GITHUB=sylvain-hazera/assista-crise-code-bis
+      # Mémoire partagée entre les processus du serveur (30/11/2026) : repères du dédoublonnage de
+      # la main courante (core/cache_partage.py). Base 1 de Redis, vide ; celery garde la base 0.
+      - CACHE_PARTAGE_URL=redis://redis:6379/1
+      # La sonnette (core/sonnette.py) : coups de sonnette publiés sur la base 2 de Redis.
+      - SONNETTE_REDIS_URL=redis://redis:6379/2
+      # 12 processus (30/11/2026, 6 auparavant via backend.env) : la machine a 12 cœurs, et une
+      # relève de téléphone coûte ~0,4 s de serveur. ~135 Mo par processus.
+      - GUNICORN_WORKERS=12
     # Les mêmes secrets que le broker : `manage.py initialiser_comptes_mqtt` enregistre en base
     # les comptes d'amorçage (exporter, pont, passerelle1). Sans eux, la première création de
     # compte depuis le web réécrirait les fichiers SANS ces comptes, coupant l'exporteur et le
@@ -183,6 +191,32 @@ services:
       db: { condition: service_healthy }
       redis: { condition: service_started }
 
+  # La sonnette (30/11/2026, backend/sonnette_asgi.py) : une connexion silencieuse par téléphone,
+  # qui le prévient de ce qui le concerne. Hors gunicorn : des milliers de connexions qui dorment
+  # y coûtent quelques Ko chacune. Même image que le backend.
+  sonnette:
+    <<: *service
+    image: assista-crise-backend:prod
+    container_name: ac_sonnette
+    entrypoint: ["uvicorn"]
+    command: ["sonnette_asgi:app", "--host", "0.0.0.0", "--port", "8001", "--workers", "2",
+              "--no-access-log", "--timeout-keep-alive", "5", "--limit-concurrency", "20000"]
+    env_file:
+      - { path: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/backend.env", format: raw }
+    environment:
+      - SONNETTE_REDIS_URL=redis://redis:6379/2
+    ulimits:
+      nofile: { soft: 65536, hard: 65536 }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/sante', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks: [back, db, front]
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_started }
+
   celery-worker:
     <<: *service
     image: assista-crise-backend:prod
@@ -194,6 +228,9 @@ services:
               "--max-tasks-per-child=200", "--max-memory-per-child=350000"]
     env_file:
       - { path: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/backend.env", format: raw }
+    # Les tâches aussi sonnent (notifications créées en tâche de fond, core/sonnette.py).
+    environment:
+      - SONNETTE_REDIS_URL=redis://redis:6379/2
     # Les notifications poussées partent d'ici (core/tasks.pousser_notification_task).
     secrets: [vapid_prive]
     volumes:
@@ -219,6 +256,9 @@ services:
     cpu_shares: 256
     env_file:
       - { path: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/backend.env", format: raw }
+    # Les tâches aussi sonnent (notifications créées en tâche de fond, core/sonnette.py).
+    environment:
+      - SONNETTE_REDIS_URL=redis://redis:6379/2
     volumes:
       - media_volume:/app/media
     networks: [back, db, front]
@@ -291,6 +331,26 @@ services:
     # 64 Mo par défaut : trop peu pour un VACUUM avec workers parallèles (« could not resize
     # shared memory segment ... No space left on device », 25/11/2026).
     shm_size: 256mb
+    # Réglages pour la charge (30/11/2026 ; postgresql.conf gardait ceux d'usine, 128 Mo de cache
+    # sur une machine de 15 Go). Seules ces clés sont remplacées, le reste du fichier vaut.
+    # jit=off : la compilation à la volée se déclenchait sur des estimations gonflées et coûtait
+    # ~20 ms à des requêtes de 1 ms (liste des missions : 43 -> 11 ms) ; random_page_cost : SSD.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=3GB
+      - -c
+      - effective_cache_size=8GB
+      - -c
+      - work_mem=16MB
+      - -c
+      - maintenance_work_mem=512MB
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - effective_io_concurrency=200
+      - -c
+      - jit=off
     env_file:
       - { path: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/db.env", format: raw }
     volumes:
