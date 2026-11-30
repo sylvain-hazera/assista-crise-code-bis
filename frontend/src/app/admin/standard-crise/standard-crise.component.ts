@@ -1,12 +1,13 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit } from '@angular/core';
+import { Component, OnInit, effect, inject, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 
 import { CrisisService } from '../../services/crisis.service';
 import {
   AppelStandard, NatureAppel, PointDeSituation, StandardCriseService, SuiteAppel, SyntheseAppels, FicheLiee } from '../../services/standard-crise.service';
 import { Crisis } from '../../shared/models/crisis.model';
+import { PilotageService } from '../../pilotage/pilotage.service';
 
 /**
  * Standard de crise et point de situation (17/11/2026).
@@ -55,8 +56,18 @@ export class StandardCriseComponent implements OnInit {
     private route: ActivatedRoute,
   ) {}
 
+  /** Dans /pilotage, la crise est celle de la barre du haut (30/11/2026) : pas de second menu. */
+  readonly dansPilotage = (inject(Router).url || '').startsWith('/pilotage');
+  private readonly pilotage = inject(PilotageService);
+  private readonly suiviPilotage = effect(() => {
+    if (!this.dansPilotage) return;
+    const id = this.pilotage.criseId();
+    untracked(() => { this.criseId = id; this.charger(); });
+  });
+
   ngOnInit(): void {
     if (this.route.snapshot.data['onglet'] === 'situation') this.onglet = 'situation';
+    if (this.dansPilotage) return;
     this.crisisService.getAll().subscribe({
       next: (crises) => {
         this.crises = crises.filter(c => c.is_open !== false);

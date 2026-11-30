@@ -1,4 +1,6 @@
-import { Component, OnInit } from '@angular/core';
+import { Component, OnInit, effect, inject, untracked } from '@angular/core';
+import { Router } from '@angular/router';
+import { PilotageService } from '../../pilotage/pilotage.service';
 import { CommonModule , DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { DossierService } from '../../services/dossier.service';
@@ -88,6 +90,17 @@ export class DossiersComponent implements OnInit {
     private authService: AuthService
   ) {}
 
+  /** Dans /pilotage (30/11/2026) : les dossiers de la crise suivie dans la barre du haut. */
+  readonly dansPilotage = (inject(Router).url || '').startsWith('/pilotage');
+  protected readonly pilotage = inject(PilotageService);
+  /** La crise de la dernière liste chargée : on ne recharge que si la barre du haut en change. */
+  private criseChargee: string | null | undefined = undefined;
+  private readonly suiviPilotage = effect(() => {
+    if (!this.dansPilotage) return;
+    const id = this.pilotage.criseId();
+    untracked(() => { if (this.criseChargee !== undefined && id !== this.criseChargee) this.load(); });
+  });
+
   ngOnInit(): void {
     this.isRegulateur = this.authService.getCurrentUser()?.type === UserRole.REGULATEUR;
     this.viewMode = this.isRegulateur ? 'ma_file' : 'tous';
@@ -105,9 +118,11 @@ export class DossiersComponent implements OnInit {
   }
 
   load(): void {
+    const crise = this.dansPilotage ? this.pilotage.criseId() : null;
+    this.criseChargee = crise;
     const source = this.viewMode === 'ma_file'
       ? this.dossierService.getMaFile()
-      : this.dossierService.getAll();
+      : crise ? this.dossierService.parCrise(crise) : this.dossierService.getAll();
 
     source.subscribe(data => {
       this.dossiers = data;

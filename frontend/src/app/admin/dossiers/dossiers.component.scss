@@ -1,5 +1,8 @@
 .dossiers-page {
   padding: 1.5rem;
+
+  /* Dans le pilotage, la coquille donne déjà la marge. */
+  &.dans-pilotage { padding: 0 0 1rem; }
 }
 
 .page-header {

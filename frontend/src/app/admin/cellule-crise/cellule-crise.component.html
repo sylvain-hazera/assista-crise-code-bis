@@ -1,4 +1,4 @@
-<div class="cellule-page">
+<div class="cellule-page" [class.dans-pilotage]="dansPilotage">
 
   <div class="entete">
     <h1>Cellule</h1>
@@ -87,12 +87,14 @@
             @if (titulaires(poste.code)) { {{ titulaires(poste.code) }} }
             @else if (posteEtat(poste.code)?.propose) { <em>prévu : {{ posteEtat(poste.code)?.propose }}</em> }
           </span>
-          @if (posteEtat(poste.code); as pe) {
-            <button type="button" class="tenir" [class.tenu]="pe.je_tiens" (click)="basculerTenue(poste.code, $event)">
-              {{ pe.je_tiens ? 'Je quitte' : 'Je tiens ce poste' }}
-            </button>
-          }
-          <span class="material-icons chevron" aria-hidden="true">{{ panneaux[poste.code] ? 'expand_less' : 'expand_more' }}</span>
+          <span class="tete-droite">
+            @if (posteEtat(poste.code); as pe) {
+              <button type="button" class="tenir" [class.tenu]="pe.je_tiens" (click)="basculerTenue(poste.code, $event)">
+                {{ pe.je_tiens ? 'Je quitte' : 'Je tiens ce poste' }}
+              </button>
+            }
+            <span class="material-icons chevron" aria-hidden="true">{{ panneaux[poste.code] ? 'expand_less' : 'expand_more' }}</span>
+          </span>
         </div>
 
         @if (panneaux[poste.code]) {

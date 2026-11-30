@@ -1,10 +1,11 @@
-<div class="standard-page">
+<div class="standard-page" [class.dans-pilotage]="dansPilotage">
   <header>
     <h1><span class="material-icons">support_agent</span> Standard de crise et point de situation</h1>
     <p class="chapeau">Une fiche par appel reçu : qui a appelé, pour quoi, quelle suite. Et les chiffres de la crise,
       rassemblés pour le point avec la préfecture.</p>
   </header>
 
+  @if (!dansPilotage) {
   <div class="barre">
     <label>Crise
       <select [(ngModel)]="criseId" (ngModelChange)="charger()">
@@ -13,6 +14,7 @@
       </select>
     </label>
   </div>
+  }
 
   <nav class="onglets" aria-label="Standard et point de situation">
     <button type="button" [class.actif]="onglet === 'appels'" (click)="ouvrir('appels')">

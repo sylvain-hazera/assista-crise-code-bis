@@ -1,7 +1,8 @@
 import { DatePipe } from '@angular/common';
-import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
-import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { Component, ElementRef, OnDestroy, OnInit, inject, signal, viewChild } from '@angular/core';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
+import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { filter } from 'rxjs';
 import { BrandingService } from '../services/branding.service';
 import { AuthService } from '../auth/services/auth.service';
 import { BoutonFormationComponent } from '../shared/components/common/bouton-formation/bouton-formation.component';
@@ -94,53 +95,55 @@ interface Onglet { lien: string; libelle: string; icone: string; avecCrise?: boo
               <span class="libelle">{{ o.libelle }}</span>
             </a>
           }
-          <button type="button" class="plus" (click)="plusOuvert = !plusOuvert" [attr.aria-expanded]="plusOuvert">
+          <button type="button" class="plus" [class.actif]="secondaireActif()" (click)="plusOuvert = !plusOuvert" [attr.aria-expanded]="plusOuvert">
             <span class="material-icons" aria-hidden="true">more_horiz</span><span class="libelle">Plus</span>
           </button>
           @if (plusOuvert) {
+            <button type="button" class="voile-plus" aria-label="Fermer le menu" (click)="plusOuvert = false"></button>
             <div class="menu-plus" role="menu">
               @for (o of onglets.slice(NB_PRINCIPAUX); track o.lien) {
-                <a role="menuitem" [routerLink]="o.lien" [queryParams]="o.avecCrise ? { crise: pilotage.criseId() } : null" (click)="plusOuvert = false">
+                <a role="menuitem" [routerLink]="o.lien" routerLinkActive="actif" [queryParams]="o.avecCrise ? { crise: pilotage.criseId() } : null" (click)="plusOuvert = false">
                   <span class="material-icons" aria-hidden="true">{{ o.icone }}</span> {{ o.libelle }}
                 </a>
               }
             </div>
           }
         </nav>
-        <main class="contenu"><router-outlet /></main>
+        <main class="contenu" #contenu><router-outlet /></main>
       </div>
     </div>
   `,
   styles: [`
     :host { display: block; }
-    .pilotage { min-height: 100dvh; display: flex; flex-direction: column;
+    /* Une coquille d'application (30/11/2026) : l'en-tête reste en haut, le rail et la page défilent
+       chacun de leur côté. En paysage, sur téléphone, le rail ne tenait pas en hauteur et ne
+       défilait pas : Eau, Décisions, Carte… étaient hors d'atteinte. */
+    .pilotage { height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden;
                 background: var(--ac-bg, #f3f4f6); color: var(--ac-text, #1f2937); }
-    /* Une seule ligne, toujours (23/11/2026, téléphone en paysage : la barre passait sur deux
-       lignes). Le sélecteur de crise prend la place qui reste et se tronque ; sur écran étroit,
-       « Pilotage » disparaît, et Formation et Administration gardent leur seule icône. */
     .entete {
-      position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 10px; flex-wrap: nowrap;
+      flex: none; z-index: 10; display: flex; align-items: center; gap: 10px; flex-wrap: nowrap;
       padding: calc(8px + env(safe-area-inset-top, 0px)) calc(16px + env(safe-area-inset-right, 0px)) 8px
                calc(16px + env(safe-area-inset-left, 0px));
       background: var(--ac-surface, #fff); border-bottom: 1px solid var(--ac-border, #e5e7eb);
     }
     .logo { height: 30px; width: auto; flex: none; }
     .marque { font-weight: 700; white-space: nowrap; }
-    .espace { white-space: nowrap; }
-    .crise { flex: 1 1 auto; min-width: 0; display: flex; }
-    .espace { font-size: .75rem; letter-spacing: .05em; text-transform: uppercase; color: var(--ac-text-muted, #6b7280); }
-    .posture { font-size: .78rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; text-decoration: none; white-space: nowrap;
-               background: #e2e8f0; color: #1e293b; }
-    .posture[data-posture="ACTIVE"] { background: #fee2e2; color: #991b1b; }
-    .posture[data-posture="VIGILANCE"] { background: #fef3c7; color: #92400e; }
-    .posture[data-posture="POST_URGENCE"] { background: #dbeafe; color: #1e40af; }
-    .rappel-pref { text-decoration: underline; }
+    .espace { white-space: nowrap; font-size: .75rem; letter-spacing: .05em; text-transform: uppercase; color: var(--ac-text-muted, #6b7280); }
+    /* Le sélecteur de crise garde toujours une largeur utile : c'est le premier geste du pilotage. */
+    .crise { flex: 1 1 12rem; min-width: 9rem; display: flex; }
     .crise select {
       min-height: 40px; width: 100%; max-width: 32rem; min-width: 0; padding: 0 28px 0 10px; border-radius: 8px;
       font: inherit; font-size: 16px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; overflow: hidden;
       border: 1px solid var(--ac-border, #d1d5db); background: var(--ac-surface, #fff); color: var(--ac-text, #1f2937);
     }
-    .erreur-crises { font-size: .82rem; color: var(--ac-red-text, #b91c1c); }
+    .posture { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+               font-size: .78rem; font-weight: 700; padding: 4px 8px; border-radius: 999px; text-decoration: none; white-space: nowrap;
+               background: #e2e8f0; color: #1e293b; }
+    .posture[data-posture="ACTIVE"] { background: #fee2e2; color: #991b1b; }
+    .posture[data-posture="VIGILANCE"] { background: #fef3c7; color: #92400e; }
+    .posture[data-posture="POST_URGENCE"] { background: #dbeafe; color: #1e40af; }
+    .rappel-pref { text-decoration: underline; }
+    .erreur-crises { flex: 1 1 auto; min-width: 0; font-size: .82rem; color: var(--ac-red-text, #b91c1c); }
     .outils { margin-left: auto; display: flex; align-items: center; gap: 8px; flex: none; }
     .horloge { flex: none; font-variant-numeric: tabular-nums; font-weight: 700; font-size: .85rem; padding: 4px 8px; border-radius: 6px;
                background: var(--ac-bg-muted, #f3f4f6); color: var(--ac-text, #1f2937); white-space: nowrap; }
@@ -150,35 +153,50 @@ interface Onglet { lien: string; libelle: string; icone: string; avecCrise?: boo
                       color: var(--ac-text-muted, #6b7280); text-decoration: none; font-size: .85rem; font-weight: 600;
                       border: 1px solid var(--ac-border, #e5e7eb); }
     .masque { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-    .bandeau-formation { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 12px;
+    .bandeau-formation { flex: none; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 12px;
                          background: #f97316; color: #fff; font-size: .85rem; font-weight: 600; }
-    .corps { flex: 1; display: flex; min-height: 0; }
+    .corps { flex: 1 1 auto; min-height: 0; display: flex; }
+    /* Le rail défile seul ; une ombre en haut ou en bas signale qu'il reste des écrans. */
     .rail {
-      position: sticky; top: 57px; align-self: flex-start; height: calc(100dvh - 57px);
-      display: flex; flex-direction: column; gap: 4px; width: 92px; flex: none;
+      flex: none; width: 92px; display: flex; flex-direction: column; gap: 4px;
+      overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin;
       padding: 10px 6px calc(10px + env(safe-area-inset-bottom, 0px)) calc(6px + env(safe-area-inset-left, 0px));
-      background: var(--ac-surface, #fff); border-right: 1px solid var(--ac-border, #e5e7eb);
+      border-right: 1px solid var(--ac-border, #e5e7eb);
+      background:
+        linear-gradient(var(--ac-surface, #fff) 30%, transparent) top / 100% 28px no-repeat local,
+        linear-gradient(transparent, var(--ac-surface, #fff) 70%) bottom / 100% 28px no-repeat local,
+        radial-gradient(farthest-side at 50% 0, rgba(0, 0, 0, .2), transparent) top / 100% 10px no-repeat scroll,
+        radial-gradient(farthest-side at 50% 100%, rgba(0, 0, 0, .2), transparent) bottom / 100% 10px no-repeat scroll,
+        var(--ac-surface, #fff);
     }
-    .rail a {
-      display: flex; flex-direction: column; align-items: center; gap: 3px; min-height: 60px; justify-content: center;
-      padding: 6px 2px; border-radius: 12px; text-decoration: none; text-align: center;
+    .rail > a, .plus {
+      box-sizing: border-box; flex: none; display: flex; flex-direction: column; align-items: center; gap: 3px; min-height: 60px; justify-content: center;
+      padding: 6px 2px; border-radius: 12px; text-decoration: none; text-align: center; line-height: 1.2;
       color: var(--ac-text-muted, #6b7280); font-size: .72rem; font-weight: 600;
     }
-    .rail a.actif { background: var(--ac-blue-bg, #dbeafe); color: var(--brand-primary, #2563eb); }
-    .icone-onglet { position: relative; display: inline-flex; }
+    .rail > a.actif, .plus.actif { background: var(--ac-blue-bg, #dbeafe); color: var(--brand-primary, #2563eb); }
+    .icone-onglet { position: relative; display: inline-flex; line-height: 1; }
+    .rail .material-icons { line-height: 1; }
     .pastille-alerte { position: absolute; top: -6px; right: -10px; min-width: 18px; height: 18px; padding: 0 4px;
                        border-radius: 9px; background: #b91c1c; color: #fff; font-size: .68rem; font-weight: 700;
                        display: inline-flex; align-items: center; justify-content: center; }
     .pastille-alerte.a-trier { background: #b45309; }
-    .plus { display: none; border: none; background: none; color: var(--ac-text-muted, #6b7280); font: inherit;
-            font-size: .72rem; font-weight: 600; flex-direction: column; align-items: center; gap: 3px; cursor: pointer; }
+    .plus { display: none; border: none; background: none; font: inherit; font-size: .72rem; font-weight: 600; cursor: pointer; }
+    .voile-plus { position: fixed; inset: 0; z-index: 29; background: transparent; border: 0; }
     .menu-plus { position: fixed; right: 8px; bottom: calc(64px + env(safe-area-inset-bottom, 0px)); z-index: 30;
                  display: flex; flex-direction: column; min-width: 12rem; padding: 6px; border-radius: 12px;
                  background: var(--ac-surface, #fff); border: 1px solid var(--ac-border, #e5e7eb); box-shadow: 0 8px 24px rgba(0, 0, 0, .18);
-                 a { display: flex; align-items: center; gap: 8px; padding: 10px; border-radius: 8px; text-decoration: none;
-                     color: var(--ac-text, #1f2937); font-size: .9rem; } }
-    .rail a:focus-visible, .administration:focus-visible { outline: 2px solid var(--brand-primary, #2563eb); outline-offset: 2px; }
-    .contenu { flex: 1; min-width: 0; padding: 16px calc(16px + env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) 16px; }
+                 a { display: flex; flex-direction: row; justify-content: flex-start; align-items: center; gap: 8px; min-height: 44px;
+                     padding: 0 10px; border-radius: 8px; text-decoration: none; text-align: left; line-height: 1.2;
+                     color: var(--ac-text, #1f2937); font-size: .9rem; font-weight: 500; }
+                 a.actif { background: var(--ac-blue-bg, #dbeafe); color: var(--brand-primary, #2563eb); font-weight: 600; } }
+    .rail > a:focus-visible, .plus:focus-visible, .administration:focus-visible, .menu-plus a:focus-visible {
+      outline: 2px solid var(--brand-primary, #2563eb); outline-offset: 2px; }
+    /* La page défile seule, sous l'en-tête. */
+    .contenu { flex: 1 1 auto; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+               padding: 16px calc(16px + env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) 16px; }
+    /* Même titre partout, y compris pour les pages reprises de l'administration (Dossiers, Standard). */
+    .contenu ::ng-deep h1 { font-size: 1.4rem; line-height: 1.25; text-wrap: balance; }
 
     @media (max-width: 1100px) {
       .espace, .libelle-admin, .libelle-point { display: none; }
@@ -188,17 +206,36 @@ interface Onglet { lien: string; libelle: string; icone: string; avecCrise?: boo
       .marque { display: none; }
     }
 
-    /* Écran étroit (téléphone, iPad en Split View) : onglets en bas, comme Terrain. */
+    /* Paysage sur téléphone : peu de hauteur, tout se resserre. */
+    @media (max-height: 520px) and (min-width: 701px) {
+      .entete { padding-top: calc(4px + env(safe-area-inset-top, 0px)); padding-bottom: 4px; }
+      .logo { height: 24px; }
+      .crise select, .administration { min-height: 34px; }
+      .rail { width: 84px; gap: 2px; padding-top: 4px; }
+      .rail > a { min-height: 46px; padding: 3px 2px; gap: 1px; font-size: .68rem; }
+      .rail > a .material-icons { font-size: 20px; }
+      .contenu { padding-top: 10px; }
+    }
+
+    /* Écran étroit (téléphone en portrait, iPad en Split View) : la crise passe sur sa propre ligne,
+       pleine largeur (30/11/2026 : en portrait, l'horloge et la posture l'écrasaient jusqu'à la
+       masquer), et les onglets passent en bas, comme Terrain. */
     @media (max-width: 700px) {
+      .entete { flex-wrap: wrap; row-gap: 6px; padding-left: calc(12px + env(safe-area-inset-left, 0px));
+                padding-right: calc(12px + env(safe-area-inset-right, 0px)); }
+      .crise { order: 10; flex: 1 1 100%; min-width: 0; }
+      .crise select { max-width: none; }
+      .erreur-crises { order: 10; flex-basis: 100%; }
+      .corps { flex-direction: column; }
       .rail {
-        position: fixed; top: auto; left: 0; right: 0; bottom: 0; z-index: 20; height: auto; width: auto;
-        flex-direction: row; padding: 0 0 env(safe-area-inset-bottom, 0px); border-right: 0;
-        border-top: 1px solid var(--ac-border, #e5e7eb);
+        order: 2; width: auto; flex-direction: row; gap: 0; overflow: visible;
+        padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+        border-right: 0; border-top: 1px solid var(--ac-border, #e5e7eb); background: var(--ac-surface, #fff);
       }
-      .rail a { flex: 1; min-height: 56px; border-radius: 0; }
-      .rail a.secondaire { display: none; }
-      .plus { display: flex; flex: 1; min-height: 56px; justify-content: center; }
-      .contenu { padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
+      .rail > a, .plus { flex: 1 1 0; min-width: 0; min-height: 56px; border-radius: 0; }
+      .rail > a.secondaire { display: none; }
+      .plus { display: flex; }
+      .contenu { order: 1; padding: 12px 12px 16px; }
     }
   `],
 })
@@ -237,6 +274,23 @@ export class PilotageLayoutComponent implements OnInit, OnDestroy {
   /** Sur téléphone, la barre du bas garde quatre onglets ; les autres sont sous « Plus ». */
   readonly NB_PRINCIPAUX = 4;
   plusOuvert = false;
+  private router = inject(Router);
+  private readonly url = signal(this.router.url);
+  private readonly contenu = viewChild<ElementRef<HTMLElement>>('contenu');
+  /** « Plus » s'allume quand l'écran affiché est l'un de ceux qu'il range. */
+  secondaireActif(): boolean {
+    const chemin = this.url().split('?')[0];
+    return this.onglets.slice(this.NB_PRINCIPAUX).some(o => chemin.startsWith('/pilotage/' + o.lien));
+  }
+  constructor() {
+    // La page défile dans sa propre zone : chaque écran s'ouvre en haut, comme une page neuve.
+    this.router.events.pipe(filter((e): e is NavigationEnd => e instanceof NavigationEnd), takeUntilDestroyed())
+      .subscribe(e => {
+        const avant = this.url().split('?')[0];
+        this.url.set(e.urlAfterRedirects);
+        if (avant !== e.urlAfterRedirects.split('?')[0]) this.contenu()?.nativeElement.scrollTo?.({ top: 0 });
+      });
+  }
   private minuterieTerrain?: ReturnType<typeof setInterval>;
   private marque = toSignal(this.branding.branding$);
   nom(): string { return this.marque()?.nom_affichage ?? 'Assista-Crise'; }

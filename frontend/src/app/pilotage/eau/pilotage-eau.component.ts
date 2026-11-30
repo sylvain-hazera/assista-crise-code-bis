@@ -139,7 +139,7 @@ import { MiniCartePointsEauComponent } from './mini-carte-points-eau.component';
     }
   `,
   styles: [`
-    :host { display: block; padding: 1rem; max-width: 60rem; }
+    :host { display: block; }
     h1 { margin: 0 0 .75rem; font-size: 1.4rem; }
     h2 { font-size: 1.05rem; margin: 1.25rem 0 .5rem; }
     section { display: flex; flex-direction: column; gap: .4rem; }

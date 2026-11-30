@@ -13,6 +13,8 @@ import { PILOTAGE_ROUTES } from './pilotage.routes';
 import { PilotageLayoutComponent } from './pilotage-layout.component';
 import { PilotageSituationComponent, dossiersPrioritaires } from './situation/pilotage-situation.component';
 import { PilotageAlertesComponent } from './alertes/pilotage-alertes.component';
+import { DossiersComponent } from '../admin/dossiers/dossiers.component';
+import { StandardCriseComponent } from '../admin/standard-crise/standard-crise.component';
 
 const api = environment.apiUrl;
 const attendre = (ms = 20) => new Promise(r => setTimeout(r, ms));
@@ -270,5 +272,41 @@ describe('Poste de pilotage', () => {
     institutionnel.and.returnValue(true);
     expect(await decision()).toBeTrue();
     expect(TestBed.inject(Router)).toBeTruthy();
+  });
+  it('« Plus » s\'allume sur un écran qu\'il range, et un toucher à côté ferme le menu (30/11/2026)', () => {
+    const fixture = TestBed.createComponent(PilotageLayoutComponent);
+    fixture.detectChanges();
+    http.expectOne(`${api}/crises/`).flush([]);
+    const layout = fixture.componentInstance as unknown as { url: { set(v: string): void }; secondaireActif(): boolean; plusOuvert: boolean };
+    layout.url.set('/pilotage/decisions?onglet=points');
+    expect(layout.secondaireActif()).toBeTrue();
+    layout.url.set('/pilotage/cellule');
+    expect(layout.secondaireActif()).toBeFalse();
+    layout.plusOuvert = true;
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelectorAll('.menu-plus a').length).toBe(6);
+    fixture.nativeElement.querySelector('.voile-plus').click();
+    expect(layout.plusOuvert).toBeFalse();
+    fixture.destroy();
+  });
+
+  it('dans le pilotage, Standard et Dossiers suivent la crise de la barre du haut, sans second menu (30/11/2026)', () => {
+    spyOnProperty(TestBed.inject(Router), 'url', 'get').and.returnValue('/pilotage/point');
+    TestBed.inject(PilotageService).choisir('c7');
+
+    const standard = TestBed.createComponent(StandardCriseComponent);
+    standard.detectChanges();
+    expect(standard.componentInstance.criseId).toBe('c7');
+    expect(standard.nativeElement.querySelector('.barre select')).toBeNull();
+    http.expectNone(`${api}/crises/`);
+
+    const dossiers = TestBed.createComponent(DossiersComponent);
+    dossiers.detectChanges();
+    const liste = http.match(r => r.url === `${api}/dossiers/` && r.method === 'GET');
+    expect(liste.length).toBe(1);
+    expect(liste[0].request.params.get('crise')).toBe('c7');
+    http.match(() => true);
+    standard.destroy();
+    dossiers.destroy();
   });
 });

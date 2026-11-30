@@ -1,9 +1,9 @@
-<div class="dossiers-page">
+<div class="dossiers-page" [class.dans-pilotage]="dansPilotage">
 
   <div class="page-header">
     <div>
       <h1>Dossiers opérationnels</h1>
-      <p>{{ dossiers.length }} dossier(s)</p>
+      <p>{{ dossiers.length }} dossier(s){{ dansPilotage && pilotage.crise() ? ' — ' + pilotage.crise()!.name : '' }}</p>
     </div>
 
     <div class="view-toggle" *ngIf="isRegulateur">
