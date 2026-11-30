@@ -14,6 +14,8 @@ part qu'une fois par demi-heure.
 Une personne que la sonnette n'a jamais vue (radio sans application, application ancienne) est
 interrogée comme avant, toutes les 5 minutes pendant l'engagement : on ne sait pas mieux.
 
+Seuls les nœuds entendus par le companion dans les dernières 24 h sont interrogés.
+
 Tout ce qui est gardé dans Redis : des identifiants et des horodatages, rien de lisible.
 """
 import time
@@ -23,6 +25,16 @@ from django.db.models import Q
 PERDU_APRES_S = 300          # contact data perdu depuis 5 min : on passe à la radio
 DEMANDE_TOUTES_LES_S = 300   # une demande radio par nœud toutes les 5 min, pas plus
 VU_GARDE_S = 12 * 3600
+# Un nœud que le companion n'a pas entendu depuis 24 h n'est pas sur le réseau : lui demander sa
+# position ne sert à rien et charge le canal (souvent public) pour rien (30/11/2026).
+ENTENDU_DEPUIS_H = 24
+
+
+def entendu_depuis():
+    import datetime
+
+    from django.utils import timezone
+    return timezone.now() - datetime.timedelta(hours=ENTENDU_DEPUIS_H)
 
 
 def cle_vu(utilisateur_id):

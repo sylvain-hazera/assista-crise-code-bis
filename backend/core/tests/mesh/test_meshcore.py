@@ -1,3 +1,4 @@
+from django.utils import timezone
 import pytest
 from django.urls import reverse
 from rest_framework import status
@@ -594,16 +595,16 @@ class TestPositionsMissionEnCours:
         user_en_mission = create_user(username='terrain-mission@test.fr', email='terrain-mission@test.fr', type='UTIL_SIMPLE')
         self._equipe_en_mission(user_en_mission, statut='EN_COURS')
         NoeudMeshUtilisateur.objects.create(utilisateur=user_en_mission, pubkey_hex='mission-en-cours')
-        ContactMeshCore.objects.create(compagnon=compagnon, pubkey_hex='mission-en-cours', type_contact='COMPANION')
+        ContactMeshCore.objects.create(compagnon=compagnon, pubkey_hex='mission-en-cours', type_contact='COMPANION', dernier_advert=timezone.now())
 
         user_sans_mission = create_user(username='terrain-repos@test.fr', email='terrain-repos@test.fr', type='UTIL_SIMPLE')
         NoeudMeshUtilisateur.objects.create(utilisateur=user_sans_mission, pubkey_hex='sans-mission')
-        ContactMeshCore.objects.create(compagnon=compagnon, pubkey_hex='sans-mission', type_contact='COMPANION')
+        ContactMeshCore.objects.create(compagnon=compagnon, pubkey_hex='sans-mission', type_contact='COMPANION', dernier_advert=timezone.now())
 
         user_mission_terminee = create_user(username='terrain-fini@test.fr', email='terrain-fini@test.fr', type='UTIL_SIMPLE')
         self._equipe_en_mission(user_mission_terminee, statut='TERMINEE')
         NoeudMeshUtilisateur.objects.create(utilisateur=user_mission_terminee, pubkey_hex='mission-finie')
-        ContactMeshCore.objects.create(compagnon=compagnon, pubkey_hex='mission-finie', type_contact='COMPANION')
+        ContactMeshCore.objects.create(compagnon=compagnon, pubkey_hex='mission-finie', type_contact='COMPANION', dernier_advert=timezone.now())
 
         bridge_user = create_user(username='bridge-positions@test.fr', email='bridge-positions@test.fr', type='UTIL_SIMPLE', compte_service_pont=True)
         api_client.force_authenticate(user=bridge_user)
@@ -627,7 +628,7 @@ class TestPositionsMissionEnCours:
         NoeudMeshUtilisateur.objects.create(utilisateur=user, pubkey_hex='vue-par-autre')
 
         from core.models import ContactMeshCore
-        ContactMeshCore.objects.create(compagnon=autre_compagnon, pubkey_hex='vue-par-autre', type_contact='COMPANION')
+        ContactMeshCore.objects.create(compagnon=autre_compagnon, pubkey_hex='vue-par-autre', type_contact='COMPANION', dernier_advert=timezone.now())
 
         bridge_user = create_user(username='bridge-positions2@test.fr', email='bridge-positions2@test.fr', type='UTIL_SIMPLE', compte_service_pont=True)
         api_client.force_authenticate(user=bridge_user)
@@ -636,6 +637,25 @@ class TestPositionsMissionEnCours:
 
         assert response.status_code == status.HTTP_200_OK
         assert response.data['pubkeys'] == []
+
+    def test_pubkeys_a_suivre_ignore_un_noeud_muet_depuis_24_h(self, api_client, compagnon, create_user):
+        """30/11/2026 : un nœud que le companion n'a pas entendu depuis 24 h ne reçoit pas de
+        demande de position (annonce ou télémétrie récente : oui)."""
+        import datetime
+
+        from core.models import ContactMeshCore
+        user = create_user(username='terrain-muet@test.fr', email='terrain-muet@test.fr', type='UTIL_SIMPLE')
+        self._equipe_en_mission(user, statut='EN_COURS')
+        vieux = timezone.now() - datetime.timedelta(hours=30)
+        for cle, advert, telemetrie in (('muet', vieux, None), ('jamais', None, None),
+                                        ('annonce', timezone.now(), None), ('telemetrie', vieux, timezone.now())):
+            NoeudMeshUtilisateur.objects.create(utilisateur=user, pubkey_hex=cle)
+            ContactMeshCore.objects.create(compagnon=compagnon, pubkey_hex=cle, type_contact='COMPANION',
+                                           dernier_advert=advert, derniere_telemetrie=telemetrie)
+        bridge_user = create_user(username='bridge-muet@test.fr', email='bridge-muet@test.fr', type='UTIL_SIMPLE', compte_service_pont=True)
+        api_client.force_authenticate(user=bridge_user)
+        response = api_client.get(reverse('compagnonmeshcore-pubkeys-a-suivre', args=[compagnon.id]))
+        assert response.data['pubkeys'] == ['annonce', 'telemetrie']
 
     def test_positions_en_mission_returns_latest_known_location(self, mairie_client, compagnon, create_user):
         from core.models import ContactMeshCore

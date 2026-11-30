@@ -21644,9 +21644,14 @@ class CompagnonMeshCoreViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelView
         # téléphone est perdu depuis 5 min (ou que la personne n'a pas l'application), une fois
         # toutes les 5 min au plus par nœud ; engagement déclaré compris. Le pont appelle chaque
         # minute : la première demande part 5 à 6 min après la perte du contact.
-        from .relais_radio import a_interroger, utilisateurs_engages_q
+        from .relais_radio import a_interroger, entendu_depuis, utilisateurs_engages_q
         compagnon = self.get_object()
-        pubkeys_connus = compagnon.contacts.values_list('pubkey_hex', flat=True)
+        # Entendus dans les dernières 24 h seulement (annonce ou télémétrie) : un nœud muet ne
+        # répondrait pas, la demande ne ferait que charger la radio.
+        limite = entendu_depuis()
+        pubkeys_connus = compagnon.contacts.filter(
+            Q(dernier_advert__gte=limite) | Q(derniere_telemetrie__gte=limite)
+        ).values_list('pubkey_hex', flat=True)
         paires = (
             NoeudMeshUtilisateur.objects.filter(actif=True, pubkey_hex__in=list(pubkeys_connus))
             .filter(utilisateurs_engages_q())
@@ -22879,9 +22884,13 @@ class CompagnonMeshtasticViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelVi
         core/relais_radio.py) : intervenants engagés dont le contact data est perdu depuis
         5 min (ou sans application), entendus par CE companion, une fois toutes les 5 min au
         plus. Le pont appelle chaque minute."""
-        from .relais_radio import a_interroger, utilisateurs_engages_q
+        from .relais_radio import a_interroger, entendu_depuis, utilisateurs_engages_q
         compagnon = self.get_object()
-        entendus = ContactMeshtastic.objects.filter(compagnon=compagnon).values_list('node_num', flat=True)
+        # Entendus dans les dernières 24 h seulement : un nœud muet ne répondrait pas, et la
+        # demande partirait pour rien sur le canal (souvent public).
+        entendus = ContactMeshtastic.objects.filter(
+            compagnon=compagnon, dernier_entendu__gte=entendu_depuis(),
+        ).values_list('node_num', flat=True)
         paires = (
             NoeudUtilisateurMeshtastic.objects.filter(actif=True, node_num__in=list(entendus))
             .filter(utilisateurs_engages_q())

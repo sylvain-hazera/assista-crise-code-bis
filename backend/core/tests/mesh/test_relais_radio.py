@@ -66,3 +66,39 @@ class TestPositionRadio:
         redis_.d[relais_radio.cle_vu(u.pk)] = str(time.time() - 20)
         assert not relais_radio.position_radio_recue(u.pk, Point(4.5, 45.5, srid=4326), "PROD")
         assert DernierePositionUtilisateur.objects.get(utilisateur=u).location.x == pytest.approx(1)
+
+
+@pytest.mark.django_db
+class TestPositionsADemanderMeshtastic:
+    """Le pont Meshtastic demande sa position à un nœud personnel d'engagé sans contact data,
+    seulement s'il l'a entendu dans les dernières 24 h (30/11/2026)."""
+
+    def test_seuls_les_noeuds_entendus_recemment_sont_rendus(self, monkeypatch, create_user):
+        import datetime
+
+        from django.urls import reverse
+        from django.utils import timezone
+        from rest_framework.test import APIClient
+
+        from core.models import (CompagnonMeshtastic, ContactMeshtastic, Institution, InstitutionType,
+                                 Mission, NoeudUtilisateurMeshtastic, Team)
+        monkeypatch.setattr(sonnette, "_redis", lambda: None)       # personne vue : « inconnu »
+        itype, _ = InstitutionType.objects.get_or_create(code="MAIRIE", defaults={"libelle": "Mairie"})
+        institution = Institution.objects.create(nom="Commune d'essai", type=itype)
+        compagnon = CompagnonMeshtastic.objects.create(
+            nom="Companion d'essai", institution=institution, node_num=0x11111111)
+        u = create_user(username="engage@exemple.fr", email="engage@exemple.fr", type="UTIL_SIMPLE")
+        equipe = Team.objects.create(name="Alpha")
+        equipe.members.add(u)
+        equipe.mission_active = Mission.objects.create(titre="Reconnaissance", statut="EN_COURS")
+        equipe.save(update_fields=["mission_active"])
+        vieux = timezone.now() - datetime.timedelta(hours=30)
+        for num, entendu in ((101, timezone.now()), (102, vieux), (103, None)):
+            NoeudUtilisateurMeshtastic.objects.create(utilisateur=u, node_num=num)
+            ContactMeshtastic.objects.create(compagnon=compagnon, node_num=num, dernier_entendu=entendu)
+        pont = create_user(username="pont-relais@exemple.fr", email="pont-relais@exemple.fr",
+                           type="UTIL_SIMPLE", compte_service_pont=True)
+        client = APIClient(); client.force_authenticate(user=pont)
+        reponse = client.get(reverse("compagnonmeshtastic-positions-a-demander", args=[compagnon.id]))
+        assert reponse.status_code == 200, reponse.data
+        assert reponse.data["noeuds"] == [101]
