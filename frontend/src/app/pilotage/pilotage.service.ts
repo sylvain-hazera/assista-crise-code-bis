@@ -1,5 +1,6 @@
-import { Injectable, computed, signal } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
+import { Injectable, computed, inject, signal } from '@angular/core';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { ReleveGroupeeService } from '../services/releve-groupee.service';
 import { firstValueFrom } from 'rxjs';
 import { environment } from '../../environments/environment';
 import { Crisis } from '../shared/models/crisis.model';
@@ -195,6 +196,8 @@ export class PilotageService {
   readonly circuitEau = signal<CircuitEau | null>(null);
   readonly pointsEauActifs = computed(() => this.circuitEau()?.actifs ?? 0);
 
+  private releve = inject(ReleveGroupeeService);
+
   constructor(private http: HttpClient) {}
 
   situation(crise: string) {
@@ -204,6 +207,33 @@ export class PilotageService {
   rafraichirTerrain(): void {
     const crise = this.criseId();
     if (!crise) { this.terrain.set(null); this.pointDu.set(null); this.potCommun.set(null); this.centres.set(null); this.marqueurs.set([]); return; }
+    // Relève groupée (30/11/2026) : les huit lectures partent en une seule requête. Chacune garde
+    // son traitement : réussite -> le signal, refus -> ce qu'on faisait sur erreur.
+    const c = encodeURIComponent(crise);
+    const lectures: [string, (corps: any) => void, () => void][] = [
+      [`pilotage/centres/?crise=${c}`, l => this.centres.set(l), () => { /* on garde la dernière vue */ }],
+      [`marqueurs-terrain/?crise=${c}`, m => this.marqueurs.set(m), () => { /* on garde les derniers */ }],
+      [`circuit-eau/?crise=${c}&candidats=non`, e => this.appliquerCircuitEau(e, false), () => this.circuitEau.set(null)],
+      ['points-eau/couverture/', e => this.peiAValider.set(e.a_valider_ma_commune || 0), () => this.peiAValider.set(0)],
+      [`conversations/a-trier/?crise=${c}`, p => this.potCommun.set(p), () => this.potCommun.set(null)],
+      [`cellule/etat/?crise=${c}`, e => this.posture.set(e), () => this.posture.set(null)],
+      [`cellule/points/?crise=${c}`, e => this.pointDu.set({ du: e.du, prochain: e.prochain }), () => this.pointDu.set(null)],
+      [`messages-terrain/crise/?crise=${c}`, v => this.terrain.set(v), () => { /* on garde la dernière vue */ }],
+    ];
+    this.releve.lire(lectures.map(l => l[0])).subscribe({
+      next: reponses => lectures.forEach(([, reussite, refus], i) => {
+        const r = reponses[i];
+        if (r && r.statut >= 200 && r.statut < 300) reussite(r.corps); else refus();
+      }),
+      // Serveur qui ne connaît pas encore la relève groupée : une lecture par chose, comme avant.
+      error: (e: HttpErrorResponse) => {
+        if (e.status === 404 || e.status === 405) this.rafraichirTerrainUnParUn(crise);
+        else lectures.forEach(([, , refus]) => refus());
+      },
+    });
+  }
+
+  private rafraichirTerrainUnParUn(crise: string): void {
     this.rafraichirCentres();
     this.http.get<MarqueurTerrain[]>(`${environment.apiUrl}/marqueurs-terrain/`, { params: { crise } }).subscribe({
       next: m => this.marqueurs.set(m),
@@ -264,13 +294,15 @@ export class PilotageService {
     const params: Record<string, string> = { crise };
     if (!avecCandidats) params['candidats'] = 'non';
     this.http.get<CircuitEau>(`${environment.apiUrl}/circuit-eau/`, { params }).subscribe({
-      next: c => {
-        // La relecture légère garde les candidats déjà chargés par l'onglet Eau.
-        const avant = this.circuitEau();
-        this.circuitEau.set(avecCandidats || !avant ? c : { ...c, candidats: avant.candidats, equipes: avant.equipes });
-      },
+      next: c => this.appliquerCircuitEau(c, avecCandidats),
       error: () => this.circuitEau.set(null),   // hors de la crise : pas de circuit
     });
+  }
+
+  private appliquerCircuitEau(c: CircuitEau, avecCandidats: boolean): void {
+    // La relecture légère garde les candidats déjà chargés par l'onglet Eau.
+    const avant = this.circuitEau();
+    this.circuitEau.set(avecCandidats || !avant ? c : { ...c, candidats: avant.candidats, equipes: avant.equipes });
   }
 
   activerPointsEau(affectations: { pei: number; equipe: string }[]): Promise<unknown> {

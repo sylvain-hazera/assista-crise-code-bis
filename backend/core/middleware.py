@@ -49,7 +49,9 @@ class AuditTraceMiddleware:
     objet_id ci-dessous est protégée en plus, car une exception ici casserait TOUTE réponse
     API)."""
 
-    EXCLUDED_PREFIXES = ('/api/token/',)
+    # La relève groupée n'écrit pas de ligne pour elle-même : chacune de ses lectures, rejouée dans
+    # toute la pile, écrit la sienne (voir core/releve_groupee.py).
+    EXCLUDED_PREFIXES = ('/api/token/', '/api/releve-groupee/')
     # Comptes de service (ponts radio, satellites) : machines qui interrogent l'API en boucle --
     # leurs LECTURES représentaient 90 % de la main courante (~90 000 lignes/jour, 88 % de la
     # base mesuré le 20/10/2026) sans rien apprendre à personne. Leurs écritures restent tracées.
@@ -204,6 +206,8 @@ class AuditTraceMiddleware:
             verbe = {"LECTURE": "Consultation", "CREATION": "Création", "MODIFICATION": "Modification",
                      "SUPPRESSION": "Suppression", "EXPORT": "Export"}[action_code]
             commentaire = f"{verbe} ({action_name})" if action_name else verbe
+            if request.META.get("assista.releve_groupee"):
+                commentaire += " — relève groupée"
 
             audit_log(
                 request=request,

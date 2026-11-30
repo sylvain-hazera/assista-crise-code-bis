@@ -2,6 +2,7 @@ from django.urls import path, include, re_path
 from rest_framework.routers import DefaultRouter
 from rest_framework_simplejwt.views import TokenBlacklistView
 from .views_menu import CompteursMenuView
+from .releve_groupee import ReleveGroupeeView
 from .views_pwa import ClePushView, IconePwaView, ManifestePwaView
 from .grafana import GrafanaTokenView
 from .views_connexion import (
@@ -576,6 +577,7 @@ urlpatterns = [
     path('pwa/icone/', IconePwaView.as_view(), name='pwa_icone'),
     path('pwa/cle-push/', ClePushView.as_view(), name='pwa_cle_push'),
     path('sonde/', SondeView.as_view(), name='sonde'),
+    path('releve-groupee/', ReleveGroupeeView.as_view(), name='releve-groupee'),
     path('validate-institution/', InstitutionValidationView.as_view(), name='validate_institution'),
     path('activate-account/<str:uidb64>/<str:token>/', AccountActivationView.as_view(), name='activate_account'),
     path('magic-login/<str:uidb64>/<str:token>/', MagicLoginView.as_view(), name='magic_login'),

@@ -18,6 +18,24 @@ import { StandardCriseComponent } from '../admin/standard-crise/standard-crise.c
 
 const api = environment.apiUrl;
 const attendre = (ms = 20) => new Promise(r => setTimeout(r, ms));
+/**
+ * Répond à la relève groupée du pilotage (30/11/2026) : une seule requête pour les huit lectures.
+ * `reponses` : par adresse (sans les paramètres) le corps rendu, ou { statut, corps } ; ce qui n'y
+ * figure pas est refusé (403), comme une lecture que ce compte n'a pas le droit de faire.
+ */
+const repondreReleve = (http: HttpTestingController, reponses: Record<string, unknown>) => {
+  const req = http.expectOne(`${api}/releve-groupee/`);
+  expect(req.request.method).toBe('POST');
+  const chemins: string[] = req.request.body.chemins;
+  req.flush({ reponses: chemins.map(chemin => {
+    const adresse = chemin.split('?')[0];
+    if (!(adresse in reponses)) return { chemin, statut: 403, corps: { detail: 'non' } };
+    const r = reponses[adresse] as { statut?: number; corps?: unknown };
+    return r && typeof r === 'object' && 'statut' in r ? { chemin, statut: r.statut, corps: r.corps ?? null } : { chemin, statut: 200, corps: r };
+  }) });
+  return chemins;
+};
+
 const dossier = (champs: Partial<Dossier>): Dossier => ({
   id: 'd', numero: 'D-1', crise: 'c1', titre: 'Dossier', statut: 'EN_COURS', priorite: 'NORMALE',
   date_creation: '2026-11-21T08:00:00Z', ...champs,
@@ -153,17 +171,19 @@ describe('Poste de pilotage', () => {
     pilotage.rafraichirTerrain();
     const alerte = { id: 'm1', auteur_nom: 'Léa', equipe_nom: 'Gier', type: 'DANGER', type_libelle: 'Danger', texte: 'Mur fissuré',
                      nombre: null, canal: 'MESHCORE', emis_le: '2026-11-23T10:00:00Z', dossier_numero: null, prioritaire: true };
-    http.expectOne(r => r.url === `${api}/conversations/a-trier/`).flush({}, { status: 403, statusText: 'Forbidden' });
-    http.expectOne(r => r.url === `${api}/cellule/points/`).flush({ cadence_h: 2, prochain: '2026-11-23T09:00:00Z', du: true, points: [] });
-    http.expectOne(r => r.url === `${api}/messages-terrain/crise/`).flush({ alertes: [alerte], statuts: [{ ...alerte, statut: 'Danger signalé' }], derniers: [alerte] });
+    repondreReleve(http, {
+      'cellule/points/': { cadence_h: 2, prochain: '2026-11-23T09:00:00Z', du: true, points: [] },
+      'messages-terrain/crise/': { alertes: [alerte], statuts: [{ ...alerte, statut: 'Danger signalé' }], derniers: [alerte] },
+    });
     expect(pilotage.pointDu()?.du).toBeTrue();
     expect(pilotage.alertesTerrain()).toBe(1);
     const promesse = pilotage.prendreEnCompte('m1');
     http.expectOne(`${api}/messages-terrain/m1/prendre-en-compte/`).flush({ ...alerte, pris_en_compte_le: '2026-11-23T10:01:00Z' });
     await promesse;
-    http.expectOne(r => r.url === `${api}/conversations/a-trier/`).flush({}, { status: 403, statusText: 'Forbidden' });
-    http.expectOne(r => r.url === `${api}/cellule/points/`).flush({ cadence_h: 2, prochain: null, du: false, points: [] });
-    http.expectOne(r => r.url === `${api}/messages-terrain/crise/`).flush({ alertes: [], statuts: [], derniers: [] });
+    repondreReleve(http, {
+      'cellule/points/': { cadence_h: 2, prochain: null, du: false, points: [] },
+      'messages-terrain/crise/': { alertes: [], statuts: [], derniers: [] },
+    });
     expect(pilotage.alertesTerrain()).toBe(0);
     expect(pilotage.potCommun()).toBeNull();     // ce compte ne trie pas : pas de bloc
   });
@@ -175,18 +195,14 @@ describe('Poste de pilotage', () => {
     const pot = { conversation: 'k1', trie_par: 'REGULATION',
                   messages: [{ id: 'x1', texte: 'qui est sur la D88 ?', auteur: 'Léa', source: 'meshtastic', recu_par: 2, emis_le: '2026-11-23T10:00:00Z' }],
                   equipes: [{ id: 't1', nom: 'Alpha', indicatif: 'ALPHA' }] };
-    http.expectOne(r => r.url === `${api}/conversations/a-trier/`).flush(pot);
-    http.expectOne(r => r.url === `${api}/cellule/points/`).flush({}, { status: 403, statusText: 'Forbidden' });
-    http.expectOne(r => r.url === `${api}/messages-terrain/crise/`).flush({ alertes: [], statuts: [], derniers: [] });
+    repondreReleve(http, { 'conversations/a-trier/': pot, 'messages-terrain/crise/': { alertes: [], statuts: [], derniers: [] } });
     expect(pilotage.aTrier()).toBe(1);
     const promesse = pilotage.ranger('x1', { equipe: 't1' });
     const req = http.expectOne(`${api}/conversations/a-trier/x1/ranger/`);
     expect(req.request.body).toEqual({ equipe: 't1' });
     req.flush({});
     await promesse;
-    http.expectOne(r => r.url === `${api}/conversations/a-trier/`).flush({ ...pot, messages: [] });
-    http.expectOne(r => r.url === `${api}/cellule/points/`).flush({}, { status: 403, statusText: 'Forbidden' });
-    http.expectOne(r => r.url === `${api}/messages-terrain/crise/`).flush({ alertes: [], statuts: [], derniers: [] });
+    repondreReleve(http, { 'conversations/a-trier/': { ...pot, messages: [] }, 'messages-terrain/crise/': { alertes: [], statuts: [], derniers: [] } });
     expect(pilotage.aTrier()).toBe(0);
   });
 
@@ -198,8 +214,8 @@ describe('Poste de pilotage', () => {
                     route: true, latitude: 44.85, longitude: -0.57, note: 'arbre', auteur_nom: 'Léa', source: 'MESHCORE',
                     source_libelle: 'Radio MeshCore', canal_nom: '#crise', cree_le: '2026-11-26T20:00:00Z', actif: true,
                     decision: 'A_TRAITER', decision_libelle: 'À traiter', texte_radio: 'S:⛔:0:44.85000,-0.57000:arbre' };
-    http.expectOne(r => r.url === `${api}/marqueurs-terrain/` && r.params.get('crise') === 'c1').flush([route]);
-    http.expectOne(r => r.url === `${api}/messages-terrain/crise/`).flush({ alertes: [], statuts: [], derniers: [] });
+    const chemins = repondreReleve(http, { 'marqueurs-terrain/': [route], 'messages-terrain/crise/': { alertes: [], statuts: [], derniers: [] } });
+    expect(chemins).toContain('marqueurs-terrain/?crise=c1');
     expect(pilotage.marqueursATraiter()).toBe(1);
     expect(pilotage.alertesTerrain()).toBe(1);
 
@@ -209,15 +225,51 @@ describe('Poste de pilotage', () => {
     expect(patch.request.body).toEqual({ etat_route: 'ROUTE_FILE_1S' });
     patch.flush({ ...route, id: 'k2', emoji: '🚧', genre: 'ROUTE_UNE_VOIE' });
     await etat;
-    http.expectOne(r => r.url === `${api}/marqueurs-terrain/`).flush([{ ...route, id: 'k2', emoji: '🚧', genre: 'ROUTE_UNE_VOIE' }]);
+    repondreReleve(http, { 'marqueurs-terrain/': [{ ...route, id: 'k2', emoji: '🚧', genre: 'ROUTE_UNE_VOIE' }] });
 
     const decision = pilotage.deciderMarqueur('k2', 'PRIS_EN_COMPTE');
     const req = http.expectOne(`${api}/marqueurs-terrain/k2/`);
     expect(req.request.body).toEqual({ decision: 'PRIS_EN_COMPTE' });
     req.flush({ ...route, id: 'k2', decision: 'PRIS_EN_COMPTE' });
     await decision;
-    http.expectOne(r => r.url === `${api}/marqueurs-terrain/`).flush([{ ...route, id: 'k2', decision: 'PRIS_EN_COMPTE' }]);
+    repondreReleve(http, { 'marqueurs-terrain/': [{ ...route, id: 'k2', decision: 'PRIS_EN_COMPTE' }] });
     expect(pilotage.marqueursATraiter()).toBe(0);
+  });
+
+  it('la relève du pilotage part en une seule requête et remplit chaque signal (30/11/2026)', () => {
+    const pilotage = TestBed.inject(PilotageService);
+    pilotage.choisir('c1');
+    pilotage.rafraichirTerrain();
+    const chemins = repondreReleve(http, {
+      'pilotage/centres/': { centres: [], totaux: {} },
+      'marqueurs-terrain/': [],
+      'circuit-eau/': { statut: 404, corps: { detail: 'hors crise' } },
+      'points-eau/couverture/': { a_valider_ma_commune: 3 },
+      'cellule/etat/': { posture: 'ACTIVE', posture_libelle: 'PCS activé', dos: 'MAIRE', rappel_prefecture: true },
+      'cellule/points/': { du: true, prochain: null },
+      'messages-terrain/crise/': { alertes: [], statuts: [], derniers: [] },
+    });
+    expect(chemins).toEqual([
+      'pilotage/centres/?crise=c1', 'marqueurs-terrain/?crise=c1', 'circuit-eau/?crise=c1&candidats=non',
+      'points-eau/couverture/', 'conversations/a-trier/?crise=c1', 'cellule/etat/?crise=c1',
+      'cellule/points/?crise=c1', 'messages-terrain/crise/?crise=c1',
+    ]);
+    expect(pilotage.peiAValider()).toBe(3);
+    expect(pilotage.posture()?.posture).toBe('ACTIVE');
+    expect(pilotage.pointDu()?.du).toBeTrue();
+    expect(pilotage.circuitEau()).toBeNull();      // refusé : comme une erreur en lecture directe
+    expect(pilotage.potCommun()).toBeNull();
+    http.expectNone(r => r.method === 'GET' && r.url === `${api}/cellule/etat/`);
+  });
+
+  it('un serveur sans relève groupée est relu comme avant, une lecture par chose (30/11/2026)', () => {
+    const pilotage = TestBed.inject(PilotageService);
+    pilotage.choisir('c1');
+    pilotage.rafraichirTerrain();
+    http.expectOne(`${api}/releve-groupee/`).flush({ detail: 'Not found.' }, { status: 404, statusText: 'Not Found' });
+    http.expectOne(r => r.url === `${api}/cellule/etat/`).flush({ posture: 'VIGILANCE', posture_libelle: 'Vigilance', dos: 'MAIRE', rappel_prefecture: false });
+    http.expectOne(r => r.url === `${api}/messages-terrain/crise/`).flush({ alertes: [], statuts: [], derniers: [] });
+    expect(pilotage.posture()?.posture).toBe('VIGILANCE');
   });
 
   it('une route se pose avec son sens en tête de note (27/11/2026)', () => {

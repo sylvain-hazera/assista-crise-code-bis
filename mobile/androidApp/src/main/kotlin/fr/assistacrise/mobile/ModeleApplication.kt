@@ -1523,6 +1523,11 @@ class ModeleApplication(private val app: Application) : ViewModel() {
         synchronisation = true
         try {
             app.synchro.envoyerLaFile(force)
+            // Relève groupée (30/11/2026) : les lectures de la relève précédente partent en un
+            // seul envoi, APRÈS la file pour qu'elles voient ce qui vient d'être envoyé. Le code
+            // qui suit ne change pas : chaque lecture déjà préchargée est servie sans réseau.
+            app.api.commencerReleve()
+            app.api.prechargerReleve()
             val r = app.depot.rafraichir()
             app.lien.echange(r !is Reponse.Injoignable)
             when (r) {
@@ -1565,6 +1570,9 @@ class ModeleApplication(private val app: Application) : ViewModel() {
                 }
             }
         } finally {
+            // Même si la relève est interrompue : rien de préchargé ne doit survivre et servir
+            // plus tard une donnée vieillie.
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { app.api.finirReleve() }
             synchronisation = false
         }
     }

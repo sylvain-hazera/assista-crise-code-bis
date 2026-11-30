@@ -64,6 +64,9 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /**
  * Ce qu'un appel peut donner. Trois issues, et la distinction entre les deux dernières est
@@ -98,6 +101,75 @@ class ClientApi(
     var surJoignabilite: ((Boolean) -> Unit)? = null
     private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
     private val verrouRafraichissement = Mutex()
+
+    // --- Relève groupée (30/11/2026) -------------------------------------------------------
+    // Le pare-feu du serveur coûte environ 1 ms de processeur par requête, quelle qu'elle soit :
+    // la relève de chaque minute (une vingtaine de lectures) part donc en un seul envoi
+    // (POST releve-groupee/). On ne recopie pas ici la façon dont chaque dépôt forme ses
+    // chemins : on retient ceux que la relève précédente a lus et on les demande d'un coup au
+    // début de la suivante. Une lecture préchargée est servie une seule fois ; ce qui ne l'a pas
+    // été (nouvelle crise, nouvelle équipe, serveur plus ancien) part comme avant.
+    private val verrouLot = Mutex()
+    private val prechargees = mutableMapOf<String, JsonElement>()
+    private var retenus: LinkedHashSet<String>? = null
+    private var precedents: Pair<String, List<String>>? = null
+    private var lotIndisponible: Pair<String, TimeMark>? = null
+
+    /** Début d'une relève : les lectures qui suivent sont retenues pour la prochaine. */
+    suspend fun commencerReleve() = verrouLot.withLock { retenus = LinkedHashSet(); prechargees.clear() }
+
+    /**
+     * Demande d'un coup ce que la relève précédente a lu sur ce même serveur. Renvoie le nombre
+     * de lectures préchargées ; 0 si rien n'est à précharger ou si le serveur ne connaît pas la
+     * relève groupée (il est alors laissé tranquille une demi-heure).
+     */
+    suspend fun prechargerReleve(): Int {
+        val racineActuelle = urlApi
+        val chemins = verrouLot.withLock {
+            val (racinePrecedente, liste) = precedents ?: return 0
+            if (racinePrecedente != racineActuelle || liste.isEmpty()) return 0
+            lotIndisponible?.let { (racine, depuis) ->
+                if (racine == racineActuelle && depuis.elapsedNow() < REESSAI_LOT) return 0
+            }
+            liste
+        }
+        var servies = 0
+        for (tranche in chemins.chunked(MAX_CHEMINS_LOT)) {
+            val corps = buildJsonObject { put("chemins", buildJsonArray { tranche.forEach { add(it) } }) }
+            when (val r = authentifie(HttpMethod.Post, "releve-groupee/", corps)) {
+                is Reponse.Ok -> {
+                    val entrees = ((r.valeur as? JsonObject)?.get("reponses") as? JsonArray) ?: return servies
+                    verrouLot.withLock {
+                        for (entree in entrees) {
+                            val o = entree as? JsonObject ?: continue
+                            val chemin = (o["chemin"] as? JsonPrimitive)?.content ?: continue
+                            val statut = (o["statut"] as? JsonPrimitive)?.content?.toIntOrNull() ?: continue
+                            // Seules les réussites sont gardées : un refus ou une erreur repart en
+                            // lecture directe, avec tout son traitement habituel (jeton, message).
+                            if (statut in 200..299) {
+                                prechargees["$racineActuelle/$chemin"] = o["corps"]?.takeUnless { it is kotlinx.serialization.json.JsonNull }
+                                    ?: JsonObject(emptyMap())
+                                servies++
+                            }
+                        }
+                    }
+                }
+                is Reponse.Refus -> {
+                    if (r.code == 404 || r.code == 405) verrouLot.withLock { lotIndisponible = racineActuelle to TimeSource.Monotonic.markNow() }
+                    return servies
+                }
+                is Reponse.Injoignable -> return servies
+            }
+        }
+        return servies
+    }
+
+    /** Fin de la relève : ce qu'elle a lu sera préchargé la prochaine fois ; le reste est jeté. */
+    suspend fun finirReleve() = verrouLot.withLock {
+        retenus?.let { precedents = urlApi to it.toList() }
+        retenus = null
+        prechargees.clear()
+    }
 
     // --- Sans compte ---------------------------------------------------------------------
 
@@ -893,6 +965,13 @@ class ClientApi(
         methode: HttpMethod, chemin: String, corps: JsonObject? = null, formulaire: List<PartData>? = null,
     ): Reponse<JsonElement> {
         val jeton = session.jetonAcces ?: return Reponse.Refus(401, SESSION_EXPIREE)
+        if (methode == HttpMethod.Get && corps == null && formulaire == null) {
+            val cle = "$urlApi/$chemin"
+            verrouLot.withLock {
+                retenus?.let { if (it.size < MAX_RETENUS) it.add(chemin) }
+                prechargees.remove(cle)
+            }?.let { return Reponse.Ok(it) }
+        }
         val premiere = appeler(methode, chemin, corps, jeton, formulaire)
         if (premiere !is Reponse.Refus || premiere.code != 401) return premiere
         // Jeton d'accès périmé (il vit une heure) : un rafraîchissement, puis un seul nouvel essai.
@@ -1013,6 +1092,10 @@ class ClientApi(
     }
 
     companion object {
+        /** Au plus 40 chemins par envoi, comme le serveur. */
+        const val MAX_CHEMINS_LOT = 40
+        private const val MAX_RETENUS = 120
+        private val REESSAI_LOT = 30.minutes
         const val SESSION_EXPIREE = "Votre session a expiré. Reconnectez-vous."
         private val CLES_GENERALES = setOf("detail", "error", "non_field_errors", "message")
         const val SECOND_FACTEUR_A_ACTIVER = "SECOND_FACTEUR_A_ACTIVER"
