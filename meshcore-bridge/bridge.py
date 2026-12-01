@@ -1105,24 +1105,80 @@ def position_compagnon(meshcore):
     return lat, lon
 
 
+def position_lpp(lpp):
+    """(lat, lon) du canal « gps » d'une télémétrie LPP, ou (None, None)."""
+    canal = next((c for c in (lpp or []) if c.get("type") == "gps"), None)
+    valeur = canal.get("value") if canal else None
+    if not isinstance(valeur, dict):
+        return None, None
+    lat, lon = valeur.get("latitude"), valeur.get("longitude")
+    if lat is None or lon is None or (abs(lat) < 1e-6 and abs(lon) < 1e-6):
+        return None, None
+    return lat, lon
+
+
+async def lire_position_compagnon(meshcore):
+    """Position actuelle du companion (01/12/2026) : un nœud équipé d'un GPS la met à jour sans
+    cesse, mais self_info n'est lu qu'à la connexion. On le relit donc (APP_START, commande
+    locale), puis, faute de position, on demande sa propre télémétrie (canal gps). (None, None)
+    si le nœud n'a pas de position : GPS absent, éteint (variable « gps »), ou sans fix."""
+    try:
+        await meshcore.commands.send_appstart()
+    except Exception:
+        logger.debug("Relecture de self_info impossible.", exc_info=True)
+    lat, lon = position_compagnon(meshcore)
+    if lat is not None:
+        return lat, lon
+    try:
+        rep = await meshcore.commands.get_self_telemetry()
+        if rep is not None and rep.type != EventType.ERROR:
+            return position_lpp((rep.payload or {}).get("lpp"))
+    except Exception:
+        logger.debug("Télémétrie locale impossible.", exc_info=True)
+    return None, None
+
+
+async def diagnostiquer_gps(meshcore):
+    """Dit une fois, à la connexion, pourquoi un companion n'a pas de position."""
+    try:
+        rep = await meshcore.commands.get_custom_vars()
+        variables = rep.payload if rep is not None and rep.type != EventType.ERROR else {}
+    except Exception:
+        variables = {}
+    gps = (variables or {}).get("gps")
+    if gps is None:
+        logger.info("Ce companion n'a pas de GPS (pas de variable « gps ») : position réglée à la main seulement.")
+    elif str(gps) == "0":
+        logger.warning("GPS du companion éteint (variable « gps » à 0) : il n'est pas placé sur la carte "
+                       "tant qu'il n'a pas de position réglée à la main.")
+    else:
+        logger.info("GPS du companion allumé.")
+
+
 async def boucle_batterie_compagnon(meshcore, django, compagnon_id):
-    """Batterie du companion lui-même (voir docstring de CompagnonMeshCore.
-    derniere_batterie_niveau) -- commande locale (get_bat), aucun coût d'antenne mesh."""
+    """Batterie et position du companion lui-même (voir docstring de CompagnonMeshCore.
+    derniere_batterie_niveau) -- commandes locales, aucun coût d'antenne mesh. Dès la connexion,
+    puis toutes les BATTERIE_COMPAGNON_POLL_INTERVAL_SECONDS : la position place le nœud sur la
+    carte radio (01/12/2026 : relue à chaque fois, pour les nœuds équipés d'un GPS)."""
+    await diagnostiquer_gps(meshcore)
+    deja_sans_position = False
     while True:
-        await asyncio.sleep(BATTERIE_COMPAGNON_POLL_INTERVAL_SECONDS)
         try:
             resultat = await meshcore.commands.get_bat()
             if resultat is None or resultat.type == EventType.ERROR:
                 logger.warning("Échec de lecture de la batterie du companion : %r", resultat.payload if resultat else None)
-                continue
-            niveau = (resultat.payload or {}).get("level")
-            if niveau is None:
-                continue
-            lat, lon = position_compagnon(meshcore)
-            await django.rapporter_batterie(compagnon_id, niveau, lat, lon)
-            logger.debug("Batterie du companion rapportée : %s (position %s, %s).", niveau, lat, lon)
+            else:
+                niveau = (resultat.payload or {}).get("level")
+                if niveau is not None:
+                    lat, lon = await lire_position_compagnon(meshcore)
+                    if lat is None and not deja_sans_position:
+                        logger.info("Le companion n'a pas de position pour l'instant : pas encore placé sur la carte.")
+                    deja_sans_position = lat is None
+                    await django.rapporter_batterie(compagnon_id, niveau, lat, lon)
+                    logger.debug("Batterie du companion rapportée : %s (position %s, %s).", niveau, lat, lon)
         except Exception:
             logger.exception("Échec du cycle de lecture de la batterie du companion.")
+        await asyncio.sleep(BATTERIE_COMPAGNON_POLL_INTERVAL_SECONDS)
 
 
 STATISTIQUES_INTERVAL_SECONDS = int(os.environ.get("STATISTIQUES_INTERVAL_SECONDS", "300"))
