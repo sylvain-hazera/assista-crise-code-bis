@@ -198,7 +198,7 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
         }
         fermer(null, garderVoulue = true)
         pilote = when (radio.protocole) {
-            Protocole.MESHCORE -> PiloteMeshCore(AES) { System.currentTimeMillis() }
+            Protocole.MESHCORE -> PiloteMeshCore(AES) { System.currentTimeMillis() }.also { it.regionsCanaux = RegionsCanaux.lire(app) }
             Protocole.MESHTASTIC -> PiloteMeshtastic(horloge = { System.currentTimeMillis() }) { Random.nextLong(1, 0xffffffffL) }
         }
         operations = Channel(Channel.UNLIMITED)
@@ -354,6 +354,14 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
         }
     }
 
+    /** Comme `ecrireTout`, mais s'arrête au premier échec et le dit (envois de l'utilisateur :
+     * une région de canal ajoute deux trames autour du message, 01/12/2026). */
+    private suspend fun ecrireToutesOuRien(p: PiloteRadio, trames: List<ByteArray>): Boolean =
+        trames.withIndex().all { (i, t) ->
+            if (i > 0 && p.protocole == Protocole.MESHCORE) delay(ESPACEMENT_MESHCORE_MS)
+            ecrire(t)
+        }
+
     /** La radio ne répond plus alors que la liaison tient (30/11/2026) : on la rouvre, comme
      * après une coupure, et on le note avec les coupures. */
     private fun muette(p: PiloteRadio) {
@@ -399,7 +407,7 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
         if (adresse == null) { _etat.value = Etat(erreur = "Adresse de radio refusée : ${radio.adresse}."); return }
         fermer(null, garderVoulue = true)
         val p = when (radio.protocole) {
-            Protocole.MESHCORE -> PiloteMeshCore(AES) { System.currentTimeMillis() }
+            Protocole.MESHCORE -> PiloteMeshCore(AES) { System.currentTimeMillis() }.also { it.regionsCanaux = RegionsCanaux.lire(app) }
             Protocole.MESHTASTIC -> PiloteMeshtastic(horloge = { System.currentTimeMillis() }) { Random.nextLong(1, 0xffffffffL) }
         }
         pilote = p
@@ -564,9 +572,10 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
      * si toutes sont parties. Les clés et secrets ne sont jamais journalisés ici.
      */
     suspend fun envoyerAdmin(trames: List<ByteArray>): Boolean {
-        if (pilote?.prete != true || trames.isEmpty()) return false
+        val p = pilote?.takeIf { it.prete } ?: return false
+        if (trames.isEmpty()) return false
         val fin = CompletableDeferred<Boolean>()
-        if (operations.trySend { fin.complete(trames.all { ecrire(it) }) }.isFailure) return false
+        if (operations.trySend { fin.complete(ecrireToutesOuRien(p, trames)) }.isFailure) return false
         return withTimeoutOrNull(30_000) { fin.await() } == true
     }
 
@@ -589,7 +598,7 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
         val contenu = if (parCrise != null && cc != null) cc.adresser(texte) else texte
         val trames = p.envoyerSurCanal(canal.index, app.radio.texteSelonLaZone(contenu), System.currentTimeMillis() / 1000)
         val fin = CompletableDeferred<Boolean>()
-        if (operations.trySend { fin.complete(trames.all { ecrire(it) }) }.isFailure) return null
+        if (operations.trySend { fin.complete(ecrireToutesOuRien(p, trames)) }.isFailure) return null
         return if (withTimeoutOrNull(20_000) { fin.await() } == true) p.protocole.name else null
     }
 

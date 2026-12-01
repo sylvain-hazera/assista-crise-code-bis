@@ -13,6 +13,9 @@ import fr.assistacrise.mobile.lien.meshtastic.NoeudMeshtastic
 /** Un canal configuré sur la radio de l'intervenant. */
 data class CanalRadio(val index: Int, val nom: String)
 
+/** Clé d'un canal pour les réglages de l'application : son nom, à la casse et au « # » près. */
+fun cleCanal(nom: String): String = nom.trim().removePrefix("#").lowercase()
+
 /**
  * Comment un message est arrivé (26/11/2026, « voir le nombre de sauts n'est pas implanté ») :
  * nombre de sauts (relais traversés), signal du dernier saut, passage par Internet. Ce que les
@@ -357,7 +360,7 @@ class PiloteMeshCore(private val aes: AesEcb? = null, private val horloge: () ->
         val m = morceaux(texte)
         m.firstOrNull()?.let { envoisCanal.addLast(EnvoiCanal(idLocal, index, it, secondesUnix, horloge())) }
         while (envoisCanal.size > 16) envoisCanal.removeFirst()
-        return m.map { MeshCore.envoyerSurCanal(index, it, secondesUnix) }
+        return avecRegionDuCanal(index, m.map { MeshCore.envoyerSurCanal(index, it, secondesUnix) })
     }
 
     private fun echo(t: MeshCore.TrameEntendue): Pair<Long, CheminEntendu>? {
@@ -824,7 +827,31 @@ class PiloteMeshCore(private val aes: AesEcb? = null, private val horloge: () ->
             (0 until MeshCore.EMPLACEMENTS).map { MeshCore.demanderCanal(it) }
 
     override fun envoyerSurCanal(index: Int, texte: String, secondesUnix: Long): List<ByteArray> =
-        morceaux(texte).map { MeshCore.envoyerSurCanal(index, it, secondesUnix) }
+        avecRegionDuCanal(index, morceaux(texte).map { MeshCore.envoyerSurCanal(index, it, secondesUnix) })
+
+    /** Région par canal (01/12/2026), réglée dans l'application : nom du canal (à la casse et au
+     * « # » près) → région, sans « # ». Le firmware n'en connaît qu'une pour tous les envois (« TODO:
+     * have per-channel send_scope », companion v1.16 à v1.18) : on pose donc la région du canal
+     * juste avant ses messages, puis on remet la région habituelle. Un canal absent d'ici prend la
+     * région par défaut de la radio (ou celle de la session). */
+    var regionsCanaux: Map<String, String> = emptyMap()
+
+    fun regionDuCanal(index: Int): String? {
+        val nom = canaux.firstOrNull { it.index == index }?.nom ?: avance.canauxMeshCore[index]?.nom ?: return null
+        return regionsCanaux[cleCanal(nom)]
+    }
+
+    /** La région de mes envois hors canal réglé : celle de la session, sinon la région par défaut
+     * (null), sinon `REGION_DE_SECOURS` si la radio n'en a pas. */
+    private fun regionHabituelle(): String? =
+        avance.porteeSession ?: if (avance.region == "") OutilsMeshCore.REGION_DE_SECOURS else null
+
+    private fun avecRegionDuCanal(index: Int, trames: List<ByteArray>): List<ByteArray> {
+        val r = regionDuCanal(index) ?: return trames
+        val habituelle = regionHabituelle()
+        if (r == habituelle || (habituelle == null && r == avance.region)) return trames
+        return listOf(OutilsMeshCore.porteeSession(r)) + trames + listOf(OutilsMeshCore.porteeSession(habituelle))
+    }
 
     /** Les morceaux d'un texte de canal : 7 octets d'en-tête, et de la marge pour le nom que la radio ajoute. */
     fun morceaux(texte: String): List<String> = Meshtastic.decouper(texte, MeshCore.TRAME_MAX - 7 - 40)

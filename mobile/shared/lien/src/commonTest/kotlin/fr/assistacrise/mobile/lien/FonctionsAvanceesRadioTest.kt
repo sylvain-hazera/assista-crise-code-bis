@@ -247,6 +247,39 @@ class RegionsMeshCoreTest {
         assertEquals("3600", p.recevoir(regionParDefaut("fr")).aEcrire.single().enHex())
     }
 
+    /** Radio prête avec deux canaux connus : 0 « Public », 1 « #gironde ». */
+    private fun piloteAvecCanaux(region: String?): PiloteMeshCore {
+        val p = PiloteMeshCore { 0L }
+        p.ouverture(0)
+        for ((i, nom) in listOf(0 to "Public", 1 to "#gironde")) {
+            p.recevoir(byteArrayOf(18, i.toByte()) + nom.encodeToByteArray().copyOf(32) + ByteArray(16) { 1 })
+        }
+        p.recevoir(regionParDefaut(region))
+        return p
+    }
+
+    @Test fun unCanalAvecSaRegionPartEncadreDeSaRegionPuisDeLaRegionHabituelle() {
+        val p = piloteAvecCanaux("fr")
+        assertEquals("Public", p.canaux.first { it.index == 0 }.nom)
+        p.regionsCanaux = mapOf(cleCanal("#Gironde") to "fr-33")
+        val t = p.envoyerSurCanal(1, "Bonjour", 1000)
+        assertEquals(3, t.size)
+        assertContentEquals(byteArrayOf(54, 0) + OutilsMeshCore.cleDeRegion("fr-33"), t[0])
+        assertEquals(3, t[1][0].toInt())                                   // SEND_CHANNEL_TXT_MSG
+        assertEquals("3600", t[2].enHex())                                  // retour à la région par défaut
+        assertEquals(1, p.envoyerSurCanal(0, "Bonjour", 1000).size)         // Public : région par défaut, rien autour
+        assertEquals(3, p.envoyerSurCanalSuivi(1, "Bonjour", 1000, 7).size)
+    }
+
+    @Test fun radioSansRegionParDefautLeRetourSeFaitSurLaRegionDeSecours() {
+        val p = piloteAvecCanaux(null)                                      // la session passe en #fr
+        p.regionsCanaux = mapOf("gironde" to "fr-33")
+        val t = p.envoyerSurCanal(1, "Bonjour", 1000)
+        assertContentEquals(byteArrayOf(54, 0) + OutilsMeshCore.cleDeRegion("fr"), t.last())
+        p.regionsCanaux = mapOf("public" to "fr")                           // déjà la région en cours
+        assertEquals(1, p.envoyerSurCanal(0, "Bonjour", 1000).size)
+    }
+
     @Test fun uneRegionChoisiePourLaSessionEstGardee() {
         val p = PiloteMeshCore { 0L }
         p.ouverture(0)

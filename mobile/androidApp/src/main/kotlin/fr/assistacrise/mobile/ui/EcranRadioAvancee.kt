@@ -562,21 +562,50 @@ private fun CanauxMeshCore(modele: ModeleApplication, avance: PiloteRadio.Avance
     var edite by remember { mutableStateOf<Int?>(null) }
     var effacer by remember { mutableStateOf<Int?>(null) }
     var garde by remember { mutableStateOf<Pair<Int, Boolean>?>(null) }   // (emplacement, retirer ?)
+    val pilote = modele.piloteRadio as? fr.assistacrise.mobile.lien.PiloteMeshCore
+    val contexte = androidx.compose.ui.platform.LocalContext.current
+    var regions by remember { mutableStateOf(fr.assistacrise.mobile.RegionsCanaux.lire(contexte)) }
+    var regionEditee by remember { mutableStateOf<AdminMeshCore.CanalComplet?>(null) }
     Text("Les emplacements occupés. Un nom commençant par « # » est un canal public : sa clé se déduit du nom.", style = MaterialTheme.typography.bodySmall)
+    Text("Région : chaque canal part avec la région par défaut de la radio (« " + (avance.region?.ifEmpty { OutilsMeshCore.REGION_DE_SECOURS + " », la radio n'en a pas" } ?: "…") +
+        " ») ; « Région » en donne une autre à un canal. Réglage gardé dans ce téléphone ; la région par défaut se change plus bas, dans Avancé.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     avance.canauxMeshCore.values.sortedBy { it.index }.forEach { c ->
         Card(Modifier.fillMaxWidth()) {
             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("${c.index} · ${c.nom}")
                     MentionCanalDEquipe(modele.equipeDuCanalRadio(c.index)?.nom)
+                    Text("Région : " + (regions[fr.assistacrise.mobile.lien.cleCanal(c.nom)]?.let { "#$it" } ?: "par défaut"),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 val dEquipe = modele.equipeDuCanalRadio(c.index) != null
                 // Partager en QR : seulement un canal public (jamais un canal d'équipe ou de crise).
                 if (OutilsMeshCore.lienCanal(c.nom, c.secret) != null) TextButton(onClick = { qrCanal = c }) { Text("QR") }
+                TextButton(onClick = { regionEditee = c }) { Text("Région") }
                 TextButton(onClick = { if (dEquipe) garde = c.index to false else edite = c.index }) { Text("Modifier") }
                 TextButton(onClick = { if (dEquipe) garde = c.index to true else effacer = c.index }) { Text("Retirer") }
             }
         }
+    }
+    regionEditee?.let { c ->
+        var saisie by remember(c.nom) { mutableStateOf(regions[fr.assistacrise.mobile.lien.cleCanal(c.nom)] ?: "") }
+        AlertDialog(onDismissRequest = { regionEditee = null }, title = { Text("Région du canal « ${c.nom} »") },
+            text = {
+                Column {
+                    OutlinedTextField(saisie, { saisie = it.take(30) }, label = { Text("Région (vide : région par défaut)") }, singleLine = true)
+                    Text("Les messages de ce canal porteront cette région ; les autres envois gardent la région par défaut.",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = saisie.isBlank() || OutilsMeshCore.nomDeRegionValide(saisie.trim()), onClick = {
+                    regions = fr.assistacrise.mobile.RegionsCanaux.ecrire(contexte, c.nom, saisie)
+                    pilote?.regionsCanaux = regions
+                    regionEditee = null
+                }) { Text("Enregistrer") }
+            },
+            dismissButton = { TextButton(onClick = { regionEditee = null }) { Text("Annuler") } })
     }
     garde?.let { (i, retirer) ->
         GardeCanalDEquipe(modele.equipeDuCanalRadio(i)?.nom ?: "", if (retirer) "retirez" else "modifiez",
