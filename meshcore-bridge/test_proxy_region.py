@@ -22,37 +22,28 @@ def test_sans_region_force_devient_region_par_defaut():
     assert proxy.imposer_region(bytes([54, 1]), "fr") == bytes([54, 0])
 
 
-def test_autre_region_de_session_devient_region_par_defaut():
-    autre = bytes([54, 0]) + hashlib.sha256(b"#fr-33").digest()[:16]
-    assert proxy.imposer_region(autre, "fr") == bytes([54, 0])
-
-
-def test_region_imposee_ou_retour_au_defaut_passent_tels_quels():
+def test_une_region_precise_choisie_par_un_client_est_conservee():
+    fr33 = bytes([54, 0]) + hashlib.sha256(b"#fr-33").digest()[:16]
+    assert proxy.imposer_region(fr33, "fr") == fr33
     assert proxy.imposer_region(bytes([54, 0]) + CLE_FR, "fr") == bytes([54, 0]) + CLE_FR
-    assert proxy.imposer_region(bytes([54, 0]), "fr") == bytes([54, 0])
+    assert proxy.imposer_region(bytes([54, 0]), "fr") == bytes([54, 0])          # retour au défaut
 
 
-def test_region_par_defaut_toujours_la_region_imposee():
+def test_region_par_defaut_effacee_devient_la_region_imposee():
     attendu = bytes([63]) + b"fr".ljust(31, b"\0") + CLE_FR
     assert proxy.trame_scope_defaut("fr") == attendu
-    assert proxy.imposer_region(bytes([63]), "fr") == attendu                       # effacement
-    autre = bytes([63]) + b"eu".ljust(31, b"\0") + hashlib.sha256(b"#eu").digest()[:16]
-    assert proxy.imposer_region(autre, "fr") == attendu
-    assert proxy.imposer_region(attendu, "fr") == attendu
+    assert proxy.imposer_region(bytes([63]), "fr") == attendu
+
+
+def test_une_autre_region_par_defaut_est_conservee():
+    eu = bytes([63]) + b"eu".ljust(31, b"\0") + hashlib.sha256(b"#eu").digest()[:16]
+    assert proxy.imposer_region(eu, "fr") == eu
 
 
 def test_autres_commandes_et_option_vide_inchangees():
     canal = bytes([3, 0, 0]) + b"\x00" * 4 + b"Bonjour"
     assert proxy.imposer_region(canal, "fr") == canal
     assert proxy.imposer_region(bytes([54, 1]), "") == bytes([54, 1])
-
-
-def test_reponse_region_par_defaut():
-    bonne = bytes([28]) + b"fr".ljust(31, b"\0") + CLE_FR
-    assert proxy.region_defaut_conforme(bonne, "fr")
-    assert proxy.region_defaut_conforme(bytes([28]) + b"fr\0xx".ljust(31, b"\0") + CLE_FR, "fr")
-    assert not proxy.region_defaut_conforme(bytes([28]), "fr")                        # aucune
-    assert not proxy.region_defaut_conforme(bytes([28]) + b"eu".ljust(31, b"\0") + CLE_FR, "fr")
 
 
 class FauxClient:
@@ -100,3 +91,20 @@ def test_a_la_connexion_la_radio_est_remise_sur_la_region(monkeypatch):
     p._transmettre = transmettre
     asyncio.run(p._imposer_region_a_la_connexion())
     assert vus == [bytes([64]), proxy.trame_scope_defaut("fr"), bytes([54, 0])]
+
+
+def test_a_la_connexion_une_region_par_defaut_existante_est_gardee(monkeypatch):
+    monkeypatch.setattr(proxy, "REGION_IMPOSEE", "fr")
+    dormir = asyncio.sleep
+    monkeypatch.setattr(proxy.asyncio, "sleep", lambda s: dormir(0))
+    p = proxy.ProxyMeshCore()
+    vus = []
+    eu = bytes([28]) + b"eu".ljust(31, b"\0") + hashlib.sha256(b"#eu").digest()[:16]
+
+    async def transmettre(payload, writer):
+        vus.append(payload)
+        return [b"\x3e" + len(eu).to_bytes(2, "little") + eu] if payload == bytes([64]) else [b"\x3e\x01\x00\x00"]
+
+    p._transmettre = transmettre
+    asyncio.run(p._imposer_region_a_la_connexion())
+    assert vus == [bytes([64]), bytes([54, 0])]

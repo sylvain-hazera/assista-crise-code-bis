@@ -111,14 +111,15 @@ def cle_privee_refusee(payload: bytes, ip: str | None, autorises=None) -> bool:
     return bool(payload) and payload[0] in CODES_CLE_PRIVEE and (ip or "") not in autorises
 
 
-# Région imposée (01/12/2026) : tout ce qui sort de la radio en inondation, notamment sur le
-# Public Channel, doit porter cette région (ex. « fr » -> #fr). Le firmware (companion v1.16,
+# Région imposée (01/12/2026) : rien ne sort de la radio en inondation SANS région ; ce qui
+# partirait sans région (notamment sur le Public Channel) part avec celle-ci (ex. « fr » -> #fr).
+# Une région précise choisie par un client (#fr-33...) est conservée. Le firmware (companion v1.16,
 # examples/companion_radio/MyMesh.cpp, sendFloodScoped) prend la région de session si un client
 # en a posé une (SET_FLOOD_SCOPE 54), sinon la région par défaut (SET_DEFAULT_FLOOD_SCOPE 63) ; et
 # SET_FLOOD_SCOPE [54, 1] force l'envoi SANS région jusqu'au redémarrage de la radio, pour TOUS
-# les clients du proxy. Le proxy étant le seul chemin vers la radio, il réécrit donc toute
-# commande qui changerait la région (la radio répond OK comme d'habitude), et remet la radio sur
-# la région imposée à chaque connexion. Vide (défaut) : aucune intervention.
+# les clients du proxy. Le proxy étant le seul chemin vers la radio, il réécrit donc les
+# commandes qui feraient partir sans région (la radio répond OK comme d'habitude), et à chaque
+# connexion pose la région par défaut si la radio n'en a pas. Vide (défaut) : aucune intervention.
 REGION_IMPOSEE = os.environ.get("PROXY_REGION_IMPOSEE", "").strip().lstrip("#").lower()
 CODE_SET_SCOPE = CommandType.SET_FLOOD_SCOPE.value               # 54
 CODE_SET_SCOPE_DEFAUT = CommandType.SET_DEFAULT_FLOOD_SCOPE.value  # 63
@@ -137,33 +138,20 @@ def trame_scope_defaut(nom: str) -> bytes:
     return bytes([CODE_SET_SCOPE_DEFAUT]) + nom.encode("utf-8")[:30].ljust(31, b"\0") + cle_region(nom)
 
 
-def region_defaut_conforme(reponse: bytes, region: str | None = None) -> bool:
-    """Réponse DEFAULT_FLOOD_SCOPE (code, nom sur 31 octets, clé) : vrai si c'est la région
-    imposée. Le nom est comparé jusqu'au premier zéro (le reste du tampon n'est pas garanti)."""
-    region = REGION_IMPOSEE if region is None else region
-    if len(reponse) < 1 + 31 + 16:
-        return False
-    nom = reponse[1:32].split(b"\0", 1)[0].decode("utf-8", "ignore")
-    return nom == region and reponse[32:48] == cle_region(region)
-
-
 def imposer_region(payload: bytes, region: str | None = None) -> bytes:
-    """Rend la commande à envoyer à la radio : inchangée, sauf si elle changerait la région
-    d'envoi. SET_FLOOD_SCOPE devient « revenir à la région par défaut » (qui est la région
-    imposée) sauf s'il pose déjà exactement cette région ; SET_DEFAULT_FLOOD_SCOPE pose toujours
-    la région imposée."""
+    """Rend la commande à envoyer à la radio : inchangée, sauf si elle ferait partir les messages
+    SANS région. Une région précise choisie par un client (#fr-33, #eu...) est conservée.
+      - SET_FLOOD_SCOPE [54, 1] (forcer l'envoi sans région) devient [54, 0] : retour à la
+        région par défaut, qui est la région imposée ;
+      - SET_DEFAULT_FLOOD_SCOPE sans nom (effacement de la région par défaut) pose la région
+        imposée à la place."""
     region = REGION_IMPOSEE if region is None else region
     if not region or not payload:
         return payload
-    if payload[0] == CODE_SET_SCOPE:
-        if len(payload) >= 18 and payload[1] == 0 and payload[2:18] == cle_region(region):
-            return payload
-        if len(payload) == 2 and payload[1] == 0:
-            return payload                      # déjà « revenir à la région par défaut »
+    if payload[0] == CODE_SET_SCOPE and len(payload) >= 2 and payload[1] == 1:
         return bytes([CODE_SET_SCOPE, 0])
-    if payload[0] == CODE_SET_SCOPE_DEFAUT:
-        attendu = trame_scope_defaut(region)
-        return payload if payload == attendu else attendu
+    if payload[0] == CODE_SET_SCOPE_DEFAUT and len(payload) < 1 + 31 + 16:
+        return trame_scope_defaut(region)
     return payload
 
 
@@ -427,17 +415,20 @@ class ProxyMeshCore:
             await self._envoyer(writer, reponse)
 
     async def _imposer_region_a_la_connexion(self):
-        """Remet la radio sur la région imposée : région par défaut si elle diffère, et retrait
-        de toute région de session (y compris « sans région » forcé avant ce démarrage)."""
+        """Garantit qu'aucun envoi ne part sans région : région par défaut posée si la radio
+        n'en a pas, et retrait d'un « sans région » forcé avant ce démarrage."""
         try:
             await asyncio.sleep(1)
             rep = await self._transmettre(bytes([CODE_GET_SCOPE_DEFAUT]), None)
             actuelle = next((r[3:] for r in rep if len(r) > 3 and r[3] == CODE_REP_SCOPE_DEFAUT), b"")
-            if not region_defaut_conforme(actuelle):
-                logger.warning("Région par défaut de la radio différente de #%s : corrigée.", REGION_IMPOSEE)
+            if len(actuelle) < 1 + 31 + 16:
+                logger.warning("La radio n'a pas de région par défaut : #%s posée.", REGION_IMPOSEE)
                 await self._transmettre(trame_scope_defaut(REGION_IMPOSEE), None)
+            else:
+                logger.info("Région par défaut de la radio : #%s.", actuelle[1:32].split(b"\0", 1)[0].decode("utf-8", "ignore"))
+            # Retire un « sans région » forcé avant ce démarrage ; un client qui veut une région
+            # précise la reposera en se reconnectant.
             await self._transmettre(bytes([CODE_SET_SCOPE, 0]), None)
-            logger.info("Région d'envoi de la radio : #%s.", REGION_IMPOSEE)
         except Exception:
             logger.exception("Impossible d'imposer la région #%s à la connexion.", REGION_IMPOSEE)
 

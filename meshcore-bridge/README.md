@@ -78,7 +78,7 @@ En plus de `LOG_LEVEL` ci-dessus :
 |---|---|---|
 | `PROXY_LISTEN_HOST` | non (def. `0.0.0.0`) | interface d'écoute locale |
 | `PROXY_LISTEN_PORT` | non (def. `5050`) | port local partagé par plusieurs clients (HA, ce pont, etc.) |
-| `PROXY_REGION_IMPOSEE` | non (def. vide) | région d'envoi imposée à la radio (ex. `fr` pour `#fr`) : toute commande SET_FLOOD_SCOPE / SET_DEFAULT_FLOOD_SCOPE qui la changerait est réécrite, et la radio est remise sur cette région à chaque connexion |
+| `PROXY_REGION_IMPOSEE` | non (def. vide) | région donnée à ce qui partirait sans région (ex. `fr` pour `#fr`) : « envoyer sans région » (SET_FLOOD_SCOPE [54,1]) et l'effacement de la région par défaut sont réécrits ; une région précise choisie par un client est gardée ; à chaque connexion, la région par défaut est posée si la radio n'en a pas |
 | `RECONNECT_DELAY_SECONDS` | non (def. `5`) | délai avant nouvelle tentative si le companion réel se déconnecte |
 | `PROXY_MDNS_ANNONCE` | non (def. `true`) | `false` pour désactiver l'annonce mDNS du proxy sur le LAN |
 | `PROXY_MDNS_NOM` | non (def. hostname du conteneur) | nom d'instance mDNS — à fixer explicitement si le hostname Docker change à chaque recréation |
