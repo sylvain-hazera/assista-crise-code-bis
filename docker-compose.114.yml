@@ -500,6 +500,9 @@ services:
       # signe ses envois vers la carte MeshCore et mqtt.meshmapper.net). Adresse réservée dans
       # la box le 19/11/2026.
       - PROXY_CLE_PRIVEE_AUTORISES=172.16.1.124
+      # Tout ce qui sort de la radio (FR33BORD-SH5), Public Channel compris, porte la région #fr :
+      # le proxy réécrit toute commande qui la changerait et la remet à chaque connexion (01/12/2026).
+      - PROXY_REGION_IMPOSEE=fr
 
   meshtastic-bridge:
     <<: *service

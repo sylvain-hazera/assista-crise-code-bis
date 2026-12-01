@@ -31,6 +31,7 @@ directe que le companion n'accepte pas, et rien n'est résolu.
 """
 
 import asyncio
+import hashlib
 import logging
 import os
 import socket
@@ -108,6 +109,62 @@ def cle_privee_refusee(payload: bytes, ip: str | None, autorises=None) -> bool:
     """Vrai si cette commande touche la clé privée et que l'appareil n'est pas autorisé."""
     autorises = AUTORISES_CLE_PRIVEE if autorises is None else autorises
     return bool(payload) and payload[0] in CODES_CLE_PRIVEE and (ip or "") not in autorises
+
+
+# Région imposée (01/12/2026) : tout ce qui sort de la radio en inondation, notamment sur le
+# Public Channel, doit porter cette région (ex. « fr » -> #fr). Le firmware (companion v1.16,
+# examples/companion_radio/MyMesh.cpp, sendFloodScoped) prend la région de session si un client
+# en a posé une (SET_FLOOD_SCOPE 54), sinon la région par défaut (SET_DEFAULT_FLOOD_SCOPE 63) ; et
+# SET_FLOOD_SCOPE [54, 1] force l'envoi SANS région jusqu'au redémarrage de la radio, pour TOUS
+# les clients du proxy. Le proxy étant le seul chemin vers la radio, il réécrit donc toute
+# commande qui changerait la région (la radio répond OK comme d'habitude), et remet la radio sur
+# la région imposée à chaque connexion. Vide (défaut) : aucune intervention.
+REGION_IMPOSEE = os.environ.get("PROXY_REGION_IMPOSEE", "").strip().lstrip("#").lower()
+CODE_SET_SCOPE = CommandType.SET_FLOOD_SCOPE.value               # 54
+CODE_SET_SCOPE_DEFAUT = CommandType.SET_DEFAULT_FLOOD_SCOPE.value  # 63
+CODE_GET_SCOPE_DEFAUT = CommandType.GET_DEFAULT_FLOOD_SCOPE.value  # 64
+CODE_REP_SCOPE_DEFAUT = 28   # PacketType.DEFAULT_FLOOD_SCOPE
+
+
+def cle_region(nom: str) -> bytes:
+    """Clé de transport d'une région : 16 premiers octets du SHA-256 de « #nom » (firmware
+    TransportKeyStore::getAutoKeyFor, et meshcore/commands/messaging.py set_flood_scope)."""
+    return hashlib.sha256(("#" + nom.lstrip("#")).encode("utf-8")).digest()[:16]
+
+
+def trame_scope_defaut(nom: str) -> bytes:
+    """SET_DEFAULT_FLOOD_SCOPE : code, nom sur 31 octets (sans #, terminé par des zéros), clé."""
+    return bytes([CODE_SET_SCOPE_DEFAUT]) + nom.encode("utf-8")[:30].ljust(31, b"\0") + cle_region(nom)
+
+
+def region_defaut_conforme(reponse: bytes, region: str | None = None) -> bool:
+    """Réponse DEFAULT_FLOOD_SCOPE (code, nom sur 31 octets, clé) : vrai si c'est la région
+    imposée. Le nom est comparé jusqu'au premier zéro (le reste du tampon n'est pas garanti)."""
+    region = REGION_IMPOSEE if region is None else region
+    if len(reponse) < 1 + 31 + 16:
+        return False
+    nom = reponse[1:32].split(b"\0", 1)[0].decode("utf-8", "ignore")
+    return nom == region and reponse[32:48] == cle_region(region)
+
+
+def imposer_region(payload: bytes, region: str | None = None) -> bytes:
+    """Rend la commande à envoyer à la radio : inchangée, sauf si elle changerait la région
+    d'envoi. SET_FLOOD_SCOPE devient « revenir à la région par défaut » (qui est la région
+    imposée) sauf s'il pose déjà exactement cette région ; SET_DEFAULT_FLOOD_SCOPE pose toujours
+    la région imposée."""
+    region = REGION_IMPOSEE if region is None else region
+    if not region or not payload:
+        return payload
+    if payload[0] == CODE_SET_SCOPE:
+        if len(payload) >= 18 and payload[1] == 0 and payload[2:18] == cle_region(region):
+            return payload
+        if len(payload) == 2 and payload[1] == 0:
+            return payload                      # déjà « revenir à la région par défaut »
+        return bytes([CODE_SET_SCOPE, 0])
+    if payload[0] == CODE_SET_SCOPE_DEFAUT:
+        attendu = trame_scope_defaut(region)
+        return payload if payload == attendu else attendu
+    return payload
 
 
 PUSH_THRESHOLD = 0x80
@@ -276,6 +333,8 @@ class ProxyMeshCore:
                 reader, writer = await self._ouvrir_connexion_upstream()
                 self.upstream_writer = writer
                 logger.info("Connecté au companion réel.")
+                if REGION_IMPOSEE:
+                    asyncio.get_event_loop().create_task(self._imposer_region_a_la_connexion())
                 tampon = bytearray()
                 while True:
                     data = await reader.read(4096)
@@ -360,12 +419,36 @@ class ProxyMeshCore:
                            "voir PROXY_CLE_PRIVEE_AUTORISES).", pair, _decrire_commande(payload))
             await self._envoyer(writer, b"\x3e" + (1).to_bytes(2, "little") + bytes([CODE_DISABLED]))
             return
+        envoye = imposer_region(payload)
+        if envoye != payload:
+            logger.warning("Région imposée (#%s) : %s de %s réécrite.", REGION_IMPOSEE, _decrire_commande(payload), pair)
+        logger.info("Commande de %s : %s", pair, _decrire_commande(envoye))
+        for reponse in await self._transmettre(envoye, writer):
+            await self._envoyer(writer, reponse)
+
+    async def _imposer_region_a_la_connexion(self):
+        """Remet la radio sur la région imposée : région par défaut si elle diffère, et retrait
+        de toute région de session (y compris « sans région » forcé avant ce démarrage)."""
+        try:
+            await asyncio.sleep(1)
+            rep = await self._transmettre(bytes([CODE_GET_SCOPE_DEFAUT]), None)
+            actuelle = next((r[3:] for r in rep if len(r) > 3 and r[3] == CODE_REP_SCOPE_DEFAUT), b"")
+            if not region_defaut_conforme(actuelle):
+                logger.warning("Région par défaut de la radio différente de #%s : corrigée.", REGION_IMPOSEE)
+                await self._transmettre(trame_scope_defaut(REGION_IMPOSEE), None)
+            await self._transmettre(bytes([CODE_SET_SCOPE, 0]), None)
+            logger.info("Région d'envoi de la radio : #%s.", REGION_IMPOSEE)
+        except Exception:
+            logger.exception("Impossible d'imposer la région #%s à la connexion.", REGION_IMPOSEE)
+
+    async def _transmettre(self, payload: bytes, writer) -> list:
+        """Envoie une commande à la radio et rend toutes ses trames de réponse (writer=None :
+        commande du proxy lui-même, réponse livrée à personne)."""
         async with self.verrou_commande:
             if self.upstream_writer is None:
                 logger.warning("Companion réel déconnecté juste avant l'envoi, commande abandonnée.")
-                return
+                return []
             trame = b"\x3c" + len(payload).to_bytes(2, "little") + payload
-            logger.info("Commande de %s : %s", writer.get_extra_info("peername"), _decrire_commande(payload))
             self.frames_reponse = []
             self.evenement_fin_reponse = asyncio.Event()
             self.collecte_active = True
@@ -384,9 +467,8 @@ class ProxyMeshCore:
                     self.minuteur_silence.cancel()
                     self.minuteur_silence = None
                 self.evenement_fin_reponse = None
-            logger.debug("Réponse complète : %d trame(s) pour ce client.", len(self.frames_reponse))
-            for reponse in self.frames_reponse:
-                await self._envoyer(writer, reponse)
+            logger.debug("Réponse complète : %d trame(s).", len(self.frames_reponse))
+            return list(self.frames_reponse)
 
     async def _envoyer(self, writer: asyncio.StreamWriter, trame: bytes):
         try:
