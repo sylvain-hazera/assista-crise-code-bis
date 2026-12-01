@@ -478,9 +478,11 @@ services:
       - { path: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/meshcore-bridge.env", format: raw }
       - { path: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/meshcore-observateur-sh3.env", format: raw }
     environment:
-      - COMPAGNON_ID=f8ae810d-57b4-4946-9a1f-64e43be187a9
+      # Fiche « FR40SAUG-SH3 » recréée le 01/12/2026 (le nœud a changé d'adresse sur la box de
+      # Saugnac : .42 -> .48). À réserver dans la box pour qu'elle ne change plus.
+      - COMPAGNON_ID=7e94f8be-37d1-4886-ab39-d00f65c8c731
       - MESHCORE_CONNEXION_TYPE=TCP
-      - MESHCORE_TCP_HOST=10.255.255.42
+      - MESHCORE_TCP_HOST=10.255.255.48
       - MESHCORE_TCP_PORT=5000
     networks: [back]
     depends_on: [backend]
