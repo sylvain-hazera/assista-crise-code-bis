@@ -454,38 +454,22 @@ services:
     depends_on: [synapse, backend]
 
   # ------------------------------------------------------------------ réseaux mesh (LoRa)
-  meshcore-bridge:
+  # Ponts MeshCore (01/12/2026) : UN service pour tous les compagnons. Le superviseur lit la page
+  # « Compagnons MeshCore » toutes les minutes et fait tourner un pont par fiche active joignable
+  # par le réseau (TCP) ; chaque pont lit son adresse sur sa fiche. Ajouter, déplacer ou retirer
+  # un nœud se fait donc sur la page, sans redéploiement. Remplace ac_meshcore_bridge (Bureau) et
+  # ac_meshcore_bridge_sh3 (Saugnac). Observateur MQTT d'un nœud (carte communautaire) : un
+  # fichier /run/observateurs/<nom de la fiche>.env, monté depuis les secrets.
+  meshcore-ponts:
     <<: *service
     image: assista-crise-meshcore-bridge:prod
     build: ./meshcore-bridge
-    container_name: ac_meshcore_bridge
+    container_name: ac_meshcore_ponts
+    command: ["python", "-u", "superviseur.py"]
     env_file:
       - { path: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/meshcore-bridge.env", format: raw }
-    environment:
-      # Connexion lue sur la fiche « Bureau » (01/12/2026) ; MESHCORE_* du fichier d'environnement
-      # ne servent plus qu'en secours.
-      - COMPAGNON_NOM=Bureau
-    networks: [back]
-    depends_on: [backend]
-
-  # Deuxième passerelle (29/11/2026) : FR40SAUG-SH3, Heltec V3 au firmware hybride
-  # (scripts/radio/firmware-hybride), branché sur le NAS de Saugnac-et-Muret et joint par son
-  # Wi-Fi (adresse à réserver dans la box). Un pont par companion : même image et même compte que
-  # le pont Bureau, seuls le companion et sa connexion changent. Il publie aussi ce qu'il entend
-  # vers la carte communautaire (observateur MQTT, meshcore-bridge/observateur_mqtt.py) ; les
-  # identifiants du broker sont dans meshcore-observateur-sh3.env, jamais dans le dépôt.
-  meshcore-bridge-sh3:
-    <<: *service
-    image: assista-crise-meshcore-bridge:prod
-    container_name: ac_meshcore_bridge_sh3
-    env_file:
-      - { path: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/meshcore-bridge.env", format: raw }
-      - { path: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/meshcore-observateur-sh3.env", format: raw }
-    environment:
-      # Type de connexion, adresse et port : lus sur la fiche du compagnon (page « Compagnons
-      # MeshCore »), à chaque connexion (01/12/2026). Le nom retrouve la fiche si elle est recréée.
-      - COMPAGNON_ID=7e94f8be-37d1-4886-ab39-d00f65c8c731
-      - COMPAGNON_NOM=FR40SAUG-SH3
+    volumes:
+      - "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/meshcore-observateur-sh3.env:/run/observateurs/FR40SAUG-SH3.env:ro"
     networks: [back]
     depends_on: [backend]
 
