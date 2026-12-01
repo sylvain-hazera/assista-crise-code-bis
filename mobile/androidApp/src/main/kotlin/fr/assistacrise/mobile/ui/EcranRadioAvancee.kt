@@ -1286,18 +1286,17 @@ private fun AvanceMeshCore(modele: ModeleApplication, avance: PiloteRadio.Avance
         if (region.trim().removePrefix("#") != avance.region) Button(onClick = { confirmerRegion = true }) { Text("Enregistrer la région") }
         // Pour cette session seulement (la radio l'oublie à son redémarrage).
         var session by remember { mutableStateOf("") }
-        Text("Pour cette session : " + when (avance.porteeSession) { null -> "région par défaut"; "*" -> "envois sans région"; else -> "région « ${avance.porteeSession} »" },
+        Text("Pour cette session : " + when (avance.porteeSession) { null -> "région par défaut"; else -> "région « ${avance.porteeSession} »" },
             style = MaterialTheme.typography.bodySmall)
         Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = { modele.envoyerALaRadio(listOf(pilote.porteeSession(null)), "Région par défaut pour la session", relire = false) }) { Text("Par défaut") }
-            TextButton(onClick = { modele.envoyerALaRadio(listOf(pilote.porteeSession("*")), "Envois sans région pour la session", relire = false) }) { Text("Sans région") }
             OutlinedTextField(session, { session = it.take(30) }, label = { Text("Autre région") }, singleLine = true, modifier = Modifier.width(160.dp))
             TextButton(enabled = OutilsMeshCore.nomDeRegionValide(session.trim()), onClick = {
                 modele.envoyerALaRadio(listOf(pilote.porteeSession(session.trim())), "Région « ${session.trim()} » pour la session", relire = false); session = ""
             }) { Text("Utiliser") }
         }
     }
-    if (confirmerRegion) Confirmer("Région de diffusion", if (region.isBlank()) "Retirer la région : les envois redeviennent sans région."
+    if (confirmerRegion) Confirmer("Région de diffusion", if (region.isBlank()) "Retirer la région : vos envois porteront « ${OutilsMeshCore.REGION_DE_SECOURS} » (rien ne part sans région)."
         else "« ${region.trim().removePrefix("#")} » : vos envois en inondation porteront son code.", sensible = true,
         surOui = { modele.envoyerALaRadio(pilote.ecrireRegion(region.ifBlank { null }), "Région de diffusion", relire = false); confirmerRegion = false },
         surNon = { confirmerRegion = false })

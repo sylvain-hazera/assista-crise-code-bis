@@ -219,8 +219,40 @@ class RegionsMeshCoreTest {
         assertEquals("3601", OutilsMeshCore.porteeSession("*").enHex())
         assertContentEquals(byteArrayOf(54, 0) + OutilsMeshCore.cleDeRegion("Gironde"), OutilsMeshCore.porteeSession("#Gironde"))
         val p = PiloteMeshCore { 0L }
-        p.porteeSession("*")
-        assertEquals("*", p.avance.porteeSession)
+        p.porteeSession("*")                       // « sans région » n'est plus possible depuis l'appli
+        assertNull(p.avance.porteeSession)
+        p.porteeSession("Gironde")
+        assertEquals("Gironde", p.avance.porteeSession)
+    }
+
+    private fun regionParDefaut(nom: String?) =
+        if (nom == null) byteArrayOf(28) else byteArrayOf(28) + nom.encodeToByteArray().copyOf(31) + OutilsMeshCore.cleDeRegion(nom)
+
+    @Test fun rienNePartSansRegionRadioSansRegionParDefaut() {
+        val p = PiloteMeshCore { 0L }
+        p.ouverture(0)
+        val r = p.recevoir(regionParDefaut(null))
+        assertEquals(1, r.aEcrire.size)
+        assertContentEquals(byteArrayOf(54, 0) + OutilsMeshCore.cleDeRegion("fr"), r.aEcrire[0])
+        assertEquals("fr", p.avance.porteeSession)
+        assertEquals(0, p.recevoir(regionParDefaut(null)).aEcrire.size)   // déjà posée
+    }
+
+    @Test fun aLaConnexionLaRadioRevientASaRegionParDefaut() {
+        val p = PiloteMeshCore { 0L }
+        p.ouverture(0)
+        assertEquals("3600", p.recevoir(regionParDefaut("fr")).aEcrire.single().enHex())  // retire un « sans région » resté
+        assertEquals(0, p.recevoir(regionParDefaut("fr")).aEcrire.size)                    // une fois par connexion
+        p.ouverture(0)
+        assertEquals("3600", p.recevoir(regionParDefaut("fr")).aEcrire.single().enHex())
+    }
+
+    @Test fun uneRegionChoisiePourLaSessionEstGardee() {
+        val p = PiloteMeshCore { 0L }
+        p.ouverture(0)
+        p.porteeSession("fr-33")
+        assertEquals(0, p.recevoir(regionParDefaut(null)).aEcrire.size)
+        assertEquals(0, p.recevoir(regionParDefaut("fr")).aEcrire.size)
     }
 }
 

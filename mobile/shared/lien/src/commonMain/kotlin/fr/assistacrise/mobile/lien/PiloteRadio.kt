@@ -434,7 +434,8 @@ class PiloteMeshCore(private val aes: AesEcb? = null, private val horloge: () ->
 
     /** Région de mes envois pour cette session seulement (voir `OutilsMeshCore.porteeSession`). */
     fun porteeSession(region: String?): ByteArray {
-        val r = region?.trim()?.removePrefix("#")?.takeIf { it.isNotEmpty() }
+        // « Sans région » n'est plus proposé : rien ne doit partir sans région (01/12/2026).
+        val r = region?.trim()?.removePrefix("#")?.takeIf { it.isNotEmpty() && it != "*" }
         noter { it.copy(porteeSession = r) }
         return OutilsMeshCore.porteeSession(r)
     }
@@ -558,8 +559,24 @@ class PiloteMeshCore(private val aes: AesEcb? = null, private val horloge: () ->
         noter { a -> a.tracesMeshCore[cle]?.let { a.copy(tracesMeshCore = a.tracesMeshCore + (cle to maj(it))) } ?: a }
     }
 
+    /** Rien ne part SANS région (01/12/2026) : le Public Channel et les autres envois en inondation
+     * prennent la région par défaut de la radio, et `OutilsMeshCore.REGION_DE_SECOURS` (#fr) si
+     * elle n'en a pas. Une région précise choisie pour la session est gardée. Une fois par
+     * connexion, la radio revient aussi à sa région par défaut : un « sans région » posé avant
+     * (par une autre application, ou une ancienne version) resterait sinon jusqu'à son redémarrage. */
+    private var regionVerifiee = false
+
+    private fun regionDEnvoi(parDefaut: String): List<ByteArray> {
+        val session = avance.porteeSession
+        if (session != null && session != "*") return emptyList()
+        if (parDefaut.isEmpty()) { regionVerifiee = true; return listOf(porteeSession(OutilsMeshCore.REGION_DE_SECOURS)) }
+        if (regionVerifiee && session == null) return emptyList()
+        regionVerifiee = true
+        return listOf(porteeSession(null))
+    }
+
     override fun ouverture(secondesUnix: Long): List<ByteArray> {
-        derniereTrameMs = horloge(); relancesCanal = 0; heureEnAttente = true
+        derniereTrameMs = horloge(); relancesCanal = 0; heureEnAttente = true; regionVerifiee = false
         return listOf(MeshCore.appStart(), MeshCore.reglerHeure(secondesUnix), demanderCanal(0))
     }
 
@@ -614,7 +631,11 @@ class PiloteMeshCore(private val aes: AesEcb? = null, private val horloge: () ->
                 Reaction()
             }
             OutilsMeshCore.RepAvancee.DEVICE_INFO -> { OutilsMeshCore.lireInfos(trame)?.let { i -> noter { it.copy(infosMeshCore = i) } }; Reaction() }
-            OutilsMeshCore.RepAvancee.DEFAULT_FLOOD_SCOPE -> { OutilsMeshCore.lireRegion(trame)?.let { r -> noter { it.copy(region = r) } }; Reaction() }
+            OutilsMeshCore.RepAvancee.DEFAULT_FLOOD_SCOPE -> {
+                val r = OutilsMeshCore.lireRegion(trame) ?: return Reaction()
+                noter { it.copy(region = r) }
+                Reaction(regionDEnvoi(r))
+            }
             OutilsMeshCore.RepAvancee.SIGN_START -> Reaction()
             OutilsMeshCore.RepAvancee.SIGNATURE -> {
                 OutilsMeshCore.lireSignature(trame)?.let { sig -> noter { it.copy(signature = (texteASigner ?: "") to sig) } }

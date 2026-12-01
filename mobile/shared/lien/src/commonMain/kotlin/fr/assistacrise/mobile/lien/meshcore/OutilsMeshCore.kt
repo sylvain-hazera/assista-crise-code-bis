@@ -346,6 +346,10 @@ object OutilsMeshCore {
         return byteArrayOf(CmdAvancee.SET_PATH_HASH_MODE.toByte(), 0, mode.toByte())
     }
 
+    /** Région donnée à ce qui partirait sans région, quand la radio n'a pas de région par défaut
+     * (01/12/2026) : rien ne sort sans région, notamment sur le Public Channel. */
+    const val REGION_DE_SECOURS = "fr"
+
     /** La clé d'une région publique : SHA-256 de « #nom », 16 premiers octets
      * (TransportKeyStore::getAutoKeyFor). */
     fun cleDeRegion(nom: String): ByteArray = sha256(("#" + nom.trim().removePrefix("#")).encodeToByteArray()).copyOf(16)
