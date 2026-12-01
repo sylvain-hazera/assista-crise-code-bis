@@ -65,3 +65,18 @@ def test_relance_espacee_apres_des_arrets_rapproches(monkeypatch):
     p.processus, p.lance_a = Fini(), sv.time.monotonic() - 3600   # avait tenu une heure
     p.noter_fin()
     assert p.delai == sv.DELAI_MIN
+
+
+def test_une_ligne_enorme_ne_bloque_pas_le_relais(capsys):
+    async def scenario():
+        p = sv.Pont(FICHES[0])
+        proc = await asyncio.create_subprocess_exec(
+            sv.sys.executable, "-c", "import sys; sys.stdout.write('x' * 200000 + '\\nfin\\n'); sys.stdout.flush()",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+        await p._relayer(proc)
+        await proc.wait()
+    asyncio.run(scenario())
+    sortie = capsys.readouterr().out.splitlines()
+    assert len(sortie) == 2
+    assert sortie[0].startswith("[Bureau] xxx") and sortie[0].endswith("(ligne coupée)") and len(sortie[0]) < 4100
+    assert sortie[1] == "[Bureau] fin"

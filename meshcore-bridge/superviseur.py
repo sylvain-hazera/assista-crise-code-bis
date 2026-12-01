@@ -38,6 +38,7 @@ INTERVALLE = int(os.environ.get("PONTS_INTERVALLE", "60"))
 TYPES = {t.strip().upper() for t in os.environ.get("PONTS_TYPES", "TCP").split(",") if t.strip()}
 DOSSIER_OBSERVATEURS = os.environ.get("PONTS_DOSSIER_OBSERVATEURS", "/run/observateurs")
 DELAI_MIN, DELAI_MAX, TENUE_OK = 10, 300, 600
+LIGNE_MAX = 4000
 
 # Ce qui décrit UN pont : jamais transmis tel quel aux ponts lancés (chacun reçoit le sien).
 PREFIXES_PROPRES = ("COMPAGNON_", "MESHCORE_", "OBSERVATEUR_MQTT_", "PONTS_")
@@ -140,12 +141,40 @@ class Pont:
         asyncio.create_task(self._relayer(self.processus))
 
     async def _relayer(self, processus):
+        """Recopie les journaux du pont, préfixés de son nom. Lit par blocs, jamais par ligne :
+        une ligne trop longue (liste de contacts en DEBUG, plus de 64 Ko) faisait échouer
+        readline(), le relais s'arrêtait et le pont se bloquait dès son tuyau plein (01/12/2026).
+        Une ligne est coupée à LIGNE_MAX caractères ; le relais ne s'arrête qu'avec le pont."""
         prefixe = f"[{self.nom}] "
+        reste = b""
+        coupee = False          # fin d'une ligne trop longue, déjà écrite tronquée : à jeter
         while True:
-            ligne = await processus.stdout.readline()
-            if not ligne:
+            try:
+                bloc = await processus.stdout.read(65536)
+            except Exception:                       # noqa: BLE001 — continuer à vider le tuyau
+                logger.exception("Lecture des journaux du pont « %s ».", self.nom)
+                continue
+            if not bloc:
                 break
-            sys.stdout.write(prefixe + ligne.decode("utf-8", "replace"))
+            reste += bloc
+            *lignes, reste = reste.split(b"\n")
+            if coupee and lignes:
+                lignes.pop(0)
+                coupee = False
+            sortie = []
+            for ligne in lignes:
+                texte = ligne.decode("utf-8", "replace")
+                sortie.append(texte if len(texte) <= LIGNE_MAX else texte[:LIGNE_MAX] + " […] (ligne coupée)")
+            if not coupee and len(reste) > LIGNE_MAX:
+                sortie.append(reste.decode("utf-8", "replace")[:LIGNE_MAX] + " […] (ligne coupée)")
+                coupee = True
+            if coupee:
+                reste = b""
+            for texte in sortie:
+                sys.stdout.write(prefixe + texte + "\n")
+            sys.stdout.flush()
+        if reste:
+            sys.stdout.write(prefixe + reste.decode("utf-8", "replace")[:LIGNE_MAX] + "\n")
             sys.stdout.flush()
 
     async def arreter(self):
