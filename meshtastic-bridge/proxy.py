@@ -56,7 +56,7 @@ import os
 import socket
 
 from meshtastic.mesh_interface import NODELESS_WANT_CONFIG_ID
-from meshtastic.protobuf import mesh_pb2
+from meshtastic.protobuf import mesh_pb2, portnums_pb2, telemetry_pb2
 
 try:
     from zeroconf import ServiceInfo
@@ -89,6 +89,101 @@ TIMEOUT_CONFIG_SECONDS = float(os.environ.get("TIMEOUT_CONFIG_SECONDS", "15"))
 # le même tick que la détection de fin de rafale (_connected() -> _startHeartbeat() -> callback()
 # immédiat), pas seulement au bout du 1er intervalle.
 HEARTBEAT_INTERVAL_SECONDS = float(os.environ.get("HEARTBEAT_INTERVAL_SECONDS", "250"))
+
+# Base des nœuds servie par le proxy (01/12/2026). Le nœud réel (ESP32 sans PSRAM, ~17 Ko de
+# tas libre sur 186 Ko, lu sur /json/report) redémarre quand on lui demande sa base de nœuds :
+# demande « nœuds seulement » (want_config_id 69421, firmware 2.7 ; ce que font l'application
+# officielle et l'APK après 69420) ou rafale complète (id aléatoire : Home Assistant, anciennes
+# applis). Constaté le 01/12 : 69421 sans réponse, puis connexion coupée et nœud redémarré
+# (reboot_counter 20649). Le proxy ne transmet donc plus ces demandes : il répond lui-même avec
+# les nœuds qu'il a entendus passer (NodeInfo, position, télémétrie), et pour une rafale complète
+# il demande au nœud réel la configuration sans nœuds (69420) puis ajoute les siens.
+NONCE_NOEUDS_SEULS = 69421
+MAX_NOEUDS = int(os.environ.get("PROXY_MAX_NOEUDS", "300"))
+
+
+class BaseNoeuds:
+    """Les nœuds entendus, au format `NodeInfo` d'une rafale de configuration."""
+
+    def __init__(self, maximum: int = MAX_NOEUDS):
+        self.noeuds: dict[int, mesh_pb2.NodeInfo] = {}
+        self.maximum = maximum
+
+    def _noeud(self, num: int) -> mesh_pb2.NodeInfo:
+        n = self.noeuds.get(num)
+        if n is None:
+            n = mesh_pb2.NodeInfo(num=num)
+            self.noeuds[num] = n
+        return n
+
+    def _borner(self, garder: int):
+        while len(self.noeuds) > self.maximum:
+            plus_ancien = min((x for x in self.noeuds.values() if x.num != garder), key=lambda x: x.last_heard)
+            del self.noeuds[plus_ancien.num]
+
+    def noter(self, from_radio: mesh_pb2.FromRadio):
+        variante = from_radio.WhichOneof("payload_variant")
+        if variante == "node_info":
+            self._noeud(from_radio.node_info.num).MergeFrom(from_radio.node_info)
+            self._borner(from_radio.node_info.num)
+            return
+        if variante != "packet":
+            return
+        paquet = from_radio.packet
+        if paquet.WhichOneof("payload_variant") != "decoded" or not getattr(paquet, "from"):
+            return
+        num = getattr(paquet, "from")
+        d = paquet.decoded
+        try:
+            if d.portnum == portnums_pb2.NODEINFO_APP:
+                u = mesh_pb2.User(); u.ParseFromString(d.payload)
+                n = self._noeud(num); n.user.CopyFrom(u)
+            elif d.portnum == portnums_pb2.POSITION_APP:
+                pos = mesh_pb2.Position(); pos.ParseFromString(d.payload)
+                if pos.latitude_i or pos.longitude_i:
+                    self._noeud(num).position.CopyFrom(pos)
+            elif d.portnum == portnums_pb2.TELEMETRY_APP:
+                te = telemetry_pb2.Telemetry(); te.ParseFromString(d.payload)
+                if te.WhichOneof("variant") == "device_metrics":
+                    self._noeud(num).device_metrics.CopyFrom(te.device_metrics)
+            elif num not in self.noeuds:
+                return
+        except Exception:
+            return
+        n = self.noeuds.get(num)
+        if n is None:
+            return
+        if paquet.rx_time:
+            n.last_heard = paquet.rx_time
+        if paquet.rx_snr:
+            n.snr = paquet.rx_snr
+        if paquet.hop_start:
+            n.hops_away = max(0, paquet.hop_start - paquet.hop_limit)
+        self._borner(num)
+
+    def trames(self, sauf: int | None = None) -> list[bytes]:
+        """Une trame FromRadio(node_info) par nœud connu, les plus récents d'abord."""
+        out = []
+        for n in sorted(self.noeuds.values(), key=lambda x: x.last_heard, reverse=True):
+            if n.num == sauf:
+                continue
+            fr = mesh_pb2.FromRadio(); fr.node_info.CopyFrom(n)
+            out.append(_encadrer(fr.SerializeToString()))
+        return out
+
+
+def completer_rafale(trames: list[bytes], noeuds: list[bytes], demande: int) -> list[bytes]:
+    """Rafale sans nœuds du nœud réel -> rafale complète pour le client : nos nœuds juste avant la
+    fin, et la fin portant l'identifiant que le client a demandé (sinon il ne la reconnaît pas)."""
+    fin = trame_fin_config(NODELESS_WANT_CONFIG_ID)
+    sans_fin = [x for x in trames if x != fin]
+    return sans_fin + noeuds + [trame_fin_config(demande)]
+
+
+def trame_fin_config(config_id: int) -> bytes:
+    fr = mesh_pb2.FromRadio(); fr.config_complete_id = config_id
+    return _encadrer(fr.SerializeToString())
+
 
 # Marqueur non-writer utilisé comme "client" fictif pour la poignée de main que le proxy fait
 # lui-même à la connexion (voir _demarrer_handshake_propre) — jamais présent dans self.clients,
@@ -165,6 +260,8 @@ class ProxyMeshtastic:
         self.frames_config: list[bytes] = []
         self.evenement_config_terminee: asyncio.Event | None = None
         self._tache_heartbeat: asyncio.Task | None = None
+        self.base = BaseNoeuds()
+        self.mon_num: int | None = None
 
     async def demarrer(self):
         asyncio.create_task(self._boucle_upstream())
@@ -331,6 +428,14 @@ class ProxyMeshtastic:
 
     async def _router_depuis_upstream(self, payload: bytes):
         trame = _encadrer(payload)
+        try:
+            fr = mesh_pb2.FromRadio()
+            fr.ParseFromString(payload)
+            if fr.WhichOneof("payload_variant") == "my_info":
+                self.mon_num = fr.my_info.my_node_num
+            self.base.noter(fr)
+        except Exception:
+            pass
 
         if self.client_en_config is not None:
             self.frames_config.append(trame)
@@ -398,11 +503,28 @@ class ProxyMeshtastic:
             await self.upstream_writer.drain()
             return
 
+        demande = to_radio.want_config_id
+        pair = writer.get_extra_info("peername")
+        if demande == NONCE_NOEUDS_SEULS:
+            # Servie par le proxy : jamais transmise au nœud réel (voir BaseNoeuds).
+            trames = self.base.trames(sauf=None)
+            logger.info("Base des nœuds demandée par %s : %d nœud(s) servi(s) par le proxy.", pair, len(trames))
+            for trame_noeud in trames:
+                await self._envoyer(writer, trame_noeud)
+            await self._envoyer(writer, trame_fin_config(demande))
+            return
+        # Rafale complète (id aléatoire) : configuration sans nœuds au nœud réel, nos nœuds ensuite.
+        complete = demande != NODELESS_WANT_CONFIG_ID
+        if complete:
+            to_radio.want_config_id = NODELESS_WANT_CONFIG_ID
+            payload = to_radio.SerializeToString()
+
         async with self.verrou_config:
             if self.upstream_writer is None:
                 logger.warning("Nœud réel déconnecté juste avant l'envoi, want_config_id abandonné.")
                 return
-            logger.info("Rafale de configuration demandée par %s (id=%d).", writer.get_extra_info("peername"), to_radio.want_config_id)
+            logger.info("Rafale de configuration demandée par %s (id=%d%s).", pair, demande,
+                        ", sans nœuds au nœud réel" if complete else "")
             self.config_id_en_cours = to_radio.want_config_id
             self.client_en_config = writer
             self.frames_config = []
@@ -420,8 +542,11 @@ class ProxyMeshtastic:
                 self.config_id_en_cours = None
                 self.evenement_config_terminee = None
 
-            logger.debug("Rafale de configuration complète : %d trame(s) pour ce client.", len(self.frames_config))
-            for trame_config in self.frames_config:
+            trames = self.frames_config
+            if complete:
+                trames = completer_rafale(trames, self.base.trames(sauf=self.mon_num), demande)
+            logger.debug("Rafale de configuration complète : %d trame(s) pour ce client.", len(trames))
+            for trame_config in trames:
                 await self._envoyer(writer, trame_config)
 
     async def _envoyer(self, writer: asyncio.StreamWriter, trame: bytes):
