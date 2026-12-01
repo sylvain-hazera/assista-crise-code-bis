@@ -35,7 +35,14 @@ logger = logging.getLogger("meshcore-bridge")
 DJANGO_API_URL = os.environ["DJANGO_API_URL"]
 DJANGO_EMAIL = os.environ["DJANGO_BRIDGE_EMAIL"]
 DJANGO_PASSWORD = os.environ["DJANGO_BRIDGE_PASSWORD"]
-COMPAGNON_ID = os.environ["COMPAGNON_ID"]
+# Le compagnon que sert ce pont (01/12/2026) : sa fiche (page « Compagnons MeshCore ») donne le
+# type de connexion, l'adresse et le port, relus à chaque connexion ; les variables
+# MESHCORE_* ci-dessous ne servent plus qu'en secours (fiche injoignable ou champ vide).
+# COMPAGNON_NOM retrouve la fiche si elle a été supprimée puis recréée (nouvel identifiant).
+COMPAGNON_ID = os.environ.get("COMPAGNON_ID", "").strip()
+COMPAGNON_NOM = os.environ.get("COMPAGNON_NOM", "").strip()
+if not COMPAGNON_ID and not COMPAGNON_NOM:
+    raise RuntimeError("COMPAGNON_ID ou COMPAGNON_NOM est requis.")
 
 # Bascule vers l'assista-crise LOCAL (profil Full colocalisé, voir satellite/docker-compose.yml)
 # quand le central devient injoignable — tous optionnels : absents = comportement historique
@@ -285,6 +292,19 @@ class DjangoClient:
     async def synchroniser_contacts(self, compagnon_id, contacts):
         await self._request("POST", f"/compagnons-meshcore/{compagnon_id}/synchroniser-contacts/", json={"contacts": contacts})
 
+    async def lire_compagnon(self, compagnon_id):
+        """La fiche du compagnon, ou None si elle n'existe plus (404)."""
+        try:
+            return (await self._request("GET", f"/compagnons-meshcore/{compagnon_id}/")).json()
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404:
+                return None
+            raise
+
+    async def lister_compagnons(self):
+        donnees = (await self._request("GET", "/compagnons-meshcore/")).json()
+        return donnees.get("results", []) if isinstance(donnees, dict) else donnees
+
     async def pubkeys_a_suivre(self, compagnon_id):
         """Clés publiques des nœuds personnels à interroger activement maintenant — voir
         CompagnonMeshCoreViewSet.pubkeys_a_suivre : uniquement les nœuds d'utilisateurs
@@ -460,23 +480,65 @@ class DjangoClient:
         await self._client.aclose()
 
 
-async def connecter_meshcore():
-    if CONNEXION_TYPE == "TCP":
-        if not TCP_HOST:
-            raise RuntimeError("MESHCORE_TCP_HOST est requis pour une connexion TCP.")
-        logger.info("Connexion TCP à %s:%s...", TCP_HOST, TCP_PORT)
-        return await MeshCore.create_tcp(TCP_HOST, TCP_PORT)
-    if CONNEXION_TYPE == "SERIE":
-        if not SERIE_DEVICE:
-            raise RuntimeError("MESHCORE_SERIE_DEVICE est requis pour une connexion série (ex: /dev/ttyUSB0).")
-        logger.info("Connexion série à %s...", SERIE_DEVICE)
-        return await MeshCore.create_serial(SERIE_DEVICE, 115200)
-    if CONNEXION_TYPE == "BLE":
-        if not BLE_ADRESSE:
-            raise RuntimeError("MESHCORE_BLE_ADRESSE est requis pour une connexion BLE.")
-        logger.info("Connexion BLE à %s...", BLE_ADRESSE)
-        return await MeshCore.create_ble(BLE_ADRESSE)
-    raise RuntimeError(f"MESHCORE_CONNEXION_TYPE inconnu : {CONNEXION_TYPE!r} (attendu TCP, SERIE ou BLE).")
+def choisir_compagnon(fiches, nom):
+    """La fiche portant ce nom (casse et espaces près), active de préférence."""
+    cible = (nom or "").strip().lower()
+    trouvees = [f for f in fiches if (f.get("nom") or "").strip().lower() == cible]
+    trouvees.sort(key=lambda f: not f.get("actif", True))
+    return trouvees[0] if trouvees else None
+
+
+def parametres_connexion(fiche):
+    """Type, adresse, port, périphérique série et adresse BLE : ceux de la fiche, sinon ceux de
+    l'environnement (secours)."""
+    fiche = fiche or {}
+    return {
+        "type": (fiche.get("connexion_type") or CONNEXION_TYPE or "TCP").upper(),
+        "tcp_host": fiche.get("tcp_host") or TCP_HOST,
+        "tcp_port": int(fiche.get("tcp_port") or TCP_PORT),
+        "serie_device": fiche.get("serie_device") or SERIE_DEVICE,
+        "ble_adresse": fiche.get("ble_adresse") or BLE_ADRESSE,
+    }
+
+
+async def resoudre_compagnon(django):
+    """Lit la fiche du compagnon (par identifiant, sinon par nom) et met COMPAGNON_ID à jour.
+    None si elle est introuvable ou l'API injoignable : on se connecte alors avec l'environnement."""
+    global COMPAGNON_ID
+    try:
+        fiche = await django.lire_compagnon(COMPAGNON_ID) if COMPAGNON_ID else None
+        if fiche is None and COMPAGNON_NOM:
+            fiche = choisir_compagnon(await django.lister_compagnons(), COMPAGNON_NOM)
+            if fiche is not None and fiche.get("id") != COMPAGNON_ID:
+                logger.warning("Fiche « %s » retrouvée par son nom : %s (était %s).", COMPAGNON_NOM, fiche.get("id"), COMPAGNON_ID or "aucune")
+                COMPAGNON_ID = str(fiche.get("id"))
+    except Exception as exc:                # noqa: BLE001 — on se rabat sur l'environnement
+        logger.warning("Fiche du compagnon illisible (%s) : connexion avec la configuration de secours.", exc)
+        return None
+    if fiche is None:
+        logger.error("Fiche du compagnon introuvable (id=%s, nom=%s).", COMPAGNON_ID or "-", COMPAGNON_NOM or "-")
+    return fiche
+
+
+async def connecter_meshcore(params=None):
+    params = params or parametres_connexion(None)
+    type_cx = params["type"]
+    if type_cx == "TCP":
+        if not params["tcp_host"]:
+            raise RuntimeError("Adresse TCP manquante (fiche du compagnon, ou MESHCORE_TCP_HOST).")
+        logger.info("Connexion TCP à %s:%s...", params["tcp_host"], params["tcp_port"])
+        return await MeshCore.create_tcp(params["tcp_host"], params["tcp_port"])
+    if type_cx == "SERIE":
+        if not params["serie_device"]:
+            raise RuntimeError("Périphérique série manquant (fiche du compagnon, ou MESHCORE_SERIE_DEVICE).")
+        logger.info("Connexion série à %s...", params["serie_device"])
+        return await MeshCore.create_serial(params["serie_device"], 115200)
+    if type_cx == "BLE":
+        if not params["ble_adresse"]:
+            raise RuntimeError("Adresse BLE manquante (fiche du compagnon, ou MESHCORE_BLE_ADRESSE).")
+        logger.info("Connexion BLE à %s...", params["ble_adresse"])
+        return await MeshCore.create_ble(params["ble_adresse"])
+    raise RuntimeError(f"Type de connexion inconnu : {type_cx!r} (attendu TCP, SERIE ou BLE).")
 
 
 async def obtenir_pubkey(meshcore):
@@ -1226,11 +1288,19 @@ async def boucle_etat_observateur(observateur):
 
 
 async def executer_une_session(django, observateur=None):
+    fiche = await resoudre_compagnon(django)
+    if not COMPAGNON_ID:
+        return
+    if fiche is not None:
+        logger.info("Configuration lue sur la fiche « %s ».", fiche.get("nom"))
     try:
-        meshcore = await connecter_meshcore()
+        meshcore = await connecter_meshcore(parametres_connexion(fiche))
     except Exception as exc:
         logger.error("Connexion au companion MeshCore impossible : %s", exc)
-        await django.rapporter_etat(COMPAGNON_ID, "ERREUR", erreur=str(exc))
+        try:
+            await django.rapporter_etat(COMPAGNON_ID, "ERREUR", erreur=str(exc))
+        except Exception:
+            logger.exception("Échec du rapport d'état ERREUR.")
         return
 
     pubkey = await obtenir_pubkey(meshcore)
@@ -1322,8 +1392,8 @@ async def main():
         local_url=url_locale, local_email=LOCAL_BRIDGE_EMAIL, local_password=LOCAL_BRIDGE_PASSWORD,
     )
     logger.info(
-        "Démarrage du service-pont MeshCore — companion %s, connexion %s.",
-        COMPAGNON_ID, CONNEXION_TYPE,
+        "Démarrage du service-pont MeshCore — companion %s (nom %s) ; connexion lue sur sa fiche.",
+        COMPAGNON_ID or "-", COMPAGNON_NOM or "-",
     )
     config_observateur = observateur_mqtt.config_depuis_env()
     observateur = observateur_mqtt.PublieurObservateur(config_observateur) if config_observateur else None

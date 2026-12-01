@@ -24,7 +24,8 @@ volontaire du même companion physique entre les deux sites, pas une fuite de co
 | `DJANGO_BRIDGE_EMAIL` | oui | `pont-meshcore@assista-crise.fr` |
 | `DJANGO_BRIDGE_PASSWORD` | oui | — |
 | `COMPAGNON_ID` | oui | l'UUID du `CompagnonMeshCore` créé ci-dessus |
-| `MESHCORE_CONNEXION_TYPE` | oui | `TCP`, `SERIE` ou `BLE` |
+| `COMPAGNON_NOM` | non | nom de la fiche du compagnon : la retrouve si elle a été supprimée puis recréée (nouvel identifiant) |
+| `MESHCORE_CONNEXION_TYPE` | non (secours) | `TCP`, `SERIE` ou `BLE`. Depuis le 01/12/2026, le type, l'adresse et le port sont lus sur la fiche du compagnon à chaque connexion ; les variables `MESHCORE_*` ne servent qu'en secours (fiche injoignable ou champ vide) |
 | `MESHCORE_TCP_HOST` / `MESHCORE_TCP_PORT` | si TCP | `192.168.1.50` / `5000` |
 | `MESHCORE_SERIE_DEVICE` | si SERIE | `/dev/ttyUSB0` |
 | `MESHCORE_BLE_ADRESSE` | si BLE | adresse MAC du companion |

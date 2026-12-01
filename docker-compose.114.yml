@@ -461,6 +461,10 @@ services:
     container_name: ac_meshcore_bridge
     env_file:
       - { path: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/meshcore-bridge.env", format: raw }
+    environment:
+      # Connexion lue sur la fiche « Bureau » (01/12/2026) ; MESHCORE_* du fichier d'environnement
+      # ne servent plus qu'en secours.
+      - COMPAGNON_NOM=Bureau
     networks: [back]
     depends_on: [backend]
 
@@ -478,12 +482,10 @@ services:
       - { path: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/meshcore-bridge.env", format: raw }
       - { path: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/meshcore-observateur-sh3.env", format: raw }
     environment:
-      # Fiche « FR40SAUG-SH3 » recréée le 01/12/2026 (le nœud a changé d'adresse sur la box de
-      # Saugnac : .42 -> .48). À réserver dans la box pour qu'elle ne change plus.
+      # Type de connexion, adresse et port : lus sur la fiche du compagnon (page « Compagnons
+      # MeshCore »), à chaque connexion (01/12/2026). Le nom retrouve la fiche si elle est recréée.
       - COMPAGNON_ID=7e94f8be-37d1-4886-ab39-d00f65c8c731
-      - MESHCORE_CONNEXION_TYPE=TCP
-      - MESHCORE_TCP_HOST=10.255.255.48
-      - MESHCORE_TCP_PORT=5000
+      - COMPAGNON_NOM=FR40SAUG-SH3
     networks: [back]
     depends_on: [backend]
 

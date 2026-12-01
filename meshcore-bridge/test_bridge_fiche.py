@@ -1,0 +1,60 @@
+"""Le pont tire sa connexion de la fiche du compagnon (01/12/2026)."""
+import asyncio
+import os
+
+os.environ.setdefault("DJANGO_API_URL", "http://localhost:8000/api")
+os.environ.setdefault("COMPAGNON_ID", "00000000-0000-0000-0000-000000000000")
+os.environ.setdefault("DJANGO_BRIDGE_EMAIL", "pont-essai@example.invalid")
+os.environ.setdefault("DJANGO_BRIDGE_PASSWORD", "valeur-d-essai")
+
+import bridge  # noqa: E402
+
+FICHE = {"id": "7e94", "nom": "FR40SAUG-SH3", "connexion_type": "TCP", "tcp_host": "10.255.255.48",
+         "tcp_port": 5000, "serie_device": None, "ble_adresse": None, "actif": True}
+
+
+def test_la_fiche_donne_la_connexion(monkeypatch):
+    monkeypatch.setattr(bridge, "TCP_HOST", "10.255.255.42")
+    p = bridge.parametres_connexion(FICHE)
+    assert (p["type"], p["tcp_host"], p["tcp_port"]) == ("TCP", "10.255.255.48", 5000)
+
+
+def test_sans_fiche_l_environnement_sert_de_secours(monkeypatch):
+    monkeypatch.setattr(bridge, "TCP_HOST", "10.255.255.42")
+    monkeypatch.setattr(bridge, "TCP_PORT", 5000)
+    monkeypatch.setattr(bridge, "CONNEXION_TYPE", "TCP")
+    assert bridge.parametres_connexion(None)["tcp_host"] == "10.255.255.42"
+    assert bridge.parametres_connexion({**FICHE, "tcp_host": ""})["tcp_host"] == "10.255.255.42"
+
+
+def test_choisir_par_nom_active_de_preference():
+    fiches = [{**FICHE, "id": "a", "actif": False}, {**FICHE, "id": "b"}, {**FICHE, "id": "c", "nom": "Bureau"}]
+    assert bridge.choisir_compagnon(fiches, " fr40saug-sh3 ")["id"] == "b"
+    assert bridge.choisir_compagnon(fiches, "Inconnu") is None
+
+
+class FauxDjango:
+    def __init__(self, par_id, toutes):
+        self.par_id, self.toutes = par_id, toutes
+
+    async def lire_compagnon(self, i):
+        return self.par_id.get(i)
+
+    async def lister_compagnons(self):
+        return self.toutes
+
+
+def test_fiche_recreee_retrouvee_par_son_nom(monkeypatch):
+    monkeypatch.setattr(bridge, "COMPAGNON_ID", "ancien")
+    monkeypatch.setattr(bridge, "COMPAGNON_NOM", "FR40SAUG-SH3")
+    fiche = asyncio.run(bridge.resoudre_compagnon(FauxDjango({}, [FICHE])))
+    assert fiche["tcp_host"] == "10.255.255.48" and bridge.COMPAGNON_ID == "7e94"
+
+
+def test_api_injoignable_on_garde_l_identifiant(monkeypatch):
+    class EnPanne(FauxDjango):
+        async def lire_compagnon(self, i):
+            raise ConnectionError("hors ligne")
+    monkeypatch.setattr(bridge, "COMPAGNON_ID", "7e94")
+    assert asyncio.run(bridge.resoudre_compagnon(EnPanne({}, []))) is None
+    assert bridge.COMPAGNON_ID == "7e94"
