@@ -14,7 +14,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material3.Badge
@@ -35,6 +37,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.Column
 import fr.assistacrise.mobile.R
 import fr.assistacrise.mobile.domaine.EtatLien
 
@@ -135,6 +138,46 @@ fun BarreDuBas(ecran: fr.assistacrise.mobile.Ecran, intervenant: Boolean, nonVue
                 label = { Text(nom) },
             )
         }
+    }
+}
+
+/** La barre du bas de l'APK pilotage (01/12/2026) : pilotage, radio, carte, main courante, compte. */
+@Composable
+fun BarrePilotage(ecran: fr.assistacrise.mobile.Ecran, nonVues: Int, aller: (fr.assistacrise.mobile.Ecran) -> Unit,
+                  messages: Int = 0, mentions: Int = 0) {
+    val lieux = listOf(
+        Triple(fr.assistacrise.mobile.Ecran.PILOTAGE, "Pilotage", Icons.Filled.Home),
+        Triple(fr.assistacrise.mobile.Ecran.EQUIPES, "Radio", Icons.Filled.Email),
+        Triple(fr.assistacrise.mobile.Ecran.CARTE, "Carte", Icons.Filled.Place),
+        Triple(fr.assistacrise.mobile.Ecran.MAIN_COURANTE, "Main courante", Icons.Filled.Edit),
+        Triple(fr.assistacrise.mobile.Ecran.COMPTE, "Compte", Icons.Filled.AccountCircle),
+    )
+    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+        lieux.forEach { (lieu, nom, icone) ->
+            NavigationBarItem(
+                selected = ecran == lieu,
+                onClick = { aller(lieu) },
+                icon = {
+                    if (lieu == fr.assistacrise.mobile.Ecran.COMPTE && nonVues > 0) {
+                        BadgedBox(badge = { Badge { Text("$nonVues") } }) { Icon(icone, contentDescription = "$nonVues notification(s) non vue(s)") }
+                    } else if (lieu == fr.assistacrise.mobile.Ecran.EQUIPES && messages > 0) {
+                        BadgedBox(badge = { PastilleNonLus(messages, mentions) }) { Icon(icone, contentDescription = "$messages message(s) non lu(s)") }
+                    } else Icon(icone, contentDescription = null)
+                },
+                label = { Text(nom, maxLines = 2, style = MaterialTheme.typography.labelSmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center) },
+            )
+        }
+    }
+}
+
+/** L'APK pilotage ouverte avec un compte qui n'est pas de la cellule de crise. */
+@Composable
+fun PilotageRefuse(modele: fr.assistacrise.mobile.ModeleApplication) {
+    Column(Modifier.padding(24.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+        Text("Réservée à la cellule de crise", style = MaterialTheme.typography.titleLarge)
+        Text("Cette application est celle du poste de pilotage : elle s'ouvre avec un compte de mairie, de secours ou de " +
+            "régulation. Pour le terrain, installez l'application des intervenants.", style = MaterialTheme.typography.bodyMedium)
+        androidx.compose.material3.Button(onClick = modele::deconnecter) { Text("Changer de compte") }
     }
 }
 

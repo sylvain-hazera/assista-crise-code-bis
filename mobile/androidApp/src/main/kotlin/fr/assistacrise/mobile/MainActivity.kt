@@ -136,7 +136,9 @@ class MainActivity : ComponentActivity() {
                     compte == null -> Ecran.CONNEXION
                     // Mode citoyen : rien de l'intervenant n'est visible (dossier § 13).
                     !intervenant && modele.ecran !in setOf(Ecran.AIDE, Ecran.DEPOT, Ecran.COMPTE, Ecran.NOTIFICATIONS, Ecran.NOTIFICATION, Ecran.DISPONIBILITES, Ecran.FICHE, Ecran.SCANNER, Ecran.VERDICT, Ecran.MOBILISATIONS, Ecran.MON_COMPTE, Ecran.MANIFESTATIONS, Ecran.RELEVE) -> Ecran.AIDE
-                    modele.ecran == Ecran.CONNEXION || modele.ecran == Ecran.INSCRIPTION -> Ecran.MISSIONS
+                    modele.ecran == Ecran.CONNEXION || modele.ecran == Ecran.INSCRIPTION -> if (Poste.pilotage) Ecran.PILOTAGE else Ecran.MISSIONS
+                    // APK pilotage (01/12/2026) : son accueil est le pilotage, pas les missions.
+                    Poste.pilotage && modele.ecran == Ecran.MISSIONS -> Ecran.PILOTAGE
                     else -> modele.ecran
                 }
                 BackHandler(enabled = ecran == Ecran.INSCRIPTION) { modele.aller(Ecran.CONNEXION) }
@@ -155,8 +157,8 @@ class MainActivity : ComponentActivity() {
                     val ouverte = modele.notificationOuverte
                     if (ouverte != null && modele.grille.value?.campagne != null) modele.ouvrirNotification(ouverte) else modele.aller(Ecran.COMPTE)
                 }
-                BackHandler(enabled = ecran in setOf(Ecran.EQUIPES, Ecran.CARTE, Ecran.COMPTE) || (ecran == Ecran.AIDE && intervenant)) {
-                    modele.aller(if (intervenant) Ecran.MISSIONS else Ecran.AIDE)
+                BackHandler(enabled = ecran in setOf(Ecran.EQUIPES, Ecran.CARTE, Ecran.COMPTE, Ecran.MAIN_COURANTE) || (ecran == Ecran.AIDE && intervenant)) {
+                    modele.aller(if (Poste.pilotage) Ecran.PILOTAGE else if (intervenant) Ecran.MISSIONS else Ecran.AIDE)
                 }
 
                 Scaffold(
@@ -183,7 +185,10 @@ class MainActivity : ComponentActivity() {
                     snackbarHost = { SnackbarHost(bandeau) },
                     bottomBar = {
                         val messages by modele.totalMessages.collectAsStateWithLifecycle()
-                        if (compte != null && modele.pret && ecran !in ECRANS_SANS_BARRE) BarreDuBas(ecran, intervenant, modele.nonVues, modele::aller, messages.messages, messages.mentions)
+                        if (compte != null && modele.pret && ecran !in ECRANS_SANS_BARRE) {
+                            if (Poste.pilotage) fr.assistacrise.mobile.ui.BarrePilotage(ecran, modele.nonVues, modele::aller, messages.messages, messages.mentions)
+                            else BarreDuBas(ecran, intervenant, modele.nonVues, modele::aller, messages.messages, messages.mentions)
+                        }
                     },
                 ) { marges ->
                     // Le central ne répond pas : recherche du satellite, ou adresse demandée.
@@ -192,6 +197,10 @@ class MainActivity : ComponentActivity() {
                         when {
                             !modele.pret -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                             ecran == Ecran.CONNEXION -> EcranConnexion(modele)
+                            // APK pilotage : réservée aux rôles institutionnels, comme /pilotage.
+                            Poste.pilotage && compte?.peutPiloterLesMissions != true -> fr.assistacrise.mobile.ui.PilotageRefuse(modele)
+                            ecran == Ecran.PILOTAGE -> fr.assistacrise.mobile.ui.EcranPilotage(modele)
+                            ecran == Ecran.MAIN_COURANTE -> fr.assistacrise.mobile.ui.EcranMainCourante(modele)
                             ecran == Ecran.INSCRIPTION -> EcranInscription(modele)
                             ecran == Ecran.COMPTE -> EcranCompte(modele, compte!!, intervenant)
                             ecran == Ecran.EQUIPES -> EcranEquipes(modele)

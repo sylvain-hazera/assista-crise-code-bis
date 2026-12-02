@@ -360,6 +360,12 @@ class ClientApi(
             if (dejaEmisParRadio != null) put("deja_emis_radio", dejaEmisParRadio)
         }).transformer(::lireMessages)
 
+    /** Appels du poste de pilotage (01/12/2026) : relais radio (`relais-serie/`, files des
+     * messages), main courante, copie de la situation. Le chemin peut porter ses paramètres
+     * (`messages-meshcore/a-envoyer/?compagnon=…`). */
+    suspend fun appelPilotage(methode: String, chemin: String, corps: JsonObject? = null): Reponse<JsonElement> =
+        authentifie(HttpMethod.parse(methode), chemin, corps)
+
     /** Ce que la radio de ce téléphone a entendu (23/11/2026) : une entrée par appel, le serveur
      * la range (équipe, cellule ou pot commun) et ignore un renvoi (même identifiant). */
     suspend fun envoyerEntendu(entree: String, appareil: String): Reponse<Unit> {

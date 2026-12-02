@@ -22,8 +22,11 @@ cible="$racine/frontend/public/mobile"
 mkdir -p "$cible"
 # Une application par marque. Le site propose l'une ou l'autre selon le domaine visite
 # (frontend/src/app/public/home/home.component.ts, lienDeLApplication).
-publier() {  # saveur, nom du fichier servi
-  cp "$racine/mobile/androidApp/build/outputs/apk/$1/debug/androidApp-$1-debug.apk" "$cible/$2"
+apk() {  # marque, poste
+  echo "$racine/mobile/androidApp/build/outputs/apk/$1${2^}/debug/androidApp-$1-$2-debug.apk"
+}
+publier() {  # marque, nom du fichier servi
+  cp "$(apk "$1" intervenant)" "$cible/$2"
   echo "Publie : $cible/$2 (version $version, $(du -h "$cible/$2" | cut -f1))"
 }
 publier reserveResilience reserve-resilience.apk
@@ -31,3 +34,26 @@ publier assistaCrise assista-crise.apk
 # `fichier` reste celui de Reserve Resilience : c'est ce que lisaient les versions precedentes.
 printf '{"version": "%s", "code": %s, "minimum": %s, "fichier": "reserve-resilience.apk", "applications": {"reserve-resilience": "reserve-resilience.apk", "assista-crise": "assista-crise.apk"}}\n' "$version" "$code" "$minimum" > "$cible/version.json"
 echo "version.json : $(cat "$cible/version.json")"
+
+# APK "Pilotage" (01/12/2026) : JAMAIS publique, jamais dans le depot (public sur GitHub).
+# Deposee dans un dossier de l'hote, servi par le proxy apres le controle d'acces de l'API
+# (core/views_applications.py, location interne /apk-pilotage-interne/).
+prive="${APK_PILOTAGE_HOTE:-$HOME/apk-pilotage}"
+case "$(realpath -m "$prive")/" in
+  "$racine"/*) echo "APK_PILOTAGE_HOTE ($prive) est dans le depot : refus." >&2; exit 1 ;;
+esac
+mkdir -p "$prive"
+chmod 755 "$prive"
+entree() {  # marque, nom de fichier
+  cp "$(apk "$1" pilotage)" "$prive/$2"
+  chmod 644 "$prive/$2"
+  printf '"%s": {"fichier": "%s", "taille": %s, "sha256": "%s"}' "$3" "$2" "$(stat -c %s "$prive/$2")" "$(sha256sum "$prive/$2" | cut -d' ' -f1)"
+}
+rr=$(entree reserveResilience reserve-resilience-pilotage.apk reserve-resilience)
+ac=$(entree assistaCrise assista-crise-pilotage.apk assista-crise)
+printf '{"version": "%s", "code": %s, "date": "%s", "applications": {%s, %s}}\n' \
+  "$version" "$code" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$rr" "$ac" > "$prive/version.json.tmp"
+mv "$prive/version.json.tmp" "$prive/version.json"
+chmod 644 "$prive/version.json"
+echo "Pilotage (prive) : $prive"
+cat "$prive/version.json"

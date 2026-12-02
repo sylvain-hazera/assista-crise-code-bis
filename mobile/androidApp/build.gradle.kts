@@ -31,7 +31,12 @@ android {
     // l'application n'a donc qu'a appeler le bon domaine. Logo et couleurs sont, eux, figes
     // dans le binaire : une application ne peut pas attendre le reseau pour savoir a quoi
     // elle ressemble.
-    flavorDimensions += "marque"
+    // Deux dimensions (01/12/2026) : la marque, et le poste. `intervenant` est l'application du
+    // terrain ; `pilotage` celle de la cellule de crise (pilotage, passerelle radio, mode degrade
+    // hors connexion), jamais publique : telechargee depuis l'administration seulement
+    // (scripts/publier-mobile.sh, core/views_applications.py). Identifiant distinct : les deux
+    // s'installent cote a cote.
+    flavorDimensions += listOf("marque", "poste")
     productFlavors {
         create("reserveResilience") {
             dimension = "marque"
@@ -64,6 +69,18 @@ android {
             buildConfigField("String", "NOM_MARQUE", "\"Assista-Crise\"")
             buildConfigField("String", "CLE_APPLICATION", "\"assista-crise\"")
             buildConfigField("String", "NOM_MARQUE_AFFICHE", "\"Assista-Crise\"")
+        }
+    }
+
+    productFlavors {
+        create("intervenant") {
+            dimension = "poste"
+            buildConfigField("String", "POSTE", "\"intervenant\"")
+        }
+        create("pilotage") {
+            dimension = "poste"
+            applicationIdSuffix = ".pilotage"
+            buildConfigField("String", "POSTE", "\"pilotage\"")
         }
     }
 
@@ -124,6 +141,18 @@ dependencies {
     implementation("com.squareup.moshi:moshi-kotlin:1.15.1")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
+}
+
+// « Assista-Crise Pilotage », « Réserve Résilience Pilotage » : le nom vient de la marque, le
+// suffixe du poste.
+androidComponents {
+    onVariants { variante ->
+        if (variante.productFlavors.any { it.second == "pilotage" }) {
+            val marque = if (variante.productFlavors.any { it.second == "reserveResilience" }) "Réserve Résilience" else "Assista-Crise"
+            variante.resValues.put(variante.makeResValueKey("string", "nom_application"),
+                com.android.build.api.variant.ResValue("$marque Pilotage"))
+        }
+    }
 }
 
 kotlin {

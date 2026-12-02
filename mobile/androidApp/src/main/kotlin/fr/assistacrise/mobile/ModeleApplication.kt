@@ -67,6 +67,8 @@ enum class EtapeConnexion { ADRESSE, CODE, MOT_DE_PASSE }
 
 enum class Ecran {
     CONNEXION, INSCRIPTION, MISSIONS, EQUIPES, MESSAGERIE, CARTE, AIDE, DEPOT, COMPTE,
+    /** APK pilotage (01/12/2026) : le pilotage (page web, ou situation hors ligne) et la main courante. */
+    PILOTAGE, MAIN_COURANTE,
     NOTIFICATIONS, NOTIFICATION, DISPONIBILITES, FICHE, INTERVENTIONS, DOSSIER,
     SCANNER, VERDICT, MOBILISATIONS, MON_COMPTE, DEGATS, RADIO_AVANCEE, RADIO_CONVERSATION, PREPARER_RADIO,
     MANIFESTATIONS, VEILLE, RELEVE,
@@ -85,6 +87,22 @@ class ModeleApplication(private val app: Application) : ViewModel() {
 
     val compte = app.session.compte
     val lien = app.lien.etat
+
+    // --- APK pilotage (01/12/2026) ---------------------------------------------------------
+    val postePilotage get() = app.postePilotage
+    val posteHorsLigne get() = app.posteHorsLigne
+    val fileActions get() = app.file.actions
+    /** La page /pilotage du serveur joint : le central, ou le satellite du site. */
+    fun urlPilotage(): String = (app.serveur.satellite.value?.url?.trimEnd('/') ?: BuildConfig.URL_SITE.trimEnd('/'))
+    fun jetonsPourPage(): Pair<String, String>? = app.session.jetonsPourPage()
+    fun ecrireMainCourante(texte: String, categorie: String) = viewModelScope.launch {
+        if (app.posteHorsLigne.ecrire(texte, origine = "poste de pilotage", categorie = categorie) == null) {
+            message = "Choisissez d'abord la crise du poste (onglet Pilotage)."
+        } else if (app.lien.etat.value == fr.assistacrise.mobile.domaine.EtatLien.INTERNET) {
+            app.synchro.envoyerLaFile()
+        }
+    }
+    fun choisirCrisePoste(id: String, nom: String) = viewModelScope.launch { app.postePilotage.choisirCrise(id, nom) }
     /** La file affichée : sans les messages radio entendus en attente de remise au serveur, qui
      * ne sont pas des envois de la personne (ils partent seuls, 23/11/2026). */
     val file: StateFlow<List<fr.assistacrise.mobile.domaine.ActionEnAttente>> = app.file.actions
@@ -2169,6 +2187,7 @@ class ModeleApplication(private val app: Application) : ViewModel() {
         if (!force && maintenant - miseAJourVerifieeLe < 3600_000L) return
         miseAJourVerifieeLe = maintenant
         viewModelScope.launch {
+            if (Poste.pilotage) { verifierLaMiseAJourPilotage(); return@launch }
             val publiee = app.versionPubliee() ?: return@launch
             val report = app.magasin.lire(FICHIER_REPORT)?.split("|")
             val reporteeLe = report?.takeIf { it.firstOrNull() == publiee.version }?.getOrNull(1)?.toLongOrNull()
@@ -2177,6 +2196,22 @@ class ModeleApplication(private val app: Application) : ViewModel() {
                 reporteeLe, System.currentTimeMillis(),
             )
         }
+    }
+
+    /** APK pilotage (01/12/2026) : pas de version.json public. La version se lit connecté
+     * (`applications/pilotage/`, acteurs institutionnels) ; « Mettre à jour » ouvre la page de
+     * l'administration où elle se télécharge. */
+    private suspend fun verifierLaMiseAJourPilotage() {
+        val r = app.api.appelPilotage("GET", "applications/pilotage/") as? fr.assistacrise.mobile.donnees.Reponse.Ok ?: return
+        val o = r.valeur as? kotlinx.serialization.json.JsonObject ?: return
+        val code = (o["code"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull() ?: return
+        val version = (o["version"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: return
+        if (code <= BuildConfig.VERSION_CODE) return
+        val report = app.magasin.lire(FICHIER_REPORT)?.split("|")
+        val reporteeLe = report?.takeIf { it.firstOrNull() == version }?.getOrNull(1)?.toLongOrNull()
+        if (reporteeLe != null && System.currentTimeMillis() - reporteeLe < 24 * 3600_000L) return
+        miseAJour = fr.assistacrise.mobile.domaine.MiseAJourProposee(fr.assistacrise.mobile.domaine.UrgenceMiseAJour.CONSEILLEE, version,
+            "${BuildConfig.URL_SITE.trimEnd('/')}/admin/application-pilotage")
     }
 
     /** « Plus tard » : reproposée dans un jour (une heure si elle est obligatoire). */

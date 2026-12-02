@@ -194,6 +194,8 @@ class MessagerieRadio(private val app: Application) {
         ajouter(cle, Message(true, "Moi", texte, maintenant, ok, idRadio = id, repondA = repondA, statut = statut,
             horodatageRadio = if (p is PiloteMeshCore) secondes else 0, nomRadio = if (p is PiloteMeshCore && !direct) p.identite else null,
             texteEmis = emis?.takeIf { it != texte }), compter = false)
+        // APK pilotage hors connexion (01/12/2026) : l'émission est notée dans la main courante.
+        if (ok) app.postePilotage.emis(if (direct) "à ${nomDuContact(cle)}" else "sur « ${p.canaux.firstOrNull { "c:${it.index}" == reste }?.nom ?: "canal"} »", texte)
         return ok
     }
 

@@ -80,6 +80,8 @@ class Application : android.app.Application() {
         super.onCreate()
         alertes.mesNoms = ::mesNoms
         surveillerPourNotifier()
+        // APK pilotage (01/12/2026) : passerelle, copie de la situation, main courante hors ligne.
+        postePilotage.demarrer()
     }
 
     /** Les noms sous lesquels on peut me mentionner : mon prénom, mon nom complet, le nom (long et
@@ -181,6 +183,11 @@ class Application : android.app.Application() {
     suspend fun oublierDistance() = verrouDistance.withLock { magasin.effacer(FICHIER_DISTANCE) }
     val citoyen by lazy { DepotCitoyen(api, magasin, file) }
     val radio by lazy { Radios(this) }
+    /** APK pilotage (01/12/2026) : main courante locale, crise du poste, dernière situation connue. */
+    val posteHorsLigne by lazy {
+        fr.assistacrise.mobile.donnees.PosteHorsLigne(magasin, file, { System.currentTimeMillis() }) { UUID.randomUUID().toString() }
+    }
+    val postePilotage by lazy { PostePilotage(this) }
     val dossiers by lazy { DepotDossiers(api, magasin, file) { UUID.randomUUID().toString() } }
     val degats by lazy { DepotDegats(api, magasin, file) { UUID.randomUUID().toString() } }
     val terrain by lazy {

@@ -553,6 +553,8 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
         }
         // Tous les canaux du nœud et les messages directs, pour la messagerie radio (22/11/2026).
         app.messagerieRadio.recevoir(reaction.messages, reaction.directs, p)
+        // APK pilotage (01/12/2026) : passerelle vers le serveur, et main courante hors connexion.
+        app.postePilotage.recu(p, reaction.messages, reaction.directs)
         app.messagerieRadio.accuser(reaction.accuses)
         app.messagerieRadio.joindreChemins(reaction.chemins)
         app.messagerieRadio.joindreEchos(reaction.echos)

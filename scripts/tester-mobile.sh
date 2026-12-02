@@ -19,11 +19,15 @@ export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
 [ -d "$ANDROID_HOME/platforms" ] || { echo "SDK Android introuvable dans $ANDROID_HOME." >&2; exit 1; }
 
 ./gradlew --quiet :shared:domaine:jvmTest :shared:donnees:jvmTest :shared:lien:jvmTest
-# Une application par marque : meme code, autre nom, autre embleme, autre domaine.
-./gradlew --quiet :androidApp:assembleReserveResilienceDebug :androidApp:assembleAssistaCriseDebug "$@"
+# Une application par marque : meme code, autre nom, autre embleme, autre domaine. Et deux
+# postes (01/12/2026) : intervenant (public) et pilotage (cellule de crise, jamais publique).
+./gradlew --quiet :androidApp:assembleReserveResilienceIntervenantDebug :androidApp:assembleAssistaCriseIntervenantDebug \
+  :androidApp:assembleReserveResiliencePilotageDebug :androidApp:assembleAssistaCrisePilotageDebug "$@"
 
 echo "Tests passes."
-for saveur in reserveResilience assistaCrise; do
-  apk=androidApp/build/outputs/apk/$saveur/debug/androidApp-$saveur-debug.apk
-  echo "APK $saveur : $PWD/$apk ($(du -h "$apk" | cut -f1))"
+for marque in reserveResilience assistaCrise; do
+  for poste in intervenant pilotage; do
+    apk=androidApp/build/outputs/apk/$marque${poste^}/debug/androidApp-$marque-$poste-debug.apk
+    echo "APK $marque $poste : $PWD/$apk ($(du -h "$apk" | cut -f1))"
+  done
 done

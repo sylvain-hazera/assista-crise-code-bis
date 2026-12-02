@@ -52,6 +52,10 @@ class Session(private val magasin: Magasin) {
     }
 
     internal val jetonAcces: String? get() = courante?.acces
+
+    /** Les jetons à confier à la page /pilotage ouverte dans l'APK pilotage (01/12/2026), pour
+     * qu'elle n'ait pas à redemander la connexion. (accès, rafraîchissement), ou null. */
+    fun jetonsPourPage(): Pair<String, String>? = courante?.let { it.acces to it.rafraichissement }
     internal val jetonRafraichissement: String? get() = courante?.rafraichissement
 
     /** À appeler une fois au démarrage : retrouve la session du lancement précédent. */
