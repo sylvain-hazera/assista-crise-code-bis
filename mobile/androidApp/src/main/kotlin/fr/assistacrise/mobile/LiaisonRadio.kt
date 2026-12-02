@@ -75,10 +75,14 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
         val erreur: String? = null,
         /** Jointe par le réseau (TCP/IP) plutôt que par le Bluetooth. */
         val reseau: Boolean = false,
+        /** Branchée en USB (02/12/2026). */
+        val usb: Boolean = false,
     )
 
-    /** `adresse` : celle du Bluetooth, ou « hôte:port » pour une radio jointe par le réseau. */
-    data class RadioTrouvee(val adresse: String, val nom: String, val protocole: Protocole, val reseau: Boolean = false)
+    /** `adresse` : celle du Bluetooth, « hôte:port » pour une radio jointe par le réseau, ou
+     * « usb:vid:pid » pour une radio branchée en USB (02/12/2026). */
+    data class RadioTrouvee(val adresse: String, val nom: String, val protocole: Protocole, val reseau: Boolean = false,
+                            val usb: Boolean = false)
 
     private val _etat = MutableStateFlow(Etat())
     val etat: StateFlow<Etat> = _etat
@@ -101,6 +105,10 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
     private var gatt: BluetoothGatt? = null
     /** La prise TCP d'une radio jointe par le réseau, et son cadrage. */
     @Volatile private var prise: Socket? = null
+    /** Le port d'une radio branchée en USB (02/12/2026) : même cadrage que le réseau. */
+    @Volatile private var portUsb: UsbSerie.Port? = null
+    /** Une liaison par flux (réseau ou USB) est-elle ouverte ? */
+    private val fluxOuvert: Boolean get() = prise != null || portUsb != null
     private var cadrage: CadrageFlux? = null
     private var pilote: PiloteRadio? = null
     private var session: Job? = null
@@ -118,7 +126,7 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
     fun connecter(radio: RadioTrouvee) {
         require(radio.protocole == emplacement)
         voulue = radio
-        val genre = if (radio.reseau) RESEAU else BLUETOOTH
+        val genre = if (radio.usb) USB else if (radio.reseau) RESEAU else BLUETOOTH
         portee.launch { app.magasin.ecrire(FICHIER, "${radio.adresse}|${radio.protocole.name}|$genre|${radio.nom}") }
         ouvrir(radio)
         // La liaison est tenue par le service de terrain : elle survit à l'écran éteint.
@@ -144,23 +152,25 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
         val parties = lireChoix() ?: return
         val protocole = Protocole.entries.firstOrNull { it.name == parties.getOrNull(1) } ?: return
         val reseau = parties.getOrNull(2) == RESEAU
-        val nom = if (parties.getOrNull(2) in setOf(RESEAU, BLUETOOTH)) parties.getOrElse(3) { "Radio" }
+        val usb = parties.getOrNull(2) == USB
+        val nom = if (parties.getOrNull(2) in setOf(RESEAU, BLUETOOTH, USB)) parties.getOrElse(3) { "Radio" }
                   else parties.drop(2).joinToString("|").ifEmpty { "Radio" }
-        voulue = RadioTrouvee(parties[0], nom, protocole, reseau)
+        voulue = RadioTrouvee(parties[0], nom, protocole, reseau, usb)
     }
 
     /** Au démarrage : retrouve la radio choisie la dernière fois. */
     suspend fun reprendre() {
-        voulue?.let { radio -> if (gatt == null && prise == null && _etat.value.phase == Phase.ABSENTE) ouvrir(radio); return }
+        voulue?.let { radio -> if (gatt == null && !fluxOuvert && _etat.value.phase == Phase.ABSENTE) ouvrir(radio); return }
         if (voulue != null) return
         val parties = lireChoix() ?: return
         val protocole = Protocole.entries.firstOrNull { it.name == parties.getOrNull(1) } ?: return
         // Ancien format « adresse|protocole|nom » : une radio Bluetooth.
         val reseau = parties.getOrNull(2) == RESEAU
-        val nom = if (parties.getOrNull(2) in setOf(RESEAU, BLUETOOTH)) parties.getOrElse(3) { "Radio" }
+        val usb = parties.getOrNull(2) == USB
+        val nom = if (parties.getOrNull(2) in setOf(RESEAU, BLUETOOTH, USB)) parties.getOrElse(3) { "Radio" }
                   else parties.drop(2).joinToString("|").ifEmpty { "Radio" }
-        if (!reseau && !autorise(app)) return
-        voulue = RadioTrouvee(parties[0], nom, protocole, reseau)
+        if (!reseau && !usb && !autorise(app)) return
+        voulue = RadioTrouvee(parties[0], nom, protocole, reseau, usb)
         ouvrir(voulue!!)
     }
 
@@ -190,6 +200,7 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
     private fun ouvrir(radio: RadioTrouvee) { synchronized(verrou) { ouvrirVerrouille(radio) } }
 
     private fun ouvrirVerrouille(radio: RadioTrouvee) {
+        if (radio.usb) { ouvrirParUsb(radio); return }
         if (radio.reseau) { ouvrirParLeReseau(radio); return }
         val appareil = runCatching { adaptateur?.takeIf { it.isEnabled }?.getRemoteDevice(radio.adresse) }.getOrNull()
         if (appareil == null || !autorise(app)) {
@@ -222,6 +233,9 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
         val ancienne = prise
         prise = null; cadrage = null
         runCatching { ancienne?.close() }
+        val ancienPort = portUsb
+        portUsb = null
+        runCatching { ancienPort?.fermer() }
         pilote = null
         _etat.value = Etat(erreur = erreur)
         app.radio.lienChange()
@@ -234,13 +248,13 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
             reconnexion = portee.launch {
                 // Après une micro-coupure : 1 s, puis 5 s ; sinon 10 s, 20 s, 40 s… jusqu'à 5 min.
                 var attenteMs = if (rapide) 1_000L else 10_000L
-                while (voulue == radio && gatt == null && prise == null) {
+                while (voulue == radio && gatt == null && !fluxOuvert) {
                     delay(attenteMs)
-                    if (voulue != radio || gatt != null || prise != null) break
+                    if (voulue != radio || gatt != null || fluxOuvert) break
                     ouvrir(radio)
                     // Le temps de se connecter, ou d'échouer : on regarde chaque demi-seconde
                     // plutôt que d'attendre 30 s pleines.
-                    withTimeoutOrNull(30_000) { while (_etat.value.phase != Phase.PRETE && (gatt != null || prise != null)) delay(500) }
+                    withTimeoutOrNull(30_000) { while (_etat.value.phase != Phase.PRETE && (gatt != null || fluxOuvert)) delay(500) }
                     if (_etat.value.phase == Phase.PRETE) break
                     // Échec : on laisse la pile Bluetooth se remettre avant le prochain essai.
                     if (gatt != null) fermer(null, garderVoulue = true)
@@ -450,8 +464,65 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
         }
     }
 
+    /** Une radio branchée en USB (02/12/2026) : retrouvée par sa clé « usb:vid:pid ». */
+    fun connecterParUsb(protocole: Protocole, appareil: UsbSerie.Appareil) =
+        connecter(RadioTrouvee(appareil.cle, appareil.nom, protocole, usb = true))
+
+    private fun ouvrirParUsb(radio: RadioTrouvee) {
+        val c = CadrageFlux.pour(radio.protocole)
+        fermer(null, garderVoulue = true)
+        val p = when (radio.protocole) {
+            Protocole.MESHCORE -> PiloteMeshCore(AES) { System.currentTimeMillis() }.also { it.regionsCanaux = RegionsCanaux.lire(app) }
+            Protocole.MESHTASTIC -> PiloteMeshtastic(horloge = { System.currentTimeMillis() }) { Random.nextLong(1, 0xffffffffL) }
+        }
+        pilote = p
+        cadrage = c
+        operations = Channel(Channel.UNLIMITED)
+        val file = operations
+        session = portee.launch { for (operation in file) runCatching { operation() } }
+        _etat.value = Etat(phase = Phase.CONNEXION, nom = radio.nom, protocole = radio.protocole, usb = true)
+        portee.launch(Dispatchers.IO) {
+            val appareil = UsbSerie.trouver(app, radio.adresse)
+            if (appareil == null) {
+                if (pilote === p) fermer("La radio USB n'est pas branchée. Branchez-la (câble OTG) : la liaison reprendra seule.")
+                return@launch
+            }
+            if (!UsbSerie.autoriser(app, appareil.device)) {
+                if (pilote === p) fermer("Accès à la radio USB refusé. Rebranchez-la et acceptez la demande d'Android.")
+                return@launch
+            }
+            val port = UsbSerie.ouvrir(app, appareil)
+            if (port == null) {
+                if (pilote === p) fermer("La radio USB ne répond pas (${appareil.puce.libelle}). Débranchez-la et rebranchez-la.")
+                return@launch
+            }
+            if (pilote !== p) { port.fermer(); return@launch }
+            portUsb = port
+            file.trySend {
+                ecrireBrut(c.reveil())
+                if (c.reveil().isNotEmpty()) delay(100)
+                ecrireTout(p, p.ouverture(System.currentTimeMillis() / 1000))
+                battre(p)
+            }
+            // La radio pousse ses trames d'elle-même : on lit le port jusqu'à sa fermeture.
+            val decoupeur = c.decoupeur()
+            val tampon = ByteArray(1024)
+            var silences = 0
+            while (port.ouvert && portUsb === port) {
+                val lus = port.lire(tampon)
+                if (lus < 0) break
+                if (lus > 0) { silences = 0; decoupeur.pousser(tampon, lus).forEach { trame -> file.trySend { traiter(trame) } } }
+                // Débranchée : Android retire l'appareil, la lecture ne rend plus rien. On le
+                // vérifie toutes les 5 secondes de silence.
+                else if (++silences >= 25) { silences = 0; if (UsbSerie.trouver(app, radio.adresse) == null) break }
+            }
+            if (portUsb === port) fermer("La radio USB est débranchée. Nouvelle tentative dans quelques instants.")
+        }
+    }
+
     private suspend fun ecrireBrut(octets: ByteArray): Boolean {
         if (octets.isEmpty()) return true
+        portUsb?.let { port -> return withContext(Dispatchers.IO) { port.ecrire(octets) } }
         val s = prise ?: return false
         return withContext(Dispatchers.IO) {
             runCatching { s.getOutputStream().apply { write(octets); flush() } }.isSuccess
@@ -653,6 +724,7 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
         private const val ANCIEN_FICHIER = "radio"
         private const val RESEAU = "reseau"
         private const val BLUETOOTH = "bluetooth"
+        private const val USB = "usb"
         private const val CCCD = "00002902-0000-1000-8000-00805f9b34fb"
         /** Pas un code d'Android : la radio s'est tue alors que la liaison tenait (30/11/2026). */
         const val CODE_MUETTE = -1

@@ -21,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -49,6 +50,7 @@ fun SectionRadio(modele: ModeleApplication) {
     val equipes by modele.equipes.collectAsStateWithLifecycle()
     var choix by rememberSaveable { mutableStateOf(false) }
     var parLeReseau by rememberSaveable { mutableStateOf(false) }
+    var parUsb by rememberSaveable { mutableStateOf(false) }
     val demande = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { accordees ->
         if (accordees.values.all { it }) { choix = true; modele.chercherDesRadios() }
     }
@@ -100,9 +102,14 @@ fun SectionRadio(modele: ModeleApplication) {
         OutlinedButton(onClick = { parLeReseau = true }, modifier = Modifier.padding(top = 4.dp)) {
             Text("Connecter par le réseau (Wi-Fi)")
         }
+        // Une radio branchée au téléphone ou à la tablette par un câble (OTG), 02/12/2026.
+        OutlinedButton(onClick = { parUsb = true }, modifier = Modifier.padding(top = 4.dp)) {
+            Text("Connecter en USB (câble)")
+        }
     }
 
     if (parLeReseau) DialogueRadioReseau(modele) { parLeReseau = false }
+    if (parUsb) DialogueRadioUsb(modele) { parUsb = false }
 
     if (choix) {
         AlertDialog(
@@ -127,6 +134,40 @@ fun SectionRadio(modele: ModeleApplication) {
             confirmButton = { TextButton(onClick = { choix = false; modele.arreterLaRecherche() }) { Text("Fermer") } },
         )
     }
+}
+
+/** Une radio branchée en USB (02/12/2026) : les appareils reconnus, et le protocole à y parler. */
+@Composable
+private fun DialogueRadioUsb(modele: ModeleApplication, fermer: () -> Unit) {
+    val contexte = androidx.compose.ui.platform.LocalContext.current
+    var protocole by rememberSaveable { mutableStateOf(Protocole.MESHCORE) }
+    var appareils by remember { mutableStateOf(fr.assistacrise.mobile.UsbSerie.appareils(contexte)) }
+    AlertDialog(
+        onDismissRequest = fermer,
+        title = { Text("Radio en USB") },
+        text = {
+            Column {
+                Row {
+                    Protocole.entries.forEach { p ->
+                        FilterChip(selected = protocole == p, onClick = { protocole = p }, label = { Text(p.libelle) },
+                            modifier = Modifier.padding(end = 8.dp))
+                    }
+                }
+                if (appareils.isEmpty()) Text("Aucune radio USB reconnue. Branchez-la avec un câble OTG (puces CP210x, CH34x ou USB natif), " +
+                    "puis « Chercher à nouveau ».", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+                appareils.forEach { a ->
+                    TextButton(onClick = { modele.connecterLaRadioParUsb(protocole, a); fermer() }, modifier = Modifier.fillMaxWidth()) {
+                        Text(a.nom)
+                    }
+                }
+                Text("Android demande l'accord à chaque branchement. La radio est alimentée par le câble ; " +
+                    "une radio MeshCore ne parle qu'à un appareil à la fois.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+            }
+        },
+        confirmButton = { TextButton(onClick = { appareils = fr.assistacrise.mobile.UsbSerie.appareils(contexte) }) { Text("Chercher à nouveau") } },
+        dismissButton = { TextButton(onClick = fermer) { Text("Fermer") } },
+    )
 }
 
 /**
@@ -187,7 +228,7 @@ private fun BlocRadio(modele: ModeleApplication, protocole: Protocole, etat: Lia
     when (etat.phase) {
         LiaisonRadio.Phase.PRETE -> Column(Modifier.padding(bottom = 8.dp)) {
             val avance by modele.avanceDe(protocole).collectAsStateWithLifecycle()
-            Text("${etat.nom ?: "Radio"} · ${protocole.libelle}${if (etat.reseau) " · par le réseau" else ""}",
+            Text("${etat.nom ?: "Radio"} · ${protocole.libelle}${if (etat.usb) " · en USB" else if (etat.reseau) " · par le réseau" else ""}",
                  style = MaterialTheme.typography.bodyLarge)
             // Batterie de la radio (26/11/2026) : MeshCore en millivolts, Meshtastic en %.
             libelleBatterie(avance.batterieMv, avance.batteriePourcent)?.let { b ->

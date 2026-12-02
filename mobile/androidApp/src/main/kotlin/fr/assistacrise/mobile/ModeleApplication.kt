@@ -2232,6 +2232,9 @@ class ModeleApplication(private val app: Application) : ViewModel() {
     /** Une radio jointe par le réseau (TCP/IP). Rend le motif d'un refus, ou null. */
     fun connecterLaRadioParLeReseau(protocole: fr.assistacrise.mobile.lien.Protocole, adresse: String): String? =
         app.radio.connecterParLeReseau(protocole, adresse)
+    /** Une radio branchée en USB (02/12/2026). */
+    fun connecterLaRadioParUsb(protocole: fr.assistacrise.mobile.lien.Protocole, appareil: UsbSerie.Appareil) =
+        app.radio.connecterParUsb(protocole, appareil)
     fun deconnecterLaRadio(protocole: fr.assistacrise.mobile.lien.Protocole) = app.radio.deconnecter(protocole)
 
     /** Le canal de cette équipe sur cette radio, s'il y est configuré. */

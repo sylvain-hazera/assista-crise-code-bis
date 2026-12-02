@@ -34,6 +34,9 @@
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
+    <!-- Radio branchee en USB (02/12/2026) : cable OTG, puces CP210x, CH34x ou USB natif. Le
+         telephone n'a pas besoin de l'USB hote pour installer l'application. -->
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
 
     <!-- allowBackup="false" : la session et le cache sont chiffres par une cle du Keystore,

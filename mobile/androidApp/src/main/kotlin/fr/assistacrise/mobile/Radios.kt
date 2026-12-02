@@ -110,6 +110,8 @@ class Radios(private val app: Application) : EmetteurRadio {
     }
 
     fun connecterParLeReseau(protocole: Protocole, adresse: String): String? = pour(protocole).connecterParLeReseau(protocole, adresse)
+    /** Une radio branchée en USB (02/12/2026). */
+    fun connecterParUsb(protocole: Protocole, appareil: UsbSerie.Appareil) = pour(protocole).connecterParUsb(protocole, appareil)
 
     fun deconnecter(protocole: Protocole) = pour(protocole).deconnecter()
     fun toutDeconnecter() = toutes.forEach { it.deconnecter() }

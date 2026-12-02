@@ -159,7 +159,7 @@ class PostePilotage(private val app: Application) {
     /** La radio d'une liaison, vue par le relais. */
     private class RadioDeLaLiaison(private val liaison: LiaisonRadio) : RadioRelayee {
         override val protocole: String = liaison.emplacement.name
-        override val transport: String get() = if (liaison.etat.value.reseau) "WIFI" else "BLE"
+        override val transport: String get() = liaison.etat.value.let { if (it.usb) "USB" else if (it.reseau) "WIFI" else "BLE" }
 
         override fun identite(): JsonObject? {
             val a = liaison.piloteCourant?.avance ?: return null
