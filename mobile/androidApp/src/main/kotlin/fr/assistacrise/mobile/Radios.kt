@@ -40,18 +40,38 @@ import java.util.UUID
  * plateforme l'installe, retrouvé par son nom. Absent de la radio, le message attend le réseau.
  */
 @SuppressLint("MissingPermission")   // `LiaisonRadio.autorise` vérifiée avant chaque recherche
+/** Radios par protocole sur une passerelle pilotage (02/12/2026). */
+const val RADIOS_PAR_PROTOCOLE_PILOTAGE = 2
+
 class Radios(private val app: Application) : EmetteurRadio {
     val meshtastic = LiaisonRadio(app, Protocole.MESHTASTIC)
     val meshcore = LiaisonRadio(app, Protocole.MESHCORE)
-    val toutes: List<LiaisonRadio> get() = listOf(meshtastic, meshcore)
+    /** Radios par protocole : une pour l'intervenant ; plusieurs pour la passerelle pilotage
+     * (02/12/2026 : « Meshtastic, MeshCore, voire deux de chaque avec des paramètres radio différents »). */
+    val parProtocole: Int = if (Poste.pilotage) RADIOS_PAR_PROTOCOLE_PILOTAGE else 1
+    /** Les emplacements au-delà de la radio principale de chaque protocole. */
+    val supplementaires: List<LiaisonRadio> = (1 until parProtocole).flatMap { r ->
+        listOf(LiaisonRadio(app, Protocole.MESHTASTIC, r), LiaisonRadio(app, Protocole.MESHCORE, r))
+    }
+    val toutes: List<LiaisonRadio> = listOf(meshtastic, meshcore) + supplementaires
 
+    /** La radio principale d'un protocole : messagerie radio, réglages avancés, canaux d'équipe. */
     fun pour(protocole: Protocole): LiaisonRadio = if (protocole == Protocole.MESHCORE) meshcore else meshtastic
+
+    fun parId(id: String): LiaisonRadio? = toutes.firstOrNull { it.id == id }
+
+    /** Où connecter une radio : l'emplacement qui la tient déjà, sinon le premier libre de son
+     * protocole, sinon la radio principale (elle est alors remplacée, comme avant). */
+    fun emplacementPour(protocole: Protocole, adresse: String): LiaisonRadio {
+        val candidats = toutes.filter { it.emplacement == protocole }
+        return candidats.firstOrNull { it.adresseVoulue == adresse } ?: candidats.firstOrNull { !it.choisie() } ?: pour(protocole)
+    }
 
     private val portee = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    /** L'état des deux liaisons, Meshtastic d'abord. */
-    val etats: StateFlow<List<LiaisonRadio.Etat>> = combine(meshtastic.etat, meshcore.etat) { a, b -> listOf(a, b) }
-        .stateIn(portee, SharingStarted.Eagerly, listOf(meshtastic.etat.value, meshcore.etat.value))
+    /** L'état de toutes les liaisons, dans l'ordre de `toutes` (Meshtastic puis MeshCore, puis les supplémentaires). */
+    val etats: StateFlow<List<LiaisonRadio.Etat>> = combine(toutes.map { it.etat }) { it.toList() }
+        .stateIn(portee, SharingStarted.Eagerly, toutes.map { it.etat.value })
 
     /** Les liaisons prêtes à émettre. */
     fun pretes(): List<LiaisonRadio> = toutes.filter { it.etat.value.phase == LiaisonRadio.Phase.PRETE }
@@ -106,14 +126,17 @@ class Radios(private val app: Application) : EmetteurRadio {
     /** Connecte la radio sur l'emplacement de son protocole ; l'autre radio, s'il y en a une, reste. */
     fun connecter(radio: LiaisonRadio.RadioTrouvee) {
         arreterLaRecherche()
-        pour(radio.protocole).connecter(radio)
+        emplacementPour(radio.protocole, radio.adresse).connecter(radio)
     }
 
-    fun connecterParLeReseau(protocole: Protocole, adresse: String): String? = pour(protocole).connecterParLeReseau(protocole, adresse)
+    fun connecterParLeReseau(protocole: Protocole, adresse: String): String? =
+        emplacementPour(protocole, adresse.trim()).connecterParLeReseau(protocole, adresse)
     /** Une radio branchée en USB (02/12/2026). */
-    fun connecterParUsb(protocole: Protocole, appareil: UsbSerie.Appareil) = pour(protocole).connecterParUsb(protocole, appareil)
+    fun connecterParUsb(protocole: Protocole, appareil: UsbSerie.Appareil) =
+        emplacementPour(protocole, appareil.cle).connecterParUsb(protocole, appareil)
 
     fun deconnecter(protocole: Protocole) = pour(protocole).deconnecter()
+    fun deconnecterLiaison(id: String) = parId(id)?.deconnecter()
     fun toutDeconnecter() = toutes.forEach { it.deconnecter() }
 
     /** Une radio au moins est-elle choisie ? Le service de terrain reste alors en vie. */

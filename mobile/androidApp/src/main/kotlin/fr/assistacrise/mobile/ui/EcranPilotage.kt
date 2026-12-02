@@ -80,8 +80,11 @@ fun BandeauPasserelle(modele: ModeleApplication) {
             PastilleLien(lien)
             val texte = when {
                 etats.isEmpty() -> "Passerelle : aucune radio connectée (Compte › Radio)"
-                else -> etats.entries.joinToString(" · ") { (protocole, e) ->
-                    "${protocole.libelle} " + when {
+                else -> etats.entries.sortedBy { it.key }.joinToString(" · ") { (id, e) ->
+                    // « MESHCORE-0 » -> « MeshCore », « MESHCORE-1 » -> « MeshCore 2 ».
+                    val protocole = fr.assistacrise.mobile.lien.Protocole.entries.firstOrNull { id.startsWith(it.name) }?.libelle ?: id
+                    val rang = id.substringAfterLast('-').toIntOrNull() ?: 0
+                    "$protocole${if (rang > 0) " ${rang + 1}" else ""} " + when {
                         e.erreur != null -> e.erreur!!
                         e.compagnon != null -> "« ${e.nom ?: "passerelle"} » : ${e.relayes} reçu(s), ${e.emis} émis" +
                             if (e.enAttente > 0) ", ${e.enAttente} en attente" else ""

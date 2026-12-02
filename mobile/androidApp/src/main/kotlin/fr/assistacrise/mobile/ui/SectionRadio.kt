@@ -62,9 +62,12 @@ fun SectionRadio(modele: ModeleApplication) {
     Spacer(Modifier.height(6.dp))
     // Une radio par protocole, les deux à la fois si l'intervenant les a (23/11/2026).
     Protocole.entries.forEach { protocole ->
-        val etat = etats.firstOrNull { it.protocole == protocole } ?: etats[if (protocole == Protocole.MESHCORE) 1 else 0]
+        // La radio principale de chaque protocole : les deux premiers emplacements.
+        val etat = etats[if (protocole == Protocole.MESHCORE) 1 else 0]
         BlocRadio(modele, protocole, etat, equipes)
     }
+    // Passerelle pilotage (02/12/2026) : radios supplémentaires, paramètres radio différents.
+    RadiosSupplementaires(modele)
     if (etats.any { it.phase == LiaisonRadio.Phase.PRETE }) {
         if (etats.count { it.phase == LiaisonRadio.Phase.PRETE } > 1) Text(
             "Deux radios : sans réseau, chaque message d'équipe part sur les deux, pour que les deux réseaux l'entendent.",
@@ -125,7 +128,8 @@ fun SectionRadio(modele: ModeleApplication) {
                         Column(Modifier.fillMaxWidth().clickable { choix = false; modele.connecterLaRadio(radio) }.padding(vertical = 10.dp)) {
                             Text(radio.nom, style = MaterialTheme.typography.bodyLarge)
                             val occupe = etats.firstOrNull { it.protocole == radio.protocole && it.phase != LiaisonRadio.Phase.ABSENTE }
-                            Text(radio.protocole.libelle + (occupe?.let { " · remplacera ${it.nom ?: "la radio " + radio.protocole.libelle}" } ?: ""),
+                            Text(radio.protocole.libelle + (occupe?.takeIf { !modele.emplacementLibre(radio.protocole) }
+                                ?.let { " · remplacera ${it.nom ?: "la radio " + radio.protocole.libelle}" } ?: ""),
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
@@ -133,6 +137,33 @@ fun SectionRadio(modele: ModeleApplication) {
             },
             confirmButton = { TextButton(onClick = { choix = false; modele.arreterLaRecherche() }) { Text("Fermer") } },
         )
+    }
+}
+
+/** Les radios supplémentaires d'une passerelle pilotage : chacune relayée vers le serveur. */
+@Composable
+private fun RadiosSupplementaires(modele: ModeleApplication) {
+    val liaisons = modele.radiosSupplementaires
+    if (liaisons.isEmpty()) return
+    val etatsSupp = liaisons.map { it.etat.collectAsStateWithLifecycle().value }
+    val occupees = liaisons.zip(etatsSupp).filter { (l, e) -> l.choisie() || e.phase != LiaisonRadio.Phase.ABSENTE }
+    Text("Radios supplémentaires de la passerelle", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
+    Text("Jusqu'à ${fr.assistacrise.mobile.RADIOS_PAR_PROTOCOLE_PILOTAGE} radios par protocole, chacune avec ses propres réglages radio : " +
+        "une nouvelle radio du même protocole s'ajoute ici. Chacune est relayée vers le serveur ; la messagerie radio reste celle " +
+        "de la radio principale.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    occupees.forEach { (l, e) ->
+        Row(Modifier.padding(top = 6.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("${e.nom ?: "Radio"} · ${l.emplacement.libelle} ${l.rang + 1}" +
+                    if (e.usb) " · en USB" else if (e.reseau) " · par le réseau" else " · Bluetooth", style = MaterialTheme.typography.bodyMedium)
+                Text(when (e.phase) {
+                    LiaisonRadio.Phase.PRETE -> "Prête"
+                    LiaisonRadio.Phase.CONNEXION, LiaisonRadio.Phase.RECHERCHE -> "Connexion…"
+                    LiaisonRadio.Phase.ABSENTE -> e.erreur ?: "Reconnexion en attente"
+                }, style = MaterialTheme.typography.bodySmall, color = if (e.erreur != null) Refus else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            TextButton(onClick = { modele.deconnecterLiaison(l.id) }) { Text("Déconnecter") }
+        }
     }
 }
 

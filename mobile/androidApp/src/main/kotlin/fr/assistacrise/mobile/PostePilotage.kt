@@ -40,10 +40,10 @@ object Poste {
  */
 class PostePilotage(private val app: Application) {
     private val portee = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val cycles = mutableMapOf<Protocole, Pair<RadioDeLaLiaison, CycleRelais>>()
-    private val _etats = MutableStateFlow<Map<Protocole, CycleRelais.Etat>>(emptyMap())
+    private val cycles = mutableMapOf<String, Pair<RadioDeLaLiaison, CycleRelais>>()
+    private val _etats = MutableStateFlow<Map<String, CycleRelais.Etat>>(emptyMap())
     /** L'état de la passerelle, par radio. */
-    val etats: StateFlow<Map<Protocole, CycleRelais.Etat>> = _etats
+    val etats: StateFlow<Map<String, CycleRelais.Etat>> = _etats
     private val _crises = MutableStateFlow<List<Pair<String, String>>>(emptyList())
     /** Les crises ouvertes, lues la dernière fois que le central a répondu : (id, nom). */
     val crises: StateFlow<List<Pair<String, String>>> = _crises
@@ -77,10 +77,10 @@ class PostePilotage(private val app: Application) {
         for (liaison in app.radio.toutes) {
             val p = liaison.piloteCourant?.takeIf { it.prete }
             if (p == null) {
-                cycles.remove(liaison.emplacement)?.let { (_, cycle) -> if (enLigne) runCatching { cycle.fermer() } }
+                cycles.remove(liaison.id)?.let { (_, cycle) -> if (enLigne) runCatching { cycle.fermer() } }
                 continue
             }
-            val (_, cycle) = cycles.getOrPut(liaison.emplacement) {
+            val (_, cycle) = cycles.getOrPut(liaison.id) {
                 val radio = RadioDeLaLiaison(liaison)
                 radio to CycleRelais({ m, c, corps -> app.api.appelPilotage(m, c, corps) }, radio)
             }
@@ -90,10 +90,11 @@ class PostePilotage(private val app: Application) {
     }
 
     /** Ce que la radio vient de recevoir (appelé par `LiaisonRadio`). */
-    fun recu(p: PiloteRadio, messages: List<fr.assistacrise.mobile.lien.MessageRadio>, directs: List<fr.assistacrise.mobile.lien.MessageDirect>) {
+    fun recu(liaison: LiaisonRadio, p: PiloteRadio, messages: List<fr.assistacrise.mobile.lien.MessageRadio>,
+             directs: List<fr.assistacrise.mobile.lien.MessageDirect>) {
         if (!Poste.pilotage) return
         val protocole = p.protocole
-        val cycle = cycles[protocole]?.second
+        val cycle = cycles[liaison.id]?.second
         for (d in directs) {
             if (d.reaction) continue
             val de = when (p) {

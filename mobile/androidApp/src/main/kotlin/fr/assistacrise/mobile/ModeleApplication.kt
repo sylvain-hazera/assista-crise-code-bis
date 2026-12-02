@@ -2236,6 +2236,12 @@ class ModeleApplication(private val app: Application) : ViewModel() {
     fun connecterLaRadioParUsb(protocole: fr.assistacrise.mobile.lien.Protocole, appareil: UsbSerie.Appareil) =
         app.radio.connecterParUsb(protocole, appareil)
     fun deconnecterLaRadio(protocole: fr.assistacrise.mobile.lien.Protocole) = app.radio.deconnecter(protocole)
+    /** Passerelle pilotage (02/12/2026) : les radios au-delà de la principale de chaque protocole. */
+    val radiosSupplementaires get() = app.radio.supplementaires
+    fun deconnecterLiaison(id: String) = app.radio.deconnecterLiaison(id)
+    /** Une radio de ce protocole s'ajouterait-elle (emplacement libre) plutôt que de remplacer la principale ? */
+    fun emplacementLibre(protocole: fr.assistacrise.mobile.lien.Protocole) =
+        app.radio.toutes.any { it.emplacement == protocole && !it.choisie() }
 
     /** Le canal de cette équipe sur cette radio, s'il y est configuré. */
     fun canalRadioDe(equipe: Equipe, protocole: fr.assistacrise.mobile.lien.Protocole) = app.radio.pour(protocole).canalPour(equipe)

@@ -63,7 +63,13 @@ import kotlin.random.Random
  * firmwares ; le premier essai sur du matériel dira ce qui reste à corriger.
  */
 @SuppressLint("MissingPermission")   // chaque entrée publique vérifie `autorise` d'abord
-class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
+class LiaisonRadio(private val app: Application, val emplacement: Protocole, val rang: Int = 0) {
+
+    /** Identifiant de l'emplacement (02/12/2026) : la passerelle pilotage tient plusieurs radios
+     * d'un même protocole (paramètres radio différents). Le rang 0 est la radio principale. */
+    val id: String = "${emplacement.name}-$rang"
+    /** L'adresse de la radio choisie sur cet emplacement, ou null. */
+    val adresseVoulue: String? get() = voulue?.adresse
 
     enum class Phase { ABSENTE, RECHERCHE, CONNEXION, PRETE }
 
@@ -185,6 +191,7 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
     /** Ancien fichier unique (avant le 23/11/2026) : l'emplacement de son protocole le reprend. */
     private suspend fun lireChoix(): List<String>? {
         app.magasin.lire(FICHIER)?.let { return it.split("|", limit = 4) }
+        if (rang != 0) return null
         val ancien = app.magasin.lire(ANCIEN_FICHIER)?.split("|", limit = 4) ?: return null
         if (ancien.getOrNull(1) != emplacement.name) return null
         app.magasin.ecrire(FICHIER, ancien.joinToString("|"))
@@ -609,6 +616,9 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
             if (!message.differe && (estCanalDeCrise || ancienCanal != null || PlanRadio.normaliser(canal.nom) == "fr_emcom")) {
                 remonter(p.protocole, canal.nom, emetteur, message.texte)
             }
+            // Une radio supplémentaire de la passerelle (02/12/2026) relaie et remonte, mais ne
+            // nourrit pas les conversations d'équipe : la radio principale du protocole s'en charge.
+            if (rang != 0) continue
             val (equipe, texte) = parCrise ?: (ancienCanal?.let { it to message.texte } ?: continue)
             val quand = if (message.differe && message.heureS > 0) message.heureS * 1000 else System.currentTimeMillis()
             val nouveau = app.equipes.entenduParRadio(equipe.id, texte, quand, emetteur) ?: continue
@@ -623,12 +633,16 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
             FormatNotification.urgenceTerrain(app, nouveau.auteur, nouveau.texte, equipe.id)
         }
         // Tous les canaux du nœud et les messages directs, pour la messagerie radio (22/11/2026).
-        app.messagerieRadio.recevoir(reaction.messages, reaction.directs, p)
         // APK pilotage (01/12/2026) : passerelle vers le serveur, et main courante hors connexion.
-        app.postePilotage.recu(p, reaction.messages, reaction.directs)
-        app.messagerieRadio.accuser(reaction.accuses)
-        app.messagerieRadio.joindreChemins(reaction.chemins)
-        app.messagerieRadio.joindreEchos(reaction.echos)
+        app.postePilotage.recu(this, p, reaction.messages, reaction.directs)
+        // La messagerie radio est celle de la radio principale de chaque protocole : ses clés de
+        // conversation (protocole, canal) ne distinguent pas deux radios du même protocole.
+        if (rang == 0) {
+            app.messagerieRadio.recevoir(reaction.messages, reaction.directs, p)
+            app.messagerieRadio.accuser(reaction.accuses)
+            app.messagerieRadio.joindreChemins(reaction.chemins)
+            app.messagerieRadio.joindreEchos(reaction.echos)
+        }
         ecrireTout(p, reaction.aEcrire)
     }
 
@@ -700,7 +714,7 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole) {
     fun canalDe(equipe: Equipe, protocole: Protocole = emplacement): String? =
         if (protocole == Protocole.MESHCORE) equipe.canalMeshCore else equipe.canalMeshtastic
 
-    private val FICHIER = "radio-${emplacement.name.lowercase()}"
+    private val FICHIER = "radio-${emplacement.name.lowercase()}" + if (rang == 0) "" else "-$rang"
 
     companion object {
         /** Ce que dit le code de coupure d'Android (BluetoothGatt, codes HCI). */

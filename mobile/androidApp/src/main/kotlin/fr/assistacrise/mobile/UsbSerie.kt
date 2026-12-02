@@ -39,10 +39,18 @@ object UsbSerie {
 
     enum class Puce(val libelle: String) { CP210X("CP210x"), CH34X("CH34x"), CDC("USB série") }
 
-    /** Une radio USB vue par le téléphone. `cle` (« usb:10c4:ea60 ») la retrouve au rebranchement. */
+    /** Une radio USB vue par le téléphone. `cle` (« usb:10c4:ea60:<n° de série> ») la retrouve au
+     * rebranchement ; deux radios identiques (deux Heltec V3) se distinguent par leur n° de série,
+     * lisible une fois l'accès accordé, sinon par leur place sur le bus. */
     data class Appareil(val cle: String, val nom: String, val puce: Puce, val device: UsbDevice)
 
-    fun cle(device: UsbDevice) = "usb:%04x:%04x".format(device.vendorId, device.productId)
+    fun cle(device: UsbDevice): String {
+        val serie = runCatching { device.serialNumber }.getOrNull()?.takeIf { it.isNotBlank() } ?: device.deviceName
+        return "usb:%04x:%04x:%s".format(device.vendorId, device.productId, serie)
+    }
+
+    /** Les appareils ouverts par une liaison, par leur place sur le bus. */
+    private val enUsage = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     fun puce(device: UsbDevice): Puce? = when {
         device.vendorId == VID_CP210X -> Puce.CP210X
@@ -60,7 +68,14 @@ object UsbSerie {
         }
     }
 
-    fun trouver(contexte: Context, cle: String): Appareil? = appareils(contexte).firstOrNull { it.cle == cle }
+    /** La radio de cette clé ; à défaut (n° de série illisible, autre place sur le bus), une radio
+     * du même modèle qu'aucune autre liaison n'a ouverte. */
+    fun trouver(contexte: Context, cle: String): Appareil? {
+        val tous = appareils(contexte)
+        tous.firstOrNull { it.cle == cle }?.let { return it }
+        val modele = cle.split(":").take(3).joinToString(":")
+        return tous.firstOrNull { it.cle.startsWith("$modele:") && it.device.deviceName !in enUsage }
+    }
 
     /** L'accord de la personne pour cet appareil (Android le demande une fois par branchement). */
     suspend fun autoriser(contexte: Context, device: UsbDevice): Boolean {
@@ -95,7 +110,7 @@ object UsbSerie {
                 Puce.CP210X -> ouvrirCp210x(connexion, appareil.device)
                 Puce.CH34X -> ouvrirCh34x(connexion, appareil.device)
                 Puce.CDC -> ouvrirCdc(connexion, appareil.device)
-            }
+            }.also { it.place = appareil.device.deviceName; enUsage += it.place!! }
         }.getOrElse { connexion.close(); null }
     }
 
@@ -107,6 +122,7 @@ object UsbSerie {
         private val sortie: UsbEndpoint,
     ) {
         @Volatile var ouvert = true; private set
+        internal var place: String? = null
 
         /** Lit ce qui est arrivé (bloque au plus `delaiMs`). 0 : rien pour l'instant ; -1 : fermé. */
         fun lire(tampon: ByteArray, delaiMs: Int = 200): Int {
@@ -128,6 +144,7 @@ object UsbSerie {
 
         fun fermer() {
             ouvert = false
+            place?.let { enUsage -= it }
             interfaces.forEach { runCatching { connexion.releaseInterface(it) } }
             runCatching { connexion.close() }
         }
