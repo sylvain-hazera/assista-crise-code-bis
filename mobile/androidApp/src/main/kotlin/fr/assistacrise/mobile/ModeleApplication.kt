@@ -840,11 +840,23 @@ class ModeleApplication(private val app: Application) : ViewModel() {
      * La radio que les menus avancés et la messagerie radio regardent, quand le téléphone en
      * tient deux (23/11/2026). À défaut de choix, la première radio prête.
      */
-    var protocoleRadio by mutableStateOf<fr.assistacrise.mobile.lien.Protocole?>(null); private set
-    fun choisirRadio(protocole: fr.assistacrise.mobile.lien.Protocole) { protocoleRadio = protocole }
+    // Choix par liaison et non plus par protocole (02/12/2026) : sur la passerelle pilotage, une
+    // radio Meshtastic peut tenir le second emplacement (« Meshtastic 2 ») alors que le premier
+    // est vide ; choisir « Meshtastic » retombait alors sur MeshCore sans rien dire.
+    var radioChoisie by mutableStateOf<String?>(null); private set
+    /** La première radio prête de ce protocole (la principale d'abord). */
+    fun choisirRadio(protocole: fr.assistacrise.mobile.lien.Protocole) {
+        radioChoisie = (app.radio.pretes().firstOrNull { it.emplacement == protocole } ?: app.radio.pour(protocole)).id
+    }
+    fun choisirLiaison(id: String) { radioChoisie = id }
+    /** L'identifiant de la liaison à cette place de `radios` (même ordre que `Radios.toutes`). */
+    fun idLiaison(index: Int): String? = app.radio.toutes.getOrNull(index)?.id
+    /** « Meshtastic », ou « Meshtastic 2 » pour un emplacement supplémentaire. */
+    fun libelleLiaison(index: Int): String = app.radio.toutes.getOrNull(index)
+        ?.let { l -> l.emplacement.libelle + if (l.rang > 0) " ${l.rang + 1}" else "" }.orEmpty()
     val liaisonChoisie: LiaisonRadio get() =
-        protocoleRadio?.let { app.radio.pour(it) }?.takeIf { it.etat.value.phase == LiaisonRadio.Phase.PRETE }
-            ?: app.radio.pretes().firstOrNull() ?: app.radio.pour(protocoleRadio ?: fr.assistacrise.mobile.lien.Protocole.MESHTASTIC)
+        radioChoisie?.let { app.radio.parId(it) }?.takeIf { it.etat.value.phase == LiaisonRadio.Phase.PRETE }
+            ?: app.radio.pretes().firstOrNull() ?: app.radio.pour(fr.assistacrise.mobile.lien.Protocole.MESHTASTIC)
     val radio get() = liaisonChoisie.etat
     val radioAvance get() = liaisonChoisie.avance
     /** Les coupures du Bluetooth de la radio choisie (28/11/2026). */

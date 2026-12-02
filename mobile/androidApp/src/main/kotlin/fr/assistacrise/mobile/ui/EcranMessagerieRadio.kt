@@ -100,14 +100,16 @@ fun PanneauRadio(modele: ModeleApplication) {
             Text("Radio ${etat.protocole?.libelle ?: ""} · ${etat.nom ?: ""}", style = MaterialTheme.typography.titleMedium)
             // Le moyen (Meshtastic, MeshCore), avec ses non-lus et ses mentions ; deux radios sur
             // le téléphone : on choisit celle qu'on regarde.
-            val pretes = etats.filter { it.phase == LiaisonRadio.Phase.PRETE }
+            val pretes = etats.withIndex().filter { it.value.phase == LiaisonRadio.Phase.PRETE }
+            val choisie = modele.liaisonChoisie.id
             Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                pretes.forEach { e ->
+                pretes.forEach { (i, e) ->
                     val p = e.protocole ?: return@forEach
+                    val id = modele.idLiaison(i) ?: return@forEach
                     val nonLu = nonLus.filterKeys { it.startsWith(p.name + "|") }.values.sum()
                     val mention = mentions.filterKeys { it.startsWith(p.name + "|") }.values.sum()
-                    FilterChip(selected = p == pr, onClick = { modele.choisirRadio(p) },
-                        label = { Text(p.libelle) }, trailingIcon = { PastilleNonLus(nonLu, mention) })
+                    FilterChip(selected = id == choisie, onClick = { modele.choisirLiaison(id) },
+                        label = { Text(modele.libelleLiaison(i)) }, trailingIcon = { PastilleNonLus(nonLu, mention) })
                 }
             }
             TabRow(selectedTabIndex = onglet) {

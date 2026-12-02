@@ -107,10 +107,12 @@ fun EcranRadioAvancee(modele: ModeleApplication) {
             return@Column
         }
         // Deux radios sur le téléphone (23/11/2026) : on choisit celle qu'on règle.
-        val pretes = etats.mapNotNull { e -> e.protocole.takeIf { e.phase == fr.assistacrise.mobile.LiaisonRadio.Phase.PRETE } }
+        val pretes = etats.withIndex().filter { it.value.phase == fr.assistacrise.mobile.LiaisonRadio.Phase.PRETE }
+        val choisie = modele.liaisonChoisie.id
         if (pretes.size > 1) Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            pretes.forEach { p ->
-                androidx.compose.material3.FilterChip(selected = p == pilote.protocole, onClick = { modele.choisirRadio(p) }, label = { Text(p.libelle) })
+            pretes.forEach { (i, _) ->
+                val id = modele.idLiaison(i) ?: return@forEach
+                androidx.compose.material3.FilterChip(selected = id == choisie, onClick = { modele.choisirLiaison(id) }, label = { Text(modele.libelleLiaison(i)) })
             }
         }
         if (modele.zone.collectAsStateWithLifecycle().value == fr.assistacrise.mobile.donnees.Session.DEMO) {

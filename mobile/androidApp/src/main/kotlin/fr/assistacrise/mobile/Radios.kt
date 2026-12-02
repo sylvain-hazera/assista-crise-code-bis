@@ -55,8 +55,18 @@ class Radios(private val app: Application) : EmetteurRadio {
     }
     val toutes: List<LiaisonRadio> = listOf(meshtastic, meshcore) + supplementaires
 
-    /** La radio principale d'un protocole : messagerie radio, réglages avancés, canaux d'équipe. */
-    fun pour(protocole: Protocole): LiaisonRadio = if (protocole == Protocole.MESHCORE) meshcore else meshtastic
+    /** L'emplacement principal d'un protocole, prêt ou non (connexion, « Oublier »). */
+    fun principale(protocole: Protocole): LiaisonRadio = if (protocole == Protocole.MESHCORE) meshcore else meshtastic
+
+    /** La radio d'un protocole pour la messagerie radio, les réglages avancés et les canaux
+     * d'équipe : la principale si elle est prête, sinon une radio prête d'un emplacement
+     * supplémentaire (02/12/2026 : radio Meshtastic branchée en « Meshtastic 2 » sur la
+     * passerelle pilotage, principale vide), sinon la principale. */
+    fun pour(protocole: Protocole): LiaisonRadio {
+        val p = principale(protocole)
+        if (p.etat.value.phase == LiaisonRadio.Phase.PRETE) return p
+        return supplementaires.firstOrNull { it.emplacement == protocole && it.etat.value.phase == LiaisonRadio.Phase.PRETE } ?: p
+    }
 
     fun parId(id: String): LiaisonRadio? = toutes.firstOrNull { it.id == id }
 
@@ -64,7 +74,7 @@ class Radios(private val app: Application) : EmetteurRadio {
      * protocole, sinon la radio principale (elle est alors remplacée, comme avant). */
     fun emplacementPour(protocole: Protocole, adresse: String): LiaisonRadio {
         val candidats = toutes.filter { it.emplacement == protocole }
-        return candidats.firstOrNull { it.adresseVoulue == adresse } ?: candidats.firstOrNull { !it.choisie() } ?: pour(protocole)
+        return candidats.firstOrNull { it.adresseVoulue == adresse } ?: candidats.firstOrNull { !it.choisie() } ?: principale(protocole)
     }
 
     private val portee = CoroutineScope(SupervisorJob() + Dispatchers.Default + Garde.coroutines)
@@ -135,7 +145,7 @@ class Radios(private val app: Application) : EmetteurRadio {
     fun connecterParUsb(protocole: Protocole, appareil: UsbSerie.Appareil) =
         emplacementPour(protocole, appareil.cle).connecterParUsb(protocole, appareil)
 
-    fun deconnecter(protocole: Protocole) = pour(protocole).deconnecter()
+    fun deconnecter(protocole: Protocole) = principale(protocole).deconnecter()
     fun deconnecterLiaison(id: String) = parId(id)?.deconnecter()
     fun toutDeconnecter() = toutes.forEach { it.deconnecter() }
 
