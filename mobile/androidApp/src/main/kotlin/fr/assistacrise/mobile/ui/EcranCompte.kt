@@ -123,6 +123,7 @@ fun EcranCompte(modele: ModeleApplication, compte: Compte, intervenant: Boolean)
                 }
             }
 
+            SectionPlantage(modele)
             SectionFormation(modele)
             SectionRadio(modele)
 
@@ -200,3 +201,37 @@ private fun LigneAction(action: ActionEnAttente, surEcart: () -> Unit) {
 }
 
 private fun heure(instant: Long): String = SimpleDateFormat("HH:mm", Locale.FRANCE).format(Date(instant))
+
+
+/** Le dernier plantage de l'application (02/12/2026) : à copier pour le signaler, puis effacer. */
+@Composable
+private fun SectionPlantage(modele: ModeleApplication) {
+    val contexte = androidx.compose.ui.platform.LocalContext.current
+    val app = contexte.applicationContext as fr.assistacrise.mobile.Application
+    var trace by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(app.dernierPlantage()) }
+    val t = trace ?: return
+    androidx.compose.material3.Card(
+        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+    ) {
+        androidx.compose.foundation.layout.Column(Modifier.padding(12.dp)) {
+            Text("L'application s'est fermée sur une erreur", style = MaterialTheme.typography.titleSmall)
+            Text(t.lineSequence().take(3).joinToString("\n"), style = MaterialTheme.typography.bodySmall, maxLines = 6)
+            androidx.compose.foundation.layout.Row {
+                TextButton(onClick = {
+                    val presse = contexte.getSystemService(android.content.ClipboardManager::class.java)
+                    presse?.setPrimaryClip(android.content.ClipData.newPlainText("Plantage", t))
+                }) { Text("Copier l'erreur") }
+                TextButton(onClick = {
+                    runCatching {
+                        contexte.startActivity(android.content.Intent.createChooser(
+                            android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                                .putExtra(android.content.Intent.EXTRA_TEXT, t), "Envoyer l'erreur")
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                }) { Text("Partager") }
+                TextButton(onClick = { app.oublierLePlantage(); trace = null }) { Text("Effacer") }
+            }
+        }
+    }
+}

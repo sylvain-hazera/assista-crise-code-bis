@@ -67,7 +67,7 @@ class Radios(private val app: Application) : EmetteurRadio {
         return candidats.firstOrNull { it.adresseVoulue == adresse } ?: candidats.firstOrNull { !it.choisie() } ?: pour(protocole)
     }
 
-    private val portee = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val portee = CoroutineScope(SupervisorJob() + Dispatchers.Default + Garde.coroutines)
 
     /** L'état de toutes les liaisons, dans l'ordre de `toutes` (Meshtastic puis MeshCore, puis les supplémentaires). */
     val etats: StateFlow<List<LiaisonRadio.Etat>> = combine(toutes.map { it.etat }) { it.toList() }

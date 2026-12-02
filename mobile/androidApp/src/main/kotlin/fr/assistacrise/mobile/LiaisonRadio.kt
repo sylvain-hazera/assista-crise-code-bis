@@ -105,7 +105,7 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole, val
     /** Depuis quand la liaison est prête (null : elle ne l'est pas). */
     @Volatile private var preteDepuis: Long? = null
 
-    private val portee = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val portee = CoroutineScope(SupervisorJob() + Dispatchers.Default + Garde.coroutines)
     private val adaptateur get() = app.getSystemService(BluetoothManager::class.java)?.adapter
 
     private var gatt: BluetoothGatt? = null

@@ -202,7 +202,7 @@ class MainActivity : ComponentActivity() {
                             !modele.pret -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                             ecran == Ecran.CONNEXION -> EcranConnexion(modele)
                             // APK pilotage : réservée aux rôles institutionnels, comme /pilotage.
-                            Poste.pilotage && compte?.peutPiloterLesMissions != true -> fr.assistacrise.mobile.ui.PilotageRefuse(modele)
+                            Poste.pilotage && compte?.peutPiloterLesMissions == false -> fr.assistacrise.mobile.ui.PilotageRefuse(modele)
                             ecran == Ecran.PILOTAGE -> fr.assistacrise.mobile.ui.EcranPilotage(modele)
                             ecran == Ecran.MAIN_COURANTE -> fr.assistacrise.mobile.ui.EcranMainCourante(modele)
                             ecran == Ecran.INSCRIPTION -> EcranInscription(modele)

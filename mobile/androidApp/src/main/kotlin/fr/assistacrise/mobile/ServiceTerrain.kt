@@ -225,9 +225,13 @@ class ServiceTerrain : Service(), LocationListener {
         /** Ancien nom, gardé pour les écrans qui lisent la position à la demande. */
         fun autorise(contexte: Context): Boolean = positionAutorisee(contexte)
 
+        /** Le service « appareil connecté » est-il permis ? Le Bluetooth, ou (02/12/2026) la
+         * permission réseau ordinaire, qui couvre les radios en Wi-Fi et en USB : sans elle, une radio
+         * USB ou Wi-Fi sur une application sans droit Bluetooth faisait fermer l'application. */
         fun radioAutorisee(contexte: Context): Boolean =
             Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
-                contexte.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+                contexte.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED ||
+                contexte.checkSelfPermission(Manifest.permission.CHANGE_NETWORK_STATE) == PackageManager.PERMISSION_GRANTED
 
         /** La position peut-elle être relevée application fermée ? (Android 10+ : permission à part.) */
         fun positionEnArrierePlan(contexte: Context): Boolean =
@@ -242,7 +246,9 @@ class ServiceTerrain : Service(), LocationListener {
          */
         fun actualiser(contexte: Context): Boolean {
             val app = contexte.applicationContext as Application
-            val utile = (app.suivi.etat.value.actif && positionAutorisee(contexte)) || app.radio.choisie()
+            // Mêmes conditions que `passerAuPremierPlan` : un service lancé qui ne peut pas passer
+            // au premier plan fait fermer l'application par Android (02/12/2026).
+            val utile = (app.suivi.etat.value.actif && positionAutorisee(contexte)) || (app.radio.choisie() && radioAutorisee(contexte))
             if (!utile) { contexte.stopService(Intent(contexte, ServiceTerrain::class.java)); return true }
             return runCatching { contexte.startForegroundService(Intent(contexte, ServiceTerrain::class.java)) }.isSuccess
         }

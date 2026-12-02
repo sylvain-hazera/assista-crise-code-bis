@@ -78,6 +78,8 @@ class Application : android.app.Application() {
 
     override fun onCreate() {
         super.onCreate()
+        Garde.dossier = filesDir
+        retenirLesPlantages()
         alertes.mesNoms = ::mesNoms
         surveillerPourNotifier()
         // APK pilotage (01/12/2026) : passerelle, copie de la situation, main courante hors ligne.
@@ -274,6 +276,31 @@ class Application : android.app.Application() {
         carteTerrain.restaurer()
         messagerieRadio.restaurer()
         restaure = true
+    }
+
+    /**
+     * Un plantage (02/12/2026, « ajouter une radio MeshCore fait planter l'application ») : sa
+     * trace est gardée dans un fichier, et Compte l'affiche au prochain démarrage pour la copier.
+     * Rien ne part seul vers le serveur.
+     */
+    private fun retenirLesPlantages() {
+        val precedent = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { fil, erreur ->
+            runCatching {
+                val trace = java.io.StringWriter().also { erreur.printStackTrace(java.io.PrintWriter(it)) }.toString()
+                java.io.File(filesDir, FICHIER_PLANTAGE).writeText(
+                    "Version ${BuildConfig.VERSION_NAME} · ${java.util.Date()} · fil ${fil.name}\n" + trace.take(12_000))
+            }
+            precedent?.uncaughtException(fil, erreur)
+        }
+    }
+
+    /** La trace du dernier plantage, ou null. */
+    fun dernierPlantage(): String? = runCatching { java.io.File(filesDir, FICHIER_PLANTAGE).takeIf { it.exists() }?.readText() }.getOrNull()
+    fun oublierLePlantage() { runCatching { java.io.File(filesDir, FICHIER_PLANTAGE).delete() } }
+
+    companion object Plantage {
+        const val FICHIER_PLANTAGE = "dernier-plantage.txt"
     }
 }
 

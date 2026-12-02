@@ -38,7 +38,7 @@ import kotlinx.serialization.json.Json
 class MessagerieRadio(private val app: Application) {
 
     private val json = Json { ignoreUnknownKeys = true }
-    private val portee = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val portee = CoroutineScope(SupervisorJob() + Dispatchers.Default + Garde.coroutines)
     private val _conversations = MutableStateFlow<Map<String, List<Message>>>(emptyMap())
     val conversations: StateFlow<Map<String, List<Message>>> = _conversations
     private val _nonLus = MutableStateFlow<Map<String, Int>>(emptyMap())

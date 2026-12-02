@@ -55,7 +55,8 @@ fun SectionRadio(modele: ModeleApplication) {
         if (accordees.values.all { it }) { choix = true; modele.chercherDesRadios() }
     }
     val actives = etats.filter { it.phase != LiaisonRadio.Phase.ABSENTE || it.erreur != null }
-    if (equipes.isEmpty() && etats.all { it.phase == LiaisonRadio.Phase.ABSENTE }) return   // un citoyen n'a pas de canal d'équipe
+    // Un citoyen n'a pas de canal d'équipe ; le poste de pilotage, lui, est passerelle même sans équipe (02/12/2026).
+    if (!fr.assistacrise.mobile.Poste.pilotage && equipes.isEmpty() && etats.all { it.phase == LiaisonRadio.Phase.ABSENTE }) return
 
     Spacer(Modifier.height(24.dp))
     Text("Radio", style = MaterialTheme.typography.titleMedium)

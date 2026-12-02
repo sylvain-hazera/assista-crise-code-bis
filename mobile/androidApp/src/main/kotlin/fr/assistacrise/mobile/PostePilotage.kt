@@ -39,7 +39,7 @@ object Poste {
  * Ne tourne que dans l'APK pilotage.
  */
 class PostePilotage(private val app: Application) {
-    private val portee = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val portee = CoroutineScope(SupervisorJob() + Dispatchers.Default + Garde.coroutines)
     private val cycles = mutableMapOf<String, Pair<RadioDeLaLiaison, CycleRelais>>()
     private val _etats = MutableStateFlow<Map<String, CycleRelais.Etat>>(emptyMap())
     /** L'état de la passerelle, par radio. */
