@@ -66,7 +66,9 @@ fun EcranPilotage(modele: ModeleApplication) {
     val lien by modele.lien.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize()) {
         BandeauPasserelle(modele)
-        if (lien == EtatLien.INTERNET) PagePilotage(modele) else SituationHorsLigne(modele)
+        // La page suit la zone de l'application (réelle ou formation) : elle est recréée à la bascule.
+        val zone by modele.zone.collectAsStateWithLifecycle()
+        if (lien == EtatLien.INTERNET) androidx.compose.runtime.key(zone) { PagePilotage(modele, zone) } else SituationHorsLigne(modele)
     }
 }
 
@@ -99,7 +101,7 @@ fun BandeauPasserelle(modele: ModeleApplication) {
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun PagePilotage(modele: ModeleApplication) {
+private fun PagePilotage(modele: ModeleApplication, zone: String) {
     val base = modele.urlPilotage()
     val jetons = modele.jetonsPourPage()
     val hote = Uri.parse(base).host
@@ -125,6 +127,7 @@ private fun PagePilotage(modele: ModeleApplication) {
                         val (acces, rafraichissement) = jetons
                         val js = "try{localStorage.setItem('access_token',${Json.encodeToString(String.serializer(), acces)});" +
                             "localStorage.setItem('refresh_token',${Json.encodeToString(String.serializer(), rafraichissement)});" +
+                            "localStorage.setItem('active_environment',${Json.encodeToString(String.serializer(), zone)});" +
                             "localStorage.removeItem('current_user');}catch(e){}"
                         vue.evaluateJavascript(js) { vue.loadUrl("$base/pilotage") }
                     }
