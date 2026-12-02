@@ -1,0 +1,43 @@
+<div class="page-header">
+  <h2>Application Pilotage</h2>
+  <p class="page-hint">
+    L'application Android de la cellule de crise : le pilotage, une passerelle radio Meshtastic et
+    MeshCore, et un mode dégradé qui continue sans internet. Réservée aux institutions : elle ne se
+    trouve nulle part ailleurs.
+  </p>
+</div>
+
+@if (chargement()) {
+  <p class="etat">Lecture de la version publiée…</p>
+} @else if (absente()) {
+  <p class="etat">L'application de pilotage n'est pas encore publiée pour ce site.</p>
+} @else if (publication(); as p) {
+  <section class="carte-apk">
+    <span class="material-icons icone">tablet_android</span>
+    <div class="infos">
+      <strong>Version {{ p.version }}</strong>
+      <span>@if (p.date) { publiée le {{ p.date | date:'d MMMM yyyy' }} · }{{ taille(p.taille) }}</span>
+      @if (p.sha256) { <code title="Empreinte SHA-256 du fichier">{{ p.sha256 }}</code> }
+    </div>
+    <button type="button" class="btn-primary" (click)="telecharger()" [disabled]="telechargement()">
+      <span class="material-icons">download</span>
+      {{ telechargement() ? 'Téléchargement…' : 'Télécharger l\'APK' }}
+    </button>
+  </section>
+  @if (surIphone) {
+    <p class="avertissement">Une APK ne s'installe pas sur iPhone ou iPad : utilisez /pilotage dans Safari.</p>
+  }
+}
+@if (erreur()) { <p class="erreur" role="alert">{{ erreur() }}</p> }
+
+<section class="marche">
+  <h3>Installer et mettre en service</h3>
+  <ol>
+    <li><strong>Télécharger</strong> l'APK depuis cette page, sur la tablette ou le téléphone Android du poste.</li>
+    <li><strong>Autoriser l'installation</strong> quand Android le demande (« sources inconnues » pour le navigateur), puis installer. Elle s'installe à côté de l'application des intervenants.</li>
+    <li><strong>Se connecter</strong> avec son compte habituel : le pilotage s'ouvre, sans seconde connexion.</li>
+    <li><strong>Brancher la radio</strong> : de préférence en USB (câble OTG), sinon en Bluetooth ou par le Wi-Fi (MeshCore port 5000, Meshtastic 4403, ou un proxy). Ouvrir « Passerelle » et choisir la radio.</li>
+    <li><strong>Sans internet</strong>, l'application passe sur le satellite du site s'il y en a un, sinon en mode radio seule : messagerie radio, carte hors ligne, main courante, dernière situation connue. Tout est remis au serveur dès le retour du réseau.</li>
+  </ol>
+  <p class="page-hint">Les mises à jour sont proposées par l'application elle-même.</p>
+</section>

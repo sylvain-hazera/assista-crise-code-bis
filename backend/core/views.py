@@ -15514,6 +15514,16 @@ class JournalCollectiviteViewSet(
             return JournalCollectivite.objects.none()
         return super().get_queryset().filter(institution=institution)
 
+    def create(self, request, *args, **kwargs):
+        # Entrée hors connexion déjà reçue (APK pilotage, 01/12/2026) : on rend la même, 200.
+        cle = (request.data.get('cle_client') or '').strip() if hasattr(request, 'data') else ''
+        institution = getattr(request.user, 'institution', None)
+        if cle and institution is not None:
+            deja = JournalCollectivite.objects.filter(institution=institution, cle_client=cle).first()
+            if deja is not None:
+                return Response(self.get_serializer(deja).data, status=status.HTTP_200_OK)
+        return super().create(request, *args, **kwargs)
+
     def perform_create(self, serializer):
         institution = getattr(self.request.user, 'institution', None)
         if institution is None:
@@ -15542,6 +15552,7 @@ class JournalCollectiviteViewSet(
             institution, crise, self.request.user, donnees.get('contenu', ''),
             categorie=donnees.get('categorie', 'INFORMATION'), importance=donnees.get('importance', 'NORMALE'),
             origine=donnees.get('origine', ''), environment=get_active_environment(self.request), automatique=False,
+            date_evenement=donnees.get('date_evenement'), cle_client=(donnees.get('cle_client') or None),
         )
         serializer.instance = entry
         audit_log(

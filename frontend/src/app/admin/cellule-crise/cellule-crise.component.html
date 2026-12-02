@@ -184,7 +184,9 @@
                       <span class="meta">
                         @if (entree.numero) { <span class="num">n° {{ entree.numero }}</span> }
                         <span class="cat">{{ entree.categorie_libelle || 'Information' }}</span>
-                        {{ entree.date_creation | date:'dd/MM HH:mm' }} · {{ entree.auteur_nom }}
+                        {{ (entree.date_evenement || entree.date_creation) | date:'dd/MM HH:mm' }}
+                        @if (entree.date_evenement) { (saisie hors connexion, reçue {{ entree.date_creation | date:'dd/MM HH:mm' }}) }
+                        · {{ entree.auteur_nom }}
                         @if (entree.origine) { · origine : {{ entree.origine }} }
                         @if (entree.action_statut) { · <strong>{{ entree.action_statut }}</strong> }
                       </span>

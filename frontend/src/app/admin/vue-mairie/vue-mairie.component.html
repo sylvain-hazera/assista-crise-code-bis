@@ -158,7 +158,7 @@
               @if (entry.crise_nom) {
                 <span class="contact-sub">· {{ entry.crise_nom }}</span>
               }
-              <span class="contact-sub">{{ fmtDateHeure(entry.date_creation) }}</span>
+              <span class="contact-sub">{{ fmtDateHeure(entry.date_evenement || entry.date_creation) }}@if (entry.date_evenement) { (saisie hors connexion) }</span>
             </div>
             <p class="journal-contenu">{{ entry.contenu }}</p>
           </li>

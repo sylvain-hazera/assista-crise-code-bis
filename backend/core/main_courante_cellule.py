@@ -26,7 +26,8 @@ def prochain_numero(crise, institution) -> int:
 
 
 def ecrire(institution, crise, auteur, contenu, *, categorie="INFORMATION", importance="NORMALE",
-           origine="", lien=None, environment=None, automatique=True):
+           origine="", lien=None, environment=None, automatique=True, date_evenement=None,
+           cle_client=None):
     """Ajoute une entrée numérotée. `lien` : l'objet de la cellule qui l'a produite (instance de
     modèle) ou un couple (type, id). Deux écritures simultanées ne prennent jamais le même
     numéro : la contrainte d'unicité refuse la seconde, qui reprend le numéro suivant."""
@@ -49,7 +50,13 @@ def ecrire(institution, crise, auteur, contenu, *, categorie="INFORMATION", impo
                     numero=prochain_numero(crise, institution), categorie=categorie, importance=importance,
                     origine=(origine or "")[:300], lien_type=lien_type[:40], lien_id=lien_id[:64],
                     automatique=automatique, environment=environment or getattr(crise, "environment", None),
+                    date_evenement=date_evenement, cle_client=cle_client or None,
                 )
         except IntegrityError:
+            # Une entrée hors connexion déjà reçue (même clé) : on la rend, sans doublon.
+            if cle_client:
+                deja = JournalCollectivite.objects.filter(institution=institution, cle_client=cle_client).first()
+                if deja is not None:
+                    return deja
             continue
     raise IntegrityError("Numérotation de la main courante impossible après 5 essais.")

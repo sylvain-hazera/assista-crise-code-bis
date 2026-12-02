@@ -116,6 +116,9 @@ services:
       # Cartes d'itineraire du navigateur hors ligne (scripts/114/construire-itineraire.sh),
       # servies apres le controle d'acces de l'API (location internal /itineraire-interne/).
       - ${ITINERAIRE_HOTE:-/home/sylvain/itineraire}:/var/www/itineraire:ro
+      # APK « Pilotage » (scripts/publier-mobile.sh), jamais publique : envoyee apres le controle
+      # d'acces de l'API (location internal /apk-pilotage-interne/). Hors du depot, public.
+      - ${APK_PILOTAGE_HOTE:-/home/sylvain/apk-pilotage}:/var/www/apk-pilotage:ro
     networks: [front, back, grafana-proxy]
     depends_on: [backend, frontend]
 
@@ -202,6 +205,8 @@ services:
       - mqtt_comptes:/var/lib/assista/mqtt   # lu par ac_mqtt (voir le service mosquitto)
       # Inventaire des cartes d'itineraire (courante.json), lu par core/itineraire.py.
       - ${ITINERAIRE_HOTE:-/home/sylvain/itineraire}:/srv/itineraire:ro
+      # APK « Pilotage » : version.json lu par core/views_applications.py.
+      - ${APK_PILOTAGE_HOTE:-/home/sylvain/apk-pilotage}:/srv/apk-pilotage:ro
     networks: [back, db, front]
     depends_on:
       db: { condition: service_healthy }

@@ -1,3 +1,4 @@
+from datetime import timedelta
 
 import json
 import os
@@ -2769,9 +2770,20 @@ class JournalCollectiviteSerializer(serializers.ModelSerializer):
         model = JournalCollectivite
         fields = ['id', 'institution', 'crise', 'crise_nom', 'auteur', 'auteur_nom', 'contenu', 'date_creation',
                   'numero', 'categorie', 'categorie_libelle', 'importance', 'importance_libelle', 'origine',
-                  'lien_type', 'lien_id', 'automatique', 'action_statut', 'action_echeance']
+                  'lien_type', 'lien_id', 'automatique', 'action_statut', 'action_echeance',
+                  'date_evenement', 'cle_client']
         read_only_fields = ['id', 'institution', 'auteur', 'date_creation', 'numero', 'lien_type', 'lien_id',
                             'automatique']
+        extra_kwargs = {'cle_client': {'write_only': True, 'required': False, 'allow_null': True,
+                                       'validators': []}}
+
+    def validate_date_evenement(self, valeur):
+        # Une entrée saisie hors connexion est datée par l'appareil : jamais dans le futur (une
+        # horloge d'appareil peut dériver de quelques minutes, pas plus).
+        from django.utils import timezone
+        if valeur and valeur > timezone.now() + timedelta(minutes=10):
+            raise serializers.ValidationError("L'heure de l'entrée est dans le futur.")
+        return valeur
 
     def _action(self, obj):
         if obj.lien_type != "ActionCellule" or not obj.lien_id:

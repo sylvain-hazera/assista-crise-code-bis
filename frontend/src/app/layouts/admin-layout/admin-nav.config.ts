@@ -229,6 +229,9 @@ export const NAV_ITEMS: NavItem[] = [
   // Relais radio depuis un poste où l'on ne peut rien installer. Visible de tous, en tête de
   // la radio : on ne doit pas le chercher le jour où on en a besoin.
   { icon: 'usb', label: 'Devenir passerelle', route: '/devenir-passerelle', groupe: 'communications', visibilite: 'tous' },
+  // APK « Pilotage » (01/12/2026) : application Android de la cellule de crise, passerelle radio
+  // et mode dégradé hors connexion. Jamais publique : téléchargée ici seulement.
+  { icon: 'tablet_android', label: 'Application Pilotage', route: '/admin/application-pilotage', groupe: 'communications', visibilite: 'institutionnel' },
   // Toute la carte du réseau radio (10/11/2026).
   { icon: 'travel_explore', label: 'Carte radio', route: '/admin/carte-radio', groupe: 'communications', visibilite: 'radio' },
   // Occupation du canal, trafic par type, nœuds, traceroutes d'une passerelle (19/11/2026).

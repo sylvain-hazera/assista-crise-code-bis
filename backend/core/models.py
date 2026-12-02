@@ -2075,12 +2075,21 @@ class JournalCollectivite(EnvironmentScopedModel):
     lien_id = models.CharField(max_length=64, blank=True, default="")
     #: Écrite par l'application (décision, posture, alerte…) plutôt que saisie à la main.
     automatique = models.BooleanField(default=False)
+    #: APK pilotage hors connexion (01/12/2026) : l'heure réelle d'une entrée saisie sans réseau et
+    #: remise au retour de la data. `date_creation` reste l'heure de réception par le serveur.
+    date_evenement = models.DateTimeField(null=True, blank=True)
+    #: Clé tirée par l'appareil qui a saisi l'entrée hors connexion : un renvoi (réseau coupé
+    #: pendant la réponse) rend l'entrée déjà reçue au lieu d'en créer une seconde. En clair : un
+    #: identifiant aléatoire, rien de personnel.
+    cle_client = models.CharField(max_length=64, null=True, blank=True)
 
     class Meta:
         ordering = ["-date_creation"]
         constraints = [
             models.UniqueConstraint(fields=["crise", "institution", "numero"], name="journal_numero_unique",
                                     condition=models.Q(numero__isnull=False)),
+            models.UniqueConstraint(fields=["institution", "cle_client"], name="journal_cle_client_unique",
+                                    condition=models.Q(cle_client__isnull=False)),
         ]
 
     def __str__(self):

@@ -98,6 +98,8 @@ export const ADMIN_ROUTES: Routes = [
   { path: 'radio', loadComponent: () => import('./radio/radio.component').then(m => m.RadioComponent) },
   // Toute la carte du reseau radio. Separee de /admin/carte, qui ne garde du mesh que les
   // positions des intervenants en mission (demande du 10/11/2026).
+  // APK « Pilotage » (01/12/2026) : jamais publique, téléchargée ici par les institutions.
+  { path: 'application-pilotage', loadComponent: () => import('./application-pilotage/application-pilotage.component').then(m => m.ApplicationPilotageComponent), canActivate: [institutionalEffectiveGuard] },
   { path: 'carte-radio', loadComponent: () => import('./carte-radio/carte-radio.component').then(m => m.CarteRadioComponent), canActivate: [radioGuard] },
   // Les pages ci-dessous passent de `institutionalEffectiveGuard` a `radioGuard` : le critere
   // n'est plus « etre une institution » mais « avoir affaire a de la radio ». Une commune sans

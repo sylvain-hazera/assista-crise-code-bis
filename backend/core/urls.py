@@ -173,6 +173,7 @@ from . import views_carte_ouverte, views_manifestations  # noqa: E402
 from . import views_marqueurs  # noqa: E402
 from . import views_carte_terrain  # noqa: E402
 from . import views_itineraire  # noqa: E402
+from . import views_applications  # noqa: E402
 from . import views_adhesion  # noqa: E402
 from .views_cellule import (  # noqa: E402
     ActionCelluleViewSet, ChronologieViewSet, DecisionCelluleViewSet, PointSituationViewSet, ReleveCelluleViewSet, RetexViewSet,
@@ -671,6 +672,10 @@ urlpatterns = [
     path('carte-terrain/perimetre/', views_carte_terrain.PerimetreCarteView.as_view(), name='carte_terrain_perimetre'),
     path('carte-terrain/veille/', views_carte_terrain.VeilleTerrainView.as_view(), name='carte_terrain_veille'),
     # Navigateur hors ligne (28/11/2026) : voir core/itineraire.py.
+    # APK « Pilotage » (01/12/2026) : jamais publique, téléchargée depuis l'administration.
+    path('applications/pilotage/', views_applications.VersionApplicationPilotageView.as_view(), name='application_pilotage'),
+    path('applications/pilotage/telecharger/', views_applications.TelechargerApplicationPilotageView.as_view(),
+         name='application_pilotage_telecharger'),
     path('itineraire/couverture/', views_itineraire.CouvertureItineraireView.as_view(), name='itineraire_couverture'),
     path('itineraire/fermetures/', views_itineraire.FermeturesItineraireView.as_view(), name='itineraire_fermetures'),
     path('itineraire/secours/', views_itineraire.SecoursItineraireView.as_view(), name='itineraire_secours'),
