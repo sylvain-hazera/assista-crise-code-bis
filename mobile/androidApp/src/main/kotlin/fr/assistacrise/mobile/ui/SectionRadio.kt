@@ -317,8 +317,13 @@ private fun BlocRadio(modele: ModeleApplication, protocole: Protocole, etat: Lia
             )
             TextButton(onClick = { modele.deconnecterLaRadio(protocole) }) { Text("Annuler") }
         }
+        // Radio injoignable : l'application retente seule ; on peut aussi l'oublier (02/12/2026 :
+        // une adresse Wi-Fi fausse restait sans aucun moyen de la retirer).
         else -> etat.erreur?.let {
-            Text("${protocole.libelle} : $it", style = MaterialTheme.typography.bodySmall, color = Refus, modifier = Modifier.padding(bottom = 4.dp))
+            Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text("${protocole.libelle} : $it", style = MaterialTheme.typography.bodySmall, color = Refus, modifier = Modifier.weight(1f))
+                TextButton(onClick = { modele.deconnecterLaRadio(protocole) }) { Text("Oublier") }
+            }
         }
     }
 }

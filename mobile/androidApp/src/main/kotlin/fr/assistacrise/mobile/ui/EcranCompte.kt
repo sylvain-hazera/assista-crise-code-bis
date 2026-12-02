@@ -124,7 +124,8 @@ fun EcranCompte(modele: ModeleApplication, compte: Compte, intervenant: Boolean)
             }
 
             SectionPlantage(modele)
-            SectionFormation(modele)
+            // APK pilotage : la formation se bascule par le bouton du haut de la page (02/12/2026).
+            if (!fr.assistacrise.mobile.Poste.pilotage) SectionFormation(modele)
             SectionRadio(modele)
 
             // Serveur : le central, ou le satellite du site quand le central ne répond pas (23/11/2026).

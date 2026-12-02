@@ -143,6 +143,11 @@ private fun PagePilotage(modele: ModeleApplication, zone: String) {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.databaseEnabled = true
+            // Sans client « Chrome », la page ne peut afficher ni confirm() ni alert() : le bouton
+            // Formation du haut restait sans effet (02/12/2026).
+            webChromeClient = android.webkit.WebChromeClient()
+            // Le lien page ↔ application : formation, écrans natifs (radio, main courante, compte).
+            addJavascriptInterface(PontPage(modele), PontPage.NOM)
             var jetonsPoses = jetons == null
             webViewClient = object : WebViewClient() {
                 // Navigation limitée au serveur joint ; le reste s'ouvre dans le navigateur.
@@ -169,6 +174,45 @@ private fun PagePilotage(modele: ModeleApplication, zone: String) {
             loadUrl(if (jetons != null) "$base/robots.txt" else "$base/pilotage")
         }
     })
+}
+
+/**
+ * Ce que la page /pilotage peut demander à l'APK (02/12/2026) : une seule barre en bas, celle de la
+ * page, qui ouvre aussi les écrans natifs ; et la bascule formation par le bouton du haut.
+ * Appelé depuis le fil de la WebView : tout repasse sur le fil principal.
+ */
+class PontPage(private val modele: ModeleApplication) {
+    private val principal = android.os.Handler(android.os.Looper.getMainLooper())
+
+    /** Les écrans natifs que la page peut ouvrir, et rien d'autre. */
+    @android.webkit.JavascriptInterface
+    fun ouvrir(ecran: String) {
+        val cible = when (ecran) {
+            "RADIO" -> Ecran.EQUIPES
+            "MAIN_COURANTE" -> Ecran.MAIN_COURANTE
+            "COMPTE" -> Ecran.COMPTE
+            "CARTE" -> Ecran.CARTE
+            else -> return
+        }
+        principal.post { modele.aller(cible) }
+    }
+
+    /** La page porte la barre du bas et ses entrées natives : l'application masque la sienne. */
+    @android.webkit.JavascriptInterface
+    fun presente() { principal.post { modele.barreDeLaPage = true } }
+
+    /** Formation oui/non : la zone de l'application change, et la page est rouverte dans la nouvelle. */
+    @android.webkit.JavascriptInterface
+    fun formation(oui: Boolean) { principal.post { modele.basculerFormation(oui) } }
+
+    /** Messages radio non lus et mentions, pour la pastille de l'entrée « Radio » de la page. */
+    @android.webkit.JavascriptInterface
+    fun etat(): String {
+        val n = modele.totalMessages.value
+        return "{\"messages\":${n.messages},\"mentions\":${n.mentions}}"
+    }
+
+    companion object { const val NOM = "AssistaCrisePoste" }
 }
 
 private val json = Json { ignoreUnknownKeys = true }

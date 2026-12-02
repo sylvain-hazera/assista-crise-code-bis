@@ -16,8 +16,8 @@ android {
         targetSdk = 35
         // Chaque APK publié prend un numéro de plus : c'est lui que l'application compare à
         // /mobile/version.json pour proposer la mise à jour (scripts/publier-mobile.sh).
-        versionCode = 87
-        versionName = "0.45.5"
+        versionCode = 88
+        versionName = "0.45.6"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

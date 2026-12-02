@@ -8,8 +8,9 @@ import { AuthService } from '../auth/services/auth.service';
 import { BoutonFormationComponent } from '../shared/components/common/bouton-formation/bouton-formation.component';
 import { PilotageService } from './pilotage.service';
 import { SonnetteService } from '../services/sonnette.service';
+import { pontPoste } from '../services/pont-poste';
 
-interface Onglet { lien: string; libelle: string; icone: string; avecCrise?: boolean; }
+interface Onglet { lien: string; libelle: string; icone: string; avecCrise?: boolean; natif?: string; }
 
 /**
  * Le poste de pilotage : l'application « Pilotage », pensée pour le directeur des opérations sur
@@ -75,6 +76,17 @@ interface Onglet { lien: string; libelle: string; icone: string; avecCrise?: boo
       <div class="corps">
         <nav class="rail" aria-label="Poste de pilotage">
           @for (o of onglets; track o.lien; let i = $index) {
+            @if (o.natif) {
+              <button type="button" class="natif" [class.secondaire]="i >= NB_PRINCIPAUX" (click)="ouvrirNatif(o)">
+                <span class="icone-onglet">
+                  <span class="material-icons" aria-hidden="true">{{ o.icone }}</span>
+                  @if (o.natif === 'RADIO' && nonLusRadio()) {
+                    <span class="pastille-alerte" [attr.aria-label]="nonLusRadio() + ' message(s) radio non lu(s)'">{{ nonLusRadio() }}</span>
+                  }
+                </span>
+                <span class="libelle">{{ o.libelle }}</span>
+              </button>
+            } @else {
             <a [routerLink]="o.lien" routerLinkActive="actif" [queryParams]="o.avecCrise ? { crise: pilotage.criseId() } : null"
                [class.secondaire]="i >= NB_PRINCIPAUX" (click)="plusOuvert = false">
               <span class="icone-onglet">
@@ -95,6 +107,7 @@ interface Onglet { lien: string; libelle: string; icone: string; avecCrise?: boo
               </span>
               <span class="libelle">{{ o.libelle }}</span>
             </a>
+            }
           }
           <button type="button" class="plus" [class.actif]="secondaireActif()" (click)="plusOuvert = !plusOuvert" [attr.aria-expanded]="plusOuvert">
             <span class="material-icons" aria-hidden="true">more_horiz</span><span class="libelle">Plus</span>
@@ -103,9 +116,16 @@ interface Onglet { lien: string; libelle: string; icone: string; avecCrise?: boo
             <button type="button" class="voile-plus" aria-label="Fermer le menu" (click)="plusOuvert = false"></button>
             <div class="menu-plus" role="menu">
               @for (o of onglets.slice(NB_PRINCIPAUX); track o.lien) {
+                @if (o.natif) {
+                  <button type="button" role="menuitem" (click)="ouvrirNatif(o)">
+                    <span class="material-icons" aria-hidden="true">{{ o.icone }}</span> {{ o.libelle }}
+                    @if (o.natif === 'RADIO' && nonLusRadio()) { <span class="pastille-menu">{{ nonLusRadio() }}</span> }
+                  </button>
+                } @else {
                 <a role="menuitem" [routerLink]="o.lien" routerLinkActive="actif" [queryParams]="o.avecCrise ? { crise: pilotage.criseId() } : null" (click)="plusOuvert = false">
                   <span class="material-icons" aria-hidden="true">{{ o.icone }}</span> {{ o.libelle }}
                 </a>
+                }
               }
             </div>
           }
@@ -176,7 +196,8 @@ interface Onglet { lien: string; libelle: string; icone: string; avecCrise?: boo
         radial-gradient(farthest-side at 50% 100%, rgba(0, 0, 0, .2), transparent) bottom / 100% 10px no-repeat scroll,
         var(--ac-surface, #fff);
     }
-    .rail > a, .plus {
+    .rail > button.natif { border: none; background: none; font: inherit; cursor: pointer; }
+    .rail > a, .plus, .rail > button.natif {
       box-sizing: border-box; flex: none; display: flex; flex-direction: column; align-items: center; gap: 3px; min-height: 60px; justify-content: center;
       padding: 6px 2px; border-radius: 12px; text-decoration: none; text-align: center; line-height: 1.2;
       color: var(--ac-text-muted, #6b7280); font-size: .72rem; font-weight: 600;
@@ -196,8 +217,14 @@ interface Onglet { lien: string; libelle: string; icone: string; avecCrise?: boo
                  a { display: flex; flex-direction: row; justify-content: flex-start; align-items: center; gap: 8px; min-height: 44px;
                      padding: 0 10px; border-radius: 8px; text-decoration: none; text-align: left; line-height: 1.2;
                      color: var(--ac-text, #1f2937); font-size: .9rem; font-weight: 500; }
+                 button { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 10px; border-radius: 8px;
+                          border: none; background: none; font: inherit; text-align: left; color: var(--ac-text, #1f2937);
+                          font-size: .9rem; font-weight: 500; cursor: pointer; }
+                 .pastille-menu { margin-left: auto; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px;
+                                  background: #b91c1c; color: #fff; font-size: .68rem; font-weight: 700;
+                                  display: inline-flex; align-items: center; justify-content: center; }
                  a.actif { background: var(--ac-blue-bg, #dbeafe); color: var(--brand-primary, #2563eb); font-weight: 600; } }
-    .rail > a:focus-visible, .plus:focus-visible, .administration:focus-visible, .menu-plus a:focus-visible {
+    .rail > a:focus-visible, .rail > button.natif:focus-visible, .menu-plus button:focus-visible, .plus:focus-visible, .administration:focus-visible, .menu-plus a:focus-visible {
       outline: 2px solid var(--brand-primary, #2563eb); outline-offset: 2px; }
     /* La page défile seule, sous l'en-tête. */
     .contenu { flex: 1 1 auto; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
@@ -239,8 +266,8 @@ interface Onglet { lien: string; libelle: string; icone: string; avecCrise?: boo
         padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
         border-right: 0; border-top: 1px solid var(--ac-border, #e5e7eb); background: var(--ac-surface, #fff);
       }
-      .rail > a, .plus { flex: 1 1 0; min-width: 0; min-height: 56px; border-radius: 0; }
-      .rail > a.secondaire { display: none; }
+      .rail > a, .plus, .rail > button.natif { flex: 1 1 0; min-width: 0; min-height: 56px; border-radius: 0; }
+      .rail > a.secondaire, .rail > button.natif.secondaire { display: none; }
       .plus { display: flex; }
       .contenu { order: 1; padding: 12px 12px 16px; }
     }
@@ -267,7 +294,24 @@ export class PilotageLayoutComponent implements OnInit, OnDestroy {
     // C'est le standard téléphonique de la crise (« Quelqu'un appelle pour… ») : nommé ainsi.
     { lien: 'point', libelle: 'Standard', icone: 'call' },
     { lien: 'alertes', libelle: 'Alertes', icone: 'notifications' },
+    // Dans l'APK Pilotage (02/12/2026) : une seule barre, celle-ci ; elle ouvre aussi les écrans
+    // natifs de l'application — messagerie radio, main courante hors ligne, compte et radios.
+    ...(pontPoste() ? [
+      { lien: 'natif-radio', libelle: 'Radio', icone: 'cell_tower', natif: 'RADIO' },
+      { lien: 'natif-main-courante', libelle: 'Main courante', icone: 'edit_note', natif: 'MAIN_COURANTE' },
+      { lien: 'natif-compte', libelle: 'Compte et radios', icone: 'settings_input_antenna', natif: 'COMPTE' },
+    ] : []),
   ];
+  /** APK Pilotage : messages radio non lus, relus toutes les 5 s auprès de l'application. */
+  readonly nonLusRadio = signal(0);
+  private minuterieRadio?: ReturnType<typeof setInterval>;
+  ouvrirNatif(o: Onglet): void {
+    this.plusOuvert = false;
+    if (o.natif) pontPoste()?.ouvrir(o.natif);
+  }
+  private releverRadio(): void {
+    try { this.nonLusRadio.set(Number(JSON.parse(pontPoste()?.etat() ?? '{}').messages) || 0); } catch { /* application ancienne */ }
+  }
   /** L'heure de la crise, relue chaque minute : « H+ 12 h 05 », « H+ 2 j 03 h ». */
   private readonly maintenant = signal(Date.now());
   private minuterieHorloge = setInterval(() => this.maintenant.set(Date.now()), 60_000);
@@ -316,6 +360,7 @@ export class PilotageLayoutComponent implements OnInit, OnDestroy {
     document.addEventListener('visibilitychange', this.auRetour);
     // La sonnette (30/11/2026) : les messages des équipes dont on est arrivent aussitôt.
     this.sonnette.demarrer();
+    if (pontPoste()) { pontPoste()?.presente?.(); this.releverRadio(); this.minuterieRadio = setInterval(() => this.releverRadio(), 5_000); }
   }
 
   private auRetour = (): void => { if (!document.hidden) this.pilotage.rafraichirTerrain(); };
@@ -324,6 +369,7 @@ export class PilotageLayoutComponent implements OnInit, OnDestroy {
     document.removeEventListener('visibilitychange', this.auRetour);
     if (this.minuterieTerrain) clearInterval(this.minuterieTerrain);
     clearInterval(this.minuterieHorloge);
+    if (this.minuterieRadio) clearInterval(this.minuterieRadio);
   }
 
   choisir(evenement: Event): void {

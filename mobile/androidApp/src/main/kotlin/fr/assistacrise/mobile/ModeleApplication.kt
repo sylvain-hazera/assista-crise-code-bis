@@ -2248,6 +2248,9 @@ class ModeleApplication(private val app: Application) : ViewModel() {
 
     // --- Alignement sur le canal de la crise (23/11/2026) -------------------------------------
 
+    /** APK pilotage : la page /pilotage a annoncé qu'elle porte la barre du bas (02/12/2026). */
+    var barreDeLaPage by mutableStateOf(false)
+
     var alignementEnCours by mutableStateOf(false); private set
 
     /** Le canal de la crise est-il sur cette radio ? */

@@ -1,5 +1,6 @@
 import { Component, inject } from '@angular/core';
 import { AuthService } from '../../../../auth/services/auth.service';
+import { pontPoste } from '../../../../services/pont-poste';
 
 /**
  * « Formation » : passer de la production à la zone de démonstration, et revenir (demande du
@@ -49,6 +50,10 @@ export class BoutonFormationComponent {
       ? 'Revenir aux données réelles ?\n\nVous quittez la formation : ce que vous ferez ensuite compte pour de vrai.'
       : 'Passer en formation ?\n\nVous travaillerez sur les données fictives de démonstration. Rien de ce que vous y ferez n\'atteint les données réelles.';
     if (!window.confirm(question)) return;
+    // Dans l'APK Pilotage, c'est l'application qui change de zone (ses copies, sa radio) et
+    // rouvre la page dans la nouvelle (02/12/2026).
+    const pont = pontPoste();
+    if (pont) { pont.formation(!this.enFormation()); return; }
     this.auth.setEnvironment(this.enFormation() ? 'PROD' : 'DEMO');
   }
 }

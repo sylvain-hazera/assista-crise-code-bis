@@ -1,6 +1,8 @@
 package fr.assistacrise.mobile.ui
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -244,5 +246,25 @@ fun duree(instant: Long, maintenant: Long = System.currentTimeMillis()): String 
         minutes < 1 -> "moins d'une minute"
         minutes < 60 -> "$minutes min"
         else -> "${minutes / 60} h ${minutes % 60} min"
+    }
+}
+
+/**
+ * APK pilotage en ligne (02/12/2026) : la barre du bas est celle de la page /pilotage. Un écran
+ * natif ouvert depuis elle (radio, main courante, compte) y revient par cette ligne, ou par « retour ».
+ */
+@Composable
+fun BarreRetourPilotage(retour: () -> Unit) {
+    androidx.compose.material3.Surface(tonalElevation = 2.dp) {
+        Row(
+            Modifier.fillMaxWidth().height(40.dp)
+                .clickable(onClick = retour)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(androidx.compose.material.icons.Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text("Pilotage", style = MaterialTheme.typography.titleSmall)
+        }
     }
 }

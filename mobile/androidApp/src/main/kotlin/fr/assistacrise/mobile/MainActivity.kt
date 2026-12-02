@@ -29,6 +29,8 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -161,6 +163,13 @@ class MainActivity : ComponentActivity() {
                     modele.aller(if (Poste.pilotage) Ecran.PILOTAGE else if (intervenant) Ecran.MISSIONS else Ecran.AIDE)
                 }
 
+                // APK pilotage en ligne (02/12/2026) : une seule barre en bas, celle de la page
+                // /pilotage, qui ouvre aussi les écrans natifs ; la page reste vivante derrière eux.
+                val lienPoste by modele.lien.collectAsStateWithLifecycle()
+                val pageEnLigne = Poste.pilotage && compte?.peutPiloterLesMissions == true &&
+                    lienPoste == fr.assistacrise.mobile.domaine.EtatLien.INTERNET
+                // Page d'avant le 02/12/2026 (sans entrées natives) : la barre de l'application reste.
+                val barrePage = pageEnLigne && modele.barreDeLaPage
                 Scaffold(
                     topBar = {
                         // Le premier bandeau visible prend la marge de la barre d'état ; le second
@@ -184,12 +193,15 @@ class MainActivity : ComponentActivity() {
                                 androidx.compose.foundation.layout.Spacer(
                                     Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.safeDrawing))
                             }
+                            if (barrePage && ecran != Ecran.PILOTAGE && ecran !in ECRANS_SANS_BARRE) {
+                                fr.assistacrise.mobile.ui.BarreRetourPilotage { modele.aller(Ecran.PILOTAGE) }
+                            }
                         }
                     },
                     snackbarHost = { SnackbarHost(bandeau) },
                     bottomBar = {
                         val messages by modele.totalMessages.collectAsStateWithLifecycle()
-                        if (compte != null && modele.pret && ecran !in ECRANS_SANS_BARRE) {
+                        if (compte != null && modele.pret && ecran !in ECRANS_SANS_BARRE && !barrePage) {
                             if (Poste.pilotage) fr.assistacrise.mobile.ui.BarrePilotage(ecran, modele.nonVues, modele::aller, messages.messages, messages.mentions)
                             else BarreDuBas(ecran, intervenant, modele.nonVues, modele::aller, messages.messages, messages.mentions)
                         }
@@ -198,12 +210,19 @@ class MainActivity : ComponentActivity() {
                     // Le central ne répond pas : recherche du satellite, ou adresse demandée.
                     fr.assistacrise.mobile.ui.DialogueSatellite(modele)
                     Box(Modifier.fillMaxSize().padding(marges)) {
+                        // La page /pilotage n'est pas rechargée à chaque aller-retour vers la radio
+                        // ou le compte : elle reste composée, réduite à rien quand un autre écran s'affiche.
+                        if (modele.pret && pageEnLigne) {
+                            Box(if (ecran == Ecran.PILOTAGE) Modifier.fillMaxSize() else Modifier.size(0.dp)) {
+                                fr.assistacrise.mobile.ui.EcranPilotage(modele)
+                            }
+                        }
                         when {
                             !modele.pret -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                             ecran == Ecran.CONNEXION -> EcranConnexion(modele)
                             // APK pilotage : réservée aux rôles institutionnels, comme /pilotage.
                             Poste.pilotage && compte?.peutPiloterLesMissions == false -> fr.assistacrise.mobile.ui.PilotageRefuse(modele)
-                            ecran == Ecran.PILOTAGE -> fr.assistacrise.mobile.ui.EcranPilotage(modele)
+                            ecran == Ecran.PILOTAGE -> if (!pageEnLigne) fr.assistacrise.mobile.ui.EcranPilotage(modele)
                             ecran == Ecran.MAIN_COURANTE -> fr.assistacrise.mobile.ui.EcranMainCourante(modele)
                             ecran == Ecran.INSCRIPTION -> EcranInscription(modele)
                             ecran == Ecran.COMPTE -> EcranCompte(modele, compte!!, intervenant)
