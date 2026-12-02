@@ -76,13 +76,13 @@ import kotlinx.serialization.json.jsonPrimitive
  *   main courante restent utilisables dans leurs onglets, et tout repart au retour de la data.
  */
 @Composable
-fun EcranPilotage(modele: ModeleApplication) {
+fun EcranPilotage(modele: ModeleApplication, visible: Boolean = true) {
     val lien by modele.lien.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize()) {
         // La ligne d'état est dans la barre du haut (MainActivity), à la place du bandeau formation.
         // La page suit la zone de l'application (réelle ou formation) : elle est recréée à la bascule.
         val zone by modele.zone.collectAsStateWithLifecycle()
-        if (lien == EtatLien.INTERNET) androidx.compose.runtime.key(zone) { PagePilotage(modele, zone) } else SituationHorsLigne(modele)
+        if (lien == EtatLien.INTERNET) androidx.compose.runtime.key(zone) { PagePilotage(modele, zone, visible) } else SituationHorsLigne(modele)
     }
 }
 
@@ -134,7 +134,7 @@ fun BandeauPasserelle(modele: ModeleApplication) {
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun PagePilotage(modele: ModeleApplication, zone: String) {
+private fun PagePilotage(modele: ModeleApplication, zone: String, visible: Boolean) {
     val base = modele.urlPilotage()
     val jetons = modele.jetonsPourPage()
     val hote = Uri.parse(base).host
@@ -173,7 +173,7 @@ private fun PagePilotage(modele: ModeleApplication, zone: String) {
             }
             loadUrl(if (jetons != null) "$base/robots.txt" else "$base/pilotage")
         }
-    })
+    }, update = { vue -> vue.visibility = if (visible) android.view.View.VISIBLE else android.view.View.INVISIBLE })
 }
 
 /**

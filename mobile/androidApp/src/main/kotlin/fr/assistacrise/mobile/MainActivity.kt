@@ -181,7 +181,7 @@ class MainActivity : ComponentActivity() {
                             fr.assistacrise.mobile.ui.BandeauSatellite(modele)
                             // APK pilotage, onglet Pilotage : une seule ligne d'état (lien, formation,
                             // passerelle) au lieu de deux bandeaux ; la page web a déjà le sien (02/12/2026).
-                            val ligneEtat = Poste.pilotage && ecran == Ecran.PILOTAGE && compte?.peutPiloterLesMissions == true
+                            val ligneEtat = Poste.pilotage && compte?.peutPiloterLesMissions == true && (ecran == Ecran.PILOTAGE || barrePage)
                             Box(if (surSatellite) Modifier.consumeWindowInsets(WindowInsets.safeDrawing) else Modifier) {
                                 if (ligneEtat) fr.assistacrise.mobile.ui.BandeauPasserelle(modele)
                                 else fr.assistacrise.mobile.ui.BandeauFormation(modele)
@@ -213,9 +213,9 @@ class MainActivity : ComponentActivity() {
                         // La page /pilotage n'est pas rechargée à chaque aller-retour vers la radio
                         // ou le compte : elle reste composée, réduite à rien quand un autre écran s'affiche.
                         if (modele.pret && pageEnLigne) {
-                            Box(if (ecran == Ecran.PILOTAGE) Modifier.fillMaxSize() else Modifier.size(0.dp)) {
-                                fr.assistacrise.mobile.ui.EcranPilotage(modele)
-                            }
+                            // Rendue invisible, pas réduite : une WebView réduite à 0 dp continuait de se
+                            // dessiner par-dessus Radio, Compte et Main courante (02/12/2026).
+                            fr.assistacrise.mobile.ui.EcranPilotage(modele, visible = ecran == Ecran.PILOTAGE)
                         }
                         when {
                             !modele.pret -> CircularProgressIndicator(Modifier.align(Alignment.Center))
