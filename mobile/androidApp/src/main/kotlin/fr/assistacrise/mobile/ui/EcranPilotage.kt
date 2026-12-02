@@ -6,6 +6,20 @@ import android.net.Uri
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -65,37 +79,56 @@ import kotlinx.serialization.json.jsonPrimitive
 fun EcranPilotage(modele: ModeleApplication) {
     val lien by modele.lien.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize()) {
-        BandeauPasserelle(modele)
+        // La ligne d'état est dans la barre du haut (MainActivity), à la place du bandeau formation.
         // La page suit la zone de l'application (réelle ou formation) : elle est recréée à la bascule.
         val zone by modele.zone.collectAsStateWithLifecycle()
         if (lien == EtatLien.INTERNET) androidx.compose.runtime.key(zone) { PagePilotage(modele, zone) } else SituationHorsLigne(modele)
     }
 }
 
-/** L'état de la passerelle radio : quelle radio, quel compagnon, combien de messages relayés. */
+/**
+ * La ligne d'état de l'onglet Pilotage (02/12/2026 : une seule ligne, en haut, sous la barre d'état) :
+ * lien, formation et passerelle radio. Elle remplace le bandeau « FORMATION » sur cet onglet — la
+ * page web affiche déjà le sien. Un toucher ouvre Compte, où se branchent les radios.
+ */
 @Composable
 fun BandeauPasserelle(modele: ModeleApplication) {
     val etats by modele.postePilotage.etats.collectAsStateWithLifecycle()
     val lien by modele.lien.collectAsStateWithLifecycle()
-    Surface(color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            PastilleLien(lien)
-            val texte = when {
-                etats.isEmpty() -> "Passerelle : aucune radio connectée (Compte › Radio)"
-                else -> etats.entries.sortedBy { it.key }.joinToString(" · ") { (id, e) ->
-                    // « MESHCORE-0 » -> « MeshCore », « MESHCORE-1 » -> « MeshCore 2 ».
-                    val protocole = fr.assistacrise.mobile.lien.Protocole.entries.firstOrNull { id.startsWith(it.name) }?.libelle ?: id
-                    val rang = id.substringAfterLast('-').toIntOrNull() ?: 0
-                    "$protocole${if (rang > 0) " ${rang + 1}" else ""} " + when {
-                        e.erreur != null -> e.erreur!!
-                        e.compagnon != null -> "« ${e.nom ?: "passerelle"} » : ${e.relayes} reçu(s), ${e.emis} émis" +
-                            if (e.enAttente > 0) ", ${e.enAttente} en attente" else ""
-                        else -> "en attente du serveur"
-                    }
-                }
+    val enFormation = modele.zone.collectAsStateWithLifecycle().value == fr.assistacrise.mobile.donnees.Session.DEMO
+    val fond = if (enFormation) androidx.compose.ui.graphics.Color(0xFFF97316) else MaterialTheme.colorScheme.surfaceVariant
+    val encre = if (enFormation) androidx.compose.ui.graphics.Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+    val texte = when {
+        etats.isEmpty() -> "Aucune radio"
+        else -> etats.entries.sortedBy { it.key }.joinToString(" · ") { (id, e) ->
+            // « MESHCORE-0 » -> « MeshCore », « MESHCORE-1 » -> « MeshCore 2 ».
+            val protocole = fr.assistacrise.mobile.lien.Protocole.entries.firstOrNull { id.startsWith(it.name) }?.libelle ?: id
+            val rang = id.substringAfterLast('-').toIntOrNull() ?: 0
+            "$protocole${if (rang > 0) " ${rang + 1}" else ""} " + when {
+                e.erreur != null -> e.erreur!!
+                e.compagnon != null -> "${e.relayes}↓ ${e.emis}↑" + if (e.enAttente > 0) " (${e.enAttente} en attente)" else ""
+                else -> "en attente du serveur"
             }
-            Text(texte, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 4.dp))
         }
+    }
+    val (point, mot) = when (lien) {
+        EtatLien.INTERNET -> androidx.compose.ui.graphics.Color(0xFF16A34A) to "En ligne"
+        EtatLien.MESH -> androidx.compose.ui.graphics.Color(0xFFF59E0B) to "Radio"
+        EtatLien.AUCUN -> androidx.compose.ui.graphics.Color(0xFFDC2626) to "Hors ligne"
+    }
+    Row(
+        Modifier.fillMaxWidth().background(fond)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+            .clickable { modele.aller(Ecran.COMPTE) }
+            .padding(horizontal = 12.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(point).border(1.dp, androidx.compose.ui.graphics.Color.White, CircleShape))
+        Text(mot, style = MaterialTheme.typography.labelSmall, color = encre)
+        if (enFormation) Text("FORMATION", style = MaterialTheme.typography.labelSmall, color = encre, fontWeight = FontWeight.Bold)
+        Text("· Passerelle : $texte", style = MaterialTheme.typography.labelSmall, color = encre,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
     }
 }
 

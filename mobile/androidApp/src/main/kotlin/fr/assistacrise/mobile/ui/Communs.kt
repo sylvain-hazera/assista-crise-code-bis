@@ -23,6 +23,15 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
@@ -141,7 +150,11 @@ fun BarreDuBas(ecran: fr.assistacrise.mobile.Ecran, intervenant: Boolean, nonVue
     }
 }
 
-/** La barre du bas de l'APK pilotage (01/12/2026) : pilotage, radio, carte, main courante, compte. */
+/**
+ * La barre du bas de l'APK pilotage (01/12/2026), basse (02/12/2026) : la page de pilotage a déjà
+ * ses propres onglets, chaque pixel de hauteur compte. Icône et petit libellé, sans la pastille
+ * haute de Material.
+ */
 @Composable
 fun BarrePilotage(ecran: fr.assistacrise.mobile.Ecran, nonVues: Int, aller: (fr.assistacrise.mobile.Ecran) -> Unit,
                   messages: Int = 0, mentions: Int = 0) {
@@ -152,20 +165,38 @@ fun BarrePilotage(ecran: fr.assistacrise.mobile.Ecran, nonVues: Int, aller: (fr.
         Triple(fr.assistacrise.mobile.Ecran.MAIN_COURANTE, "Main courante", Icons.Filled.Edit),
         Triple(fr.assistacrise.mobile.Ecran.COMPTE, "Compte", Icons.Filled.AccountCircle),
     )
-    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-        lieux.forEach { (lieu, nom, icone) ->
-            NavigationBarItem(
-                selected = ecran == lieu,
-                onClick = { aller(lieu) },
-                icon = {
-                    if (lieu == fr.assistacrise.mobile.Ecran.COMPTE && nonVues > 0) {
-                        BadgedBox(badge = { Badge { Text("$nonVues") } }) { Icon(icone, contentDescription = "$nonVues notification(s) non vue(s)") }
-                    } else if (lieu == fr.assistacrise.mobile.Ecran.EQUIPES && messages > 0) {
-                        BadgedBox(badge = { PastilleNonLus(messages, mentions) }) { Icon(icone, contentDescription = "$messages message(s) non lu(s)") }
-                    } else Icon(icone, contentDescription = null)
-                },
-                label = { Text(nom, maxLines = 2, style = MaterialTheme.typography.labelSmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center) },
-            )
+    androidx.compose.material3.Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 3.dp) {
+        Row(
+            Modifier.fillMaxWidth()
+                .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.navigationBars)
+                .height(52.dp)
+                .selectableGroup(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            lieux.forEach { (lieu, nom, icone) ->
+                val choisi = ecran == lieu
+                val couleur = if (choisi) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                Column(
+                    Modifier.weight(1f).fillMaxHeight()
+                        .selectable(selected = choisi, onClick = { aller(lieu) }, role = androidx.compose.ui.semantics.Role.Tab),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+                ) {
+                    val icon: @Composable () -> Unit = {
+                        Icon(icone, contentDescription = null, tint = couleur, modifier = Modifier.size(22.dp))
+                    }
+                    when {
+                        lieu == fr.assistacrise.mobile.Ecran.COMPTE && nonVues > 0 ->
+                            BadgedBox(badge = { Badge { Text("$nonVues") } }, modifier = Modifier.semantics { contentDescription = "$nonVues notification(s) non vue(s)" }) { icon() }
+                        lieu == fr.assistacrise.mobile.Ecran.EQUIPES && messages > 0 ->
+                            BadgedBox(badge = { PastilleNonLus(messages, mentions) }, modifier = Modifier.semantics { contentDescription = "$messages message(s) non lu(s)" }) { icon() }
+                        else -> icon()
+                    }
+                    Text(nom, maxLines = 1, color = couleur, style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (choisi) androidx.compose.ui.text.font.FontWeight.Bold else null,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                }
+            }
         }
     }
 }

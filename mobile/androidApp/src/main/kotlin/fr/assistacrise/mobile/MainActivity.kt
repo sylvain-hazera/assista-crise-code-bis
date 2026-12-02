@@ -170,13 +170,17 @@ class MainActivity : ComponentActivity() {
                         val enFormation = modele.zone.collectAsStateWithLifecycle().value == fr.assistacrise.mobile.donnees.Session.DEMO
                         androidx.compose.foundation.layout.Column {
                             fr.assistacrise.mobile.ui.BandeauSatellite(modele)
+                            // APK pilotage, onglet Pilotage : une seule ligne d'état (lien, formation,
+                            // passerelle) au lieu de deux bandeaux ; la page web a déjà le sien (02/12/2026).
+                            val ligneEtat = Poste.pilotage && ecran == Ecran.PILOTAGE && compte?.peutPiloterLesMissions == true
                             Box(if (surSatellite) Modifier.consumeWindowInsets(WindowInsets.safeDrawing) else Modifier) {
-                                fr.assistacrise.mobile.ui.BandeauFormation(modele)
+                                if (ligneEtat) fr.assistacrise.mobile.ui.BandeauPasserelle(modele)
+                                else fr.assistacrise.mobile.ui.BandeauFormation(modele)
                             }
                             // Sans bandeau, la barre du haut était vide et ne réservait plus la
                             // place de la barre d'état : titres et boutons passaient sous l'heure
                             // et les icônes (écran Carte, 23/11/2026).
-                            if (!surSatellite && !enFormation) {
+                            if (!surSatellite && !enFormation && !ligneEtat) {
                                 androidx.compose.foundation.layout.Spacer(
                                     Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.safeDrawing))
                             }
