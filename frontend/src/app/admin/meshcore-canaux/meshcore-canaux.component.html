@@ -123,11 +123,20 @@
                 {{ auteurMessage(m, conversationSelectionnee) }} · {{ m.date_creation | date:'short' }}
               </div>
               <div class="message-contenu">{{ m.contenu }}</div>
+              @if (peutAccuser(m)) {
+                <button type="button" class="message-recu" [disabled]="accuseEnCours === m.id" (click)="accuser(m)"
+                        title="Envoie « reçu » sur le canal radio">✓ Reçu</button>
+              } @else if (dejaAccuse(m)) {
+                <span class="message-recu fait">✓ reçu</span>
+              }
               @if (m.direction === 'SORTANT') {
                 <div class="message-statut" [class]="statutClasse(m.statut)" [title]="m.erreur || statutLibelle(m.statut)">
                   <span class="material-icons">{{ statutIcone(m.statut) }}</span>
                   {{ statutLibelle(m.statut) }}
                 </div>
+                @if (libelleRecuPar(m); as recu) {
+                  <div class="message-echo">✓ {{ recu }}</div>
+                }
                 @if (libelleEcho(m); as echo) {
                   <div class="message-echo" [title]="titreEcho(m)">{{ echo }}</div>
                 }

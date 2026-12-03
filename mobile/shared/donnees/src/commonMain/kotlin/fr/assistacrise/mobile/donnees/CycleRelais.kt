@@ -24,6 +24,11 @@ interface RadioRelayee {
     fun nomsDesCanaux(): List<String>
     suspend fun envoyerDirect(destinataire: String, texte: String): Boolean
     suspend fun envoyerSurCanal(nomCanal: String, texte: String): Boolean
+    /** Émet un paquet de canal MeshCore construit par le serveur (03/12/2026), sans emplacement.
+     * Faux par défaut : radio qui ne sait pas faire. */
+    suspend fun envoyerBrut(paquetHex: String): Boolean = false
+    /** Vrai si `envoyerBrut` émet vraiment : annoncé au serveur à chaque battement. */
+    val emissionBrute: Boolean get() = false
     /** (trames reçues, trames émises) depuis l'ouverture, pour le battement. */
     fun compteurs(): Pair<Int, Int> = 0 to 0
 }
@@ -81,7 +86,8 @@ class CycleRelais(
         val (recues, emises) = radio.compteurs()
         val ouverture = appeler("POST", "relais-serie/", JsonObject(d + mapOf(
             "trames_recues" to kotlinx.serialization.json.JsonPrimitive(recues),
-            "trames_envoyees" to kotlinx.serialization.json.JsonPrimitive(emises))))
+            "trames_envoyees" to kotlinx.serialization.json.JsonPrimitive(emises),
+            "emission_brute" to kotlinx.serialization.json.JsonPrimitive(radio.emissionBrute))))
         val reponse = (ouverture as? Reponse.Ok)?.valeur?.jsonObject ?: run {
             etat = etat.copy(erreur = when (ouverture) {
                 is Reponse.Refus -> ouverture.message
@@ -98,7 +104,7 @@ class CycleRelais(
         etat = etat.copy(compagnon = compagnon, nom = reponse["nom"]?.jsonPrimitive?.contentOrNull, erreur = null)
         deposerEntrants(compagnon)
         emettreFile(compagnon)
-        if (meshtastic) emettreCanaux(compagnon)
+        if (meshtastic) emettreCanaux(compagnon) else emettreCanauxMeshCore(compagnon)
         return true
     }
 
@@ -168,6 +174,24 @@ class CycleRelais(
                     etat = etat.copy(emis = etat.emis + 1)
                 }
             }
+        }
+    }
+
+    /** Canaux MeshCore (03/12/2026) : le serveur confie à cette radio des paquets déjà construits
+     * (`paquet_hex`) ; elle les émet tels quels, sans emplacement. */
+    private suspend fun emettreCanauxMeshCore(compagnon: String) {
+        val file = (appeler("GET", "messages-canal-meshcore/a-envoyer/?compagnon=$compagnon", null) as? Reponse.Ok)
+            ?.valeur as? JsonArray ?: return
+        for (m in file) {
+            val o = m.jsonObject
+            val id = o["id"]?.jsonPrimitive?.contentOrNull ?: continue
+            val paquet = o["paquet_hex"]?.jsonPrimitive?.contentOrNull ?: continue
+            val parti = radio.envoyerBrut(paquet)
+            appeler("PATCH", "messages-canal-meshcore/$id/?compagnon=$compagnon", buildJsonObject {
+                put("statut", if (parti) "ENVOYE" else "ECHEC")
+                if (!parti) put("erreur", "La radio de la tablette n'a pas émis le paquet.")
+            })
+            if (parti) etat = etat.copy(emis = etat.emis + 1)
         }
     }
 

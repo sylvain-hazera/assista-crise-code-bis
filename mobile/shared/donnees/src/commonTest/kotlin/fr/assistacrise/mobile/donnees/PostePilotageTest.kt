@@ -32,6 +32,9 @@ class PostePilotageTest {
         override fun nomsDesCanaux() = listOf("CriseGier")
         override suspend fun envoyerDirect(destinataire: String, texte: String) = directs.add(destinataire to texte)
         override suspend fun envoyerSurCanal(nomCanal: String, texte: String) = canaux.add(nomCanal to texte)
+        val bruts = mutableListOf<String>()
+        override suspend fun envoyerBrut(paquetHex: String) = bruts.add(paquetHex)
+        override val emissionBrute = protocole == "MESHCORE"
     }
 
     /** Un faux serveur : note les appels, rend ce qu'on lui a préparé par « MÉTHODE chemin ». */
@@ -46,6 +49,20 @@ class PostePilotageTest {
     }
 
     private val session = buildJsonObject { put("session", "s1"); put("compagnon", "c1"); put("nom", "SH9") }
+
+    @Test fun lesPaquetsDeCanalMeshCorePartentEnBrut() = runTest {
+        val s = FauxServeur()
+        s.reponses["POST relais-serie/"] = session
+        s.reponses["GET messages-canal-meshcore/a-envoyer/"] = buildJsonArray {
+            add(buildJsonObject { put("id", "k1"); put("contenu", "Point à 14h"); put("paquet_hex", "14aabb") })
+            add(buildJsonObject { put("id", "k2"); put("contenu", "sur emplacement"); put("canal_idx", 3) })
+        }
+        val radio = FausseRadio()
+        assertTrue(CycleRelais(s::appeler, radio).tour())
+        assertEquals(listOf("14aabb"), radio.bruts)
+        val marque = s.appels.single { it.first == "PATCH" && it.second.startsWith("messages-canal-meshcore/k1/") }
+        assertEquals("ENVOYE", marque.third!!["statut"]!!.jsonPrimitive.content)
+    }
 
     @Test fun unTourOuvreLaSessionDeposeLesRecusEmetLaFileEtLaMarque() = runTest {
         val s = FauxServeur()
@@ -125,6 +142,24 @@ class PostePilotageTest {
         val relu = PosteHorsLigne(magasin, file, { 0L }) { "x" }.apply { restaurer() }
         assertEquals("Crue de la Garonne", relu.crise.value?.nom)
         assertEquals("Équipe Alpha jointe par radio", relu.entrees.value.single().texte)
+    }
+
+    @Test fun criseCreeeHorsLigneLesEntreesAttendentLeRattachement() = runTest {
+        val magasin = MagasinEnMemoire()
+        val file = FileAttente(magasin) { 0L }
+        var n = 0
+        val poste = PosteHorsLigne(magasin, file, { 1_796_160_903_000L }) { "cle-${++n}" }
+        poste.choisirCrise(PosteHorsLigne.CriseDuPoste("local-abc", "Feu de cuve", code = "C-ZZ99", canal = "#ac-fr-crise-feu",
+                                                       type = "INCENDIE", lat = 44.81, lon = -0.58))
+        val e = poste.ecrire("Arrivée sur zone")!!
+        assertTrue(file.actions.value.isEmpty())                          // rien ne part vers une crise inconnue
+        assertFalse(poste.remise(e))
+        assertEquals(1, poste.rattacher("local-abc", "srv-1", "Feu de cuve"))
+        val corps = kotlinx.serialization.json.Json.parseToJsonElement(file.actions.value.single().charge).jsonObject
+        assertEquals("srv-1", corps["crise"]!!.jsonPrimitive.content)
+        assertEquals(PosteHorsLigne.isoUtc(1_796_160_903_000L), corps["date_evenement"]!!.jsonPrimitive.content)
+        assertEquals("srv-1", poste.crise.value?.id)
+        assertEquals(0, poste.rattacher("local-abc", "srv-1", "Feu de cuve"))  // une seule fois
     }
 
     @Test fun heureIso() {

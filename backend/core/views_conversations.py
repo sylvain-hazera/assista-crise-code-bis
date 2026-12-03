@@ -36,7 +36,17 @@ def _message(m, request):
         "source": SOURCES_AFFICHEES.get(m.source, "site"), "recu_par": len(m.recu_par or []),
         "urgent": m.urgent, "emis_le": m.emis_le.isoformat(),
         "range_le": m.range_le.isoformat() if m.range_le else None, "range_vers": m.range_vers or None,
+        **_recu_radio(m),
     }
+
+
+def _recu_radio(m):
+    """Bouton « Reçu » (03/12/2026, core/accuses_radio.py) : un message venu d'un canal MeshCore
+    dont on connaît la référence peut recevoir un accusé ; on dit aussi s'il est déjà parti."""
+    origine = getattr(m, "message_meshcore", None) if getattr(m, "message_meshcore_id", None) else None
+    if origine is None or not (origine.references_radio or []) or origine.direction != "ENTRANT":
+        return {}
+    return {"recu_radio": {"message": str(origine.id), "envoye": any(a.get("nous") for a in origine.accuses or [])}}
 
 
 def _conversation(c, request):

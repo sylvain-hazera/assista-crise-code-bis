@@ -74,6 +74,8 @@ export interface DetailCentre extends CentrePilotage {
 /** Un message radio du pot commun (23/11/2026) : arrivé sans destinataire, à ranger. */
 export interface MessageATrier {
   id: string; texte: string; auteur: string; source: string; recu_par: number; emis_le: string;
+  /** Bouton « Reçu » (03/12/2026) : message radio MeshCore auquel on peut accuser réception. */
+  recu_radio?: { message: string; envoye: boolean };
 }
 export interface PotCommun {
   conversation: string; trie_par: 'TRANSMISSIONS' | 'REGULATION';
@@ -363,6 +365,12 @@ export class PilotageService {
   /** Range un message du pot commun : vers une équipe, un dossier, ou classé sans suite. */
   ranger(message: string, cible: { equipe?: string; dossier?: string; classer?: boolean }): Promise<unknown> {
     return firstValueFrom(this.http.post(`${environment.apiUrl}/conversations/a-trier/${message}/ranger/`, cible))
+      .then(r => { this.rafraichirTerrain(); return r; });
+  }
+
+  /** « ✓ Reçu » sur le canal radio d'où vient ce message (03/12/2026). */
+  accuserRadio(messageCanal: string): Promise<unknown> {
+    return firstValueFrom(this.http.post(`${environment.apiUrl}/messages-canal-meshcore/${messageCanal}/accuser/`, {}))
       .then(r => { this.rafraichirTerrain(); return r; });
   }
 

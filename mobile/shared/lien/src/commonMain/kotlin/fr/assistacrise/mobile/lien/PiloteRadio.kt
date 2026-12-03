@@ -2,6 +2,7 @@ package fr.assistacrise.mobile.lien
 
 import fr.assistacrise.mobile.lien.meshcore.AdminMeshCore
 import fr.assistacrise.mobile.lien.meshcore.AesEcb
+import fr.assistacrise.mobile.lien.meshcore.AesEcbChiffre
 import fr.assistacrise.mobile.lien.meshcore.MeshCore
 import fr.assistacrise.mobile.lien.meshcore.OutilsMeshCore
 import fr.assistacrise.mobile.lien.meshtastic.AdminMeshtastic
@@ -52,6 +53,9 @@ data class MessageRadio(
     /** Meshtastic (28/11/2026) : rejoué par un routeur Store & Forward ; `heureS` : son heure d'origine. */
     val differe: Boolean = false,
     val heureS: Long = 0,
+    /** MeshCore (03/12/2026) : entendu sur un canal écouté SANS emplacement (journal brut), ce
+     * canal-là (« #ac-crises »…) ; `canal` vaut alors -1 et `texte` est la ligne complète. */
+    val canalEcoute: String? = null,
 )
 
 /** Un message direct reçu (22/11/2026). `de` : « !1a2b3c4d » (Meshtastic) ou le préfixe de clé (MeshCore). */
@@ -480,8 +484,45 @@ class PiloteMeshCore(private val aes: AesEcb? = null, private val horloge: () ->
     private val entendues = ArrayDeque<MeshCore.TrameEntendue>()
     private val signaturesAttribuees = LinkedHashMap<String, Long>()
 
+    // --- Canaux écoutés sans emplacement (03/12/2026) ------------------------------------------
+    // #ac-crises et le canal de la crise rejointe : la radio les entend (journal 0x88) même sans
+    // les avoir dans un emplacement ; on les déchiffre ici, comme le pont côté serveur.
+    private val ecoutes = LinkedHashMap<String, ByteArray>()
+    private val vusEcoute = LinkedHashMap<String, Long>()
+
+    fun ecouter(nom: String, secret: ByteArray) { ecoutes[nom] = secret.copyOf(16) }
+    fun oublierEcoute(nom: String) { ecoutes.remove(nom) }
+    fun canauxEcoutes(): Set<String> = ecoutes.keys.toSet()
+
+    private fun ecoute(t: MeshCore.TrameEntendue): MessageRadio? {
+        if (t.typeCharge != MeshCore.CHARGE_GRP_TXT || ecoutes.isEmpty() || t.charge.isEmpty()) return null
+        val a = aes ?: return null
+        val sig = t.signature
+        if (sig in vusEcoute || sig in signaturesAttribuees) return null
+        val hash = t.charge[0].toInt() and 0xff
+        for ((nom, secret) in ecoutes) {
+            if (OutilsMeshCore.empreinteCanal(secret) != hash) continue
+            // Déjà dans un emplacement : le firmware le livrera lui-même.
+            if (avance.canauxMeshCore.values.any { it.secret.contentEquals(secret) }) return null
+            val (secondes, ligne) = OutilsMeshCore.dechiffrerCanal(t.charge, secret, a) ?: continue
+            vusEcoute[sig] = horloge()
+            while (vusEcoute.size > 128) vusEcoute.remove(vusEcoute.keys.first())
+            return MessageRadio(canal = -1, texte = ligne, reception = Reception(chemins = listOf(CheminEntendu(t.relais, t.snr, t.rssi)), signature = sig),
+                                horodatageS = secondes, canalEcoute = nom)
+        }
+        return null
+    }
+
+    /** `[65, 0, paquet]` : un message sur un canal sans emplacement, construit ici (03/12/2026). */
+    fun envoyerSurCanalBrut(secret: ByteArray, texte: String, secondesUnix: Long, chiffre: AesEcbChiffre, region: String? = "fr"): ByteArray? {
+        val nom = avance.moi?.nom.orEmpty()
+        val paquet = OutilsMeshCore.paquetCanal(secret, nom, texte, secondesUnix, chiffre, region) ?: return null
+        return OutilsMeshCore.envoyerBrut(paquet)
+    }
+
     private fun entendre(t: MeshCore.TrameEntendue): Reaction {
         echo(t)?.let { return Reaction(echos = listOf(it)) }
+        ecoute(t)?.let { return Reaction(messages = listOf(it)) }
         entendues.addLast(t)
         while (entendues.size > 64 || (entendues.isNotEmpty() && t.heureMs - entendues.first().heureMs > 120_000)) entendues.removeFirst()
         val sig = t.signature

@@ -50,7 +50,17 @@ data class MessageConversationRadio(
     val essais: Int? = null,
     /** Meshtastic (28/11/2026) : rejoué par un routeur Store & Forward, à son heure d'origine. */
     val differe: Boolean = false,
+    /** Bouton « Reçu » (03/12/2026) : qui a accusé réception de mon message de canal… */
+    val recuPar: List<String> = emptyList(),
+    /** …et, pour un message reçu, si j'ai déjà envoyé mon « ✓ R-xxxx ». */
+    val recuEnvoye: Boolean = false,
 ) {
+    /** MeshCore, canal : la référence « Reçu » du message (RadioCrise.reference), calculable
+     * par tous ceux qui l'ont reçu ; null sans heure d'émission ou sans nom radio. */
+    val referenceRecu: String? get() =
+        if (horodatageRadio == 0L || nomRadio.isNullOrBlank()) null
+        else RadioCrise.reference(horodatageRadio, "$nomRadio: ${texteEmis ?: texte}")
+
     /** Mon message de canal MeshCore : les répéteurs qu'on a entendus le relayer (le dernier relais
      * de chaque copie entendue, sans doublon). */
     val repeteursEntendus: List<String> get() = trajets.mapNotNull { it.relais.lastOrNull() }.distinct()

@@ -12,6 +12,22 @@ fun interface AesEcb {
     fun dechiffrer(cle: ByteArray, bloc: ByteArray): ByteArray
 }
 
+/** Chiffre un bloc AES-128 ECB (16 octets) : pour construire un paquet de canal soi-même
+ * (03/12/2026, émission brute). Fourni par la plate-forme, comme `AesEcb`. */
+fun interface AesEcbChiffre {
+    fun chiffrer(cle: ByteArray, bloc: ByteArray): ByteArray
+}
+
+/** HMAC-SHA256 (RFC 2104), sur le SHA-256 commun. */
+fun hmacSha256(cle: ByteArray, message: ByteArray): ByteArray {
+    val bloc = 64
+    var k = if (cle.size > bloc) sha256(cle) else cle
+    k = k.copyOf(bloc)
+    val ipad = ByteArray(bloc) { (k[it].toInt() xor 0x36).toByte() }
+    val opad = ByteArray(bloc) { (k[it].toInt() xor 0x5c).toByte() }
+    return sha256(opad + sha256(ipad + message))
+}
+
 /**
  * Les petites fonctions des applications MeshCore (28/11/2026), d'après le firmware
  * (meshcore-dev/MeshCore : examples/companion_radio/MyMesh.cpp, src/helpers/BaseChatMesh.cpp,
@@ -280,6 +296,47 @@ object OutilsMeshCore {
      * [empreinte][MAC (2)][chiffré, blocs de 16] ; clair = horodatage (4, petit-boutiste), type,
      * « Nom: texte », zéros de bourrage. Rend (horodatage, texte), ou null.
      */
+    // ── Émission brute d'un paquet de canal (03/12/2026) ──────────────────────────────────
+    // Pendant de backend/core/emission_meshcore.py, vérifié sur la même trame du firmware :
+    // en-tête GRP_TXT en inondation à codes de transport (région), chemin vide (0x40), puis
+    // hash du canal, MAC (HMAC sur clé + 16 zéros, 2 octets) et AES-128 ECB de « horodatage
+    // (4 LE) + drapeaux (0) + "expéditeur: texte" » complété de zéros.
+
+    const val CMD_SEND_RAW_PACKET = 65
+    const val CHARGE_MAX = 184
+    private const val TYPE_GRP_TXT = 0x05
+    private const val CHEMIN_VIDE = 0x40
+
+    fun chargeCanal(secret: ByteArray, expediteur: String, texte: String, horodatage: Long, aes: AesEcbChiffre): ByteArray {
+        val cle = secret.copyOf(16)
+        val corps = (if (expediteur.isNotEmpty()) "$expediteur: $texte" else texte).encodeToByteArray()
+        val brut = ByteArray(5).also { it.poserU32(0, horodatage) } + corps
+        val clair = brut.copyOf(brut.size + (16 - brut.size % 16) % 16)
+        val chiffre = ByteArray(clair.size)
+        for (b in 0 until clair.size / 16) aes.chiffrer(cle, clair.copyOfRange(b * 16, b * 16 + 16)).copyInto(chiffre, b * 16)
+        val mac = hmacSha256(cle + ByteArray(16), chiffre).copyOf(2)
+        return byteArrayOf(empreinteCanal(cle).toByte()) + mac + chiffre
+    }
+
+    private fun codeRegion(cleRegion: ByteArray, charge: ByteArray): ByteArray {
+        var code = hmacSha256(cleRegion, byteArrayOf(TYPE_GRP_TXT.toByte()) + charge).let { (it[0].toInt() and 0xff) or ((it[1].toInt() and 0xff) shl 8) }
+        if (code == 0) code = 1 else if (code == 0xffff) code = 0xfffe
+        return byteArrayOf((code and 0xff).toByte(), (code shr 8).toByte())
+    }
+
+    /** Le paquet complet, prêt pour `CMD_SEND_RAW_PACKET` ; null s'il ne tient pas. */
+    fun paquetCanal(secret: ByteArray, expediteur: String, texte: String, horodatage: Long, aes: AesEcbChiffre,
+                    region: String? = "fr"): ByteArray? {
+        val charge = chargeCanal(secret, expediteur, texte, horodatage, aes)
+        if (charge.size > CHARGE_MAX) return null
+        if (region.isNullOrBlank()) return byteArrayOf(((TYPE_GRP_TXT shl 2) or 0x01).toByte(), CHEMIN_VIDE.toByte()) + charge
+        return byteArrayOf((TYPE_GRP_TXT shl 2).toByte()) + codeRegion(cleDeRegion(region.lowercase()), charge) +
+            byteArrayOf(0, 0, CHEMIN_VIDE.toByte()) + charge
+    }
+
+    /** `[65, priorité 0, paquet…]` : la radio émet le paquet tel quel, sans emplacement. */
+    fun envoyerBrut(paquet: ByteArray): ByteArray = byteArrayOf(CMD_SEND_RAW_PACKET.toByte(), 0) + paquet
+
     fun dechiffrerCanal(charge: ByteArray, secret: ByteArray, aes: AesEcb): Pair<Long, String>? {
         if (charge.size < 3 + 16 || (charge.size - 3) % 16 != 0) return null
         if ((charge[0].toInt() and 0xff) != empreinteCanal(secret)) return null

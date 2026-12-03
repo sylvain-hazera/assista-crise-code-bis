@@ -250,6 +250,7 @@ private fun SituationHorsLigne(modele: ModeleApplication) {
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = { modele.aller(Ecran.EQUIPES) }) { Text("Messagerie radio") }
+                TextButton(onClick = { modele.aller(Ecran.CRISES_PILOTAGE) }) { Text("Crises à proximité") }
                 TextButton(onClick = { modele.aller(Ecran.MAIN_COURANTE) }) { Text("Main courante") }
                 TextButton(onClick = { modele.aller(Ecran.CARTE) }) { Text("Carte hors ligne") }
             }
@@ -308,7 +309,10 @@ fun EcranMainCourante(modele: ModeleApplication) {
     var categorie by rememberSaveable { mutableStateOf("INFORMATION") }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
-            Text("Main courante", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 8.dp))
+            Row(Modifier.fillMaxWidth()) {
+                Text("Main courante", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 8.dp).weight(1f))
+                TextButton(onClick = { modele.aller(Ecran.CRISES_PILOTAGE) }) { Text("Crises à proximité") }
+            }
             Text("Crise : " + (crise?.nom ?: "aucune — à choisir quand le réseau est là"), style = MaterialTheme.typography.bodySmall)
             if (crises.size > 1) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 crises.forEach { (id, nom) -> FilterChip(selected = crise?.id == id, onClick = { modele.choisirCrisePoste(id, nom) }, label = { Text(nom) }) }

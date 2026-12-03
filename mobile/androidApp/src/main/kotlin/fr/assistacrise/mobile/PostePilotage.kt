@@ -8,6 +8,8 @@ import fr.assistacrise.mobile.lien.PiloteMeshCore
 import fr.assistacrise.mobile.lien.PiloteMeshtastic
 import fr.assistacrise.mobile.lien.PiloteRadio
 import fr.assistacrise.mobile.lien.Protocole
+import fr.assistacrise.mobile.lien.depuisHex
+import fr.assistacrise.mobile.lien.meshcore.OutilsMeshCore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -74,6 +76,8 @@ class PostePilotage(private val app: Application) {
     }
 
     private suspend fun relayer() {
+        // #ac-crises et le canal de la crise du poste, écoutés sans emplacement (03/12/2026).
+        runCatching { app.crisesPilotage.preparerEcoutes() }
         for (liaison in app.radio.toutes) {
             val p = liaison.piloteCourant?.takeIf { it.prete }
             if (p == null) {
@@ -93,6 +97,7 @@ class PostePilotage(private val app: Application) {
     fun recu(liaison: LiaisonRadio, p: PiloteRadio, messages: List<fr.assistacrise.mobile.lien.MessageRadio>,
              directs: List<fr.assistacrise.mobile.lien.MessageDirect>) {
         if (!Poste.pilotage) return
+        app.crisesPilotage.recu(messages)
         val protocole = p.protocole
         val cycle = cycles[liaison.id]?.second
         for (d in directs) {
@@ -107,6 +112,7 @@ class PostePilotage(private val app: Application) {
         }
         for (m in messages) {
             if (m.reaction || m.differe) continue
+            m.canalEcoute?.let { c -> horsLigne("Entendu par radio sur « $c » : ${m.texte}"); continue }
             val canal = p.canaux.firstOrNull { it.index == m.canal }?.nom ?: continue
             if (p is PiloteMeshtastic) m.de?.removePrefix("!")?.toLongOrNull(16)?.let { cycle?.canalMeshtasticRecu(canal, it, m.texte) }
             horsLigne("Reçu par radio sur « $canal »" + (m.de?.let { " de ${nomDe(protocole, it)}" } ?: "") + " : ${m.texte}")
@@ -129,6 +135,15 @@ class PostePilotage(private val app: Application) {
 
     /** La dernière situation connue : copiée telle que le serveur la rend. */
     suspend fun copierLaSituation() {
+        // Une crise créée ou rejointe hors ligne est d'abord rattachée au serveur (03/12/2026) ;
+        // tant qu'elle ne l'est pas, on ne change pas la crise du poste sous les pieds de la cellule.
+        // Rejointe par annonce radio : retrouvée par son code, rattachée d'office. Créée sur la
+        // tablette : la cellule choisit (écran Crises) entre la créer et la fondre dans une voisine.
+        val locale = app.posteHorsLigne.crise.value
+        if (locale?.aRattacher == true) {
+            if (locale.id.startsWith(fr.assistacrise.mobile.donnees.PosteHorsLigne.PREFIXE_RADIO)) app.crisesPilotage.rattacher()
+            if (app.posteHorsLigne.crise.value?.aRattacher == true) return
+        }
         val crises = (app.api.appelPilotage("GET", "crises/") as? Reponse.Ok)?.valeur
         val liste = ((crises as? JsonArray) ?: (crises as? JsonObject)?.get("results") as? JsonArray)
             ?.mapNotNull { e ->
@@ -190,6 +205,15 @@ class PostePilotage(private val app: Application) {
             val p = liaison.piloteCourant?.takeIf { it.prete } ?: return false
             val canal = p.canalNomme(nomCanal) ?: return false
             return liaison.envoyerAdmin(p.envoyerSurCanal(canal.index, texte, System.currentTimeMillis() / 1000))
+        }
+
+        // Émission brute (03/12/2026) : le serveur construit le paquet, la radio l'émet sans
+        // emplacement (commande 65). L'écho entendu par les passerelles dit s'il est parti.
+        override val emissionBrute: Boolean get() = liaison.emplacement == Protocole.MESHCORE
+
+        override suspend fun envoyerBrut(paquetHex: String): Boolean {
+            liaison.piloteCourant?.takeIf { it.prete && it is PiloteMeshCore } ?: return false
+            return liaison.envoyerAdmin(listOf(OutilsMeshCore.envoyerBrut(paquetHex.depuisHex())))
         }
     }
 }

@@ -190,6 +190,8 @@ class Application : android.app.Application() {
         fr.assistacrise.mobile.donnees.PosteHorsLigne(magasin, file, { System.currentTimeMillis() }) { UUID.randomUUID().toString() }
     }
     val postePilotage by lazy { PostePilotage(this) }
+    /** Tablette de pilotage autonome (03/12/2026) : crises à proximité, créer, rejoindre, rattacher. */
+    val crisesPilotage by lazy { CrisesPilotage(this) }
     val dossiers by lazy { DepotDossiers(api, magasin, file) { UUID.randomUUID().toString() } }
     val degats by lazy { DepotDegats(api, magasin, file) { UUID.randomUUID().toString() } }
     val terrain by lazy {

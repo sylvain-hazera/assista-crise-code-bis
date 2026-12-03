@@ -3,7 +3,7 @@ import { BehaviorSubject, Observable, firstValueFrom } from 'rxjs';
 
 import { CorpsMesures, DesignationRadio, RelaisSerieService } from './relais-serie.service';
 import {
-  EmplacementCanal, IdentiteRadio, MesureRadio, MessageRadio, Pilote, PiloteMeshtastic, Protocole, creerPilote,
+  EmplacementCanal, IdentiteRadio, MesureRadio, MessageRadio, Pilote, PiloteMeshCore, PiloteMeshtastic, Protocole, creerPilote,
 } from '../shared/mesh/pilotes';
 import { EntreePlan, OperationsChoix, PropositionPlan, operationsPlan, proposerPlan } from '../shared/mesh/plan-canaux';
 import { MESHCORE_BLE } from '../shared/mesh/meshcore-trames';
@@ -448,6 +448,9 @@ export class RelaisLocalService implements OnDestroy {
     if (r.pilote instanceof PiloteMeshtastic && r.cycles % 3 === 1) {
       void this.diffuserCanaux(r, r.pilote);
     }
+    if (r.pilote instanceof PiloteMeshCore && r.cycles % 3 === 1) {
+      void this.diffuserCanauxMeshCore(r, r.pilote);
+    }
     this.publier();
   }
 
@@ -477,6 +480,35 @@ export class RelaisLocalService implements OnDestroy {
         } catch (e) {
           r.erreur = this.lisible(e);
         }
+      }
+    }
+  }
+
+  /**
+   * Canaux MeshCore (03/12/2026) : le serveur confie à cette radio des paquets de canal déjà
+   * construits ; elle les émet tels quels, sans emplacement. Un firmware qui ne connaît pas
+   * l'émission brute : le message passe en échec, avec la raison.
+   */
+  private async diffuserCanauxMeshCore(r: Relais, pilote: PiloteMeshCore): Promise<void> {
+    let messages: { id: string; contenu: string; paquet_hex?: string }[];
+    try {
+      messages = await firstValueFrom(this.service.aEnvoyerCanauxMeshCore(r.compagnonId));
+    } catch {
+      return;
+    }
+    for (const m of messages) {
+      if (!m.paquet_hex || r.enCours.has(m.id)) { continue; }
+      r.enCours.add(m.id);
+      try {
+        const emis = await pilote.envoyerBrut(m.paquet_hex);
+        await firstValueFrom(this.service.marquerCanalMeshCore(
+          r.compagnonId, m.id, emis ? 'ENVOYE' : 'ECHEC',
+          emis ? undefined : "Le firmware de cette radio n'émet pas de paquet brut : mettez-le à jour."));
+        if (emis) { r.messagesRelayes++; r.derniereActivite = new Date(); }
+      } catch (e) {
+        r.erreur = this.lisible(e);
+      } finally {
+        r.enCours.delete(m.id);
       }
     }
   }

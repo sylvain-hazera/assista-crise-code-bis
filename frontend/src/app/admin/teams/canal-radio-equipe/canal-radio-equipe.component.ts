@@ -45,10 +45,16 @@ type Mode = 'passerelle' | 'notre-cle' | 'cle-generee';
           </div>
           @if (canal) {
             <div class="canal-detail">
-              Clé {{ canal.cle_fournie ? 'fournie par la structure' : 'générée par la plateforme' }}
+              Clé {{ canal.cle_fournie ? 'fournie par la structure' : (canal.ouvert ? 'tirée du nom' : 'générée par la plateforme') }}
               @if (canal.empreinte) { · empreinte <code>{{ canal.empreinte }}</code> }
               @if (canal.sur_passerelle) { · installé sur la passerelle }
             </div>
+            @if (canal.ouvert) {
+              <div class="canal-ouvert" role="note">
+                <span class="material-icons">lock_open</span>
+                Canal ouvert : qui connaît le nom peut le rejoindre. Pas de nom de personne ni d'adresse sur ce canal.
+              </div>
+            }
           }
           @if (peutGerer) {
             <div class="canal-actions">
@@ -133,6 +139,8 @@ type Mode = 'passerelle' | 'notre-cle' | 'cle-generee';
     .pastille { font-size: .75rem; padding: .05rem .5rem; border-radius: 999px; background: var(--ac-surface-2, #eef2f7); }
     .pastille.perso { background: #fef3c7; color: #92400e; }
     .canal-detail { font-size: .85rem; color: var(--ac-text-muted, #6b7280); margin: .2rem 0 .4rem 2rem; }
+    .canal-ouvert { display: flex; align-items: center; gap: .3rem; font-size: .82rem; margin: 0 0 .4rem 2rem; color: var(--ac-orange-text, #92400e); }
+    .canal-ouvert .material-icons { font-size: 1rem; }
     .canal-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .4rem; }
     .canal-form { display: grid; gap: .5rem; margin-top: .6rem; padding: .75rem; border-radius: 8px; background: var(--ac-surface-2, #f8fafc); }
     .modes { display: flex; flex-wrap: wrap; gap: .4rem 1rem; }

@@ -50,7 +50,12 @@ export const CMD = {
   SET_DEVICE_TIME: 6,
   SYNC_NEXT_MESSAGE: 10,
   DEVICE_QUERY: 22,
+  /** Émettre une trame déjà construite (03/12/2026) : `[65, priorité, trame…]` (MyMesh.cpp). */
+  SEND_RAW_PACKET: 65,
 } as const;
+
+/** Réponse d'un firmware qui ne connaît pas une commande (ERR_CODE_UNSUPPORTED_CMD). */
+export const ERREUR_COMMANDE_INCONNUE = 1;
 
 /** Version du protocole companion que nous comprenons : 3, comme `meshcore.js`
  * (`SupportedCompanionProtocolVersion`) et la bibliothèque Python (`send_device_query`). */
@@ -257,6 +262,17 @@ export function lireMessageRecu(charge: Uint8Array): MessageRecu | null {
     horodatageExpediteur,
     texte: new TextDecoder('utf-8').decode(charge.slice(i)),
   };
+}
+
+/** Émission brute d'un paquet de canal construit par le serveur (core/emission_meshcore.py) :
+ * la radio n'a besoin d'aucun emplacement pour ce canal. */
+export function commandeEnvoiBrut(paquetHex: string): Uint8Array {
+  const paquet = hexVersOctets(paquetHex);
+  const sortie = new Uint8Array(2 + paquet.length);
+  sortie[0] = CMD.SEND_RAW_PACKET;
+  sortie[1] = 0;
+  sortie.set(paquet, 2);
+  return sortie;
 }
 
 export function hexVersOctets(hex: string): Uint8Array {

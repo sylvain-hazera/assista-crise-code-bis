@@ -228,6 +228,18 @@ fun EcranConversationRadio(modele: ModeleApplication) {
                             androidx.compose.material3.TextButton(onClick = { modele.renvoyerALaRadio(cle, m) },
                                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 0.dp)) { Text("Renvoyer") }
                         }
+                        // Bouton « Reçu » (03/12/2026) : discret, mais un vrai bouton.
+                        if (m.moi && m.recuPar.isNotEmpty()) {
+                            Text("✓ reçu par ${m.recuPar.joinToString(", ")}", style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.tertiary)
+                        }
+                        if (!m.moi && m.recuEnvoye) {
+                            Text("✓ reçu", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else if (!m.moi && modele.recuPossible(cle, m)) {
+                            androidx.compose.material3.TextButton(onClick = { modele.accuserALaRadio(cle, m) },
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 0.dp),
+                                modifier = Modifier.semantics { contentDescription = "Répondre reçu sur la radio" }) { Text("✓ Reçu") }
+                        }
                     }
                   }
                 }

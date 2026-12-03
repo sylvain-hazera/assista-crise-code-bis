@@ -206,3 +206,19 @@
   color: var(--ac-green-text, #1b6e3a);
   margin-top: 0.1rem;
 }
+
+// Bouton « Reçu » (03/12/2026) : discret, mais un vrai bouton.
+.message-recu {
+  align-self: flex-start;
+  margin-top: 0.2rem;
+  padding: 0.05rem 0.5rem;
+  border: 1px solid var(--ac-green-border, #a7f3d0);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ac-green-text, #1b6e3a);
+  font-size: 0.75rem;
+  cursor: pointer;
+  &:hover:not(:disabled) { background: var(--ac-green-bg, #ecfdf3); }
+  &:focus-visible { outline: 2px solid var(--ac-green-text, #1b6e3a); outline-offset: 1px; }
+  &.fait { cursor: default; border-color: transparent; }
+}

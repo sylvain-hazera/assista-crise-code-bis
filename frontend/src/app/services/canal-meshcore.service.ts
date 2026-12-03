@@ -25,6 +25,11 @@ export class CanalMeshCoreService {
     return this.http.get<MessageCanalMeshCore[]>(`${this.urlMessages}/`, { params: { canal: canalId } });
   }
 
+  /** Bouton « Reçu » (03/12/2026) : écrit « ✓ R-xxxx » sur le canal du message entendu. */
+  accuser(messageId: string): Observable<MessageCanalMeshCore> {
+    return this.http.post<MessageCanalMeshCore>(`${this.urlMessages}/${messageId}/accuser/`, {});
+  }
+
   envoyerMessage(canalId: string, contenu: string): Observable<MessageCanalMeshCore> {
     return this.http.post<MessageCanalMeshCore>(`${this.urlMessages}/`, {
       canal: canalId, direction: 'SORTANT', contenu,

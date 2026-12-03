@@ -164,6 +164,8 @@ export interface EtatCanalRadio {
   empreinte: string;
   actif: boolean;
   sur_passerelle: boolean;
+  /** Clé tirée du nom (03/12/2026) : qui connaît le nom rejoint le canal. */
+  ouvert?: boolean;
 }
 
 export interface CanauxRadioEquipe {

@@ -174,6 +174,7 @@ from . import views_marqueurs  # noqa: E402
 from . import views_carte_terrain  # noqa: E402
 from . import views_itineraire  # noqa: E402
 from . import views_applications  # noqa: E402
+from . import views_radio  # noqa: E402
 from . import views_adhesion  # noqa: E402
 from .views_cellule import (  # noqa: E402
     ActionCelluleViewSet, ChronologieViewSet, DecisionCelluleViewSet, PointSituationViewSet, ReleveCelluleViewSet, RetexViewSet,
@@ -674,6 +675,8 @@ urlpatterns = [
     # Navigateur hors ligne (28/11/2026) : voir core/itineraire.py.
     # APK « Pilotage » (01/12/2026) : jamais publique, téléchargée depuis l'administration.
     path('applications/pilotage/', views_applications.VersionApplicationPilotageView.as_view(), name='application_pilotage'),
+    path('institutions/<uuid:institution_id>/plan-emplacements/', views_radio.PlanEmplacementsView.as_view(),
+         name='plan_emplacements'),
     path('applications/pilotage/telecharger/', views_applications.TelechargerApplicationPilotageView.as_view(),
          name='application_pilotage_telecharger'),
     path('itineraire/couverture/', views_itineraire.CouvertureItineraireView.as_view(), name='itineraire_couverture'),

@@ -106,6 +106,15 @@ class TestEmissionBrute:
         MessageCanalMeshCore.objects.create(canal=canal_equipe, direction="SORTANT", contenu="x")
         assert _file(pont, relais) == []
 
+    def test_relais_qui_annonce_l_emission_brute_la_recoit(self, pont, canal_equipe, gironde, create_user):
+        from core.models import SessionRelaisNavigateur
+        relais = CompagnonMeshCore.objects.create(nom="Tablette", institution=gironde, connexion_type="NAVIGATEUR",
+                                                  dernier_etat="CONNECTE")
+        tenant = create_user(username="tablette@x.fr", email="tablette@x.fr", type="AUT_LOCALE")
+        SessionRelaisNavigateur.objects.create(compagnon=relais, utilisateur=tenant, emission_brute=True)
+        MessageCanalMeshCore.objects.create(canal=canal_equipe, direction="SORTANT", contenu="x")
+        assert len(_file(pont, relais)) == 1 and "paquet_hex" in _file(pont, relais)[0]
+
     def test_firmware_sans_emission_brute_repli_sur_un_emplacement(self, pont, sh5, canal_equipe):
         MessageCanalMeshCore.objects.create(canal=canal_equipe, direction="SORTANT", contenu="x")
         assert pont.post(reverse('compagnonmeshcore-signaler-brut-refuse', args=[sh5.id])).status_code == 200
@@ -182,3 +191,52 @@ class TestEmplacements:
                             {"emplacements": []}, format="json").status_code == 403
         assert citoyen.get(reverse('compagnonmeshcore-emplacements', args=[sh5.id])).status_code == 403
         assert citoyen.post(reverse('compagnonmeshcore-signaler-brut-refuse', args=[sh5.id])).status_code == 403
+
+
+@pytest.mark.django_db
+class TestRecu:
+    """Bouton « Reçu » (03/12/2026, core/accuses_radio.py)."""
+
+    def _entrant(self, pont, canal, contenu, cle_radio=None):
+        corps = {"canal": str(canal.id), "direction": "ENTRANT", "contenu": contenu}
+        if cle_radio:
+            corps["cle_radio"] = cle_radio
+        return pont.post(reverse('messagecanalmeshcore-list'), corps, format="json")
+
+    def test_accuse_d_un_message_emis_rattache_et_pas_dans_le_fil(self, pont, sh5, canal_equipe):
+        from core.accuses_radio import reference
+        message = MessageCanalMeshCore.objects.create(canal=canal_equipe, direction="SORTANT", contenu="Point à 14h")
+        _file(pont, sh5)
+        message.refresh_from_db()
+        ref = reference(int(message.date_creation.timestamp()), "Gironde: Point à 14h")
+        assert message.references_radio == [ref]
+        avant = MessageCanalMeshCore.objects.count()
+        assert self._entrant(pont, canal_equipe, f"SH1: ✓ R-{ref}").status_code == 200
+        self._entrant(pont, canal_equipe, f"SH1: ✓ R-{ref}")                      # une fois par nom
+        message.refresh_from_db()
+        assert [a["nom"] for a in message.accuses] == ["SH1"]
+        assert MessageCanalMeshCore.objects.count() == avant
+
+    def test_accuse_inconnu_absorbe(self, pont, canal_equipe):
+        avant = MessageCanalMeshCore.objects.count()
+        assert self._entrant(pont, canal_equipe, "X: ✓ R-ffff").status_code == 200
+        assert MessageCanalMeshCore.objects.count() == avant
+
+    def test_recu_depuis_le_site_pour_un_message_entendu(self, pont, canal_equipe):
+        r = self._entrant(pont, canal_equipe, "SH1: on arrive", cle_radio="1796295233:a3f2b1c0")
+        assert r.status_code == 201, r.data
+        message = MessageCanalMeshCore.objects.get(pk=r.data["id"])
+        assert message.references_radio == ["a3f2"]
+        url = reverse('messagecanalmeshcore-accuser', args=[message.id])
+        assert pont.post(url).status_code == 200
+        assert pont.post(url).status_code == 200                                    # idempotent
+        envoyes = MessageCanalMeshCore.objects.filter(canal=canal_equipe, direction="SORTANT")
+        assert [m.contenu for m in envoyes] == ["✓ R-a3f2"]
+        message.refresh_from_db()
+        assert message.accuses[0]["nous"] is True
+
+    def test_lire_le_format(self):
+        from core.accuses_radio import lire
+        assert lire("SH1: ✓ R-A3F2") == ("SH1", "a3f2")
+        assert lire("✓ R-a3f2") == (None, "a3f2")
+        assert lire("Reçu ✓ R-a3f2 merci") is None

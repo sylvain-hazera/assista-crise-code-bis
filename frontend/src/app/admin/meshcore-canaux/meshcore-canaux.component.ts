@@ -235,7 +235,10 @@ export class MeshcoreCanauxComponent implements OnInit, OnDestroy, AfterViewChec
 
   get messagesAffiches(): (MessageCanalMeshCore | MessageMeshLog)[] {
     if (!this.conversationSelectionnee) return [];
-    return this.conversationSelectionnee.type === 'canal' ? this.messagesCanal : this.messagesDm;
+    // Les accusés « ✓ R-xxxx » que nous avons envoyés ne sont pas des messages du fil.
+    return this.conversationSelectionnee.type === 'canal'
+      ? this.messagesCanal.filter(m => !(m.direction === 'SORTANT' && /^\s*✓\s*R-[0-9a-f]{4}\s*$/i.test(m.contenu)))
+      : this.messagesDm;
   }
 
   envoyer(): void {
@@ -332,5 +335,37 @@ export class MeshcoreCanauxComponent implements OnInit, OnDestroy, AfterViewChec
   titreEcho(m: object): string {
     const relais = (m as { echo_relais?: string[] }).echo_relais ?? [];
     return relais.length ? `Relais : ${relais.join(', ')}` : 'Entendu revenir sur le réseau';
+  }
+
+  // --- Bouton « Reçu » (03/12/2026) ----------------------------------------------------------
+  accuseEnCours: string | null = null;
+
+  peutAccuser(m: object): boolean {
+    const c = m as Partial<MessageCanalMeshCore>;
+    return c.direction === 'ENTRANT' && !!c.references_radio?.length && !(c.accuses ?? []).some(a => a.nous);
+  }
+
+  dejaAccuse(m: object): boolean {
+    return ((m as Partial<MessageCanalMeshCore>).accuses ?? []).some(a => a.nous);
+  }
+
+  /** « Reçu par SH1, CUVES-3 » sous un message émis, ou rien. */
+  libelleRecuPar(m: object): string | null {
+    const c = m as Partial<MessageCanalMeshCore>;
+    const noms = (c.accuses ?? []).filter(a => !a.nous).map(a => a.nom);
+    return noms.length ? `Reçu par ${noms.join(', ')}` : null;
+  }
+
+  accuser(m: object): void {
+    const c = m as MessageCanalMeshCore;
+    if (!this.peutAccuser(c)) return;
+    this.accuseEnCours = c.id;
+    this.canalService.accuser(c.id).subscribe({
+      next: (maj) => {
+        this.accuseEnCours = null;
+        this.messagesCanal = this.messagesCanal.map(x => x.id === maj.id ? maj : x);
+      },
+      error: () => { this.accuseEnCours = null; },
+    });
   }
 }

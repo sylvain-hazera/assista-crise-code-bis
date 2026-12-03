@@ -38,6 +38,9 @@ export interface MessageCanalMeshCore {
   echo_le?: string | null;
   echo_sauts?: number | null;
   echo_relais?: string[];
+  /** Bouton « Reçu » (03/12/2026) : références de la trame et accusés reçus. */
+  references_radio?: string[];
+  accuses?: { nom: string; le: string; nous?: boolean }[];
 }
 
 /** Canal dont un companion capte le trafic radio (paquet GRP_TXT, hash de clé toujours présent

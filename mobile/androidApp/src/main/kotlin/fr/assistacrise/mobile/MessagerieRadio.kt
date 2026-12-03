@@ -9,6 +9,7 @@ import fr.assistacrise.mobile.lien.PiloteRadio
 import fr.assistacrise.mobile.lien.Protocole
 import fr.assistacrise.mobile.lien.Reception
 import fr.assistacrise.mobile.lien.StatutAccuse
+import fr.assistacrise.mobile.domaine.RadioCrise
 import fr.assistacrise.mobile.domaine.ReactionsRadio
 import fr.assistacrise.mobile.domaine.StatutEnvoiRadio
 import kotlinx.coroutines.CoroutineScope
@@ -91,6 +92,9 @@ class MessagerieRadio(private val app: Application) {
         val maintenant = System.currentTimeMillis()
         val pr = pilote.protocole
         for (m in messages) {
+            // Canal écouté sans emplacement (#ac-crises, canal de la crise) : le poste de
+            // pilotage s'en occupe (CrisesPilotage), pas la messagerie (03/12/2026).
+            if (m.canalEcoute != null) continue
             // Rejoué par un routeur (28/11/2026) : déjà reçu en direct, on ne le compte pas deux fois.
             if (m.differe && dejaRecu(cle(pr, "c:${m.canal}"), m.id)) continue
             // MeshCore écrit « Nom: texte » ; Meshtastic donne l'émetteur à part (nœud « !1a2b3c4d »).
@@ -98,6 +102,10 @@ class MessagerieRadio(private val app: Application) {
             val auteur = m.de?.let { nomDuContact(cle(pr, "d:$it")) } ?: coupe?.let { m.texte.substring(0, it) } ?: ""
             val texte = coupe?.let { m.texte.substring(it + 2) } ?: m.texte
             val k = cle(pr, "c:${m.canal}")
+            // « ✓ R-a3f2 » (03/12/2026) : un accusé « Reçu », posé sous mon message, pas un message.
+            if (pr == Protocole.MESHCORE) RadioCrise.lireAccuse(m.texte)?.let { (nom, ref) ->
+                noterAccuse(k, ref, nom ?: auteur.ifBlank { "?" }); continue
+            }
             // La même trame remise deux fois (28/11/2026, « les messages s'affichent en double ») : écartée.
             if (!m.reaction && !m.differe && doublon(k, auteur, texte, m.horodatageS, m.id, m.reception)) continue
             // Une réaction émoji (Meshtastic) se pose sur le message visé, sans faire de bruit.
@@ -196,6 +204,40 @@ class MessagerieRadio(private val app: Application) {
             texteEmis = emis?.takeIf { it != texte }), compter = false)
         // APK pilotage hors connexion (01/12/2026) : l'émission est notée dans la main courante.
         if (ok) app.postePilotage.emis(if (direct) "à ${nomDuContact(cle)}" else "sur « ${p.canaux.firstOrNull { "c:${it.index}" == reste }?.nom ?: "canal"} »", texte)
+        return ok
+    }
+
+    // --- Bouton « Reçu » (03/12/2026) ---------------------------------------------------------
+
+    private fun noterAccuse(cle: String, reference: String, nom: String) {
+        val liste = _conversations.value[cle] ?: return
+        val i = liste.indexOfLast { it.moi && it.referenceRecu == reference }
+        if (i < 0 || nom in liste[i].recuPar) return
+        val maj = liste.toMutableList().also { it[i] = it[i].copy(recuPar = it[i].recuPar + nom) }
+        _conversations.value = _conversations.value + (cle to maj)
+        sauver()
+    }
+
+    /** Un message reçu sur un canal MeshCore auquel on peut répondre « Reçu ». */
+    fun recuPossible(cle: String, m: Message): Boolean =
+        !m.moi && !m.recuEnvoye && cle.contains("|c:") && lireCle(cle)?.first == Protocole.MESHCORE && m.referenceRecu != null
+
+    /** Envoie « ✓ R-xxxx » sur le canal du message, une fois. */
+    suspend fun accuserReception(cle: String, m: Message): Boolean {
+        if (!recuPossible(cle, m)) return false
+        val (_, reste) = lireCle(cle) ?: return false
+        val index = reste.removePrefix("c:").toIntOrNull() ?: return false
+        val liaison = app.radio.pour(Protocole.MESHCORE)
+        val p = liaison.piloteCourant?.takeIf { it.prete } ?: return false
+        val ok = liaison.envoyerAdmin(p.envoyerSurCanal(index, RadioCrise.texteAccuse(m.referenceRecu!!), System.currentTimeMillis() / 1000))
+        if (ok) {
+            val liste = _conversations.value[cle] ?: return true
+            val i = liste.indexOfLast { it === m || it == m }
+            if (i >= 0) {
+                _conversations.value = _conversations.value + (cle to liste.toMutableList().also { it[i] = it[i].copy(recuEnvoye = true) })
+                sauver()
+            }
+        }
         return ok
     }
 

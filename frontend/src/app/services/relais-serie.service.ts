@@ -104,8 +104,10 @@ export class RelaisSerieService {
   /** Ouvre la session, ou bat la mesure si elle est déjà ouverte — c'est la même opération. */
   ouvrirOuBattre(radio: DesignationRadio, tramesRecues = 0, tramesEnvoyees = 0)
       : Observable<OuvertureRelais> {
+    // Émission brute (03/12/2026) : ce relais sait émettre les paquets de canal MeshCore.
     return this.http.post<OuvertureRelais>(this.relais, {
       ...radio, trames_recues: tramesRecues, trames_envoyees: tramesEnvoyees,
+      emission_brute: radio.protocole === 'MESHCORE',
     });
   }
 
@@ -183,6 +185,19 @@ export class RelaisSerieService {
    * nommé dans l'URL, c'est ce qui permet au relais de marquer un message non ciblé. */
   marquerCanalMeshtastic(compagnon: string, id: string): Observable<unknown> {
     return this.http.patch(`${this.api}/messages-canal-meshtastic/${id}/`, { statut: 'ENVOYE' },
+                           { params: { compagnon } });
+  }
+
+  /** File des canaux MeshCore pour cette radio (03/12/2026) : les messages à émettre en brut
+   * portent `paquet_hex`, construit par le serveur ; la radio n'a besoin d'aucun emplacement. */
+  aEnvoyerCanauxMeshCore(compagnon: string)
+      : Observable<{ id: string; contenu: string; paquet_hex?: string; canal_idx?: number }[]> {
+    return this.http.get<{ id: string; contenu: string; paquet_hex?: string; canal_idx?: number }[]>(
+      `${this.api}/messages-canal-meshcore/a-envoyer/`, { params: { compagnon } });
+  }
+
+  marquerCanalMeshCore(compagnon: string, id: string, statut: 'ENVOYE' | 'ECHEC', erreur?: string): Observable<unknown> {
+    return this.http.patch(`${this.api}/messages-canal-meshcore/${id}/`, { statut, ...(erreur ? { erreur } : {}) },
                            { params: { compagnon } });
   }
 

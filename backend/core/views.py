@@ -3272,6 +3272,11 @@ class CrisisViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         # Une crise est publique ; savoir QUI la gère et comment le joindre, non.
         if self.action in ("referents", "proposer_aide", "candidatures"):
             return [IsInstitutionalActor()]
+        # Tablette de pilotage autonome (03/12/2026, core/crises_radio.py).
+        if self.action == "proximite":
+            return [IsInstitutionalActor()]
+        if self.action == "rattacher":
+            return [IsInstitutionalActor(), DenyInDemo()]
         return [AllowAny()]
 
     @action(detail=True, methods=["get"], url_path="referents")
@@ -3617,6 +3622,92 @@ class CrisisViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         contribution.partielle = bool(request.data.get('partielle'))
         contribution.save(update_fields=['partielle'])
         return Response(self.get_serializer(self.get_object()).data)
+
+    @staticmethod
+    def _crise_radio_en_dict(crise, environnement):
+        from .canaux_locaux import canal_crise_meshcore
+        from .crises_radio import assurer_code
+
+        d = {"id": str(crise.id), "nom": crise.name, "type": crise.type, "code_radio": assurer_code(crise),
+             "lat": crise.location.y, "lon": crise.location.x, "essai": crise.essai,
+             "debut": crise.start_date, "canal_meshcore": canal_crise_meshcore(crise, environnement)[0].nom}
+        distance = getattr(crise, "distance", None)
+        if distance is not None:
+            d["distance_km"] = round(distance.km, 1)
+        return d
+
+    @action(detail=False, methods=['get'], url_path='proximite')
+    def proximite(self, request):
+        """Crises ouvertes à moins de `rayon_km` (50 par défaut) d'un point, les plus proches
+        d'abord, avec leur code radio et leur canal ; plus les annonces entendues sur la radio
+        dont le code est inconnu (crise créée hors ligne par une tablette)."""
+        from django.contrib.gis.geos import Point
+        from django.contrib.gis.measure import D
+
+        from .crises_radio import annonces_entendues
+
+        try:
+            lat, lon = float(request.query_params["lat"]), float(request.query_params["lon"])
+            rayon = min(500.0, max(1.0, float(request.query_params.get("rayon_km", 50))))
+        except (KeyError, TypeError, ValueError):
+            return Response({"detail": "lat et lon requis."}, status=status.HTTP_400_BAD_REQUEST)
+        environnement = get_active_environment(request)
+        origine = Point(lon, lat, srid=4326)
+        from django.contrib.gis.db.models.functions import Distance
+
+        crises = Crisis.objects.filter(end_date__isnull=True, environment=environnement,
+                                       location__distance_lte=(origine, D(km=rayon))) \
+            .annotate(distance=Distance("location", origine)).order_by("distance")
+        sortie = [self._crise_radio_en_dict(c, environnement) for c in crises]
+        connus = {d["code_radio"] for d in sortie}
+        entendues = [a for a in annonces_entendues(environnement) if a["code"] not in connus]
+        return Response({"crises": sortie, "annonces_inconnues": entendues})
+
+    @action(detail=False, methods=['post'], url_path='rattacher')
+    def rattacher(self, request):
+        """Au retour du réseau, une tablette rattache la crise qu'elle a créée ou rejointe hors
+        ligne. Corps : `cle_client` (identifiant local, rend la remontée idempotente),
+        `code_radio`, et soit `fusionner_avec` (id d'une crise existante : la crise locale s'y
+        fond), soit `nom`, `type`, `lat`, `lon` pour la créer par le circuit habituel
+        (perform_create : contrôle d'inscription, journal, checklist PCS)."""
+        import json as _json
+
+        environnement = get_active_environment(request)
+        cle_client = str(request.data.get("cle_client") or "").strip()[:64]
+        if not cle_client:
+            return Response({"detail": "cle_client requis."}, status=status.HTTP_400_BAD_REQUEST)
+        deja = Crisis.objects.filter(cle_client=cle_client).first()
+        if deja is not None:
+            return Response(self._crise_radio_en_dict(deja, environnement))
+        cible = request.data.get("fusionner_avec")
+        if cible:
+            crise = Crisis.objects.filter(pk=cible, end_date__isnull=True, environment=environnement).first()
+            if crise is None:
+                return Response({"detail": "Crise introuvable ou close."}, status=status.HTTP_404_NOT_FOUND)
+            return Response(self._crise_radio_en_dict(crise, environnement))
+        code = str(request.data.get("code_radio") or "").upper()
+        if code:
+            connue = Crisis.objects.filter(code_radio=code, environment=environnement).first()
+            if connue is not None:
+                return Response(self._crise_radio_en_dict(connue, environnement))
+        try:
+            lat, lon = float(request.data["lat"]), float(request.data["lon"])
+        except (KeyError, TypeError, ValueError):
+            return Response({"detail": "lat et lon requis pour créer la crise."}, status=status.HTTP_400_BAD_REQUEST)
+        serializer = self.get_serializer(data={
+            "name": str(request.data.get("nom") or "Crise")[:100], "type": request.data.get("type") or "AUTRE",
+            "location": _json.dumps({"type": "Point", "coordinates": [lon, lat]}),
+        })
+        serializer.is_valid(raise_exception=True)
+        with transaction.atomic():
+            self.perform_create(serializer)
+            crise = serializer.instance
+            maj = {"cle_client": cle_client}
+            if code and re.fullmatch(r"C-[0-9A-Z]{4}", code) and not Crisis.objects.filter(code_radio=code).exists():
+                maj["code_radio"] = code
+            Crisis.objects.filter(pk=crise.pk).update(**maj)
+            crise.refresh_from_db()
+        return Response(self._crise_radio_en_dict(crise, environnement), status=status.HTTP_201_CREATED)
 
     def perform_create(self, serializer):
         # Garde-fou : un compte Autorité locale activé mais pas encore rattaché à son
@@ -13921,6 +14012,11 @@ class RelaisSerieView(APIView):
             valeur = request.data.get(champ)
             if isinstance(valeur, int) and valeur >= 0:
                 setattr(session, champ, valeur)
+        # Émission brute (03/12/2026) : un relais à jour l'annonce ; un ancien relais non.
+        brut = request.data.get("emission_brute") is True
+        if session.emission_brute != brut:
+            session.emission_brute = brut
+            session.save(update_fields=["emission_brute"])
         battre(session)
         session.save(update_fields=["trames_recues", "trames_envoyees"])
 
@@ -22202,6 +22298,12 @@ def _canaux_meshcore_du_compagnon(compagnon):
         # Canal de crise (23/11/2026) : seulement les crises de l'institution de la radio.
         from .canaux_locaux import crises_de
         canaux = canaux.filter(Q(crise__isnull=True) | Q(crise__in=list(crises_de(compagnon.institution))))
+    # Depuis l'émission brute (03/12/2026), une passerelle n'a besoin d'emplacement ni pour un
+    # canal de crise ni pour #ac-crises : elle les déchiffre en logiciel et les émet en brut.
+    # Seul un firmware sans la commande (brut_refuse) les garde dans ses emplacements.
+    if not getattr(compagnon, "brut_refuse", False):
+        from .crises_radio import CANAL_ANNONCES
+        canaux = canaux.filter(crise__isnull=True).exclude(nom=CANAL_ANNONCES)
     return canaux
 
 
@@ -22238,11 +22340,17 @@ def _emetteur_brut(canal, compagnons):
     def rang(c):
         return (c.dernier_etat != 'CONNECTE', not (institution_id and c.institution_id == institution_id),
                 not c.principal, str(c.id))
-    # Une radio tenue par un relais (navigateur, APK) ne lit pas encore la file des canaux
-    # MeshCore : seules les radios des ponts émettent en brut (03/12/2026).
+    # Une radio tenue par un relais (navigateur, APK pilotage) n'émet en brut que si ce relais
+    # l'a annoncé (SessionRelaisNavigateur.emission_brute) : un ancien relais ne lit pas la file.
+    from .relais_navigateur import sessions_vivantes
+
+    def sait_emettre(c):
+        if c.connexion_type != MeshCoreConnexionType.NAVIGATEUR:
+            return True
+        return sessions_vivantes(c).filter(emission_brute=True).exists()
+
     candidats = [c for c in compagnons if c.actif and not c.brut_refuse
-                 and c.connexion_type != MeshCoreConnexionType.NAVIGATEUR
-                 and (not c.institution_id or c.institution_id == institution_id)]
+                 and (not c.institution_id or c.institution_id == institution_id) and sait_emettre(c)]
     return min(candidats, key=rang) if candidats else None
 
 
@@ -22300,8 +22408,13 @@ def _messages_bruts_meshcore(queryset, compagnon_id, canal_id=None):
                 continue
             envois.append((morceau, paquet.hex(), empreinte_paquet(paquet)))
         empreintes = [e for _, _, e in envois]
-        if empreintes and m.empreintes_paquets != empreintes:
-            MessageCanalMeshCore.objects.filter(pk=m.pk).update(empreintes_paquets=empreintes)
+        # Références « Reçu » (core/accuses_radio.py) : celles que calculera chaque récepteur.
+        from .accuses_radio import reference as reference_radio
+        references = [reference_radio(horodatage, f"{prefixe}: {morceau}" if prefixe else morceau)
+                      for morceau, _, _ in envois]
+        if empreintes and (m.empreintes_paquets != empreintes or m.references_radio != references):
+            MessageCanalMeshCore.objects.filter(pk=m.pk).update(empreintes_paquets=empreintes,
+                                                                references_radio=references)
         sortie += [{"id": str(m.id), "contenu": morceau, "paquet_hex": paquet_hex, "empreinte": empreinte}
                    for morceau, paquet_hex, empreinte in envois]
     return sortie
@@ -22836,6 +22949,8 @@ class MessageCanalMeshCoreViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelV
     def get_permissions(self):
         if self.action in ('list', 'retrieve'):
             return [IsInstitutionalActor()]
+        if self.action == 'accuser':
+            return [IsInstitutionalActor(), DenyInDemo()]
         # Durci le 14/11/2026, comme MessageMeshLogViewSet la veille : jusque-là `create`,
         # `partial_update` et `a-envoyer` étaient ouverts à tout compte connecté. N'importe quel
         # inscrit pouvait donc lire la file sortante de TOUTES les radios (a-envoyer sans
@@ -22844,6 +22959,29 @@ class MessageCanalMeshCoreViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelV
         if self.action == 'create':
             return [PeutEcrireMessageCanal()]
         return [PeutAgirPourCompagnon()]
+
+    @action(detail=True, methods=['post'], url_path='accuser')
+    def accuser(self, request, pk=None):
+        """Bouton « Reçu » (03/12/2026) : écrit « ✓ R-xxxx » sur le même canal, une seule fois,
+        pour un message entendu dont on connaît la référence (core/accuses_radio.py)."""
+        from .accuses_radio import texte_accuse
+
+        message = self.get_object()
+        refs = message.references_radio or []
+        if message.direction != DirectionMessageMesh.ENTRANT or not refs:
+            return Response({"detail": "Ce message ne peut pas recevoir d'accusé."}, status=status.HTTP_400_BAD_REQUEST)
+        institution = getattr(message.canal, "institution", None)
+        nom = getattr(institution, "nom", None) or "Assista-Crise"
+        accuses = list(message.accuses or [])
+        if any(a.get("nous") for a in accuses):
+            return Response(self.get_serializer(message).data)
+        MessageCanalMeshCore.objects.create(
+            canal=message.canal, direction=DirectionMessageMesh.SORTANT, contenu=texte_accuse(refs[-1]),
+            expediteur=request.user, environment=message.environment)
+        accuses.append({"nom": nom, "nous": True, "le": timezone.now().isoformat()})
+        MessageCanalMeshCore.objects.filter(pk=message.pk).update(accuses=accuses)
+        message.accuses = accuses
+        return Response(self.get_serializer(message).data)
 
     def create(self, request, *args, **kwargs):
         """Un message entendu plusieurs fois (plusieurs relais, plusieurs radios) n'est enregistré
@@ -22856,6 +22994,13 @@ class MessageCanalMeshCoreViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelV
         donnees = serializer.validated_data
         if donnees.get('direction') == DirectionMessageMesh.ENTRANT:
             canal = donnees.get('canal')
+            # « ✓ R-a3f2 » : un accusé « Reçu », rattaché au message d'origine, jamais un message
+            # du fil (core/accuses_radio.py, 03/12/2026).
+            from .accuses_radio import rattacher
+            origine = rattacher(canal, donnees.get('contenu'))
+            if origine is not None:
+                return Response(self.get_serializer(origine).data if origine else {"accuse": True},
+                                status=status.HTTP_200_OK)
             empreinte = empreinte_radio("MESHCORE", getattr(canal, 'pk', None), donnees.get('cle_radio'))
             connu = doublon(MessageCanalMeshCore, canal, donnees.get('contenu'), empreinte)
             if connu is not None:
@@ -22882,6 +23027,10 @@ class MessageCanalMeshCoreViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelV
         save_kwargs = dict(environment=environment, expediteur=expediteur)
         if direction == DirectionMessageMesh.ENTRANT:
             save_kwargs['empreinte_radio'] = empreinte_radio("MESHCORE", getattr(canal, 'pk', None), cle_radio)
+            from .accuses_radio import reference_de_cle_radio
+            ref = reference_de_cle_radio(cle_radio)
+            if ref:
+                save_kwargs['references_radio'] = [ref]
         if direction == DirectionMessageMesh.SORTANT and environment == Environment.DEMO:
             save_kwargs['contenu'] = _contenu_message_mesh_demo(serializer.validated_data.get('contenu'))
 

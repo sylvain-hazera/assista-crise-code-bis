@@ -42,7 +42,7 @@ class TestPlanUrgence:
     def test_hors_crise_equipe_puis_commune(self, scene):
         plan = scene["membre"].get(reverse("team-plan-urgence", args=[scene["equipe"].id])).data
         assert [e["role"] for e in plan["meshtastic"]] == ["equipe", "commune"]
-        assert plan["meshtastic"][0]["nom"] == "AC-ALPH" and len(plan["meshtastic"][0]["cle_hex"]) == 32
+        assert plan["meshtastic"][0]["nom"].startswith("ac") and len(plan["meshtastic"][0]["cle_hex"]) == 32
         assert plan["crise"] is None
 
     def test_en_crise_crise_equipe_commune_dans_cet_ordre(self, scene):
@@ -69,7 +69,7 @@ class TestLienDeCanal:
         assert scene["membre"].get(url).status_code == 403
         donnees = scene["chef"].get(url).data
         noms = [n for n, _ in re_.lire_lien_meshtastic(donnees["meshtastic_lien"])]
-        assert noms[0] == "AC-ALPH"
+        assert noms[0].startswith("ac")
 
     def test_lien_de_la_crise_clefs_publiques(self, scene):
         crise = Crisis.objects.create(name="Crue", type="INONDATION", location=Point(4.6, 45.5, srid=4326))
@@ -129,3 +129,47 @@ class TestNoeudsDedies:
         reponse = admin.post(reverse("tacheadminmeshtastic-list"), {"compagnon": str(compagnon.id), "node_num_cible": 5,
                                                                     "type_tache": "DEFINIR_CANAL", "parametres": {"index": 5}}, format="json")
         assert reponse.status_code == 400
+
+
+@pytest.mark.django_db
+class TestPlanEmplacements:
+    """Plan d'emplacements de la structure (03/12/2026)."""
+
+    def test_emplacements_choisis_et_canal_de_la_structure_ajoute(self, scene):
+        from core.models import CanalMeshtastic
+        adrasec = CanalMeshtastic.objects.create(nom="ADRA42", psk_hex="ab" * 16, institution=scene["mairie"])
+        url = reverse("plan_emplacements", args=[scene["mairie"].id])
+        reponse = scene["chef"].put(url, {"protocole": "MESHTASTIC", "emplacements": {"equipe": 3},
+                                          "supplementaires": [{"libelle": "ADRASEC", "emplacement": 4, "canal": str(adrasec.id)}]},
+                                    format="json")
+        assert reponse.status_code == 200, reponse.data
+        assert reponse.data["canaux_disponibles"][0]["nom"] == "ADRA42"
+        plan = scene["membre"].get(reverse("team-plan-urgence", args=[scene["equipe"].id])).data
+        par_role = {e["role"]: e for e in plan["meshtastic"]}
+        assert par_role["equipe"]["emplacement"] == 3
+        assert par_role["structure"] == {"role": "structure", "nom": "ADRA42", "cle_hex": "ab" * 16,
+                                         "version": re_.version(adrasec), "emplacement": 4, "libelle": "ADRASEC"}
+        assert "emplacement" not in par_role["commune"]                    # défaut de l'application
+
+    def test_plan_change_la_version(self, scene):
+        url_plan = reverse("team-plan-urgence", args=[scene["equipe"].id])
+        avant = scene["membre"].get(url_plan).data["version"]
+        scene["chef"].put(reverse("plan_emplacements", args=[scene["mairie"].id]),
+                          {"protocole": "MESHCORE", "emplacements": {"equipe": 2}}, format="json")
+        assert scene["membre"].get(url_plan).data["version"] != avant
+
+    def test_refus_doublon_hors_bornes_et_canal_d_ailleurs(self, scene):
+        from core.models import CanalMeshtastic
+        ailleurs = Institution.objects.create(nom="Autre", type=scene["mairie"].type)
+        etranger = CanalMeshtastic.objects.create(nom="X", psk_hex="cd" * 16, institution=ailleurs)
+        url = reverse("plan_emplacements", args=[scene["mairie"].id])
+        for corps in ({"protocole": "MESHTASTIC", "emplacements": {"equipe": 5, "crise": 5}},
+                      {"protocole": "MESHTASTIC", "emplacements": {"equipe": 8}},
+                      {"protocole": "MESHTASTIC", "supplementaires": [{"emplacement": 4, "canal": str(etranger.id)}]}):
+            assert scene["chef"].put(url, corps, format="json").status_code == 400
+
+    def test_reserve_aux_gestionnaires(self, scene, create_user):
+        url = reverse("plan_emplacements", args=[scene["mairie"].id])
+        autre = create_user(username="autre-mairie@x.fr", email="autre-mairie@x.fr", type="AUT_LOCALE")
+        assert _client(autre).get(url).status_code == 403
+        assert scene["membre"].get(url).status_code == 403

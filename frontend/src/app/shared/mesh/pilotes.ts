@@ -7,7 +7,7 @@
  * lien. Ainsi chaque pilote se teste avec un faux transport, sans réseau ni radio.
  */
 import {
-  CMD, DecoupeurDeTrames, REP, commandeAppStart, commandeEnvoiMessage, commandeHeure,
+  CMD, DecoupeurDeTrames, ERREUR_COMMANDE_INCONNUE, REP, commandeAppStart, commandeEnvoiBrut, commandeEnvoiMessage, commandeHeure,
   commandeRequeteAppareil, commandeSimple, encadrer, lireJournalRadio, lireMessageRecu, lireSelfInfo, TrameEntendue,
 } from './meshcore-trames';
 import {
@@ -83,6 +83,8 @@ export class PiloteMeshCore implements Pilote {
   private attenteIdentite: ((id: IdentiteRadio) => void) | null = null;
   /** Réponse attendue à un envoi : `MSG_SENT` (accepté) ou `ERROR` (refusé). */
   private attenteEnvoi: ((ok: boolean) => void) | null = null;
+  /** Réponse attendue à une émission brute : `OK` (null) ou `ERROR` (son code). */
+  private attenteBrut: ((erreur: number | null) => void) | null = null;
 
   constructor(private transport: Transport) {}
 
@@ -137,6 +139,11 @@ export class PiloteMeshCore implements Pilote {
         if (trame) { this.surMesure({ genre: 'trame_meshcore', trame }); }
         continue;
       }
+      if (this.attenteBrut && (type === REP.OK || type === REP.ERROR)) {
+        this.attenteBrut(type === REP.OK ? null : (charge[1] ?? 0));
+        this.attenteBrut = null;
+        continue;
+      }
       if (type === REP.MSG_SENT || type === REP.ERROR) {
         this.attenteEnvoi?.(type === REP.MSG_SENT);
         this.attenteEnvoi = null;
@@ -164,6 +171,17 @@ export class PiloteMeshCore implements Pilote {
     if (!accepte) {
       throw new Error("La radio a refusé l'envoi : destinataire absent de ses contacts ?");
     }
+  }
+
+  /** Émet un paquet de canal construit par le serveur (03/12/2026). Rend `false` si le
+   * firmware ne connaît pas la commande (il faudra un emplacement), lève sur tout autre refus. */
+  async envoyerBrut(paquetHex: string): Promise<boolean> {
+    const reponse = new Promise<number | null>(r => { this.attenteBrut = r; });
+    await this.ecrire(commandeEnvoiBrut(paquetHex));
+    const erreur = await delai(reponse, 5000, "La radio ne confirme pas l'émission.");
+    if (erreur === null) { return true; }
+    if (erreur === ERREUR_COMMANDE_INCONNUE) { return false; }
+    throw new Error(`La radio a refusé l'émission (code ${erreur}).`);
   }
 
   async cycle(): Promise<void> {

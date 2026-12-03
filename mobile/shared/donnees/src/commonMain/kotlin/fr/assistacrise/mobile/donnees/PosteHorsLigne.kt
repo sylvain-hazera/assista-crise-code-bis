@@ -30,10 +30,18 @@ class PosteHorsLigne(
 ) {
     @Serializable
     data class EntreeLocale(val cle: String, val texte: String, val origine: String, val categorie: String,
-                            val quandMs: Long, val crise: String, val action: String? = null)
+                            val quandMs: Long, val crise: String, val action: String? = null,
+                            /** Écrite sur une crise pas encore connue du serveur (03/12/2026) : partira au rattachement. */
+                            val enAttenteDeCrise: Boolean = false)
 
+    /** La crise du poste. Hors ligne (03/12/2026), elle peut être **locale** (créée sur la
+     * tablette, `id` = « local-… ») ou **entendue** (annonce radio, `id` = « radio:C-7K3Q ») ; elle
+     * garde alors son code radio, son canal et sa position jusqu'au rattachement au serveur. */
     @Serializable
-    data class CriseDuPoste(val id: String, val nom: String)
+    data class CriseDuPoste(val id: String, val nom: String, val code: String? = null, val canal: String? = null,
+                            val type: String? = null, val lat: Double? = null, val lon: Double? = null) {
+        val aRattacher: Boolean get() = id.startsWith(PREFIXE_LOCALE) || id.startsWith(PREFIXE_RADIO)
+    }
 
     @Serializable
     data class Copie(val json: String, val leMs: Long)
@@ -52,10 +60,41 @@ class PosteHorsLigne(
         magasin.lire(FICHIER_CRISE)?.let { t -> runCatching { json.decodeFromString(CriseDuPoste.serializer(), t) }.getOrNull()?.let { _crise.value = it } }
     }
 
-    suspend fun choisirCrise(id: String, nom: String) {
+    suspend fun choisirCrise(id: String, nom: String) = choisirCrise(CriseDuPoste(id, nom))
+
+    suspend fun choisirCrise(c: CriseDuPoste) {
+        _crise.value = c
+        magasin.ecrire(FICHIER_CRISE, json.encodeToString(CriseDuPoste.serializer(), c))
+    }
+
+    private fun corpsJournal(e: EntreeLocale, criseId: String) = buildJsonObject {
+        put("contenu", e.texte)
+        put("crise", criseId)
+        put("origine", e.origine.take(300))
+        put("categorie", e.categorie)
+        put("date_evenement", isoUtc(e.quandMs))
+        put("cle_client", e.cle)
+    }
+
+    /**
+     * Au retour du réseau (03/12/2026) : la crise locale ou entendue a été rattachée à la crise
+     * `id` du serveur (créée, ou fusionnée avec une crise voisine). Les entrées écrites en
+     * attendant partent maintenant, avec leur heure réelle ; la crise du poste devient la vraie.
+     */
+    suspend fun rattacher(ancienne: String, id: String, nom: String): Int = verrou.withLock {
+        var n = 0
+        _entrees.value = _entrees.value.map { e ->
+            if (e.crise != ancienne || !e.enAttenteDeCrise) return@map e
+            n++
+            val action = file.ajouter(ActionEnAttente.GENRE_DEPOT, CHEMIN_JOURNAL, corpsJournal(e, id).toString(),
+                                      "Main courante : ${e.texte.take(40)}")
+            e.copy(crise = id, action = action.id, enAttenteDeCrise = false)
+        }
+        magasin.ecrire(FICHIER_ENTREES, json.encodeToString(ListSerializer(EntreeLocale.serializer()), _entrees.value))
         val c = CriseDuPoste(id, nom)
         _crise.value = c
         magasin.ecrire(FICHIER_CRISE, json.encodeToString(CriseDuPoste.serializer(), c))
+        n
     }
 
     /** Une entrée de main courante : gardée ici, et mise en file pour le serveur. null sans crise. */
@@ -64,23 +103,21 @@ class PosteHorsLigne(
         val propre = texte.trim().take(4000).ifEmpty { return@withLock null }
         val quand = horloge()
         val cle = nouvelleCle()
-        val corps = buildJsonObject {
-            put("contenu", propre)
-            put("crise", crise.id)
-            put("origine", origine.take(300))
-            put("categorie", categorie)
-            put("date_evenement", isoUtc(quand))
-            put("cle_client", cle)
+        val brouillon = EntreeLocale(cle, propre, origine, categorie, quand, crise.id)
+        // Crise pas encore connue du serveur : l'entrée attend le rattachement (sinon refusée).
+        val entree = if (crise.aRattacher) brouillon.copy(enAttenteDeCrise = true) else {
+            val action = file.ajouter(ActionEnAttente.GENRE_DEPOT, CHEMIN_JOURNAL, corpsJournal(brouillon, crise.id).toString(),
+                                      "Main courante : ${propre.take(40)}")
+            brouillon.copy(action = action.id)
         }
-        val action = file.ajouter(ActionEnAttente.GENRE_DEPOT, CHEMIN_JOURNAL, corps.toString(), "Main courante : ${propre.take(40)}")
-        val entree = EntreeLocale(cle, propre, origine, categorie, quand, crise.id, action.id)
         _entrees.value = (listOf(entree) + _entrees.value).take(MAX_ENTREES)
         magasin.ecrire(FICHIER_ENTREES, json.encodeToString(ListSerializer(EntreeLocale.serializer()), _entrees.value))
         entree
     }
 
     /** Remise au serveur ? Vrai quand l'action n'est plus dans la file. */
-    fun remise(entree: EntreeLocale): Boolean = entree.action == null || file.actions.value.none { it.id == entree.action }
+    fun remise(entree: EntreeLocale): Boolean =
+        !entree.enAttenteDeCrise && (entree.action == null || file.actions.value.none { it.id == entree.action })
 
     suspend fun retenir(nom: String, reponseJson: String) =
         magasin.ecrire(FICHIER_COPIE + nom, json.encodeToString(Copie.serializer(), Copie(reponseJson, horloge())))
@@ -90,6 +127,8 @@ class PosteHorsLigne(
 
     companion object {
         const val CHEMIN_JOURNAL = "journal-collectivite/"
+        const val PREFIXE_LOCALE = "local-"
+        const val PREFIXE_RADIO = "radio:"
         const val MAX_ENTREES = 500
         private const val FICHIER_ENTREES = "pilotage-main-courante"
         private const val FICHIER_CRISE = "pilotage-crise"

@@ -61,10 +61,13 @@ fun EcranPreparerRadio(modele: ModeleApplication) {
         }
         Text("Équipe ${plan.nomEquipe} · @${plan.indicatif}" + (plan.nomCrise?.let { " · crise « $it »" } ?: " · hors crise"),
              style = MaterialTheme.typography.titleSmall)
+        // Canaux ouverts (03/12/2026) : clé tirée du nom, lisibles par qui connaît le nom.
+        Text("Canaux ouverts : pas de nom de personne ni d'adresse sur l'air.",
+             color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.bodySmall)
         modele.propositions.forEach { p ->
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp)) {
-                    Text("${LIBELLES[p.entree.role] ?: p.entree.role} : ${p.entree.nom}", style = MaterialTheme.typography.titleSmall)
+                    Text("${p.entree.libelle ?: LIBELLES[p.entree.role] ?: p.entree.role} : ${p.entree.nom}", style = MaterialTheme.typography.titleSmall)
                     if (p.dejaPresent != null) {
                         Text("Déjà sur la radio (emplacement ${p.dejaPresent}) : utilisé tel quel.", color = EnLigne, style = MaterialTheme.typography.bodySmall)
                     } else {
@@ -78,7 +81,7 @@ fun EcranPreparerRadio(modele: ModeleApplication) {
                                     DropdownMenuItem(
                                         text = { Text(libelle(i) + if (i in prisParAutres) " (déjà choisi)" else "") },
                                         enabled = i !in prisParAutres,
-                                        onClick = { ouvert = false; modele.choisirEmplacement(p.entree.role, i) })
+                                        onClick = { ouvert = false; modele.choisirEmplacement(p.entree.cleChoix, i) })
                                 }
                             }
                         }

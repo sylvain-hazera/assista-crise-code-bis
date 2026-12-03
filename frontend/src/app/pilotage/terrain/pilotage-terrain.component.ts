@@ -116,6 +116,10 @@ import { MiniCarteMarqueursComponent } from './mini-carte-marqueurs.component';
                   </select>
                   <button type="button" [disabled]="enCours === m.id || !choix.value" (click)="ranger(m, { equipe: choix.value })">Ranger</button>
                   <button type="button" class="secondaire" [disabled]="enCours === m.id" (click)="ranger(m, { classer: true })">Classer</button>
+                  @if (m.recu_radio; as r) {
+                    @if (r.envoye) { <span class="recu-fait">✓ reçu</span> }
+                    @else { <button type="button" class="secondaire" [disabled]="enCours === m.id" (click)="accuser(m)" title="Envoie « reçu » sur le canal radio">✓ Reçu</button> }
+                  }
                 </div>
               </li>
             }
@@ -183,6 +187,7 @@ import { MiniCarteMarqueursComponent } from './mini-carte-marqueurs.component';
     .texte-trier { display: flex; flex-direction: column; min-width: 0; flex: 1 1 240px; overflow-wrap: anywhere; }
     .actions-trier { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
     .actions-trier select { min-height: 40px; max-width: 100%; }
+    .recu-fait { font-size: .8rem; color: var(--ac-green-text, #1b6e3a); }
     .entete-marqueurs { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center;
       button { border-radius: 8px; padding: 8px 12px; min-height: 40px; font: inherit; font-weight: 600; cursor: pointer;
         background: transparent; color: inherit; border: 1px solid var(--ac-border, #d1d5db); } }
@@ -268,6 +273,12 @@ export class PilotageTerrainComponent {
   async ranger(m: MessageATrier, cible: { equipe?: string; classer?: boolean }): Promise<void> {
     this.enCours = m.id;
     try { await this.pilotage.ranger(m.id, cible); } finally { this.enCours = null; }
+  }
+
+  async accuser(m: MessageATrier): Promise<void> {
+    if (!m.recu_radio) return;
+    this.enCours = m.id;
+    try { await this.pilotage.accuserRadio(m.recu_radio.message); } finally { this.enCours = null; }
   }
 
   async prendre(a: MessageTerrainPilotage): Promise<void> {

@@ -99,6 +99,7 @@ export const ADMIN_ROUTES: Routes = [
   // Toute la carte du reseau radio. Separee de /admin/carte, qui ne garde du mesh que les
   // positions des intervenants en mission (demande du 10/11/2026).
   // APK « Pilotage » (01/12/2026) : jamais publique, téléchargée ici par les institutions.
+  { path: 'plan-emplacements', loadComponent: () => import('./plan-emplacements/plan-emplacements.component').then(m => m.PlanEmplacementsComponent), canActivate: [institutionalEffectiveGuard] },
   { path: 'application-pilotage', loadComponent: () => import('./application-pilotage/application-pilotage.component').then(m => m.ApplicationPilotageComponent), canActivate: [institutionalEffectiveGuard] },
   { path: 'carte-radio', loadComponent: () => import('./carte-radio/carte-radio.component').then(m => m.CarteRadioComponent), canActivate: [radioGuard] },
   // Les pages ci-dessous passent de `institutionalEffectiveGuard` a `radioGuard` : le critere

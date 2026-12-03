@@ -50,8 +50,9 @@ class TestParDefaut:
         alpha2 = Team.objects.create(name="Alpha", institution=adrasec)
         alpha.refresh_from_db(); alpha2.refresh_from_db()
         assert alpha.indicatif == "ALPH" and alpha2.indicatif == "ALP2"
-        assert alpha.canal_meshtastic.nom == "AC-ALPH" and alpha.canal_meshcore.nom == "AC-ALPH"
-        assert len(alpha.canal_meshtastic.psk_hex) == 32 and len(alpha.canal_meshcore.cle_partagee_hex) == 32
+        assert alpha.canal_meshtastic.nom == "acfralph" and alpha.canal_meshcore.nom == "#ac-fr-alph"
+        assert alpha.canal_meshcore.cle_partagee_hex == CanalMeshCore.derive_cle_publique("#ac-fr-alph")
+        assert alpha.canal_meshtastic.psk_hex == re_.cle_tiree_du_nom("acfralph")
         assert alpha.canal_meshtastic.psk_hex != alpha2.canal_meshtastic.psk_hex
         assert not alpha.canal_meshcore.sur_passerelle
 
@@ -76,8 +77,26 @@ class TestParDefaut:
         reponse = admin.patch(reverse("team-detail", args=[equipe.id]), {"indicatif": "CH1"}, format="json")
         assert reponse.status_code == 200, reponse.data
         equipe = Team.objects.get(pk=equipe.pk)
-        assert equipe.canal_meshtastic.nom == "AC-CH1"
+        assert equipe.canal_meshtastic.nom == "acfrch1"
         assert equipe.canal_meshcore.nom == "ADRA42"
+
+    def test_departement_de_l_institution_dans_le_nom(self):
+        itype, _ = InstitutionType.objects.get_or_create(code="COMMUNE", defaults={"libelle": "Commune"})
+        talence = Institution.objects.create(nom="Talence", type=itype, commune_code="33522")
+        equipe = Team.objects.create(name="Cuves", institution=talence)
+        equipe.refresh_from_db()
+        assert equipe.canal_meshcore.nom == "#ac-33-cuve"
+        assert equipe.canal_meshtastic.nom == "ac33cuve"
+
+    def test_ancien_canal_aleatoire_aligne_par_la_commande(self, adrasec):
+        from django.core.management import call_command
+        equipe = Team.objects.create(name="Golf", institution=adrasec)
+        canal = equipe.canal_meshcore
+        canal.nom, canal.cle_partagee_hex = "AC-GOLF", "11" * 16
+        canal.save()
+        call_command("aligner_canaux_equipe")
+        canal = CanalMeshCore.objects.get(pk=canal.pk)
+        assert canal.nom == "#ac-fr-golf" and canal.cle_partagee_hex == CanalMeshCore.derive_cle_publique("#ac-fr-golf")
 
     def test_equipe_desactivee_canal_par_defaut_inactif(self, adrasec):
         equipe = Team.objects.create(name="Delta", institution=adrasec)
@@ -168,7 +187,7 @@ class TestPersonnaliser:
         reponse = scene["chef"].delete(reverse("team-canal-radio", args=[scene["equipe"].id]) + "?protocole=MESHCORE")
         assert reponse.status_code == 200, reponse.data
         canal = CanalMeshCore.objects.get(equipe=scene["equipe"])
-        assert canal.nom == "AC-RADI" and not canal.personnalise and canal.cle_partagee_hex != CLE_ADRASEC
+        assert canal.nom == "#ac-fr-radi" and not canal.personnalise and canal.cle_partagee_hex != CLE_ADRASEC
 
     def test_un_membre_ne_personnalise_pas_mais_lit_ses_cles(self, scene):
         assert self._post(scene["membre"], scene["equipe"], protocole="MESHCORE", nom="X1").status_code == 403
@@ -176,7 +195,7 @@ class TestPersonnaliser:
         [entree] = scene["membre"].get(reverse("team-mes-canaux-radio")).data
         assert entree["indicatif"] == "RADI" and entree["meshcore"] == {
             "nom": "ADRA42", "cle_hex": CLE_ADRASEC, "version": re_.version(CanalMeshCore.objects.get(equipe=scene["equipe"]))}
-        assert entree["meshtastic"]["nom"] == "AC-RADI" and len(entree["meshtastic"]["psk_hex"]) == 32
+        assert entree["meshtastic"]["nom"] == "acfrradi" and len(entree["meshtastic"]["psk_hex"]) == 32
 
     def test_la_liste_des_equipes_ne_donne_jamais_la_cle(self, scene):
         self._post(scene["chef"], scene["equipe"], protocole="MESHCORE", nom="ADRA42", cle=CLE_ADRASEC)
@@ -219,13 +238,13 @@ class TestReprendre:
         assert reponse.status_code == 200, reponse.data
         interne = CanalMeshCore.objects.get(pk=scene["interne"].pk)
         assert interne.equipe_id == scene["equipe"].pk and interne.repris and interne.sur_passerelle
-        assert not CanalMeshCore.objects.filter(nom="AC-RELA").exists()
+        assert not CanalMeshCore.objects.filter(nom="#ac-fr-rela").exists()
         assert interne.provisions.count() == 1                       # rien à réinstaller sur la passerelle
 
         scene["chef"].delete(url + "?protocole=MESHCORE")
         interne.refresh_from_db()
         assert interne.equipe_id is None and interne.actif           # rendu à l'entité
-        assert CanalMeshCore.objects.get(equipe=scene["equipe"]).nom == "AC-RELA"
+        assert CanalMeshCore.objects.get(equipe=scene["equipe"]).nom == "#ac-fr-rela"
 
     def test_reprendre_un_canal_meshtastic(self, scene):
         reponse = scene["chef"].post(reverse("team-canal-radio", args=[scene["equipe"].id]),

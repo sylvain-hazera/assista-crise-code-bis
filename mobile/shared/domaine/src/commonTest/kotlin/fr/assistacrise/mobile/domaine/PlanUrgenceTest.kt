@@ -62,4 +62,14 @@ class PlanUrgenceTest {
         // Même encodage que le serveur (radio_equipe.lien_meshtastic), vérifié octet par octet.
         assertEquals("https://meshtastic.org/e/?add=true#ChsSEKurq6urq6urq6urq6urq6saB0FDLUFMUEgKCRIBARoEUml2ZQ", lien)
     }
+
+    @Test fun planDeLaStructureEtCanalSupplementaire() {
+        val equipePlan = EntreeUrgence("equipe", "#ac-33-cuve", "ab".repeat(16), emplacement = 3)
+        val adrasec = EntreeUrgence("structure", "ADRA42", "cd".repeat(16), emplacement = 4, libelle = "ADRASEC")
+        val p = PlanUrgence.proposer(listOf(equipePlan, adrasec), emptyList(), meshcore = false)
+        assertEquals(listOf(3, 4), p.map { it.emplacement })
+        // L'intervenant garde la main.
+        val choisi = PlanUrgence.proposer(listOf(equipePlan, adrasec), emptyList(), meshcore = false, choix = mapOf("structure:ADRA42" to 2))
+        assertEquals(listOf(3, 2), choisi.map { it.emplacement })
+    }
 }

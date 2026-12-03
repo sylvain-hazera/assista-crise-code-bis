@@ -6,8 +6,11 @@ déjà leurs canaux) », avec leur propre clé, ou en reprenant un canal déjà 
 passerelle de l'entité.
 
 - **Indicatif** : proposé depuis le nom à la création, unique dans l'environnement.
-- **Canal par défaut** : `AC-<INDICATIF>`, un par protocole (Meshtastic et MeshCore), clé
-  aléatoire de 16 octets, chiffrée au repos. Il vit sur les radios des membres (l'application
+- **Canal par défaut** (règle du 03/12/2026) : `#ac-<dép>-<indicatif>` en MeshCore,
+  `ac<dép><indicatif>` en Meshtastic, **clé tirée du nom** (SHA-256 de « #nom », 16 octets),
+  chiffrée au repos quand même. Choix de Sylvain : « ça permet de s'ouvrir à d'autres dans
+  l'urgence » ; qui connaît le nom rejoint le canal. Rien de personnel ne passe donc dessus.
+  (Avant le 03/12 : `AC-<INDICATIF>` à clé aléatoire, converti par `assurer_canaux`.) Il vit sur les radios des membres (l'application
   l'installe) ; il ne prend **pas** d'emplacement sur les radios des passerelles
   (`sur_passerelle` faux), qui le lisent en décodage logiciel.
 - **Personnalisé** : nom choisi, clé de la structure (`cle_fournie`, jamais régénérée par la
@@ -28,7 +31,6 @@ from django.db import transaction
 MESHTASTIC = "MESHTASTIC"
 MESHCORE = "MESHCORE"
 PROTOCOLES = (MESHTASTIC, MESHCORE)
-PREFIXE = "AC-"
 NOM_MESHTASTIC_MAX = 11   # octets, limite du firmware (ChannelSettings.name)
 NOM_MESHCORE_MAX = 31
 
@@ -77,8 +79,42 @@ def _nom_radio(nom, maximum):
     return compact[:maximum]
 
 
-def nom_par_defaut(equipe):
-    return _nom_radio(PREFIXE + (equipe.indicatif or "EQ"), NOM_MESHTASTIC_MAX)
+def departement_de(equipe):
+    """Le département de l'équipe (celui de son institution), en minuscules ; « fr » à défaut."""
+    institution = getattr(equipe, "institution", None)
+    dep = ((getattr(institution, "departement_code", None) or "") if institution else "").strip()
+    if not dep and institution is not None and getattr(institution, "commune_code", None):
+        code = institution.commune_code.strip()
+        dep = code[:3] if code.startswith("97") else code[:2]
+    return re.sub(r"[^0-9a-z]", "", dep.lower()) or "fr"
+
+
+def nom_par_defaut(equipe, protocole=MESHCORE):
+    """Nom du canal par défaut (03/12/2026, décision de Sylvain) : `#ac-<dép>-<indicatif>` en
+    MeshCore (31 octets au plus), `ac<dép><indicatif>` en Meshtastic (11 octets au plus). Le nom
+    suffit pour rejoindre le canal : sa clé en est tirée (`cle_tiree_du_nom`)."""
+    indicatif = _nom_radio((equipe.indicatif or "eq").lower(), NOM_MESHCORE_MAX).lower() or "eq"
+    dep = departement_de(equipe)
+    if protocole == MESHTASTIC:
+        return _nom_radio(f"ac{dep}{indicatif.replace('-', '').replace('_', '')}", NOM_MESHTASTIC_MAX).lower()
+    return f"#ac-{dep}-{indicatif}"[:NOM_MESHCORE_MAX]
+
+
+def est_ouvert(canal):
+    """Vrai si la clé du canal se déduit de son nom : lisible par qui connaît le nom."""
+    if canal is None:
+        return False
+    k = (cle(canal) or "").lower()
+    nom = canal.nom or ""
+    return bool(k) and k in {cle_tiree_du_nom(nom), hashlib.sha256(nom.encode("utf-8")).hexdigest()[:32]}
+
+
+def cle_tiree_du_nom(nom):
+    """La clé d'un canal ouvert (03/12/2026) : les 16 premiers octets du SHA-256 de « #nom »,
+    comme un canal `#nom` MeshCore (le firmware et CoreScope font de même). Même règle pour
+    Meshtastic (option a de Sylvain) : qui connaît le nom rejoint le canal, sans clé à transmettre.
+    Ces canaux sont donc lisibles par tous ceux qui connaissent le nom : rien de personnel dessus."""
+    return hashlib.sha256(("#" + (nom or "").lstrip("#")).encode("utf-8")).hexdigest()[:32]
 
 
 def modele(protocole):
@@ -107,18 +143,22 @@ def cle(canal):
     return (canal.psk_hex if isinstance(canal, CanalMeshtastic) else canal.cle_partagee_hex) or ""
 
 
+def _champ_cle(protocole):
+    return "psk_hex" if protocole == MESHTASTIC else "cle_partagee_hex"
+
+
 def _creer_par_defaut(equipe, protocole):
-    champs = dict(equipe=equipe, institution=equipe.institution, nom=nom_par_defaut(equipe),
+    nom = nom_par_defaut(equipe, protocole)
+    champs = dict(equipe=equipe, institution=equipe.institution, nom=nom,
                   actif=equipe.actif, environment=equipe.environment)
-    if protocole == MESHTASTIC:
-        champs["psk_hex"] = secrets.token_hex(16)
-    else:
-        champs["cle_partagee_hex"] = secrets.token_hex(16)
+    champs[_champ_cle(protocole)] = cle_tiree_du_nom(nom)
     return modele(protocole).objects.create(**champs)
 
 
 def assurer_canaux(equipe):
-    """Crée les canaux manquants ; un canal par défaut suit l'indicatif et l'état de l'équipe."""
+    """Crée les canaux manquants ; un canal par défaut suit l'indicatif, le département et l'état
+    de l'équipe, et sa clé suit son nom (03/12/2026 : ancien `AC-INDICATIF` à clé aléatoire
+    converti à la première occasion)."""
     for protocole in PROTOCOLES:
         canal = canal_de(equipe, protocole)
         if canal is None:
@@ -127,14 +167,20 @@ def assurer_canaux(equipe):
         if canal.personnalise:
             continue
         maj = {}
-        if canal.nom != nom_par_defaut(equipe):
-            maj["nom"] = nom_par_defaut(equipe)
+        nom = nom_par_defaut(equipe, protocole)
+        if canal.nom != nom:
+            maj["nom"] = nom
+        if cle(canal) != cle_tiree_du_nom(nom):
+            maj[_champ_cle(protocole)] = cle_tiree_du_nom(nom)
         if canal.actif != equipe.actif:
             maj["actif"] = equipe.actif
         if maj:
-            type(canal).objects.filter(pk=canal.pk).update(**maj)
+            if protocole == MESHCORE and (_champ_cle(protocole) in maj or "nom" in maj):
+                _retirer_des_passerelles(canal)
+            # Pas d'update() sur une clé chiffrée : on passe par save (le champ chiffre).
             for k, v in maj.items():
                 setattr(canal, k, v)
+            canal.save(update_fields=list(maj))
 
 
 def equipe_enregistree(sender, instance, raw=False, **kwargs):
@@ -438,6 +484,7 @@ def etat(equipe):
             "nom": canal.nom, "personnalise": canal.personnalise, "cle_fournie": canal.cle_fournie,
             "repris": canal.repris, "empreinte": empreinte(cle(canal)), "actif": canal.actif,
             "sur_passerelle": bool(getattr(canal, "sur_passerelle", False) or getattr(canal, "compagnon_id", None)),
+            "ouvert": est_ouvert(canal),
         }
     return sortie
 
@@ -480,6 +527,99 @@ def _canal_commune_meshcore(institution):
                                         actif=True, nom__startswith="#").order_by("date_creation").first()
 
 
+# ══ Plan d'emplacements de la structure (03/12/2026) ═══════════════════════════
+
+ROLES_PLATEFORME = ("crise", "equipe", "commune")
+EMPLACEMENT_MAX = {MESHTASTIC: 7, MESHCORE: 39}
+
+
+class PlanInvalide(ValueError):
+    pass
+
+
+def plan_emplacements(institution_id, protocole):
+    """{emplacements: {rôle: n}, supplementaires: [{libelle, emplacement, canal, canal_obj}]}.
+    Un canal supplémentaire supprimé ou désactivé est simplement ignoré."""
+    from .models import PlanEmplacements
+
+    vide = {"emplacements": {}, "supplementaires": []}
+    if not institution_id:
+        return vide
+    plan = PlanEmplacements.objects.filter(institution_id=institution_id, protocole=protocole).first()
+    if plan is None:
+        return vide
+    canaux = {str(c.pk): c for c in modele(protocole).objects.filter(
+        pk__in=[s.get("canal") for s in plan.supplementaires or [] if s.get("canal")], actif=True)}
+    supp = []
+    for s in plan.supplementaires or []:
+        c = canaux.get(str(s.get("canal")))
+        if c is not None:
+            supp.append({"libelle": s.get("libelle") or c.nom, "emplacement": s.get("emplacement"),
+                         "canal": str(c.pk), "canal_obj": c})
+    return {"emplacements": {k: v for k, v in (plan.emplacements or {}).items() if k in ROLES_PLATEFORME and v},
+            "supplementaires": supp}
+
+
+def canaux_de_la_structure(institution, protocole):
+    """Les canaux qu'une structure peut mettre dans son plan : les siens (repris de sa passerelle,
+    personnalisés), hors canaux d'équipe."""
+    m = modele(protocole)
+    qs = m.objects.filter(institution=institution, actif=True, equipe__isnull=True)
+    if any(f.name == "crise" for f in m._meta.get_fields()):
+        qs = qs.filter(crise__isnull=True)
+    return qs.order_by("nom")
+
+
+def enregistrer_plan(institution, protocole, emplacements, supplementaires):
+    """Valide puis enregistre le plan. Lève PlanInvalide avec un message lisible."""
+    from .models import PlanEmplacements
+
+    maximum = EMPLACEMENT_MAX[protocole]
+
+    def numero(v, quoi):
+        try:
+            n = int(v)
+        except (TypeError, ValueError):
+            raise PlanInvalide(f"{quoi} : numéro d'emplacement attendu.")
+        if n < 1 or n > maximum:
+            raise PlanInvalide(f"{quoi} : emplacement 1 à {maximum} (le 0 est le canal principal).")
+        return n
+
+    propres = {}
+    for role, v in (emplacements or {}).items():
+        if role not in ROLES_PLATEFORME:
+            raise PlanInvalide(f"Rôle inconnu : {role}.")
+        if v in (None, ""):
+            continue
+        propres[role] = numero(v, role)
+    autorises = {str(c.pk): c for c in canaux_de_la_structure(institution, protocole)}
+    supp = []
+    for s in supplementaires or []:
+        c = autorises.get(str(s.get("canal")))
+        if c is None:
+            raise PlanInvalide("Canal supplémentaire inconnu ou pas à cette structure.")
+        libelle = str(s.get("libelle") or c.nom)[:40]
+        supp.append({"libelle": libelle, "emplacement": numero(s.get("emplacement"), libelle), "canal": str(c.pk)})
+    pris = list(propres.values()) + [s["emplacement"] for s in supp]
+    if len(set(pris)) != len(pris):
+        raise PlanInvalide("Deux canaux ne peuvent pas aller dans le même emplacement.")
+    plan, _ = PlanEmplacements.objects.update_or_create(
+        institution=institution, protocole=protocole,
+        defaults={"emplacements": propres, "supplementaires": supp})
+    return plan
+
+
+def plan_en_dict(institution, protocole):
+    p = plan_emplacements(institution.pk, protocole)
+    return {
+        "protocole": protocole, "emplacement_max": EMPLACEMENT_MAX[protocole],
+        "emplacements": p["emplacements"],
+        "supplementaires": [{k: v for k, v in s.items() if k != "canal_obj"} for s in p["supplementaires"]],
+        "canaux_disponibles": [{"id": str(c.pk), "nom": c.nom, "ouvert": est_ouvert(c)}
+                               for c in canaux_de_la_structure(institution, protocole)],
+    }
+
+
 def plan_urgence(equipe, environnement):
     """Par protocole, les canaux à mettre en 5, 6, 7, avec leurs clés (hex)."""
     from .canaux_locaux import canal_commune, canaux_de_crise
@@ -495,13 +635,28 @@ def plan_urgence(equipe, environnement):
         mc_commune = _canal_commune_meshcore(equipe.institution)
     mt_equipe, mc_equipe = canal_de(equipe, MESHTASTIC), canal_de(equipe, MESHCORE)
 
-    def entree(role, canal):
+    plans = {p: plan_emplacements(equipe.institution_id, p) for p in PROTOCOLES}
+
+    def entree(protocole, role, canal, libelle=None, emplacement=None):
         if canal is None or not canal.actif:
             return None
-        return {"role": role, "nom": canal.nom, "cle_hex": cle(canal), "version": version(canal)}
+        e = {"role": role, "nom": canal.nom, "cle_hex": cle(canal), "version": version(canal)}
+        emplacement = emplacement or plans[protocole]["emplacements"].get(role)
+        if emplacement:
+            e["emplacement"] = emplacement
+        if libelle:
+            e["libelle"] = libelle
+        return e
 
-    meshtastic = [e for e in (entree("crise", mt_crise), entree("equipe", mt_equipe), entree("commune", mt_commune)) if e]
-    meshcore = [e for e in (entree("crise", mc_crise), entree("equipe", mc_equipe), entree("commune", mc_commune)) if e]
+    def liste(protocole, crise_, equipe_, commune_):
+        sortie = [entree(protocole, "crise", crise_), entree(protocole, "equipe", equipe_),
+                  entree(protocole, "commune", commune_)]
+        for s in plans[protocole]["supplementaires"]:
+            sortie.append(entree(protocole, "structure", s["canal_obj"], s["libelle"], s["emplacement"]))
+        return [e for e in sortie if e]
+
+    meshtastic = liste(MESHTASTIC, mt_crise, mt_equipe, mt_commune)
+    meshcore = liste(MESHCORE, mc_crise, mc_equipe, mc_commune)
     empreinte_plan = hashlib.sha256(repr((meshtastic, meshcore)).encode()).hexdigest()[:12]
     return {
         "equipe": str(equipe.pk), "nom_equipe": equipe.name, "indicatif": equipe.indicatif,

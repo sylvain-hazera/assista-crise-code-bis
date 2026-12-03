@@ -22,7 +22,14 @@ data class PlanUrgenceServeur(
 )
 
 @Serializable
-data class EntreeUrgence(val role: String, val nom: String, @SerialName("cle_hex") val cleHex: String = "", val version: String = "")
+data class EntreeUrgence(val role: String, val nom: String, @SerialName("cle_hex") val cleHex: String = "", val version: String = "",
+                         /** Emplacement choisi par la structure (plan d'emplacements, 03/12/2026), sinon celui de l'application. */
+                         val emplacement: Int? = null,
+                         /** Libellé d'un canal de la structure (rôle « structure »). */
+                         val libelle: String? = null) {
+    /** Clé du choix d'emplacement : le rôle, ou le canal pour les canaux de la structure (plusieurs). */
+    val cleChoix: String get() = if (role == "structure") "structure:$nom" else role
+}
 
 /** Un emplacement de la radio, tel qu'elle le décrit (clé comprise). `actif` faux = vide. */
 @Serializable
@@ -73,11 +80,12 @@ object PlanUrgence {
     fun proposer(entrees: List<EntreeUrgence>, table: List<CanalComplet>, meshcore: Boolean,
                  choix: Map<String, Int> = emptyMap(), total: Int = 40): List<Proposition> {
         val defaut = emplacementsParDefaut(meshcore, total)
-        return entrees.map { e ->
+        return entrees.mapNotNull { e ->
             val present = table.firstOrNull { memeCanal(it, e.nom, e.cleHex) }
             if (present != null) Proposition(e, present.index, null, null)
             else {
-                val i = choix[e.role] ?: defaut.getValue(e.role)
+                // Choix de l'intervenant, sinon plan de la structure, sinon défaut de l'application.
+                val i = choix[e.cleChoix] ?: e.emplacement?.takeIf { it in 1 until total } ?: defaut[e.role] ?: return@mapNotNull null
                 Proposition(e, null, i, table.firstOrNull { it.index == i && it.actif })
             }
         }

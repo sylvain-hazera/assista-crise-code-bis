@@ -379,6 +379,12 @@ class Crisis(EnvironmentScopedModel):
     # La crise elle-même reste : sa main courante, ses rapports, ses biens sinistrés et ses
     # dossiers de relogement vivent bien au-delà de trente jours.
     donnees_habitants_purgees_le = models.DateTimeField(null=True, blank=True)
+    #: Code court annoncé sur la radio (« C-7K3Q », 03/12/2026, core/crises_radio.py) : permet à
+    #: une tablette sans data de reconnaître la crise et de s'y rattacher au retour du réseau.
+    code_radio = models.CharField(max_length=8, null=True, blank=True, unique=True)
+    #: Crise créée hors ligne par une tablette de pilotage : son identifiant local, pour que la
+    #: remontée soit idempotente (crises/rattacher/).
+    cle_client = models.CharField(max_length=64, null=True, blank=True, unique=True)
 
     # Clôture en deux temps (core/cloture_crise.py) : proposée, puis effective sept jours plus
     # tard, le temps que chacun récupère son rapport. Vides tant que rien n'est proposé.
@@ -10124,6 +10130,40 @@ class EmplacementCompagnonMeshCore(models.Model):
         return f"{self.compagnon_id} [{self.canal_idx}] {self.nom}"
 
 
+class PlanEmplacements(models.Model):
+    """Le plan d'emplacements d'une structure (03/12/2026, décision de Sylvain : « les
+    emplacements doivent être au choix et en lien avec la passerelle, on doit pouvoir mapper sur
+    des canaux personnalisés »).
+
+    Par institution et par protocole :
+
+    - `emplacements` : {rôle : numéro} pour les rôles de la plateforme (« crise », « equipe »,
+      « commune ») ; un rôle absent garde l'emplacement par défaut de l'application (Meshtastic
+      5/6/7, MeshCore les trois derniers) ;
+    - `supplementaires` : [{libelle, emplacement, canal}] : des canaux de la structure (un canal
+      repris de sa passerelle, un canal ADRASEC…) que chaque radio de membre reçoit en plus, au
+      numéro choisi. `canal` est l'id d'un CanalMeshtastic / CanalMeshCore de l'institution :
+      la clé reste dans le canal (chiffrée), jamais recopiée ici.
+
+    Servi aux radios des membres par `radio_equipe.plan_urgence` ; changer le plan change sa
+    version, l'application réaligne la radio et le pilotage voit qui est à jour."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    institution = models.ForeignKey("Institution", on_delete=models.CASCADE, related_name="plans_emplacements")
+    protocole = models.CharField(max_length=10, choices=[("MESHTASTIC", "Meshtastic"), ("MESHCORE", "MeshCore")])
+    emplacements = models.JSONField(default=dict, blank=True)
+    supplementaires = models.JSONField(default=list, blank=True)
+    modifie_le = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['institution', 'protocole'], name='plan_emplacements_unique'),
+        ]
+
+    def __str__(self):
+        return f"Plan {self.protocole} de {self.institution_id}"
+
+
 class TypeSalonEquipe(models.TextChoices):
     """Les deux salons que porte toute équipe.
 
@@ -10352,6 +10392,9 @@ class SessionRelaisNavigateur(EnvironmentScopedModel):
     # pas `fermee_le` : une fermeture propre est l'exception, pas la règle.
     dernier_contact = models.DateTimeField(auto_now_add=True, db_index=True)
 
+    #: Le relais sait émettre un paquet de canal MeshCore construit par le serveur (03/12/2026,
+    #: annoncé à chaque battement) : alors seulement le serveur lui confie des paquets bruts.
+    emission_brute = models.BooleanField(default=False)
     fermee_le = models.DateTimeField(null=True, blank=True)
     motif_fermeture = EncryptedTextField(max_length=120, blank=True)
 
@@ -10434,6 +10477,11 @@ class MessageCanalMeshCore(EnvironmentScopedModel):
     echo_le = models.DateTimeField(null=True, blank=True)
     echo_sauts = models.PositiveSmallIntegerField(null=True, blank=True)
     echo_relais = models.JSONField(default=list, blank=True)
+    #: Bouton « Reçu » (03/12/2026) : référence courte de chaque trame du message (4 hex de
+    #: l'empreinte de `cle_radio`, calculable par tout récepteur) et accusés reçus
+    #: [{nom, le}] (« ✓ R-a3f2 » sur le même canal, core/accuses_radio.py).
+    references_radio = models.JSONField(default=list, blank=True)
+    accuses = models.JSONField(default=list, blank=True)
     date_creation = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):

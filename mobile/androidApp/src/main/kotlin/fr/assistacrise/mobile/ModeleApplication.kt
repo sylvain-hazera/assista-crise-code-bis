@@ -69,6 +69,8 @@ enum class Ecran {
     CONNEXION, INSCRIPTION, MISSIONS, EQUIPES, MESSAGERIE, CARTE, AIDE, DEPOT, COMPTE,
     /** APK pilotage (01/12/2026) : le pilotage (page web, ou situation hors ligne) et la main courante. */
     PILOTAGE, MAIN_COURANTE,
+    /** APK pilotage (03/12/2026) : crises à proximité, créer, rejoindre, rattacher. */
+    CRISES_PILOTAGE,
     NOTIFICATIONS, NOTIFICATION, DISPONIBILITES, FICHE, INTERVENTIONS, DOSSIER,
     SCANNER, VERDICT, MOBILISATIONS, MON_COMPTE, DEGATS, RADIO_AVANCEE, RADIO_CONVERSATION, PREPARER_RADIO,
     MANIFESTATIONS, VEILLE, RELEVE,
@@ -91,6 +93,9 @@ class ModeleApplication(private val app: Application) : ViewModel() {
     // --- APK pilotage (01/12/2026) ---------------------------------------------------------
     val postePilotage get() = app.postePilotage
     val posteHorsLigne get() = app.posteHorsLigne
+    val crisesPilotage get() = app.crisesPilotage
+    /** Position de la tablette (dernière connue), pour les crises à proximité. */
+    fun positionDuPoste(): Pair<Double, Double>? = dernierePosition()
     val fileActions get() = app.file.actions
     /** La page /pilotage du serveur joint : le central, ou le satellite du site. */
     fun urlPilotage(): String = (app.serveur.satellite.value?.url?.trimEnd('/') ?: BuildConfig.URL_SITE.trimEnd('/'))
@@ -1457,6 +1462,16 @@ class ModeleApplication(private val app: Application) : ViewModel() {
     fun reactionRadioPossible(cle: String, m: fr.assistacrise.mobile.domaine.MessageConversationRadio) = app.messagerieRadio.reactionPossible(cle, m)
 
     /** Renvoie un message radio non remis (28/11/2026). */
+    /** Bouton « Reçu » (03/12/2026) : « ✓ R-xxxx » sur le canal du message. */
+    fun recuPossible(cle: String, m: fr.assistacrise.mobile.domaine.MessageConversationRadio): Boolean =
+        app.messagerieRadio.recuPossible(cle, m)
+
+    fun accuserALaRadio(cle: String, m: fr.assistacrise.mobile.domaine.MessageConversationRadio) {
+        viewModelScope.launch {
+            if (!app.messagerieRadio.accuserReception(cle, m)) message = "La radio n'a pas pris le « reçu » (radio déconnectée ?)."
+        }
+    }
+
     fun renvoyerALaRadio(cle: String, m: fr.assistacrise.mobile.domaine.MessageConversationRadio) {
         viewModelScope.launch {
             if (!app.messagerieRadio.renvoyer(cle, m)) message = "La radio n'a pas pris le message (radio déconnectée, ou contact inconnu)."
