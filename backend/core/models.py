@@ -9721,6 +9721,10 @@ class CompagnonMeshCore(EnvironmentScopedModel):
     derniere_batterie_niveau = models.PositiveIntegerField(null=True, blank=True)
     derniere_batterie_date = models.DateTimeField(null=True, blank=True)
 
+    #: La radio a refusé l'émission brute (`CMD_SEND_RAW_PACKET`, firmware avant v1.16) : ses
+    #: messages de canal repassent par un emplacement installé (03/12/2026, core/emission_meshcore.py).
+    brut_refuse = models.BooleanField(default=False)
+
     date_creation = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
@@ -10095,6 +10099,31 @@ class CanalMeshCoreObsolete(EnvironmentScopedModel):
         return f"Slot {self.canal_idx} de {self.compagnon_id} à libérer après {self.supprimer_apres}"
 
 
+class EmplacementCompagnonMeshCore(models.Model):
+    """Ce qu'une radio de passerelle a réellement dans ses emplacements de canal (03/12/2026),
+    relu par le pont à chaque session. Sert au ménage : un emplacement dont la clé ne correspond à
+    aucun canal connu est un orphelin (reste d'un canal recréé ou supprimé), que le gestionnaire
+    peut faire libérer. La clé elle-même n'est jamais gardée : seulement son empreinte (8 premiers
+    octets du SHA-256), assez pour la reconnaître parmi les canaux connus."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    compagnon = models.ForeignKey("CompagnonMeshCore", on_delete=models.CASCADE, related_name="emplacements")
+    canal_idx = models.PositiveSmallIntegerField()
+    nom = models.CharField(max_length=64, blank=True)
+    empreinte_cle = models.CharField(max_length=16, blank=True)
+    releve_le = models.DateTimeField()
+    liberation_demandee = models.BooleanField(default=False)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['compagnon', 'canal_idx'], name='emplacement_compagnon_idx_unique'),
+        ]
+        ordering = ['canal_idx']
+
+    def __str__(self):
+        return f"{self.compagnon_id} [{self.canal_idx}] {self.nom}"
+
+
 class TypeSalonEquipe(models.TextChoices):
     """Les deux salons que porte toute équipe.
 
@@ -10398,6 +10427,13 @@ class MessageCanalMeshCore(EnvironmentScopedModel):
     #: HMAC : un message entendu par plusieurs relais ou plusieurs radios n'est enregistré qu'une
     #: fois (24/11/2026).
     empreinte_radio = models.CharField(max_length=64, null=True, blank=True, db_index=True, editable=False)
+    #: Émission brute (03/12/2026) : empreintes des paquets émis (un par morceau,
+    #: `emission_meshcore.empreinte_paquet`), et l'écho de ces paquets entendu par nos passerelles
+    #: ou les observateurs : première fois, plus grand nombre de sauts, préfixes des relais vus.
+    empreintes_paquets = models.JSONField(default=list, blank=True)
+    echo_le = models.DateTimeField(null=True, blank=True)
+    echo_sauts = models.PositiveSmallIntegerField(null=True, blank=True)
+    echo_relais = models.JSONField(default=list, blank=True)
     date_creation = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):

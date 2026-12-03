@@ -199,3 +199,10 @@
 
 .empty { color: var(--ac-text-subtle, #9ca3af); font-size: .85rem; }
 .error-message { color: var(--ac-red-text, #dc3545); margin-bottom: 1rem; }
+
+// Écho d'un message émis (03/12/2026) : discret, sous le statut.
+.message-echo {
+  font-size: 0.75rem;
+  color: var(--ac-green-text, #1b6e3a);
+  margin-top: 0.1rem;
+}

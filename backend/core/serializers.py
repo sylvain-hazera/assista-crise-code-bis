@@ -5043,9 +5043,10 @@ class MessageCanalMeshCoreSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = MessageCanalMeshCore
-        exclude = ['empreinte_radio']
-        # Modifiables par le PATCH du pont (même piège que MessageMeshLogSerializer).
-        read_only_fields = ['expediteur']
+        exclude = ['empreinte_radio', 'empreintes_paquets']
+        # Modifiables par le PATCH du pont (même piège que MessageMeshLogSerializer). L'écho
+        # (03/12/2026) ne s'écrit que par les trames entendues (core/echos_meshcore.py).
+        read_only_fields = ['expediteur', 'echo_le', 'echo_sauts', 'echo_relais']
 
     def get_expediteur_nom(self, obj):
         if not obj.expediteur_id:

@@ -320,4 +320,17 @@ export class MeshcoreCanauxComponent implements OnInit, OnDestroy, AfterViewChec
   statutLibelle(statut: StatutMessageMesh): string {
     return { EN_ATTENTE: 'En attente d\'envoi', ENVOYE: 'Envoyé (accusé de réception reçu)', RECU: 'Reçu', ECHEC: 'Échec de l\'envoi' }[statut];
   }
+
+  /** Écho d'un message de canal émis (03/12/2026) : « Relayé · 2 sauts », ou rien. */
+  libelleEcho(m: object): string | null {
+    const e = m as { echo_le?: string | null; echo_sauts?: number | null };
+    if (!e.echo_le) return null;
+    const n = e.echo_sauts ?? 0;
+    return n ? `Relayé · ${n} ${n > 1 ? 'sauts' : 'saut'}` : 'Relayé';
+  }
+
+  titreEcho(m: object): string {
+    const relais = (m as { echo_relais?: string[] }).echo_relais ?? [];
+    return relais.length ? `Relais : ${relais.join(', ')}` : 'Entendu revenir sur le réseau';
+  }
 }

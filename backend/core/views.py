@@ -21282,6 +21282,15 @@ class CompagnonMeshCoreViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelView
         if self.action in ('canaux_a_provisionner', 'canaux_pour_decodage_logiciel',
                            'rapporter_observations', 'rapporter_traceroute', 'rapporter_statistiques'):
             return [EstComptePont()]
+        # 03/12/2026 : émission brute et ménage des emplacements. Le pont rapporte, le gestionnaire
+        # consulte et demande une libération (jamais en zone DEMO).
+        if self.action in ('signaler_brut_refuse', 'rapporter_emplacements', 'emplacements_a_liberer',
+                           'rapporter_emplacement_libere'):
+            return [EstComptePont()]
+        if self.action == 'emplacements':
+            return [IsInstitutionalActor()]
+        if self.action == 'liberer_emplacement':
+            return [IsInstitutionalActor(), DenyInDemo()]
         # `rapporter_etat`, `signaler_canaux_detectes`, `canaux_a_liberer`,
         # `rapporter_canal_libere`, `rapporter_batterie`, `traceroutes_a_executer`,
         # `rapporter_traceroute` : appelés par le service-pont (compte de service authentifié,
@@ -21686,6 +21695,17 @@ class CompagnonMeshCoreViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelView
         habilité à appeler set_channel."""
         compagnon = self.get_object()
         canaux = _canaux_meshcore_du_compagnon(compagnon).exclude(provisions__compagnon=compagnon)
+        if compagnon.brut_refuse:
+            # Radio sans émission brute (03/12/2026) : un canal qui a un message à émettre et
+            # n'est installé nulle part l'est sur elle, comme avant l'émission brute.
+            attente = CanalMeshCore.objects.filter(
+                actif=True, provisions__isnull=True, messages__direction=DirectionMessageMesh.SORTANT,
+                messages__statut=StatutMessageMesh.EN_ATTENTE,
+                messages__date_creation__gte=timezone.now() - FRAICHEUR_EMISSION_BRUTE,
+            )
+            if compagnon.institution_id:
+                attente = attente.filter(Q(institution_id=compagnon.institution_id) | Q(institution__isnull=True))
+            canaux = (canaux | attente).distinct()
         return Response([
             {"id": str(c.id), "nom": c.nom, "cle_partagee_hex": c.cle_partagee_hex}
             for c in canaux
@@ -21831,6 +21851,72 @@ class CompagnonMeshCoreViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelView
             {"id": str(o.id), "canal_idx": o.canal_idx}
             for o in a_liberer
         ])
+
+    @action(detail=True, methods=['post'], url_path='signaler-brut-refuse')
+    def signaler_brut_refuse(self, request, pk=None):
+        """La radio a répondu « commande inconnue » à l'émission brute (firmware avant v1.16) :
+        ses messages de canal repassent par un emplacement installé (03/12/2026)."""
+        compagnon = self.get_object()
+        if not compagnon.brut_refuse:
+            CompagnonMeshCore.objects.filter(pk=compagnon.pk).update(brut_refuse=True)
+            logger.warning("Radio %s : émission brute refusée par le firmware, repli sur les emplacements.", compagnon.nom)
+        return Response({"ok": True})
+
+    @action(detail=True, methods=['post'], url_path='rapporter-emplacements')
+    def rapporter_emplacements(self, request, pk=None):
+        """Le relevé des emplacements de la radio, par le pont à chaque session :
+        `{"emplacements": [{canal_idx, nom, empreinte_cle}]}` (empreinte, jamais la clé)."""
+        from .emplacements_meshcore import enregistrer_releve
+
+        compagnon = self.get_object()
+        emplacements = request.data.get('emplacements')
+        if not isinstance(emplacements, list):
+            return Response({"detail": "emplacements : une liste est attendue."}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({"enregistres": enregistrer_releve(compagnon, emplacements[:255], timezone.now())})
+
+    @action(detail=True, methods=['get'], url_path='emplacements')
+    def emplacements(self, request, pk=None):
+        """Les emplacements de la radio, classés : connu, public, doublon, orphelin."""
+        from .emplacements_meshcore import classer
+
+        return Response(classer(self.get_object()))
+
+    @action(detail=True, methods=['post'], url_path='liberer-emplacement')
+    def liberer_emplacement(self, request, pk=None):
+        """Demande la libération d'un emplacement doublon ou orphelin (le pont l'efface à son
+        prochain tour). Un canal connu ou public ne se libère pas d'ici."""
+        from .emplacements_meshcore import LIBERABLES, classer
+
+        compagnon = self.get_object()
+        try:
+            idx = int(request.data.get('canal_idx'))
+        except (TypeError, ValueError):
+            return Response({"detail": "canal_idx manquant."}, status=status.HTTP_400_BAD_REQUEST)
+        ligne = next((e for e in classer(compagnon) if e["canal_idx"] == idx), None)
+        if ligne is None:
+            return Response({"detail": "Emplacement inconnu sur cette radio."}, status=status.HTTP_404_NOT_FOUND)
+        if ligne["statut"] not in LIBERABLES:
+            return Response({"detail": "Seuls les emplacements en double ou orphelins se libèrent ici."},
+                            status=status.HTTP_400_BAD_REQUEST)
+        compagnon.emplacements.filter(canal_idx=idx).update(liberation_demandee=True)
+        logger.info("Libération de l'emplacement %s de %s demandée par %s.", idx, compagnon.nom, request.user.pk)
+        return Response({"ok": True})
+
+    @action(detail=True, methods=['get'], url_path='emplacements-a-liberer')
+    def emplacements_a_liberer(self, request, pk=None):
+        compagnon = self.get_object()
+        return Response([{"canal_idx": e.canal_idx, "empreinte_cle": e.empreinte_cle}
+                         for e in compagnon.emplacements.filter(liberation_demandee=True)])
+
+    @action(detail=True, methods=['post'], url_path='rapporter-emplacement-libere')
+    def rapporter_emplacement_libere(self, request, pk=None):
+        compagnon = self.get_object()
+        try:
+            idx = int(request.data.get('canal_idx'))
+        except (TypeError, ValueError):
+            return Response({"detail": "canal_idx manquant."}, status=status.HTTP_400_BAD_REQUEST)
+        compagnon.emplacements.filter(canal_idx=idx).delete()
+        return Response({"ok": True})
 
     @action(detail=True, methods=['post'], url_path='rapporter-canal-libere')
     def rapporter_canal_libere(self, request, pk=None):
@@ -22134,6 +22220,91 @@ def _provision_designee(canal):
         )
     candidates = [p for p in canal.provisions.all() if p.compagnon.actif]
     return min(candidates, key=rang) if candidates else None
+
+
+#: Émission brute (03/12/2026) : seulement les messages récents. Un message resté bloqué des
+#: jours (canal jamais installé, avant l'émission brute) ne part pas d'un coup sur l'air.
+FRAICHEUR_EMISSION_BRUTE = datetime.timedelta(minutes=30)
+#: Région des paquets construits ici : celle que le proxy impose à la radio (PROXY_REGION_IMPOSEE).
+REGION_EMISSION_MESHCORE = os.environ.get("MESHCORE_REGION_EMISSION", "fr").strip().lstrip("#").lower()
+
+
+def _emetteur_brut(canal, compagnons):
+    """La radio qui émet en brut un message de ce canal : une radio active qui accepte l'émission
+    brute, de l'institution du canal ou sans institution (radio centrale) ; même ordre que
+    `_provision_designee`, pour que tous les ponts fassent le même choix et qu'un seul émette."""
+    institution_id = canal.institution_id
+
+    def rang(c):
+        return (c.dernier_etat != 'CONNECTE', not (institution_id and c.institution_id == institution_id),
+                not c.principal, str(c.id))
+    # Une radio tenue par un relais (navigateur, APK) ne lit pas encore la file des canaux
+    # MeshCore : seules les radios des ponts émettent en brut (03/12/2026).
+    candidats = [c for c in compagnons if c.actif and not c.brut_refuse
+                 and c.connexion_type != MeshCoreConnexionType.NAVIGATEUR
+                 and (not c.institution_id or c.institution_id == institution_id)]
+    return min(candidats, key=rang) if candidats else None
+
+
+def _cle_canal_meshcore(canal):
+    """La clé d'un canal (16 octets) : celle en base, sinon tirée du nom pour un canal `#nom`."""
+    from .decodeur_meshcore import deriver_cle_canal
+
+    cle_hex = (canal.cle_partagee_hex or "").strip()
+    if len(cle_hex) == 32:
+        try:
+            return bytes.fromhex(cle_hex)
+        except ValueError:
+            return None
+    if canal.nom.startswith("#"):
+        return deriver_cle_canal(canal.nom)
+    return None
+
+
+def _messages_bruts_meshcore(queryset, compagnon_id, canal_id=None):
+    """Les messages que CETTE radio émet en brut, un paquet par morceau, avec son empreinte
+    (gardée sur le message pour reconnaître l'écho). L'horodatage est celui de la création du
+    message : un message resservi donne le même paquet, donc la même empreinte."""
+    from .emission_meshcore import MessageTropLong, empreinte_paquet, paquet_canal
+
+    compagnons = list(CompagnonMeshCore.objects.filter(actif=True))
+    moi = next((c for c in compagnons if str(c.id) == str(compagnon_id)), None)
+    if moi is None or moi.brut_refuse:
+        return []
+    qs = queryset.filter(
+        direction=DirectionMessageMesh.SORTANT, statut=StatutMessageMesh.EN_ATTENTE,
+        date_creation__gte=timezone.now() - FRAICHEUR_EMISSION_BRUTE,
+    ).exclude(canal__provisions__compagnon__actif=True).exclude(
+        canal__nom="Public").select_related('canal__institution', 'expediteur')
+    if canal_id:
+        qs = qs.filter(canal_id=canal_id)
+    sortie = []
+    for m in qs:
+        emetteur = _emetteur_brut(m.canal, compagnons)
+        if emetteur is None or emetteur.id != moi.id:
+            continue
+        cle = _cle_canal_meshcore(m.canal)
+        # Le Public a toujours son emplacement 0 : jamais en brut (clé comparée ici, la colonne
+        # étant chiffrée en base).
+        if cle is None or cle.hex() == CanalMeshCore.SECRET_PUBLIC_PAR_DEFAUT:
+            continue
+        prefixe = _prefixe_expediteur_mesh_sortant(m.expediteur, m.canal.institution)
+        budget = max(40, MESHCORE_MAX_OCTETS - len(prefixe.encode("utf-8")) - 2)
+        horodatage = int(m.date_creation.timestamp())
+        envois = []
+        for morceau in _decouper_message_mesh(m.contenu, budget):
+            try:
+                paquet = paquet_canal(cle, prefixe, morceau, horodatage, REGION_EMISSION_MESHCORE)
+            except MessageTropLong:
+                logger.warning("Message de canal %s : morceau trop long pour un paquet, ignoré.", m.id)
+                continue
+            envois.append((morceau, paquet.hex(), empreinte_paquet(paquet)))
+        empreintes = [e for _, _, e in envois]
+        if empreintes and m.empreintes_paquets != empreintes:
+            MessageCanalMeshCore.objects.filter(pk=m.pk).update(empreintes_paquets=empreintes)
+        sortie += [{"id": str(m.id), "contenu": morceau, "paquet_hex": paquet_hex, "empreinte": empreinte}
+                   for morceau, paquet_hex, empreinte in envois]
+    return sortie
 
 
 def _environnement_message_canal(request, direction, canal):
@@ -22775,6 +22946,10 @@ class MessageCanalMeshCoreViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelV
             prefixe = _prefixe_expediteur_mesh_sortant(m.expediteur, m.canal.institution)
             for morceau in _decouper_message_mesh(f"{prefixe} : {m.contenu}", MESHCORE_MAX_OCTETS):
                 resultat.append({"id": str(m.id), "contenu": morceau, "canal_idx": provision.canal_idx})
+        # Canaux installés sur aucune radio de passerelle (canaux d'équipe par défaut, 03/12/2026) :
+        # paquet construit ici, émis tel quel par la radio (`paquet_hex`, CMD_SEND_RAW_PACKET).
+        # Un pont d'avant ce changement ignore ces entrées (pas de canal_idx).
+        resultat += _messages_bruts_meshcore(self.get_queryset(), compagnon_id, canal_id)
         return Response(resultat)
 
 

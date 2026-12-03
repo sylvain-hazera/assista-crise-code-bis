@@ -181,6 +181,9 @@
               <button type="button" class="btn-secondary-sm" [disabled]="tracerouteEnCours === c.id" (click)="lancerTraceroute(c)" title="Diagnostic du chemin radio (répéteurs traversés, SNR par saut)">
                 {{ tracerouteEnCours === c.id ? 'En cours…' : 'Traceroute' }}
               </button>
+              <button type="button" class="btn-secondary-sm" (click)="voirEmplacements(c)" title="Les canaux enregistrés dans la radio, et le ménage des emplacements inutiles">
+                Emplacements
+              </button>
             </td>
             <td><button type="button" class="btn-danger-sm" (click)="supprimer(c)">Supprimer</button></td>
           </tr>
@@ -227,6 +230,46 @@
           </tr>
         } @empty {
           <tr><td colspan="3" class="empty">Pas encore de résultat.</td></tr>
+        }
+      </tbody>
+    </table>
+  </div>
+}
+
+@if (emplacementsRadio) {
+  <div class="table-wrapper">
+    <h3>Emplacements de canal de {{ emplacementsRadio.nom }}</h3>
+    <p class="page-hint">
+      Relus par le pont à chaque connexion. Les canaux d'équipe n'ont plus besoin d'emplacement sur
+      une passerelle : elle les lit et y écrit sans les installer. Un emplacement <strong>orphelin</strong>
+      garde une clé qu'Assista-Crise ne connaît plus (reste d'un ancien canal) ; un <strong>doublon</strong>
+      répète un emplacement plus bas.
+    </p>
+    @if (emplacementsErreur) {
+      <p class="error-message">{{ emplacementsErreur }}</p>
+    }
+    <table class="data-table">
+      <thead>
+        <tr><th>N°</th><th>Nom dans la radio</th><th>État</th><th></th></tr>
+      </thead>
+      <tbody>
+        @for (e of emplacements; track e.canal_idx) {
+          <tr>
+            <td>{{ e.canal_idx }}</td>
+            <td>{{ e.nom || '(sans nom)' }}</td>
+            <td>
+              <span class="statut-emplacement" [class]="'statut-emplacement statut-' + e.statut">{{ libelleStatutEmplacement(e) }}</span>
+            </td>
+            <td>
+              @if (e.liberation_demandee) {
+                <span class="page-hint">Effacement en cours…</span>
+              } @else if (e.statut === 'orphelin' || e.statut === 'doublon') {
+                <button type="button" class="btn-danger-sm" [disabled]="liberationEnCours === e.canal_idx" (click)="libererEmplacement(e)">Libérer</button>
+              }
+            </td>
+          </tr>
+        } @empty {
+          <tr><td colspan="4" class="empty">{{ emplacementsChargement ? 'Chargement…' : 'Pas encore de relevé : le pont relit la radio à sa prochaine connexion.' }}</td></tr>
         }
       </tbody>
     </table>

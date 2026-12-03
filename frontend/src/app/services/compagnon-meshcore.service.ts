@@ -6,6 +6,17 @@ import { environment } from '../../environments/environment';
 import { CompagnonMeshCore } from '../shared/models/compagnon-meshcore.model';
 import { CanalMeshCoreDetecte } from '../shared/models/canal-meshcore.model';
 
+/** Un emplacement de canal de la radio, tel que le pont l'a relu (03/12/2026). */
+export interface EmplacementRadio {
+  canal_idx: number;
+  nom: string;
+  statut: 'connu' | 'public' | 'doublon' | 'orphelin';
+  canal: string | null;
+  canal_nom: string | null;
+  liberation_demandee: boolean;
+  releve_le: string;
+}
+
 @Injectable({ providedIn: 'root' })
 export class CompagnonMeshCoreService {
 
@@ -38,6 +49,16 @@ export class CompagnonMeshCoreService {
 
   update(id: string, data: Partial<CompagnonMeshCore>): Observable<CompagnonMeshCore> {
     return this.http.patch<CompagnonMeshCore>(`${this.url}/${id}/`, data);
+  }
+
+  /** Les emplacements de canal de la radio, classés (connu, public, doublon, orphelin). */
+  emplacements(id: string): Observable<EmplacementRadio[]> {
+    return this.http.get<EmplacementRadio[]>(`${this.url}/${id}/emplacements/`);
+  }
+
+  /** Demande au pont d'effacer un emplacement en double ou orphelin, à son prochain passage. */
+  libererEmplacement(id: string, canalIdx: number): Observable<{ ok: boolean }> {
+    return this.http.post<{ ok: boolean }>(`${this.url}/${id}/liberer-emplacement/`, { canal_idx: canalIdx });
   }
 
   delete(id: string): Observable<void> {

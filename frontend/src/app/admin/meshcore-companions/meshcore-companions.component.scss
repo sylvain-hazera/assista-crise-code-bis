@@ -202,3 +202,16 @@
     &:disabled { opacity: .5; cursor: not-allowed; }
   }
 }
+
+// Emplacements de canal de la radio (03/12/2026) : l'état se lit d'un coup d'œil.
+.statut-emplacement {
+  display: inline-block;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  border: 1px solid currentColor;
+}
+.statut-connu { color: var(--ac-green-text, #1b6e3a); background: var(--ac-green-bg, #ecfdf3); }
+.statut-public { color: var(--ac-blue-text, #1e40af); background: var(--ac-blue-bg, #eff6ff); }
+.statut-doublon { color: var(--ac-orange-text, #92400e); background: var(--ac-orange-bg, #fff7ed); }
+.statut-orphelin { color: var(--ac-red-text, #b42318); background: var(--ac-red-bg, #fef2f2); }

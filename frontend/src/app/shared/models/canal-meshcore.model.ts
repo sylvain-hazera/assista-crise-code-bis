@@ -34,6 +34,10 @@ export interface MessageCanalMeshCore {
   statut: StatutMessageMesh;
   erreur?: string | null;
   date_creation: string;
+  /** Écho de nos messages émis (03/12/2026) : entendu revenir par les relais. */
+  echo_le?: string | null;
+  echo_sauts?: number | null;
+  echo_relais?: string[];
 }
 
 /** Canal dont un companion capte le trafic radio (paquet GRP_TXT, hash de clé toujours présent

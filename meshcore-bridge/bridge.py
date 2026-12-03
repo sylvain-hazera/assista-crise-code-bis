@@ -17,6 +17,7 @@ dossier et la branche git dédiée.
 
 import asyncio
 import hashlib
+import time
 import json
 import logging
 import os
@@ -441,6 +442,22 @@ class DjangoClient:
             "POST", f"/compagnons-meshcore/{compagnon_id}/rapporter-canal-libere/",
             json={"id": obsolete_id},
         )
+
+    async def signaler_brut_refuse(self, compagnon_id):
+        """La radio ne connaît pas l'émission brute (03/12/2026) : repli sur les emplacements."""
+        await self._request("POST", f"/compagnons-meshcore/{compagnon_id}/signaler-brut-refuse/", json={})
+
+    async def rapporter_emplacements(self, compagnon_id, emplacements):
+        await self._request("POST", f"/compagnons-meshcore/{compagnon_id}/rapporter-emplacements/",
+                            json={"emplacements": emplacements})
+
+    async def emplacements_a_liberer(self, compagnon_id):
+        response = await self._request("GET", f"/compagnons-meshcore/{compagnon_id}/emplacements-a-liberer/")
+        return response.json()
+
+    async def rapporter_emplacement_libere(self, compagnon_id, canal_idx):
+        await self._request("POST", f"/compagnons-meshcore/{compagnon_id}/rapporter-emplacement-libere/",
+                            json={"canal_idx": canal_idx})
 
     async def commandes_a_executer(self, compagnon_id):
         """Commandes ponctuelles en attente pour ce companion (advert/flood advert pour
@@ -1064,6 +1081,39 @@ async def boucle_decodage_logiciel_canaux(meshcore, django, compagnon_id, canaux
         await asyncio.sleep(CANAUX_POLL_INTERVAL_SECONDS)
 
 
+#: Réponse du firmware à une commande qu'il ne connaît pas (MyMesh.cpp, ERR_CODE_UNSUPPORTED_CMD).
+ERREUR_COMMANDE_INCONNUE = 1
+
+
+async def envoyer_brut(meshcore, django, compagnon_id, message):
+    """Émet tel quel un paquet de canal construit par le serveur (03/12/2026,
+    core/emission_meshcore.py) : la radio n'a pas besoin d'avoir le canal dans un emplacement.
+    Firmware sans `CMD_SEND_RAW_PACKET` (avant v1.16) : signalé au serveur, qui installera le
+    canal sur la radio ; le message reste en attente et repartira par l'emplacement."""
+    try:
+        resultat = await meshcore.commands.send_raw_packet(message["paquet_hex"])
+    except Exception as exc:
+        logger.exception("Échec d'émission brute du message de canal %s.", message["id"])
+        try:
+            await django.marquer_message_canal(message["id"], "ECHEC", erreur=str(exc))
+        except Exception:
+            logger.exception("Échec de la mise à jour de statut après échec d'émission brute.")
+        return
+    if resultat is not None and resultat.type == EventType.ERROR:
+        if (resultat.payload or {}).get("error_code") == ERREUR_COMMANDE_INCONNUE:
+            logger.warning("La radio ne connaît pas l'émission brute (firmware avant v1.16) : repli sur un emplacement.")
+            try:
+                await django.signaler_brut_refuse(compagnon_id)
+            except Exception:
+                logger.exception("Échec du signalement de l'émission brute refusée.")
+            return
+        await django.marquer_message_canal(message["id"], "ECHEC", erreur=str(resultat.payload))
+        logger.warning("Émission brute refusée pour le message %s : %r", message["id"], resultat.payload)
+        return
+    await django.marquer_message_canal(message["id"], "ENVOYE")
+    logger.info("Message de canal %s émis en brut (empreinte %s).", message["id"], message.get("empreinte"))
+
+
 async def boucle_envoi_canaux(meshcore, django, compagnon_id):
     """Même principe que boucle_envoi, pour les messages de canal — nécessite que le canal
     soit déjà provisionné localement (canal_idx connu, voir boucle_provisionnement_canaux) ;
@@ -1072,6 +1122,9 @@ async def boucle_envoi_canaux(meshcore, django, compagnon_id):
         try:
             en_attente = await django.messages_canal_a_envoyer(compagnon_id)
             for message in en_attente:
+                if message.get("paquet_hex"):
+                    await envoyer_brut(meshcore, django, compagnon_id, message)
+                    continue
                 canal_idx = message.get("canal_idx")
                 if canal_idx is None:
                     continue
@@ -1316,6 +1369,78 @@ async def boucle_nettoyage_canaux(meshcore, django, compagnon_id):
         await asyncio.sleep(NETTOYAGE_CANAUX_POLL_INTERVAL_SECONDS)
 
 
+EMPLACEMENTS_RELEVE_INTERVAL_SECONDS = int(os.environ.get("EMPLACEMENTS_RELEVE_INTERVAL_SECONDS", "1800"))
+EMPLACEMENTS_LIBERATION_POLL_SECONDS = int(os.environ.get("EMPLACEMENTS_LIBERATION_POLL_SECONDS", "60"))
+
+
+def empreinte_cle(secret):
+    """8 premiers octets du SHA-256 de la clé : le serveur reconnaît une clé connue sans qu'on
+    lui envoie la clé d'un canal qu'il ne connaît pas (core/emplacements_meshcore.py)."""
+    return hashlib.sha256(bytes(secret or b"")).hexdigest()[:16]
+
+
+async def relire_emplacements(meshcore):
+    """{idx: (nom, empreinte)} des emplacements occupés (1..CANAL_IDX_MAX ; 0 est le Public)."""
+    occupes = {}
+    for idx in range(1, CANAL_IDX_MAX + 1):
+        try:
+            resultat = await meshcore.commands.get_channel(idx)
+        except Exception:
+            logger.exception("Échec de lecture de l'emplacement %s.", idx)
+            continue
+        if resultat is None or resultat.type == EventType.ERROR:
+            continue
+        payload = resultat.payload or {}
+        secret = payload.get("channel_secret") or b""
+        if isinstance(secret, str):
+            try:
+                secret = bytes.fromhex(secret)
+            except ValueError:
+                secret = b""
+        nom = (payload.get("channel_name") or "").strip("\x00").strip()
+        if not nom and not any(secret):
+            continue
+        occupes[idx] = (nom, empreinte_cle(secret))
+    return occupes
+
+
+async def boucle_emplacements(meshcore, django, compagnon_id):
+    """Relève les emplacements de la radio pour le ménage (03/12/2026) et libère ceux qu'un
+    gestionnaire a demandé de libérer, en vérifiant d'abord que l'emplacement porte toujours la
+    même clé (un emplacement réattribué entre-temps n'est pas effacé)."""
+    await asyncio.sleep(30)
+    occupes, prochain_releve = None, 0.0
+    while True:
+        try:
+            if occupes is None or time.monotonic() >= prochain_releve:
+                occupes = await relire_emplacements(meshcore)
+                await django.rapporter_emplacements(compagnon_id, [
+                    {"canal_idx": i, "nom": n, "empreinte_cle": e} for i, (n, e) in sorted(occupes.items())])
+                prochain_releve = time.monotonic() + EMPLACEMENTS_RELEVE_INTERVAL_SECONDS
+            liberes = 0
+            for demande in await django.emplacements_a_liberer(compagnon_id):
+                idx = demande["canal_idx"]
+                actuel = occupes.get(idx)
+                if actuel is not None and actuel[1] != demande.get("empreinte_cle"):
+                    logger.warning("Emplacement %s réattribué depuis la demande : pas effacé.", idx)
+                    occupes = None
+                    continue
+                if actuel is not None:
+                    resultat = await meshcore.commands.set_channel(idx, "")
+                    if resultat is not None and resultat.type == EventType.ERROR:
+                        logger.error("Échec de libération de l'emplacement %s : %r", idx, resultat.payload)
+                        continue
+                await django.rapporter_emplacement_libere(compagnon_id, idx)
+                liberes += 1
+                logger.info("Emplacement %s libéré à la demande d'un gestionnaire.", idx)
+            if liberes:
+                occupes = None
+        except Exception as erreur:
+            if not isinstance(erreur, CentralInjoignable):
+                logger.exception("Échec du cycle des emplacements.")
+        await asyncio.sleep(EMPLACEMENTS_LIBERATION_POLL_SECONDS)
+
+
 async def identifier_observateur(meshcore, observateur, pubkey):
     """Démarre (ou garde) la publication MQTT, avec le nom, le modèle, le firmware et les
     réglages radio du companion -- lus à chaque session, ils changent après un flash."""
@@ -1410,6 +1535,7 @@ async def executer_une_session(django, observateur=None):
     tache_canaux_envoi = asyncio.create_task(boucle_envoi_canaux(meshcore, django, COMPAGNON_ID))
     tache_canaux_detectes = asyncio.create_task(boucle_signalement_canaux_detectes(django, COMPAGNON_ID, canaux_detectes_compteur))
     tache_nettoyage_canaux = asyncio.create_task(boucle_nettoyage_canaux(meshcore, django, COMPAGNON_ID))
+    tache_emplacements = asyncio.create_task(boucle_emplacements(meshcore, django, COMPAGNON_ID))
     tache_batterie_compagnon = asyncio.create_task(boucle_batterie_compagnon(meshcore, django, COMPAGNON_ID))
     tache_traceroutes = asyncio.create_task(boucle_traceroutes(meshcore, django, COMPAGNON_ID))
     tache_admin = asyncio.create_task(boucle_taches_admin(meshcore, django, COMPAGNON_ID))
@@ -1428,6 +1554,7 @@ async def executer_une_session(django, observateur=None):
         tache_canaux_envoi.cancel()
         tache_canaux_detectes.cancel()
         tache_nettoyage_canaux.cancel()
+        tache_emplacements.cancel()
         tache_batterie_compagnon.cancel()
         tache_traceroutes.cancel()
         tache_admin.cancel()

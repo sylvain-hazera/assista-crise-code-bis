@@ -3,7 +3,7 @@ import { Subscription } from 'rxjs';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 
-import { CompagnonMeshCoreService } from '../../services/compagnon-meshcore.service';
+import { CompagnonMeshCoreService, EmplacementRadio } from '../../services/compagnon-meshcore.service';
 import { RelaisLocalService } from '../../services/relais-local.service';
 import { RelaisLocauxComponent } from '../../shared/components/common/relais-locaux/relais-locaux.component';
 import { ConnecterRadioComponent } from '../../shared/components/common/connecter-radio/connecter-radio.component';
@@ -563,6 +563,48 @@ export class MeshcoreCompanionsComponent implements OnInit, OnDestroy {
 
   // Traceroute : même file d'attente ; historique relu toutes les 4 s jusqu'à la réponse ou
   // une limite de tentatives (pont hors ligne).
+  // --- Emplacements de canal de la radio (03/12/2026) ---------------------------------------
+  emplacementsRadio: CompagnonMeshCore | null = null;
+  emplacements: EmplacementRadio[] = [];
+  emplacementsChargement = false;
+  emplacementsErreur = '';
+  liberationEnCours: number | null = null;
+
+  voirEmplacements(companion: CompagnonMeshCore): void {
+    this.emplacementsRadio = companion;
+    this.emplacements = [];
+    this.emplacementsErreur = '';
+    this.emplacementsChargement = true;
+    this.service.emplacements(companion.id).subscribe({
+      next: (data) => { this.emplacements = data; this.emplacementsChargement = false; },
+      error: () => { this.emplacementsErreur = 'Impossible de lire les emplacements de cette radio.'; this.emplacementsChargement = false; },
+    });
+  }
+
+  libelleStatutEmplacement(e: EmplacementRadio): string {
+    switch (e.statut) {
+      case 'connu': return e.canal_nom ? `Canal Assista-Crise (${e.canal_nom})` : 'Canal Assista-Crise';
+      case 'public': return 'Canal public';
+      case 'doublon': return 'En double';
+      default: return 'Orphelin : clé inconnue';
+    }
+  }
+
+  libererEmplacement(e: EmplacementRadio): void {
+    const radio = this.emplacementsRadio;
+    if (!radio) return;
+    if (!confirm(`Libérer l'emplacement ${e.canal_idx} « ${e.nom || 'sans nom'} » de ${radio.nom} ? `
+                 + 'La radio l\'effacera à son prochain passage, dans la minute.')) return;
+    this.liberationEnCours = e.canal_idx;
+    this.service.libererEmplacement(radio.id, e.canal_idx).subscribe({
+      next: () => { this.liberationEnCours = null; this.voirEmplacements(radio); },
+      error: (err) => {
+        this.liberationEnCours = null;
+        this.emplacementsErreur = err?.error?.detail || 'Libération refusée.';
+      },
+    });
+  }
+
   tracerouteCompagnonId: string | null = null;
   tracerouteResultats: TracerouteMeshCore[] = [];
   tracerouteEnCours: string | null = null;

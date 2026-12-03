@@ -128,6 +128,9 @@
                   <span class="material-icons">{{ statutIcone(m.statut) }}</span>
                   {{ statutLibelle(m.statut) }}
                 </div>
+                @if (libelleEcho(m); as echo) {
+                  <div class="message-echo" [title]="titreEcho(m)">{{ echo }}</div>
+                }
               }
             </div>
           } @empty {
