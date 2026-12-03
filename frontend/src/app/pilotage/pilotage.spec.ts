@@ -278,6 +278,8 @@ describe('Poste de pilotage', () => {
     expect(noteDeMarqueur(undefined, 'fumée')).toBe('fumée');
     expect(GENRES_MARQUEURS.map(g => g.emoji)).toContain('🆘');
     expect(GENRES_MARQUEURS.map(g => g.emoji)).toContain('ℹ️');
+    // Déclaration d'une crise (03/12/2026).
+    expect(GENRES_MARQUEURS.map(g => g.emoji)).toEqual(jasmine.arrayContaining(['🚨', '🏠', '🚒']));
     expect(GENRES_MARQUEURS.some(g => g.libelle === 'Personne trouvée' || g.emoji === '🚑')).toBeFalse();
     expect(ETATS_ROUTE.length).toBe(5);
   });

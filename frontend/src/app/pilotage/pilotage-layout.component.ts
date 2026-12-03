@@ -297,6 +297,8 @@ export class PilotageLayoutComponent implements OnInit, OnDestroy {
     // Dans l'APK Pilotage (02/12/2026) : une seule barre, celle-ci ; elle ouvre aussi les écrans
     // natifs de l'application — messagerie radio, main courante hors ligne, compte et radios.
     ...(pontPoste() ? [
+      // Déclarer une crise depuis la tablette, même en mode dégradé (03/12/2026).
+      { lien: 'natif-crises', libelle: 'Déclarer une crise', icone: 'campaign', natif: 'CRISES' },
       { lien: 'natif-radio', libelle: 'Radio', icone: 'cell_tower', natif: 'RADIO' },
       { lien: 'natif-main-courante', libelle: 'Main courante', icone: 'edit_note', natif: 'MAIN_COURANTE' },
       { lien: 'natif-compte', libelle: 'Compte et radios', icone: 'settings_input_antenna', natif: 'COMPTE' },

@@ -129,6 +129,11 @@ fun BandeauPasserelle(modele: ModeleApplication) {
         if (enFormation) Text("FORMATION", style = MaterialTheme.typography.labelSmall, color = encre, fontWeight = FontWeight.Bold)
         Text("· Passerelle : $texte", style = MaterialTheme.typography.labelSmall, color = encre,
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        // Déclarer une crise (03/12/2026) : toujours à portée, page web ou mode dégradé.
+        Text("🚨 Déclarer une crise", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onError,
+            modifier = Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.error)
+                .clickable { modele.aller(Ecran.CRISES_PILOTAGE) }.padding(horizontal = 8.dp, vertical = 2.dp))
     }
 }
 
@@ -192,6 +197,7 @@ class PontPage(private val modele: ModeleApplication) {
             "MAIN_COURANTE" -> Ecran.MAIN_COURANTE
             "COMPTE" -> Ecran.COMPTE
             "CARTE" -> Ecran.CARTE
+            "CRISES" -> Ecran.CRISES_PILOTAGE
             else -> return
         }
         principal.post { modele.aller(cible) }
@@ -244,13 +250,15 @@ private fun SituationHorsLigne(modele: ModeleApplication) {
             }
         }
         item {
+            Button(onClick = { modele.aller(Ecran.CRISES_PILOTAGE) }, modifier = Modifier.fillMaxWidth()) {
+                Text("🚨 Déclarer ou rejoindre une crise")
+            }
             Text("Crise du poste : " + (crise?.nom ?: "aucune choisie"), style = MaterialTheme.typography.titleSmall)
             copies["situation"]?.let { Text("Dernière situation connue : ${heure(it.leMs)}", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant) } ?: Text("Aucune situation copiée : elle l'est toutes les 5 minutes tant que le réseau est là.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = { modele.aller(Ecran.EQUIPES) }) { Text("Messagerie radio") }
-                TextButton(onClick = { modele.aller(Ecran.CRISES_PILOTAGE) }) { Text("Crises à proximité") }
                 TextButton(onClick = { modele.aller(Ecran.MAIN_COURANTE) }) { Text("Main courante") }
                 TextButton(onClick = { modele.aller(Ecran.CARTE) }) { Text("Carte hors ligne") }
             }
@@ -311,7 +319,7 @@ fun EcranMainCourante(modele: ModeleApplication) {
         item {
             Row(Modifier.fillMaxWidth()) {
                 Text("Main courante", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 8.dp).weight(1f))
-                TextButton(onClick = { modele.aller(Ecran.CRISES_PILOTAGE) }) { Text("Crises à proximité") }
+                TextButton(onClick = { modele.aller(Ecran.CRISES_PILOTAGE) }) { Text("🚨 Crises") }
             }
             Text("Crise : " + (crise?.nom ?: "aucune — à choisir quand le réseau est là"), style = MaterialTheme.typography.bodySmall)
             if (crises.size > 1) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

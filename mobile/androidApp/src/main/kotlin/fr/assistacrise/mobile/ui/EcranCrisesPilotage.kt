@@ -57,6 +57,11 @@ fun EcranCrisesPilotage(modele: ModeleApplication) {
     val portee = rememberCoroutineScope()
     var info by rememberSaveable { mutableStateOf<String?>(null) }
     var nom by rememberSaveable { mutableStateOf("") }
+    var commune by rememberSaveable { mutableStateOf("") }
+    var lieuSaisi by rememberSaveable { mutableStateOf("") }
+    var caiSaisi by rememberSaveable { mutableStateOf("") }
+    var crmSaisi by rememberSaveable { mutableStateOf("") }
+    var declarerOuvert by rememberSaveable { mutableStateOf(false) }
     var type by rememberSaveable { mutableStateOf(CrisesPilotage.TYPES.first().second) }
     var ecrit by rememberSaveable { mutableStateOf("") }
     val position = modele.positionDuPoste()
@@ -70,13 +75,58 @@ fun EcranCrisesPilotage(modele: ModeleApplication) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                Text("Crises à proximité", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                Text("Crises", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                 TextButton(onClick = { modele.aller(Ecran.PILOTAGE) }) { Text("Fermer") }
             }
             Text(if (enLigne) "Crises ouvertes à moins de 50 km, et annonces entendues sur la radio (#ac-crises)."
                  else "Sans réseau : les crises annoncées sur la radio (#ac-crises), entendues sans emplacement.",
                  style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             info?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
+        }
+
+        // Déclarer une crise (03/12/2026) : le premier geste, en ligne comme en mode dégradé.
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (!declarerOuvert) {
+                        Button(onClick = { declarerOuvert = true }, modifier = Modifier.fillMaxWidth()) { Text("🚨 Déclarer une crise") }
+                        Text("Même sans réseau : la tablette annonce la crise sur la radio (#ac-crises) avec ses marqueurs " +
+                             "crise, CAI et CRM, ouvre son canal et tient la main courante.",
+                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
+                    } else {
+                        Text("Déclarer une crise", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                             color = MaterialTheme.colorScheme.onErrorContainer)
+                        OutlinedTextField(commune, { commune = it.take(40) }, label = { Text("Commune en crise") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            CrisesPilotage.TYPES.forEach { (_, libelle) -> FilterChip(selected = type == libelle, onClick = { type = libelle }, label = { Text(libelle) }) }
+                        }
+                        OutlinedTextField(nom, { nom = it.take(40) }, label = { Text("Nom (facultatif, pas de nom de personne)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        ChampLieu("Lieu de la crise (vide : position de la tablette)", lieuSaisi, { lieuSaisi = it }, position)
+                        ChampLieu("CAI — centre d'accueil des impliqués (facultatif)", caiSaisi, { caiSaisi = it }, position)
+                        ChampLieu("CRM — centre de regroupement des moyens (facultatif)", crmSaisi, { crmSaisi = it }, position)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(enabled = commune.isNotBlank(), onClick = {
+                                val lieu = if (lieuSaisi.isBlank()) position?.let { fr.assistacrise.mobile.domaine.RadioCrise.Lieu(it.first, it.second) }
+                                           else fr.assistacrise.mobile.domaine.RadioCrise.lireLieu(lieuSaisi)
+                                val cai = caiSaisi.takeIf { it.isNotBlank() }?.let { fr.assistacrise.mobile.domaine.RadioCrise.lireLieu(it) }
+                                val crm = crmSaisi.takeIf { it.isNotBlank() }?.let { fr.assistacrise.mobile.domaine.RadioCrise.lireLieu(it) }
+                                when {
+                                    lieu == null -> info = "Lieu inconnu : saisissez « latitude, longitude » ou attendez le GPS de la tablette."
+                                    caiSaisi.isNotBlank() && cai == null -> info = "Coordonnées du CAI illisibles (ex. 44.80512, -0.59000)."
+                                    crmSaisi.isNotBlank() && crm == null -> info = "Coordonnées du CRM illisibles (ex. 44.80512, -0.59000)."
+                                    else -> portee.launch {
+                                        info = "Émission en cours (annonce et marqueurs, quelques secondes)…"
+                                        info = crises.declarer(commune, nom, type, lieu.lat to lieu.lon, cai, crm)
+                                            ?: "Crise déclarée et annoncée sur la radio."
+                                        declarerOuvert = false; nom = ""; commune = ""; lieuSaisi = ""; caiSaisi = ""; crmSaisi = ""
+                                    }
+                                }
+                            }) { Text("Déclarer et annoncer") }
+                            TextButton(onClick = { declarerOuvert = false }) { Text("Annuler") }
+                        }
+                    }
+                }
+            }
         }
 
         // La crise du poste, et son rattachement au retour du réseau.
@@ -103,8 +153,8 @@ fun EcranCrisesPilotage(modele: ModeleApplication) {
                         }
                     }
                     if (c?.code != null) {
-                        TextButton(onClick = { portee.launch { info = crises.annoncer() ?: "Annonce émise sur #ac-crises." } }) {
-                            Text("Annoncer la crise sur la radio")
+                        TextButton(onClick = { portee.launch { info = crises.annoncer() ?: "Annonce et marqueurs émis sur la radio." } }) {
+                            Text("Réannoncer la crise et ses marqueurs")
                         }
                     }
                 }
@@ -130,24 +180,6 @@ fun EcranCrisesPilotage(modele: ModeleApplication) {
             }
         }
 
-        // Créer une crise sans réseau.
-        item {
-            HorizontalDivider()
-            Text("Créer une crise ici", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
-            Text("Sans réseau : la tablette lui donne un code radio et un canal, l'annonce sur #ac-crises, et la main courante " +
-                 "la suit. Au retour de la data, vous la créez sur le serveur ou la fondez dans une crise voisine.",
-                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            OutlinedTextField(nom, { nom = it.take(40) }, label = { Text("Nom (pas de nom de personne)") }, modifier = Modifier.fillMaxWidth())
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                CrisesPilotage.TYPES.forEach { (_, libelle) -> FilterChip(selected = type == libelle, onClick = { type = libelle }, label = { Text(libelle) }) }
-            }
-            Button(enabled = nom.isNotBlank(), onClick = {
-                val ici = position
-                if (ici == null) info = "Position inconnue : autorisez la localisation, ou attendez le GPS."
-                else portee.launch { info = crises.creerHorsLigne(nom, type, ici) ?: "Crise créée et annoncée sur la radio."; nom = "" }
-            }) { Text("Créer et annoncer") }
-        }
-
         // Le canal de la crise, sans emplacement.
         crise?.canal?.let { canal ->
             item {
@@ -168,5 +200,15 @@ fun EcranCrisesPilotage(modele: ModeleApplication) {
             }
         }
         item { Text("", Modifier.padding(bottom = 24.dp)) }
+    }
+}
+
+/** Un lieu « latitude, longitude », avec « Ici » pour la position de la tablette. */
+@Composable
+private fun ChampLieu(libelle: String, valeur: String, changer: (String) -> Unit, ici: Pair<Double, Double>?) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        OutlinedTextField(valeur, { changer(it.take(40)) }, label = { Text(libelle) }, placeholder = { Text("44.80512, -0.59000") },
+                          singleLine = true, modifier = Modifier.weight(1f))
+        TextButton(enabled = ici != null, onClick = { ici?.let { changer("%.5f, %.5f".format(java.util.Locale.ROOT, it.first, it.second)) } }) { Text("Ici") }
     }
 }

@@ -124,6 +124,9 @@ export const GENRES_MARQUEURS: { emoji: string; libelle: string; precision?: str
   { emoji: '⚠️', libelle: 'Danger' }, { emoji: '🏕️', libelle: 'Zone de regroupement' }, { emoji: '📦', libelle: 'Objet' },
   // Information (26/11/2026) : aussi ce que devient un signalement « Information utile » du public.
   { emoji: 'ℹ️', libelle: 'Information' },
+  // Déclaration d'une crise (03/12/2026) : commune en crise, CAI, CRM (aussi émis par l'APK pilotage).
+  { emoji: '🚨', libelle: 'Crise déclarée' }, { emoji: '🏠', libelle: 'CAI (accueil des impliqués)' },
+  { emoji: '🚒', libelle: 'CRM (regroupement des moyens)' },
 ];
 
 /** La note d'un marqueur : la précision de sens (route), puis la note libre. */

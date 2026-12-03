@@ -40,6 +40,10 @@ GENRES = {
     "⚠️": ("DANGER", "Danger"),
     # Information (26/11/2026) : un signalement du public « Information utile » ou « Autre ».
     "ℹ️": ("INFO", "Information"), "ℹ": ("INFO", "Information"),
+    # Déclaration d'une crise depuis l'APK pilotage (03/12/2026) : commune en crise, CAI, CRM.
+    "🚨": ("CRISE", "Crise déclarée"),
+    "🏠": ("CAI", "CAI (accueil des impliqués)"),
+    "🚒": ("CRM", "CRM (regroupement des moyens)"),
 }
 
 #: Signalement du public → (émoji, précision de la note), par libellé de type (26/11/2026).

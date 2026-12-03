@@ -36,4 +36,24 @@ class RadioCriseTest {
         assertTrue(Regex("C-[2-9A-Z]{4}").matches(RadioCrise.nouveauCode()))
         assertTrue(RadioCrise.distanceKm(44.80, -0.59, 44.81, -0.58) < 2.0)
     }
+
+    @Test fun declarationEmetLesMarqueursCriseCaiCrm() {
+        val m = RadioCrise.marqueursDeDeclaration("C-7K3Q", "Talence", RadioCrise.Lieu(44.80, -0.59),
+                                                  cai = RadioCrise.Lieu(44.81, -0.60), crm = RadioCrise.Lieu(44.79, -0.58))
+        assertEquals(3, m.size)
+        val lus = m.map { MarqueursRadio.lire(it)!! }
+        assertEquals(listOf(MarqueursRadio.CRISE, MarqueursRadio.CAI, MarqueursRadio.CRM), lus.map { it.emoji })
+        assertEquals("Crise déclarée · Talence · C-7K3Q", lus[0].note)
+        assertEquals(44.81, lus[1].latitude, 1e-6)
+        assertEquals("CRM (regroupement des moyens)", MarqueursRadio.libelle(MarqueursRadio.CRM))
+        assertEquals(1, RadioCrise.marqueursDeDeclaration("C-7K3Q", "Talence", RadioCrise.Lieu(44.8, -0.59)).size)
+    }
+
+    @Test fun lireUnLieu() {
+        assertEquals(RadioCrise.Lieu(44.80512, -0.59), RadioCrise.lireLieu("44.80512, -0.59"))
+        assertEquals(RadioCrise.Lieu(44.8, -0.5), RadioCrise.lireLieu("44,8 -0,5"))
+        assertEquals(RadioCrise.Lieu(44.8, -0.5), RadioCrise.lireLieu("44.8,-0.5"))
+        assertEquals(null, RadioCrise.lireLieu("Talence"))
+        assertEquals(null, RadioCrise.lireLieu("144.8, 0"))
+    }
 }

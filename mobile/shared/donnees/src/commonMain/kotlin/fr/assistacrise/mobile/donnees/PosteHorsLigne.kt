@@ -39,7 +39,10 @@ class PosteHorsLigne(
      * garde alors son code radio, son canal et sa position jusqu'au rattachement au serveur. */
     @Serializable
     data class CriseDuPoste(val id: String, val nom: String, val code: String? = null, val canal: String? = null,
-                            val type: String? = null, val lat: Double? = null, val lon: Double? = null) {
+                            val type: String? = null, val lat: Double? = null, val lon: Double? = null,
+                            /** Déclaration sur la tablette (03/12/2026) : commune, CAI et CRM, réémis à chaque annonce. */
+                            val commune: String? = null, val caiLat: Double? = null, val caiLon: Double? = null,
+                            val crmLat: Double? = null, val crmLon: Double? = null) {
         val aRattacher: Boolean get() = id.startsWith(PREFIXE_LOCALE) || id.startsWith(PREFIXE_RADIO)
     }
 

@@ -46,7 +46,12 @@ object MarqueursRadio {
         ETATS_ROUTE.filter { it.precision.isNotEmpty() }.map { Genre(it.emoji, "Route : " + it.libelle.lowercase(), it.precision) } +
         listOf(Genre("⚠️", "Danger"), Genre("🏕️", "Zone de regroupement"), Genre("📦", "Objet"),
                // Information (26/11/2026) : aussi un signalement « Information utile » du public.
-               Genre("ℹ️", "Information"))
+               Genre("ℹ️", "Information"),
+               // Déclaration d'une crise (03/12/2026) : la commune en crise, son CAI et son CRM.
+               Genre(CRISE, "Crise déclarée"), Genre(CAI, "CAI (accueil des impliqués)"), Genre(CRM, "CRM (regroupement des moyens)"))
+    const val CRISE = "🚨"
+    const val CAI = "🏠"
+    const val CRM = "🚒"
 
     private val PRECISIONS = ETATS_ROUTE.map { it.precision }.filter { it.isNotEmpty() }.sortedByDescending { it.length }
 

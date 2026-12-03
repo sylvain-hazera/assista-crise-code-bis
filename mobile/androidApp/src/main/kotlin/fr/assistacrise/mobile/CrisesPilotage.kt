@@ -132,25 +132,55 @@ class CrisesPilotage(private val app: Application) {
         preparerEcoutes()
     }
 
-    /** Créer une crise sans réseau : identifiant local, code radio, canal ; annoncée tout de suite. */
-    suspend fun creerHorsLigne(nom: String, type: String, position: Pair<Double, Double>): String? {
+    /**
+     * Déclarer une crise depuis la tablette (03/12/2026), avec ou sans réseau : identifiant local,
+     * code radio, canal `#ac-<dép>-crise-<commune>` ; annoncée tout de suite sur la radio
+     * (annonce + marqueurs crise, CAI, CRM). Avec du réseau, elle est aussitôt créée sur le
+     * serveur ; sinon au retour de la data (créée, ou fondue dans une crise voisine).
+     */
+    suspend fun declarer(commune: String, nom: String, type: String, position: Pair<Double, Double>,
+                         cai: RadioCrise.Lieu?, crm: RadioCrise.Lieu?): String? {
         val code = RadioCrise.nouveauCode()
-        val canal = RadioCrise.canalDeCrise(departement(), nom)
-        val c = PosteHorsLigne.CriseDuPoste(PosteHorsLigne.PREFIXE_LOCALE + java.util.UUID.randomUUID(), nom.trim().take(100).ifEmpty { "Crise" },
-                                            code = code, canal = canal, type = type, lat = position.first, lon = position.second)
+        val ville = commune.trim().take(40)
+        val canal = RadioCrise.canalDeCrise(departement(), ville.ifEmpty { nom })
+        val libelle = nom.trim().ifEmpty { "$type $ville".trim() }.take(100).ifEmpty { "Crise" }
+        val c = PosteHorsLigne.CriseDuPoste(PosteHorsLigne.PREFIXE_LOCALE + java.util.UUID.randomUUID(), libelle,
+                                            code = code, canal = canal, type = type, lat = position.first, lon = position.second,
+                                            commune = ville.ifEmpty { null }, caiLat = cai?.lat, caiLon = cai?.lon,
+                                            crmLat = crm?.lat, crmLon = crm?.lon)
         app.posteHorsLigne.choisirCrise(c)
-        app.posteHorsLigne.ecrire("Crise créée hors ligne sur la tablette : ${c.nom} ($code), canal radio $canal.", origine = "poste")
+        app.posteHorsLigne.ecrire("Crise déclarée sur la tablette : ${c.nom}" + (c.commune?.let { ", commune $it" } ?: "") +
+                                  " ($code), canal radio $canal.", origine = "poste")
+        cai?.let { app.posteHorsLigne.ecrire("CAI ouvert : ${coord(it)}.", origine = "poste") }
+        crm?.let { app.posteHorsLigne.ecrire("CRM ouvert : ${coord(it)}.", origine = "poste") }
         _fil.value = emptyList()
         preparerEcoutes()
-        return annoncer()
+        val erreur = annoncer()
+        if (enLigne) rattacher()?.let { return listOfNotNull(erreur, "Serveur : $it").joinToString(" ") }
+        return erreur
     }
 
-    /** Annonce la crise du poste (créée ou rejointe) sur #ac-crises. Rend une erreur, ou null. */
+    private fun coord(l: RadioCrise.Lieu) = "%.5f, %.5f".format(java.util.Locale.ROOT, l.lat, l.lon)
+
+    /** Annonce la crise du poste sur #ac-crises, puis ses marqueurs (crise, CAI, CRM) sur
+     * #ac-crises et sur son canal. Rend une erreur, ou null. */
     suspend fun annoncer(): String? {
         val c = app.posteHorsLigne.crise.value ?: return "Aucune crise sur ce poste."
         val code = c.code ?: return "Cette crise n'a pas de code radio : elle est annoncée par les passerelles."
         val texte = RadioCrise.texteAnnonce(RadioCrise.Annonce(code, c.nom, c.type ?: "Crise", c.lat ?: 0.0, c.lon ?: 0.0, c.canal))
-        return if (emettre(RadioCrise.CANAL_ANNONCES, texte)) null else "La radio MeshCore n'a pas émis l'annonce (radio absente ?)."
+        if (!emettre(RadioCrise.CANAL_ANNONCES, texte)) return "La radio MeshCore n'a pas émis l'annonce (radio absente ?)."
+        val lat = c.lat ?: return null
+        val lon = c.lon ?: return null
+        val marqueurs = RadioCrise.marqueursDeDeclaration(code, c.commune ?: c.nom, RadioCrise.Lieu(lat, lon),
+            c.caiLat?.let { a -> c.caiLon?.let { RadioCrise.Lieu(a, it) } },
+            c.crmLat?.let { a -> c.crmLon?.let { RadioCrise.Lieu(a, it) } })
+        var rates = 0
+        for (canal in listOfNotNull(RadioCrise.CANAL_ANNONCES, c.canal)) for (m in marqueurs) {
+            // Un paquet à la fois sur l'air : sinon les répéteurs en perdent.
+            kotlinx.coroutines.delay(ESPACEMENT_MS)
+            if (!emettre(canal, m)) rates++
+        }
+        return if (rates == 0) null else "$rates marqueur(s) non émis par la radio."
     }
 
     /** Écrit sur le canal de la crise du poste, sans emplacement. */
@@ -198,8 +228,9 @@ class CrisesPilotage(private val app: Application) {
             ?: return (r as? Reponse.Refus)?.message ?: "Le serveur n'a pas pris le rattachement."
         val id = o.s("id") ?: return "Réponse du serveur illisible."
         val n = app.posteHorsLigne.rattacher(c.id, id, o.s("nom") ?: c.nom)
-        app.posteHorsLigne.choisirCrise(PosteHorsLigne.CriseDuPoste(id, o.s("nom") ?: c.nom, code = o.s("code_radio"),
-                                                                     canal = o.s("canal_meshcore") ?: c.canal))
+        // La déclaration (commune, CAI, CRM) reste attachée : « Annoncer » la réémet.
+        app.posteHorsLigne.choisirCrise(c.copy(id = id, nom = o.s("nom") ?: c.nom, code = o.s("code_radio") ?: c.code,
+                                               canal = o.s("canal_meshcore") ?: c.canal))
         app.posteHorsLigne.ecrire("Crise rattachée au serveur : $n entrée(s) de main courante remises avec leur heure.", origine = "poste")
         preparerEcoutes()
         return null
@@ -209,6 +240,7 @@ class CrisesPilotage(private val app: Application) {
         type.equals(code, ignoreCase = true) || type.equals(libelle, ignoreCase = true) }?.first ?: "AUTRE"
 
     companion object {
+        const val ESPACEMENT_MS = 2500L
         /** Les types de crise du serveur (core.models.TypeCrise) : code → libellé annoncé. */
         val TYPES = listOf("INONDATION" to "Inondation", "INCENDIE" to "Incendie", "ACCIDENT" to "Accident",
                            "CATASTROPHE_NATURELLE" to "Catastrophe naturelle", "AUTRE" to "Autre")

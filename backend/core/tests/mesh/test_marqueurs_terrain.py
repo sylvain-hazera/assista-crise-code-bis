@@ -35,6 +35,12 @@ class TestFormat:
         assert mt.lire("Léa: S:⛔:0:44.84000,-0.58000")["genre"] == "ROUTE_COUPEE"
         assert mt.lire("Passerelle: Léa: S:⛔:0:44.84000,-0.58000")["genre"] == "ROUTE_COUPEE"
 
+    def test_declaration_de_crise_cai_crm(self):
+        # Émis par l'APK pilotage en déclarant une crise (03/12/2026).
+        assert mt.lire("SH9: S:🚨:1:44.80000,-0.59000:Crise déclarée · Talence · C-7K3Q")["genre"] == "CRISE"
+        assert mt.lire("S:🏠:4:44.81000,-0.60000:CAI · Talence · C-7K3Q")["genre"] == "CAI"
+        assert mt.lire("S:🚒:2:44.79000,-0.58000:CRM · Talence · C-7K3Q")["genre"] == "CRM"
+
     def test_refuse_ce_qui_n_en_est_pas(self):
         assert mt.lire("Attention: route coupée D20") is None
         assert mt.lire("S:🔥:0:95,2") is None

@@ -79,4 +79,33 @@ object RadioCrise {
             kotlin.math.cos(lat1 * kotlin.math.PI / 180) * kotlin.math.cos(lat2 * kotlin.math.PI / 180) * kotlin.math.sin(dLon / 2).let { it * it }
         return 2 * r * kotlin.math.asin(kotlin.math.sqrt(a))
     }
+
+    /** Un lieu d'une déclaration de crise (CAI, CRM), en degrés. */
+    data class Lieu(val lat: Double, val lon: Double)
+
+    /**
+     * Déclarer une crise (03/12/2026) : les marqueurs radio (format MeshCore SAR, lus par toutes
+     * les applications) — « telle commune : crise déclarée », puis le CAI et le CRM s'ils sont
+     * connus. Le code radio permet de les rattacher à la crise.
+     */
+    fun marqueursDeDeclaration(code: String, commune: String, lieu: Lieu, cai: Lieu? = null, crm: Lieu? = null): List<String> {
+        val c = commune.trim().take(30)
+        return listOfNotNull(
+            MarqueursRadio.ecrire(MarqueursRadio.Marqueur(MarqueursRadio.CRISE, lieu.lat, lieu.lon, "Crise déclarée · $c · $code", couleur = 1)),
+            cai?.let { MarqueursRadio.ecrire(MarqueursRadio.Marqueur(MarqueursRadio.CAI, it.lat, it.lon, "CAI · $c · $code", couleur = 4)) },
+            crm?.let { MarqueursRadio.ecrire(MarqueursRadio.Marqueur(MarqueursRadio.CRM, it.lat, it.lon, "CRM · $c · $code", couleur = 2)) },
+        )
+    }
+
+    /** « 44.80512, -0.59 » ou « 44,80512 -0,59 » → un lieu ; null si illisible ou hors bornes. */
+    fun lireLieu(texte: String): Lieu? {
+        val t = texte.trim()
+        val nombres = Regex("""-?\d+(?:[.,]\d+)?""").findAll(t).map { it.value.replace(',', '.') }.toList()
+        // « 44,8 -0,5 » : la virgule est décimale ; « 44.8,-0.5 » : la virgule sépare.
+        if (nombres.size != 2) return null
+        val lat = nombres[0].toDoubleOrNull() ?: return null
+        val lon = nombres[1].toDoubleOrNull() ?: return null
+        if (lat !in -90.0..90.0 || lon !in -180.0..180.0) return null
+        return Lieu(lat, lon)
+    }
 }
