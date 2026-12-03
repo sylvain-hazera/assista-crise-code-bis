@@ -72,6 +72,38 @@ export class CrisesComponent implements OnInit {
 
   modal: ModalView = 'none';
   selectedCrisis: Crisis | null = null;
+  /** Crise déclarée par radio : la crise cible choisie pour une fusion, par déclaration. */
+  cibleFusion: Record<string, string> = {};
+  trancheEnCours: string | null = null;
+
+  /** Crises déclarées par radio, en attente de la cellule (03/12/2026). */
+  get declarationsRadio(): Crisis[] {
+    return this.crises.filter(c => c.declaration_radio === 'A_CONFIRMER');
+  }
+
+  /** Les crises ouvertes où fondre une déclaration radio. */
+  ciblesDeFusion(d: Crisis): Crisis[] {
+    return this.crises.filter(c => c.id !== d.id && !c.end_date && c.declaration_radio !== 'A_CONFIRMER');
+  }
+
+  trancher(d: Crisis, decision: 'CONFIRMER' | 'FUSIONNER' | 'REJETER'): void {
+    const cible = decision === 'FUSIONNER' ? this.cibleFusion[d.id] : undefined;
+    if (decision === 'FUSIONNER' && !cible) { this.errorMessage = 'Choisissez la crise où fondre la déclaration.'; return; }
+    if (decision === 'REJETER' && !confirm(`Rejeter « ${d.name} » ? Elle sera fermée sans prévenir personne.`)) return;
+    this.trancheEnCours = d.id;
+    this.crisisService.trancherDeclarationRadio(d.id, decision, cible).subscribe({
+      next: () => {
+        this.trancheEnCours = null;
+        this.successMessage = decision === 'CONFIRMER' ? `« ${d.name} » est confirmée.`
+          : decision === 'FUSIONNER' ? `« ${d.name} » est fondue dans la crise choisie.` : `« ${d.name} » est rejetée.`;
+        this.crisisService.getById(d.id).subscribe({ next: maj => {
+          const i = this.crises.findIndex(c => c.id === maj.id);
+          if (i !== -1) this.crises[i] = maj;
+        } });
+      },
+      error: (e) => { this.trancheEnCours = null; this.errorMessage = e?.error?.detail || 'La décision n\'a pas été enregistrée.'; },
+    });
+  }
 
   showImpliqueForm = false;
   showActeurDirectForm = false;

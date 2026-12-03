@@ -21,6 +21,32 @@
     <div class="loading">Chargement...</div>
   }
 
+  <!-- Crises déclarées par radio (03/12/2026) : créées d'office, cachées du public, à trancher. -->
+  @for (d of declarationsRadio; track d.id) {
+    <section class="declaration-radio" role="alert">
+      <div class="declaration-texte">
+        <span class="material-icons">campaign</span>
+        <div>
+          <strong>Crise déclarée par radio : {{ d.name }}</strong>
+          <span class="declaration-code">{{ d.code_radio }}</span>
+          <p>Une tablette de pilotage l'a annoncée sur la radio, sans data. Elle est créée (carte, canal, marqueurs)
+             et cachée du public tant que vous ne l'avez pas confirmée.</p>
+        </div>
+      </div>
+      <div class="declaration-actions">
+        <button type="button" class="btn-primary" [disabled]="trancheEnCours === d.id" (click)="trancher(d, 'CONFIRMER')">Confirmer</button>
+        @if (ciblesDeFusion(d).length) {
+          <select [(ngModel)]="cibleFusion[d.id]" [attr.aria-label]="'Crise où fondre ' + d.name">
+            <option value="">Fondre dans…</option>
+            @for (c of ciblesDeFusion(d); track c.id) { <option [value]="c.id">{{ c.name }}</option> }
+          </select>
+          <button type="button" class="btn-secondary" [disabled]="trancheEnCours === d.id || !cibleFusion[d.id]" (click)="trancher(d, 'FUSIONNER')">Fusionner</button>
+        }
+        <button type="button" class="btn-danger" [disabled]="trancheEnCours === d.id" (click)="trancher(d, 'REJETER')">Rejeter</button>
+      </div>
+    </section>
+  }
+
   @if (!isLoading) {
     <div class="toolbar">
       <div class="search-box">

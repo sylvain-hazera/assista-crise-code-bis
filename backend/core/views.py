@@ -3242,6 +3242,11 @@ class CrisisViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         # même patron qu'InformationViewSet — la page d'accueil publique et les autres
         # consommateurs de ce même endpoint restent inchangés (queryset non filtré pour un
         # visiteur anonyme/simple utilisateur, voir _widen_zone_for_reporting).
+        # Crise déclarée par radio (03/12/2026) : cachée du public tant que la cellule ne l'a pas
+        # confirmée (#ac-crises est un canal ouvert : une annonce peut être fausse).
+        if not self.request.user.is_authenticated or get_effective_role(self.request) not in INSTITUTIONAL_TYPES:
+            qs = qs.exclude(declaration_radio__in=[Crisis.DeclarationRadio.A_CONFIRMER, Crisis.DeclarationRadio.REJETEE,
+                                                   Crisis.DeclarationRadio.FUSIONNEE])
         if self.action == 'list':
             return _widen_zone_for_reporting(self.request, qs, resolver=_crisis_zone_resolver)
         return qs
@@ -3277,6 +3282,8 @@ class CrisisViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
             return [IsInstitutionalActor()]
         if self.action == "rattacher":
             return [IsInstitutionalActor(), DenyInDemo()]
+        if self.action == "declaration_radio":
+            return [IsInstitutionalActor()]
         return [AllowAny()]
 
     @action(detail=True, methods=["get"], url_path="referents")
@@ -3629,6 +3636,7 @@ class CrisisViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         from .crises_radio import assurer_code
 
         d = {"id": str(crise.id), "nom": crise.name, "type": crise.type, "code_radio": assurer_code(crise),
+             "declaration_radio": crise.declaration_radio,
              "lat": crise.location.y, "lon": crise.location.x, "essai": crise.essai,
              "debut": crise.start_date, "canal_meshcore": canal_crise_meshcore(crise, environnement)[0].nom}
         distance = getattr(crise, "distance", None)
@@ -3663,6 +3671,37 @@ class CrisisViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         entendues = [a for a in annonces_entendues(environnement) if a["code"] not in connus]
         return Response({"crises": sortie, "annonces_inconnues": entendues})
 
+    @action(detail=True, methods=['post'], url_path='declaration-radio')
+    def declaration_radio(self, request, pk=None):
+        """La cellule tranche une crise déclarée par radio (03/12/2026) : `decision` = CONFIRMER,
+        FUSIONNER (avec `cible`, id d'une crise ouverte) ou REJETER. Réservé aux structures
+        alertées (commune, intercommunalité, département de la déclaration) et aux
+        administrateurs."""
+        from .crises_radio import commune_proche, decider, institutions_alertees
+
+        crise = self.get_object()
+        if get_effective_role(request) != UserRole.ADMINISTRATOR:
+            commune = commune_proche(crise.location.y, crise.location.x)
+            alertees = {i.pk for i in institutions_alertees(commune)}
+            miennes = set(ContactInstitution.objects.filter(utilisateur=request.user, actif=True)
+                          .values_list("institution_id", flat=True))
+            if getattr(request.user, "institution_id", None):
+                miennes.add(request.user.institution_id)
+            if not (alertees & miennes):
+                raise PermissionDenied("Seules les structures du territoire de la déclaration peuvent la trancher.")
+        decision = str(request.data.get("decision") or "").upper()
+        cible = None
+        if decision == "FUSIONNER":
+            cible = Crisis.objects.filter(pk=request.data.get("cible"), end_date__isnull=True,
+                                          environment=crise.environment).first()
+        try:
+            resultat = decider(crise, decision, request.user, cible=cible)
+        except ValueError as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        audit_log(request=request, action_code="MODIFICATION", objet_type="Crisis", objet_id=crise.id, crise=crise,
+                  commentaire=f"Déclaration radio {crise.code_radio} : {decision}")
+        return Response({"crise": str(resultat.id), "declaration_radio": crise.declaration_radio})
+
     @action(detail=False, methods=['post'], url_path='rattacher')
     def rattacher(self, request):
         """Au retour du réseau, une tablette rattache la crise qu'elle a créée ou rejointe hors
@@ -3688,6 +3727,15 @@ class CrisisViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         code = str(request.data.get("code_radio") or "").upper()
         if code:
             connue = Crisis.objects.filter(code_radio=code, environment=environnement).first()
+            if connue is not None and connue.fusionnee_dans_id:
+                connue = connue.fusionnee_dans
+            if connue is not None and connue.declaration_radio == Crisis.DeclarationRadio.A_CONFIRMER:
+                # Entendue par une passerelle, puis rattachée par la tablette qui l'a déclarée :
+                # un compte institutionnel s'en porte garant, la déclaration est confirmée.
+                Crisis.objects.filter(pk=connue.pk).update(
+                    declaration_radio=Crisis.DeclarationRadio.CONFIRMEE, validator=request.user,
+                    cle_client=connue.cle_client or (cle_client if not Crisis.objects.filter(cle_client=cle_client).exists() else None))
+                connue.refresh_from_db()
             if connue is not None:
                 return Response(self._crise_radio_en_dict(connue, environnement))
         try:
@@ -23039,6 +23087,9 @@ class MessageCanalMeshCoreViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelV
         if message.direction == DirectionMessageMesh.ENTRANT:
             from .messages_terrain import depuis_radio
             from .routage_canaux import ranger_message_canal
+            # Crise déclarée par radio sur #ac-crises (03/12/2026) : créée, à confirmer, cellule alertée.
+            from .crises_radio import declaration_entendue
+            declaration_entendue(message, institution_passerelle=getattr(self.request.user, "institution", None))
             terrain = depuis_radio(message.contenu, "MESHCORE")
             # Rangé dans la messagerie interne (23/11/2026) : équipe, cellule ou pot commun.
             ranger_message_canal(message, "MESHCORE", terrain=terrain,

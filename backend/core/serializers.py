@@ -861,7 +861,10 @@ class CrisisSerializer(serializers.ModelSerializer):
         extra_kwargs = {'photo': {'write_only': True}}
         # La clôture se propose par son action dédiée (courriels, échéance) : ces dates ne
         # s'écrivent pas par une modification ordinaire de la crise.
-        read_only_fields = ['fermeture_proposee_le', 'fermeture_proposee_par', 'fermeture_prevue_le']
+        # Radio (03/12/2026) : code, identifiant de tablette et déclaration radio ne se posent
+        # que par crises/rattacher et crises/<id>/declaration-radio.
+        read_only_fields = ['fermeture_proposee_le', 'fermeture_proposee_par', 'fermeture_prevue_le',
+                            'code_radio', 'cle_client', 'declaration_radio', 'fusionnee_dans']
 
     def get_latitude(self, obj):
         return obj.location.y if obj.location else None

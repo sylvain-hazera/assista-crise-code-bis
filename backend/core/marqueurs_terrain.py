@@ -269,10 +269,17 @@ def depuis_radio(message, protocole):
                 auteur_libre = _nom_noeud_meshtastic(message.contact_node_num) or ""
         canal = message.canal
         crise = crise_du_canal(canal) if canal else None
+        par_code = False
+        if crise is None:
+            # Marqueur d'une déclaration radio (« CAI · Talence · C-7K3Q », 03/12/2026) : sa crise
+            # par le code ; déjà émis par la tablette sur le canal de la crise, pas rediffusé.
+            from .crises_radio import crise_du_code
+            crise = crise_du_code(lu["note"], message.environment)
+            par_code = crise is not None
         # Entendu ailleurs que sur le canal de crise (équipe, commune) : le central le rediffuse
         # sur le canal de crise des deux protocoles (26/11/2026). Sur le canal de crise, le relais
         # vers l'autre protocole est déjà fait par routage_canaux.
-        hors_canal_de_crise = crise is not None and not (getattr(canal, "crise_id", None) and not getattr(canal, "equipe_id", None))
+        hors_canal_de_crise = crise is not None and not par_code and not (getattr(canal, "crise_id", None) and not getattr(canal, "equipe_id", None))
         m, _cree = enregistrer(
             message.environment, lu["emoji"], lu["latitude"], lu["longitude"], lu["note"],
             crise=crise, auteur=auteur, auteur_libre=auteur_libre,

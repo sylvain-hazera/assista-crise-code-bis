@@ -385,6 +385,18 @@ class Crisis(EnvironmentScopedModel):
     #: Crise créée hors ligne par une tablette de pilotage : son identifiant local, pour que la
     #: remontée soit idempotente (crises/rattacher/).
     cle_client = models.CharField(max_length=64, null=True, blank=True, unique=True)
+    #: Crise déclarée par radio (03/12/2026) : entendue sur #ac-crises par une passerelle, créée
+    #: d'office (carte, canal, marqueurs) mais cachée du public et signalée à la cellule tant
+    #: qu'elle n'est pas confirmée (core/crises_radio.declaration_entendue). Vide : crise ordinaire.
+    class DeclarationRadio(models.TextChoices):
+        A_CONFIRMER = "A_CONFIRMER", "Déclarée par radio, à confirmer"
+        CONFIRMEE = "CONFIRMEE", "Déclarée par radio, confirmée"
+        REJETEE = "REJETEE", "Déclarée par radio, rejetée"
+        FUSIONNEE = "FUSIONNEE", "Déclarée par radio, fondue dans une autre crise"
+
+    declaration_radio = models.CharField(max_length=12, choices=DeclarationRadio.choices, blank=True, default="")
+    #: La crise où une déclaration radio a été fondue : la tablette qui la rattache y est menée.
+    fusionnee_dans = models.ForeignKey("self", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
 
     # Clôture en deux temps (core/cloture_crise.py) : proposée, puis effective sept jours plus
     # tard, le temps que chacun récupère son rapport. Vides tant que rien n'est proposé.

@@ -31,6 +31,10 @@ export interface Crisis {
   zones_ajoutees?: ZoneAjoutee[];
   start_date: string;
   end_date: string | null;
+  /** Crise déclarée par radio (03/12/2026) : à confirmer par la cellule, puis confirmée,
+   * rejetée ou fondue dans une autre crise. Vide pour une crise ordinaire. */
+  declaration_radio?: '' | 'A_CONFIRMER' | 'CONFIRMEE' | 'REJETEE' | 'FUSIONNEE';
+  code_radio?: string | null;
   validator: string | null;
   author: string | null;
   author_nom?: string | null;

@@ -104,6 +104,13 @@ export class CrisisService {
 
   /** POST /api/crises/<id>/fusionner-zone/ — union avec la zone existante ; 400 si les tracés
    * ne se touchent pas. */
+  /** POST /api/crises/<id>/declaration-radio/ — trancher une crise déclarée par radio (03/12/2026). */
+  trancherDeclarationRadio(id: string, decision: 'CONFIRMER' | 'FUSIONNER' | 'REJETER', cible?: string):
+      Observable<{ crise: string; declaration_radio: string }> {
+    return this.http.post<{ crise: string; declaration_radio: string }>(
+      `${this.apiUrl}/${id}/declaration-radio/`, cible ? { decision, cible } : { decision });
+  }
+
   fusionnerZone(id: string, wkt: string): Observable<Crisis> {
     return this.http.post<Crisis>(`${this.apiUrl}/${id}/fusionner-zone/`, { wkt });
   }

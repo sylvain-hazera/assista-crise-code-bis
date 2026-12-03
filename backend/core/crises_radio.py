@@ -89,6 +89,8 @@ def crises_a_annoncer(environnement, avec_essai=False):
     from .models import Crisis
 
     qs = Crisis.objects.filter(end_date__isnull=True, environment=environnement)
+    # Une déclaration radio pas encore confirmée n'est pas relayée par les passerelles.
+    qs = qs.exclude(declaration_radio=Crisis.DeclarationRadio.A_CONFIRMER)
     if not avec_essai:
         qs = qs.filter(essai=False)
     return qs.order_by("start_date")
@@ -125,3 +127,197 @@ def annonces_entendues(environnement, heures=6):
             a["entendue_le"] = m.date_creation
             vues[a["code"]] = a
     return list(vues.values())
+
+
+# ══ Crise déclarée par radio (03/12/2026, décision de Sylvain : « 2 + 1 ») ══════════════════
+#
+# Une passerelle entend sur #ac-crises l'annonce d'une crise inconnue (déclarée par une tablette
+# sans data) : la crise est **créée d'office** — carte, canal écouté, marqueurs rattachés — et
+# **la cellule est alertée et doit la confirmer** (confirmer, fondre dans une crise existante,
+# ou rejeter). #ac-crises est un canal ouvert : tant qu'elle n'est pas confirmée, la crise est
+# cachée du public et n'est pas relayée ; au plus DECLARATIONS_PAR_HEURE par heure.
+
+DECLARATIONS_PAR_HEURE = 5
+#: Rayon de recherche de la commune de la déclaration (centre de commune le plus proche).
+RAYON_COMMUNE_KM = 15
+#: Libellé annoncé → code de type de crise (core.models.TypeCrise).
+TYPES_ANNONCES = {"inondation": "INONDATION", "incendie": "INCENDIE", "feu": "INCENDIE", "accident": "ACCIDENT",
+                  "catastrophe naturelle": "CATASTROPHE_NATURELLE", "autre": "AUTRE"}
+CODE_DANS_LE_TEXTE = re.compile(r"\bC-[0-9A-Z]{4}\b")
+
+
+def commune_proche(lat, lon):
+    """La commune dont le centre est le plus proche (moins de RAYON_COMMUNE_KM), ou None."""
+    import math
+
+    from .models import Commune
+
+    d = RAYON_COMMUNE_KM / 111.0
+    meilleure, dist = None, None
+    for c in Commune.objects.filter(centre_latitude__range=(lat - d, lat + d),
+                                    centre_longitude__range=(lon - 1.5 * d, lon + 1.5 * d)):
+        dx = (c.centre_longitude - lon) * math.cos(math.radians(lat))
+        dy = c.centre_latitude - lat
+        km = 111.0 * math.hypot(dx, dy)
+        if km <= RAYON_COMMUNE_KM and (dist is None or km < dist):
+            meilleure, dist = c, km
+    return meilleure
+
+
+def institutions_alertees(commune, institution_passerelle=None):
+    """La commune de la déclaration, son intercommunalité, son département ; et la structure de
+    la passerelle qui l'a entendue."""
+    from django.db.models import Q
+
+    from .models import Institution
+
+    filtre = Q(pk__in=[])
+    if commune is not None:
+        # Le niveau de secteur de chaque structure (commune, intercommunalité, département).
+        filtre |= Q(commune_code=commune.code) & (Q(secteur_niveau_effectif__isnull=True) | Q(secteur_niveau_effectif="commune"))
+        if commune.epci_code:
+            filtre |= Q(epci_code=commune.epci_code, secteur_niveau_effectif="epci")
+        if commune.departement_code:
+            filtre |= Q(departement_code=commune.departement_code, secteur_niveau_effectif="departement")
+    if institution_passerelle is not None:
+        filtre |= Q(pk=institution_passerelle.pk)
+    return list(Institution.objects.filter(filtre).distinct())
+
+
+def _personnes(institutions):
+    from .models import ContactInstitution, User
+    from .permissions import INSTITUTIONAL_TYPES
+
+    personnes = {}
+    for inst in institutions:
+        contacts = ContactInstitution.objects.filter(institution=inst, actif=True, utilisateur__is_active=True)
+        trouves = [c.utilisateur for c in contacts.select_related("utilisateur")]
+        if not trouves:
+            trouves = list(User.objects.filter(institution=inst, is_active=True, type__in=INSTITUTIONAL_TYPES))
+        for u in trouves:
+            personnes[u.pk] = (u, inst)
+    return list(personnes.values())
+
+
+def declaration_entendue(message, institution_passerelle=None):
+    """Un message ENTRANT : si c'est l'annonce, sur #ac-crises, d'une crise inconnue, la crée
+    (à confirmer) et alerte la cellule. Rend la crise créée, ou None. Ne lève jamais."""
+    import logging
+
+    logger = logging.getLogger(__name__)
+    try:
+        return _declaration_entendue(message, institution_passerelle)
+    except Exception:
+        logger.exception("Déclaration de crise par radio non traitée (message %s).", getattr(message, "id", None))
+        return None
+
+
+def _declaration_entendue(message, institution_passerelle):
+    import json
+    import logging
+
+    from django.contrib.gis.geos import Point
+    from django.db import transaction
+    from django.utils import timezone
+
+    from .models import CanalMeshCore, Crisis
+
+    canal = getattr(message, "canal", None)
+    if canal is None or canal.nom != CANAL_ANNONCES or canal.crise_id or getattr(canal, "equipe_id", None):
+        return None
+    a = lire_annonce(message.contenu or "")
+    if a is None or Crisis.objects.filter(code_radio=a["code"]).exists():
+        return None
+    env = message.environment
+    depuis = timezone.now() - timezone.timedelta(hours=1)
+    if Crisis.objects.filter(environment=env, start_date__gte=depuis).exclude(declaration_radio="").count() >= DECLARATIONS_PAR_HEURE:
+        logging.getLogger(__name__).warning("Déclaration radio %s ignorée : plus de %s en une heure.", a["code"], DECLARATIONS_PAR_HEURE)
+        return None
+    commune = commune_proche(a["lat"], a["lon"])
+    with transaction.atomic():
+        crise = Crisis.objects.create(
+            name=a["nom"][:100], type=TYPES_ANNONCES.get(a["type"].strip().lower(), "AUTRE"),
+            location=Point(a["lon"], a["lat"], srid=4326), environment=env, code_radio=a["code"],
+            declaration_radio=Crisis.DeclarationRadio.A_CONFIRMER,
+            zone_communes=[commune.code] if commune else [],
+            description=f"Déclarée par radio sur {CANAL_ANNONCES} ({a['code']}) : {message.contenu}"[:2000],
+        )
+        nom_canal = a.get("canal")
+        if nom_canal and not CanalMeshCore.objects.filter(nom=nom_canal, actif=True, environment=env).exists():
+            CanalMeshCore.objects.create(crise=crise, nom=nom_canal, cle_partagee_hex=CanalMeshCore.derive_cle_publique(nom_canal),
+                                         environment=env)
+    alerter_la_cellule(crise, commune, institution_passerelle)
+    return crise
+
+
+def alerter_la_cellule(crise, commune=None, institution_passerelle=None):
+    from .notifications_application import prevenir
+
+    ou = f"{commune.nom} ({commune.code})" if commune is not None else f"{crise.location.y:.3f}, {crise.location.x:.3f}"
+    titre = f"🚨 Crise déclarée par radio : {crise.name} — {ou}"
+    corps = (f"Une tablette de pilotage a déclaré « {crise.name} » ({crise.code_radio}) sur la radio, sans data. "
+             "La crise est créée et cachée du public tant que vous ne l'avez pas confirmée : "
+             "confirmez-la, fondez-la dans une crise existante, ou rejetez-la si c'est une erreur.")
+    n = 0
+    for personne, inst in _personnes(institutions_alertees(commune, institution_passerelle)):
+        prevenir(personne, titre, corps, urgent=True, lien=f"/admin/crises?id={crise.id}", institution=inst, crise=crise,
+                 environment=crise.environment)
+        n += 1
+    if n == 0:
+        from .notifications_application import prevenir_administrateurs
+        prevenir_administrateurs(titre, corps, urgent=True, lien=f"/admin/crises?id={crise.id}")
+    return n
+
+
+def crise_du_code(texte, environnement):
+    """La crise dont le code radio figure dans le texte (note d'un marqueur « … · C-7K3Q »), en
+    suivant une fusion ; None si rejetée ou inconnue."""
+    from .models import Crisis
+
+    m = CODE_DANS_LE_TEXTE.search(texte or "")
+    if not m:
+        return None
+    crise = Crisis.objects.filter(code_radio=m.group(0), environment=environnement).first()
+    if crise is not None and crise.fusionnee_dans_id:
+        crise = crise.fusionnee_dans
+    if crise is None or crise.declaration_radio == Crisis.DeclarationRadio.REJETEE:
+        return None
+    return crise
+
+
+def decider(crise, decision, utilisateur, cible=None):
+    """La cellule tranche une déclaration radio : CONFIRMER, FUSIONNER (avec `cible`) ou REJETER.
+    Une crise rejetée ou fondue est close sans aucune notification (pas de clôture en deux temps :
+    elle n'a jamais été publique)."""
+    from django.db import transaction
+    from django.utils import timezone
+
+    from .models import CanalMeshCore, Crisis, MarqueurTerrain
+
+    if crise.declaration_radio != Crisis.DeclarationRadio.A_CONFIRMER:
+        raise ValueError("Cette crise n'attend pas de décision.")
+    with transaction.atomic():
+        if decision == "CONFIRMER":
+            crise.declaration_radio = Crisis.DeclarationRadio.CONFIRMEE
+            crise.validator = utilisateur
+            crise.save(update_fields=["declaration_radio", "validator"])
+            return crise
+        if decision == "FUSIONNER":
+            if cible is None or cible.pk == crise.pk or cible.end_date is not None:
+                raise ValueError("Crise cible introuvable ou close.")
+            MarqueurTerrain.objects.filter(crise=crise).update(crise=cible)
+            CanalMeshCore.objects.filter(crise=crise, equipe__isnull=True).update(crise=cible)
+            crise.declaration_radio = Crisis.DeclarationRadio.FUSIONNEE
+            crise.fusionnee_dans = cible
+        elif decision == "REJETER":
+            MarqueurTerrain.objects.filter(crise=crise).update(crise=None)
+            CanalMeshCore.objects.filter(crise=crise).update(actif=False)
+            crise.declaration_radio = Crisis.DeclarationRadio.REJETEE
+        else:
+            raise ValueError("Décision inconnue.")
+        # Jamais publique : close sans clôture en deux temps ; essai pour taire la surveillance.
+        crise.end_date = timezone.now()
+        crise.essai = True
+        crise.validator = utilisateur
+        crise.save(update_fields=["declaration_radio", "fusionnee_dans", "end_date", "essai", "validator"])
+    return cible if decision == "FUSIONNER" else crise

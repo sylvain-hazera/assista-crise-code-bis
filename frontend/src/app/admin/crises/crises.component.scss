@@ -472,3 +472,14 @@
   background: var(--ac-blue-bg, #eff6ff); border: 1px solid #1d4ed8; font-size: .85rem; font-weight: 600;
   .material-icons { font-size: 1rem; }
 }
+
+/* Crise déclarée par radio, à trancher (03/12/2026). */
+.declaration-radio {
+  display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+  margin: 0 0 16px; padding: 12px 16px; border-radius: 8px;
+  background: #fdecea; border: 1px solid #f5c2c0; color: #7a1c17;
+  .declaration-texte { display: flex; gap: 10px; align-items: flex-start; flex: 1 1 320px;
+    .material-icons { color: #c62828; } p { margin: 4px 0 0; font-size: 0.9em; } }
+  .declaration-code { margin-left: 8px; font-family: monospace; font-size: 0.9em; }
+  .declaration-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+}
