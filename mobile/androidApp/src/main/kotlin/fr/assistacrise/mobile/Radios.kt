@@ -9,6 +9,8 @@ import android.bluetooth.le.ScanSettings
 import android.os.ParcelUuid
 import fr.assistacrise.mobile.domaine.Equipe
 import fr.assistacrise.mobile.donnees.EmetteurRadio
+import fr.assistacrise.mobile.lien.AdresseReseau
+import fr.assistacrise.mobile.lien.CadrageFlux
 import fr.assistacrise.mobile.lien.CanalRadio
 import fr.assistacrise.mobile.lien.Protocole
 import fr.assistacrise.mobile.lien.meshcore.MeshCore
@@ -139,8 +141,14 @@ class Radios(private val app: Application) : EmetteurRadio {
         emplacementPour(radio.protocole, radio.adresse).connecter(radio)
     }
 
-    fun connecterParLeReseau(protocole: Protocole, adresse: String): String? =
-        emplacementPour(protocole, adresse.trim()).connecterParLeReseau(protocole, adresse)
+    /** L'adresse telle que l'emplacement la retient (« 172.16.1.114:4403 ») : comparée à la saisie
+     * brute (« 172.16.1.114 »), elle ne correspondait jamais et la même radio partait dans le second
+     * emplacement, d'où deux liaisons vers le même proxy (03/12/2026). */
+    fun connecterParLeReseau(protocole: Protocole, adresse: String): String? {
+        val lecture = AdresseReseau.lire(adresse, CadrageFlux.pour(protocole).portParDefaut)
+        val retenue = (lecture as? AdresseReseau.Companion.Lecture.Valide)?.adresse?.toString() ?: adresse.trim()
+        return emplacementPour(protocole, retenue).connecterParLeReseau(protocole, adresse)
+    }
     /** Une radio branchée en USB (02/12/2026). */
     fun connecterParUsb(protocole: Protocole, appareil: UsbSerie.Appareil) =
         emplacementPour(protocole, appareil.cle).connecterParUsb(protocole, appareil)
@@ -152,8 +160,18 @@ class Radios(private val app: Application) : EmetteurRadio {
     /** Une radio au moins est-elle choisie ? Le service de terrain reste alors en vie. */
     fun choisie(): Boolean = toutes.any { it.choisie() }
 
-    suspend fun reprendre() = toutes.forEach { it.reprendre() }
-    suspend fun reprendreSiChoisie() = toutes.forEach { it.reprendreSiChoisie() }
+    suspend fun reprendre() { toutes.forEach { it.reprendre() }; oublierLesDoublons() }
+    suspend fun reprendreSiChoisie() { toutes.forEach { it.reprendreSiChoisie() }; oublierLesDoublons() }
+
+    /** La même radio retenue par deux emplacements d'un protocole (avant le 03/12/2026, voir
+     * `connecterParLeReseau`) : le premier la garde, l'autre l'oublie. */
+    private fun oublierLesDoublons() {
+        val vues = HashSet<String>()
+        for (l in toutes) {
+            val a = l.adresseVoulue ?: continue
+            if (!vues.add("${l.emplacement.name}|$a")) l.deconnecter()
+        }
+    }
 
     /** Le lien radio de l'application : vrai tant qu'une radio au moins est prête. */
     fun lienChange() = app.lien.radio(pretes().isNotEmpty())
