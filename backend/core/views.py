@@ -6408,7 +6408,7 @@ def _canal_est_dedie_urgence(canal_nom: str) -> bool:
 
 def _signaler_sos_mesh(
     request, protocole, contenu, mot_cle_detecte, institution=None, canal_nom=None,
-    expediteur_identifiant=None, expediteur_nom='',
+    expediteur_identifiant=None, expediteur_nom='', environment=None,
 ) -> "AlerteMeshSOS":
     """Enregistre une détection SOS (voir docstring d'AlerteMeshSOS) et notifie les
     administrateurs assista-crise (email + application et site, demande utilisateur du 10/10) -- jamais
@@ -6435,7 +6435,7 @@ def _signaler_sos_mesh(
         )
 
     alerte = AlerteMeshSOS.objects.create(
-        environment=get_active_environment(request), protocole=protocole, institution=institution,
+        environment=environment or get_active_environment(request), protocole=protocole, institution=institution,
         canal_nom=canal_nom, expediteur_identifiant=expediteur_identifiant, expediteur_nom=expediteur_nom,
         contenu=contenu, mot_cle_detecte=mot_cle_detecte,
     )
@@ -24082,6 +24082,9 @@ class MessageCanalMeshtasticViewSet(EnvironmentScopedViewSetMixin, viewsets.Mode
         if message.direction == DirectionMessageMesh.ENTRANT:
             from .messages_terrain import depuis_radio
             from .routage_canaux import ranger_message_canal
+            # Crise déclarée par radio sur « accrises » (03/12/2026) : comme sur MeshCore.
+            from .crises_radio import declaration_entendue
+            declaration_entendue(message, institution_passerelle=getattr(self.request.user, "institution", None))
             terrain = depuis_radio(message.contenu, "MESHTASTIC")
             # Rangé dans la messagerie interne (23/11/2026) : équipe, cellule ou pot commun.
             ranger_message_canal(message, "MESHTASTIC", terrain=terrain,

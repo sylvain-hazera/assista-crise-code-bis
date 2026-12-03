@@ -54,6 +54,7 @@ fun EcranCrisesPilotage(modele: ModeleApplication) {
     val entendues by crises.entendues.collectAsStateWithLifecycle()
     val proches by crises.proches.collectAsStateWithLifecycle()
     val fil by crises.fil.collectAsStateWithLifecycle()
+    val etats by crises.etats.collectAsStateWithLifecycle()
     val portee = rememberCoroutineScope()
     var info by rememberSaveable { mutableStateOf<String?>(null) }
     var nom by rememberSaveable { mutableStateOf("") }
@@ -82,6 +83,14 @@ fun EcranCrisesPilotage(modele: ModeleApplication) {
                  else "Sans réseau : les crises annoncées sur la radio (#ac-crises), entendues sans emplacement.",
                  style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             info?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
+            // Meshtastic (03/12/2026) : sans le canal « accrises » dans un emplacement, rien ne part ni n'arrive.
+            if (crises.meshtasticSansAnnonces()) {
+                Text("La radio Meshtastic n'a pas le canal « accrises » : sans lui, elle ne peut ni déclarer ni entendre les crises.",
+                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                OutlinedButton(onClick = { portee.launch {
+                    info = crises.installerAnnoncesMeshtastic() ?: "Canal « accrises » installé sur la radio Meshtastic."
+                } }) { Text("Installer « accrises » sur la radio Meshtastic") }
+            }
         }
 
         // Déclarer une crise (03/12/2026) : le premier geste, en ligne comme en mode dégradé.
@@ -135,6 +144,18 @@ fun EcranCrisesPilotage(modele: ModeleApplication) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Crise du poste : " + (crise?.nom ?: "aucune"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     crise?.code?.let { c -> Text("Code radio $c" + (crise?.canal?.let { " · canal $it" } ?: ""), style = MaterialTheme.typography.bodySmall) }
+                    // Ce que la cellule a décidé, entendu sur la radio (03/12/2026).
+                    crise?.code?.let { etats[it] }?.let { (e, ms) ->
+                        Text("${e.etat.emoji} Crise ${e.etat.libelle}" + (e.cible?.let { " ($it)" } ?: "") + ", entendu à ${heureCourte(ms)}",
+                             style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold,
+                             color = if (e.etat == fr.assistacrise.mobile.domaine.RadioCrise.Etat.CONFIRMEE) MaterialTheme.colorScheme.primary
+                                     else MaterialTheme.colorScheme.error)
+                        if (e.etat == fr.assistacrise.mobile.domaine.RadioCrise.Etat.FUSIONNEE && e.canal != null && e.canal != crise?.canal) {
+                            Button(onClick = { portee.launch { info = crises.basculer(e) ?: "Le poste écoute et écrit sur ${e.canal}." } }) {
+                                Text("Passer sur le canal ${e.canal}")
+                            }
+                        }
+                    }
                     val c = crise
                     if (c != null && c.aRattacher) {
                         val locale = c.id.startsWith(PosteHorsLigne.PREFIXE_LOCALE)
@@ -171,6 +192,7 @@ fun EcranCrisesPilotage(modele: ModeleApplication) {
                 Column(Modifier.padding(12.dp)) {
                     Text(p.nom + if (p.essai) " (essai)" else "", style = MaterialTheme.typography.titleSmall)
                     Text(listOfNotNull(p.type.ifBlank { null }, km(p.distanceKm), p.code,
+                                       p.code?.let { etats[it] }?.let { (e, _) -> "${e.etat.emoji} ${e.etat.libelle}" },
                                        p.entendueMs?.let { "entendue à ${heureCourte(it)}" } ?: if (p.id != null) "serveur" else null)
                              .joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     val dejaLa = crise?.let { it.id == p.id || (p.code != null && it.code == p.code) } == true
@@ -194,7 +216,7 @@ fun EcranCrisesPilotage(modele: ModeleApplication) {
                     OutlinedTextField(ecrit, { ecrit = it.take(120) }, label = { Text("Message") }, modifier = Modifier.weight(1f))
                     Button(enabled = ecrit.isNotBlank(), onClick = {
                         val t = ecrit.trim()
-                        portee.launch { if (crises.ecrireSurLeCanal(t)) ecrit = "" else info = "La radio MeshCore n'a pas émis (radio absente ?)." }
+                        portee.launch { if (crises.ecrireSurLeCanal(t)) ecrit = "" else info = "Aucune radio n'a émis (radio absente, ou canal absent de la radio Meshtastic)." }
                     }) { Text("Émettre") }
                 }
             }

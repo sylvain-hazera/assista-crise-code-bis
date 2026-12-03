@@ -199,3 +199,160 @@ class TestDeclarationRadio:
         for i, code in enumerate(["C-AA22", "C-AA23", "C-AA24", "C-AA25", "C-AA26", "C-AA27"]):
             _entendu(pont, f"TAB{i}: 🆘 {code} · Essai {i} · Autre · 44.81,-0.58")
         assert Crisis.objects.exclude(declaration_radio="").count() == cr.DECLARATIONS_PAR_HEURE
+
+
+# ══ États sur la radio, Meshtastic, marqueurs ↔ signalements (03/12/2026) ═══════════════════
+
+def _sortants(texte_contient):
+    from core.models import MessageCanalMeshtastic
+    mc = [m.contenu for m in MessageCanalMeshCore.objects.filter(direction="SORTANT", canal__nom="#ac-crises")]
+    mt = [m.contenu for m in MessageCanalMeshtastic.objects.filter(direction="SORTANT", canal__nom="accrises")]
+    return [t for t in mc if texte_contient in t], [t for t in mt if texte_contient in t]
+
+
+@pytest.mark.django_db
+class TestEtatsSurLaRadio:
+    def test_lire_les_etats(self):
+        assert cr.lire_etat("✅ C-7K3Q confirmée") == {"etat": "CONFIRMEE", "code": "C-7K3Q", "cible": None, "canal": None}
+        assert cr.lire_etat("SH5: 🔀 C-7K3Q → C-2B9F · #ac-33-crise-talence") == {
+            "etat": "FUSIONNEE", "code": "C-7K3Q", "cible": "C-2B9F", "canal": "#ac-33-crise-talence"}
+        assert cr.lire_etat("❌ C-7K3Q rejetée")["etat"] == "REJETEE"
+        assert cr.lire_etat("🏁 C-7K3Q terminée")["etat"] == "TERMINEE"
+        assert cr.lire_etat("S:✅:0:44.8,-0.5:axe libre") is None
+        assert cr.lire_etat("🔀 C-7K3Q rejetée") is None
+
+    def test_confirmer_annonce_sur_les_deux_protocoles(self, pont, pilote, talence, django_capture_on_commit_callbacks):
+        _entendu(pont, ANNONCE)
+        crise = Crisis.objects.get(code_radio="C-ZZ99")
+        with django_capture_on_commit_callbacks(execute=True):
+            pilote.post(reverse("crisis-declaration-radio", args=[crise.id]), {"decision": "CONFIRMER"}, format="json")
+        assert _sortants("✅ C-ZZ99 confirmée") == (["✅ C-ZZ99 confirmée"], ["✅ C-ZZ99 confirmée"])
+
+    def test_fusion_annonce_la_cible_et_son_canal(self, pont, pilote, talence, crue, django_capture_on_commit_callbacks):
+        _entendu(pont, ANNONCE)
+        crise = Crisis.objects.get(code_radio="C-ZZ99")
+        with django_capture_on_commit_callbacks(execute=True):
+            pilote.post(reverse("crisis-declaration-radio", args=[crise.id]), {"decision": "FUSIONNER", "cible": str(crue.id)},
+                        format="json")
+        crue.refresh_from_db()
+        mc, mt = _sortants("🔀 C-ZZ99")
+        assert len(mc) == 1 and len(mt) == 1
+        lu = cr.lire_etat(mc[0])
+        assert lu["cible"] == crue.code_radio and lu["canal"] == "#ac-33-crise-talence"
+
+    def test_rejet_et_cloture_annonces(self, pont, pilote, talence, crue, django_capture_on_commit_callbacks):
+        from core.cloture_crise import cloturer
+        _entendu(pont, ANNONCE)
+        crise = Crisis.objects.get(code_radio="C-ZZ99")
+        with django_capture_on_commit_callbacks(execute=True):
+            pilote.post(reverse("crisis-declaration-radio", args=[crise.id]), {"decision": "REJETER"}, format="json")
+        assert _sortants("❌ C-ZZ99 rejetée")[0]
+        cr.assurer_code(crue)
+        cloturer(crue)
+        assert _sortants(f"🏁 {crue.code_radio} terminée")[1]
+        # Une crise jamais annoncée (sans code) ne dit rien.
+        muette = Crisis.objects.create(name="Muette", type="AUTRE", location=Point(0, 45, srid=4326))
+        cloturer(muette)
+        assert not _sortants("Muette")[0]
+
+
+@pytest.mark.django_db
+class TestMeshtastic:
+    def test_une_passerelle_meshtastic_entend_la_declaration(self, pont, talence):
+        from core.models import MessageCanalMeshtastic
+        canal = cr.canal_annonces_meshtastic("PROD")
+        assert canal.psk_hex == cr.cle_du_nom("accrises")
+        r = pont.post(reverse("messagecanalmeshtastic-list"), {"canal": str(canal.id), "direction": "ENTRANT",
+                                                                "contenu": ANNONCE}, format="json")
+        assert r.status_code in (200, 201), r.data
+        crise = Crisis.objects.get(code_radio="C-ZZ99")
+        assert crise.declaration_radio == "A_CONFIRMER"
+        assert MessageCanalMeshtastic.objects.filter(canal=canal).exists()
+
+    def test_les_annonces_partent_aussi_sur_meshtastic(self, crue):
+        assert cr.annoncer("PROD") == 1
+        assert len(_sortants("🆘")[1]) == 1
+
+    def test_le_plan_d_une_passerelle_locale_propose_accrises(self, mairie):
+        from core.canaux_locaux import canaux_du_perimetre, plan_canaux
+        from core.models import CompagnonMeshtastic
+        compagnon = CompagnonMeshtastic.objects.create(nom="Relais mairie", institution=mairie, node_num=4242)
+        plan = plan_canaux(compagnon, "PROD")
+        assert [e for e in plan if e["role"] == "annonces"][0]["nom"] == "accrises"
+        assert canaux_du_perimetre(compagnon).filter(nom="accrises").exists()
+
+
+@pytest.mark.django_db
+class TestMarqueursEtSignalements:
+    @pytest.fixture
+    def types(self, db):
+        from core.models import InformationType
+        for t in ("Route barrée", "Départ de feu", "Inondation / montée des eaux", "Danger imminent", "Information utile"):
+            InformationType.objects.get_or_create(type=t)
+
+    def _marqueur(self, crue, emoji, note, lat=44.80, lon=-0.59, source="MESHCORE"):
+        from core import marqueurs_terrain as mt
+        return mt.enregistrer("PROD", emoji, lat, lon, note, crise=crue, source=source)[0]
+
+    def test_un_feu_entendu_devient_un_signalement_sans_doublon_de_marqueur(self, crue, types, talence,
+                                                                             django_capture_on_commit_callbacks):
+        from core.models import Information, MarqueurTerrain
+        with django_capture_on_commit_callbacks(execute=True):
+            m = self._marqueur(crue, "🔥", "feu de broussailles")
+        info = Information.objects.get()
+        assert str(info.information_type) == "Départ de feu" and info.title == "Feu : feu de broussailles"
+        assert info.crisis == crue and info.commune_code == "33522" and info.actif
+        m.refresh_from_db()
+        assert m.signalement_id == info.id and MarqueurTerrain.objects.count() == 1
+
+    def test_objet_regroupement_et_cai_restent_des_marqueurs_seuls(self, crue, types):
+        from core.models import Information
+        self._marqueur(crue, "📦", "véhicule abandonné")
+        self._marqueur(crue, "⛺", "", lat=44.81)
+        self._marqueur(crue, "🏠", "CAI · Talence · C-ZZ99", lat=44.82)
+        assert not Information.objects.exists()
+
+    def test_une_route_garde_son_signalement_puis_l_axe_libere_le_ferme(self, crue, types,
+                                                                         django_capture_on_commit_callbacks):
+        from core.models import Information
+        with django_capture_on_commit_callbacks(execute=True):
+            self._marqueur(crue, "⛔", "2 sens · arbre en travers")
+            self._marqueur(crue, "🚧", "1 file, 1 sens · arbre en travers")
+        info = Information.objects.get()
+        assert info.title.startswith("1 file fermée dans 1 sens") and info.actif
+        with django_capture_on_commit_callbacks(execute=True):
+            self._marqueur(crue, "✅", "")
+        info.refresh_from_db()
+        assert not info.actif and Information.objects.count() == 1
+
+    def test_la_regulation_clot_le_marqueur_et_son_signalement(self, crue, types, create_user,
+                                                                django_capture_on_commit_callbacks):
+        from core.models import Information
+        with django_capture_on_commit_callbacks(execute=True):
+            m = self._marqueur(crue, "⚠️", "câble au sol", source="SITE")
+        admin = create_user(username="regul-sig@x.fr", email="regul-sig@x.fr", type="ADMIN")
+        c = APIClient(); c.force_authenticate(user=admin)
+        r = c.patch(reverse("marqueur_terrain", args=[m.id]), {"decision": "CLOS"}, format="json")
+        assert r.status_code == 200, r.data
+        assert not Information.objects.get().actif
+
+    def test_cai_deplace_remplace_puis_ferme(self, crue):
+        from core.models import MarqueurTerrain
+        a = self._marqueur(crue, "🏠", "CAI · Talence · C-ZZ99")
+        b = self._marqueur(crue, "🏠", "CAI · Talence · C-ZZ99", lat=44.83)
+        autre = self._marqueur(crue, "🏠", "CAI du lycée", lat=44.85)
+        a.refresh_from_db()
+        assert not a.actif and b.remplace == a and b.actif and autre.actif
+        c = self._marqueur(crue, "🏠", "CAI · Talence · C-ZZ99 · fermé", lat=44.83)
+        b.refresh_from_db()
+        assert not b.actif and not c.actif
+        assert list(MarqueurTerrain.objects.filter(genre="CAI", actif=True)) == [autre]
+
+    def test_un_secours_entendu_leve_l_alerte_sos(self, crue):
+        from core.models import AlerteMeshSOS
+        self._marqueur(crue, "🆘", "personne bloquée sur le toit")
+        alerte = AlerteMeshSOS.objects.get()
+        assert alerte.environment == "PROD" and "personne bloquée" in alerte.contenu
+        # Posé depuis le site : pas d'alerte SOS (la régulation est prévenue comme avant).
+        self._marqueur(crue, "🆘", "autre", lat=44.9, source="SITE")
+        assert AlerteMeshSOS.objects.count() == 1

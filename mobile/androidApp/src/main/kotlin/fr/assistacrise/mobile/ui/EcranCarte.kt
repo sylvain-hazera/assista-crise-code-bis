@@ -767,10 +767,10 @@ fun EcranCarte(modele: ModeleApplication) {
     marqueurTouche?.let { r ->
         val mq = r.marqueur
         androidx.compose.material3.AlertDialog(onDismissRequest = { marqueurTouche = null },
-            title = { Text("${mq.emoji} ${fr.assistacrise.mobile.domaine.MarqueursRadio.libelleDe(mq)}") },
+            title = { Text("${mq.emoji} ${fr.assistacrise.mobile.domaine.MarqueursRadio.libelleDe(mq)}" +
+                           (fr.assistacrise.mobile.domaine.MarqueursRadio.noteLibre(mq)?.let { " : $it" } ?: "")) },
             text = {
                 Column {
-                    fr.assistacrise.mobile.domaine.MarqueursRadio.noteLibre(mq)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                     Text("De ${r.auteur}, ${ilYA(r.horodatage)} · ${r.source}", style = MaterialTheme.typography.bodySmall)
                     Text("${"%.5f".format(java.util.Locale.ROOT, mq.latitude)}, ${"%.5f".format(java.util.Locale.ROOT, mq.longitude)}", style = MaterialTheme.typography.bodySmall)
                     // Une route : son état se change d'ici, par la radio et la plateforme (27/11/2026).
@@ -867,7 +867,9 @@ private fun EnvoyerMarqueur(lieu: LatLng, destinations: List<Pair<String, String
                     FilterChip(selected = genre == g, onClick = { genre = g }, label = { Text("${g.emoji} ${g.libelle}") })
                 }
             }
-            androidx.compose.material3.OutlinedTextField(note, { note = it.take(80) }, label = { Text("Précision (facultatif)") }, singleLine = true,
+            // Un message court (03/12/2026) : « Objet : véhicule abandonné ».
+            androidx.compose.material3.OutlinedTextField(note, { note = it.take(80) }, label = { Text("Message court (facultatif)") },
+                placeholder = genre.exemple.takeIf { it.isNotEmpty() }?.let { { Text("ex. $it") } }, singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
             if (rattachements.size > 1) {
                 Text("Pour quelle crise ou manifestation ?", style = MaterialTheme.typography.bodySmall,

@@ -136,5 +136,11 @@ class MarqueurTerrainView(APIView):
             if m.decision == MarqueurTerrain.Decision.CLOS:
                 m.actif = False
             m.save(update_fields=["decision", "traite_par", "traite_le", "actif", "modifie_le"])
+            # Son signalement aussi (03/12/2026) : chacun a son pendant, dans les deux sens.
+            if m.decision == MarqueurTerrain.Decision.CLOS and m.signalement_id:
+                from .models import Information
+                for info in Information.objects.filter(id=m.signalement_id, actif=True):
+                    info.actif = False
+                    info.save(update_fields=["actif"])
             return Response(mt.en_dict(m))
         raise ValidationError({"detail": "Rien à modifier."})

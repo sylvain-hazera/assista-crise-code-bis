@@ -16,7 +16,7 @@ import { EMPLACEMENTS, ROLE_CANAL } from './meshtastic-trames';
 export interface EntreePlan {
   nom: string;
   psk_hex: string;
-  role: 'communautaire' | 'crise' | 'commune';
+  role: 'communautaire' | 'annonces' | 'crise' | 'commune';
   libelle: string;
   canal: string | null;
   public: boolean;

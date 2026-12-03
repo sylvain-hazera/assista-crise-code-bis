@@ -118,15 +118,21 @@ export const ETATS_ROUTE: { code: string; emoji: string; precision: string; libe
 
 /** Les genres qu'on pose depuis le site. « Secours à personne » remplace « personne trouvée » et
  * « blessé » (27/11/2026) ; une route se pose directement dans l'un de ses cinq états. */
-export const GENRES_MARQUEURS: { emoji: string; libelle: string; precision?: string }[] = [
-  { emoji: '🆘', libelle: 'Secours à personne' }, { emoji: '🔥', libelle: 'Feu' }, { emoji: '🌊', libelle: 'Inondation' },
-  ...ETATS_ROUTE.filter(e => e.code !== 'ROUTE_LIBEREE').map(e => ({ emoji: e.emoji, libelle: 'Route : ' + e.libelle.toLowerCase(), precision: e.precision })),
-  { emoji: '⚠️', libelle: 'Danger' }, { emoji: '🏕️', libelle: 'Zone de regroupement' }, { emoji: '📦', libelle: 'Objet' },
+/** `exemple` : ce qu'on écrit dans le message court du marqueur (03/12/2026, « Objet : véhicule
+ * abandonné »). */
+export const GENRES_MARQUEURS: { emoji: string; libelle: string; precision?: string; exemple?: string }[] = [
+  { emoji: '🆘', libelle: 'Secours à personne', exemple: 'personne bloquée sur le toit' },
+  { emoji: '🔥', libelle: 'Feu', exemple: 'feu de broussailles' }, { emoji: '🌊', libelle: 'Inondation', exemple: 'eau dans les maisons' },
+  ...ETATS_ROUTE.filter(e => e.code !== 'ROUTE_LIBEREE').map(e => ({
+    emoji: e.emoji, libelle: 'Route : ' + e.libelle.toLowerCase(), precision: e.precision, exemple: 'arbre en travers' })),
+  { emoji: '⚠️', libelle: 'Danger', exemple: 'câble électrique au sol' },
+  { emoji: '🏕️', libelle: 'Zone de regroupement', exemple: 'parking du gymnase' },
+  { emoji: '📦', libelle: 'Objet', exemple: 'véhicule abandonné' },
   // Information (26/11/2026) : aussi ce que devient un signalement « Information utile » du public.
-  { emoji: 'ℹ️', libelle: 'Information' },
+  { emoji: 'ℹ️', libelle: 'Information', exemple: 'boulangerie ouverte' },
   // Déclaration d'une crise (03/12/2026) : commune en crise, CAI, CRM (aussi émis par l'APK pilotage).
-  { emoji: '🚨', libelle: 'Crise déclarée' }, { emoji: '🏠', libelle: 'CAI (accueil des impliqués)' },
-  { emoji: '🚒', libelle: 'CRM (regroupement des moyens)' },
+  { emoji: '🚨', libelle: 'Crise déclarée' }, { emoji: '🏠', libelle: 'CAI (accueil des impliqués)', exemple: 'salle des fêtes' },
+  { emoji: '🚒', libelle: 'CRM (regroupement des moyens)', exemple: 'centre technique' },
 ];
 
 /** La note d'un marqueur : la précision de sens (route), puis la note libre. */

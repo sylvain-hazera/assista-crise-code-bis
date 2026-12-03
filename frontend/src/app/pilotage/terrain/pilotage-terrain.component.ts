@@ -64,8 +64,9 @@ import { MiniCarteMarqueursComponent } from './mini-carte-marqueurs.component';
                           (click)="genre = g">{{ g.emoji }} {{ g.libelle }}</button>
                 }
               </div>
-              <label class="note">Précision (facultatif, aucun nom de personne : la radio est publique)
-                <input type="text" maxlength="80" [(ngModel)]="note" name="note-marqueur" />
+              <label class="note">Message court (facultatif, aucun nom de personne : la radio est publique)
+                <input type="text" maxlength="80" [(ngModel)]="note" name="note-marqueur"
+                       [placeholder]="genre.exemple ? 'ex. ' + genre.exemple : ''" />
               </label>
               <button type="button" [disabled]="enCours === 'pose'" (click)="poser()">Poser et envoyer par la radio</button>
             }
@@ -76,7 +77,7 @@ import { MiniCarteMarqueursComponent } from './mini-carte-marqueurs.component';
           @for (m of marqueursTries(); track m.id) {
             <li [class.a-traiter]="m.decision === 'A_TRAITER'" [class.selection]="selection === m.id">
               <div class="texte-marqueur">
-                <strong>{{ m.emoji }} {{ m.libelle }}</strong>@if (m.note) { — {{ m.note }} }
+                <strong>{{ m.emoji }} {{ m.libelle }}</strong>@if (m.note) { : {{ m.note }} }
                 <span class="quand">{{ m.cree_le | date:'dd/MM HH:mm' }} · {{ m.auteur_nom }} · {{ m.source_libelle }}@if (m.canal_nom) { ({{ m.canal_nom }}) } · {{ m.decision_libelle }}</span>
               </div>
               <div class="actions-trier">

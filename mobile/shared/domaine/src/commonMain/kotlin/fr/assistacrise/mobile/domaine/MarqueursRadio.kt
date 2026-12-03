@@ -28,7 +28,9 @@ import kotlin.math.roundToLong
  */
 object MarqueursRadio {
     /** Un genre qu'on pose ; `precision` : le sens, pour une route. */
-    data class Genre(val emoji: String, val libelle: String, val precision: String = "")
+    data class Genre(val emoji: String, val libelle: String, val precision: String = "",
+                     /** Exemple de message court (03/12/2026, « Objet : véhicule abandonné »). */
+                     val exemple: String = "")
 
     /** Les cinq états d'une route : code serveur, émoji, précision de sens, libellé. */
     data class EtatRoute(val code: String, val emoji: String, val precision: String, val libelle: String)
@@ -42,13 +44,18 @@ object MarqueursRadio {
     fun estRoute(emoji: String) = emoji == "⛔" || emoji == "🚧" || emoji == "✅"
 
     /** Ceux qu'on propose : secours, feu, inondation, une route dans l'un de ses états, puis les autres. */
-    val GENRES = listOf(Genre("🆘", "Secours à personne"), Genre("🔥", "Feu"), Genre("🌊", "Inondation")) +
-        ETATS_ROUTE.filter { it.precision.isNotEmpty() }.map { Genre(it.emoji, "Route : " + it.libelle.lowercase(), it.precision) } +
-        listOf(Genre("⚠️", "Danger"), Genre("🏕️", "Zone de regroupement"), Genre("📦", "Objet"),
+    val GENRES = listOf(Genre("🆘", "Secours à personne", exemple = "personne bloquée sur le toit"),
+                        Genre("🔥", "Feu", exemple = "feu de broussailles"), Genre("🌊", "Inondation", exemple = "eau dans les maisons")) +
+        ETATS_ROUTE.filter { it.precision.isNotEmpty() }.map {
+            Genre(it.emoji, "Route : " + it.libelle.lowercase(), it.precision, exemple = "arbre en travers") } +
+        listOf(Genre("⚠️", "Danger", exemple = "câble électrique au sol"),
+               Genre("🏕️", "Zone de regroupement", exemple = "parking du gymnase"),
+               Genre("📦", "Objet", exemple = "véhicule abandonné"),
                // Information (26/11/2026) : aussi un signalement « Information utile » du public.
-               Genre("ℹ️", "Information"),
+               Genre("ℹ️", "Information", exemple = "boulangerie ouverte"),
                // Déclaration d'une crise (03/12/2026) : la commune en crise, son CAI et son CRM.
-               Genre(CRISE, "Crise déclarée"), Genre(CAI, "CAI (accueil des impliqués)"), Genre(CRM, "CRM (regroupement des moyens)"))
+               Genre(CRISE, "Crise déclarée"), Genre(CAI, "CAI (accueil des impliqués)", exemple = "salle des fêtes"),
+               Genre(CRM, "CRM (regroupement des moyens)", exemple = "centre technique"))
     const val CRISE = "🚨"
     const val CAI = "🏠"
     const val CRM = "🚒"

@@ -56,4 +56,15 @@ class RadioCriseTest {
         assertEquals(null, RadioCrise.lireLieu("Talence"))
         assertEquals(null, RadioCrise.lireLieu("144.8, 0"))
     }
+    @Test fun etatsDeLaCriseEmisParLeCentral() {
+        assertEquals(RadioCrise.EtatCrise(RadioCrise.Etat.CONFIRMEE, "C-7K3Q"), RadioCrise.lireEtat("✅ C-7K3Q confirmée"))
+        assertEquals(RadioCrise.EtatCrise(RadioCrise.Etat.FUSIONNEE, "C-7K3Q", "C-2B9F", "#ac-33-crise-talence"),
+                     RadioCrise.lireEtat("SH5: 🔀 C-7K3Q → C-2B9F · #ac-33-crise-talence"))
+        assertEquals(RadioCrise.Etat.REJETEE, RadioCrise.lireEtat("❌ C-7K3Q rejetée")?.etat)
+        assertEquals(RadioCrise.Etat.TERMINEE, RadioCrise.lireEtat("🏁 C-7K3Q terminée")?.etat)
+        assertEquals(null, RadioCrise.lireEtat("S:✅:0:44.8,-0.5:axe libre"))
+        assertEquals(null, RadioCrise.lireEtat("🔀 C-7K3Q rejetée"))
+        assertTrue(RadioCrise.estCanalAnnonces("#ac-crises") && RadioCrise.estCanalAnnonces("AcCrises"))
+        assertTrue(!RadioCrise.estCanalAnnonces("#ac-33-cuves"))
+    }
 }

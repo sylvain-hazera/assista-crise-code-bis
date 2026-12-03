@@ -185,6 +185,9 @@ def cloturer(crise) -> dict:
     rapports gardés et des liens. Ne notifie ni ne journalise : c'est à l'appelant."""
     crise.end_date = timezone.now()
     crise.save(update_fields=["end_date"])
+    # « 🏁 C-7K3Q terminée » sur le canal d'annonces (03/12/2026), pour une crise connue de la radio.
+    from .crises_radio import annoncer_etat
+    annoncer_etat(crise, "TERMINEE")
     Offer.objects.filter(crisis=crise, actif=False).delete()
     Request.objects.filter(crisis=crise, actif=False).delete()
     Information.objects.filter(crisis=crise, actif=False).delete()

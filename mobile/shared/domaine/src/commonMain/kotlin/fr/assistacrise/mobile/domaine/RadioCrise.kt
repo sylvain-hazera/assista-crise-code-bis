@@ -30,6 +30,35 @@ object RadioCrise {
     // ── Annonces de crise sur #ac-crises ────────────────────────────────────────────────────
 
     const val CANAL_ANNONCES = "#ac-crises"
+    /** Le même canal sur Meshtastic (03/12/2026) : 11 octets, clé tirée du nom ; il faut un emplacement. */
+    const val CANAL_ANNONCES_MESHTASTIC = "accrises"
+
+    /** Le canal d'annonces, de l'un ou l'autre protocole (casse et « # » ignorés). */
+    fun estCanalAnnonces(nom: String?): Boolean =
+        nom?.trim()?.removePrefix("#")?.lowercase() in setOf(CANAL_ANNONCES.removePrefix("#"), CANAL_ANNONCES_MESHTASTIC)
+
+    // ── États d'une crise, émis par le central (03/12/2026) ─────────────────────────────────
+    //   ✅ C-7K3Q confirmée · 🔀 C-7K3Q → C-2B9F · #canal · ❌ C-7K3Q rejetée · 🏁 C-7K3Q terminée
+
+    enum class Etat(val emoji: String, val libelle: String) {
+        CONFIRMEE("✅", "confirmée par la cellule"), FUSIONNEE("🔀", "fondue dans une autre crise"),
+        REJETEE("❌", "rejetée par la cellule"), TERMINEE("🏁", "terminée")
+    }
+
+    data class EtatCrise(val etat: Etat, val code: String, val cible: String? = null, val canal: String? = null)
+
+    private val FORMAT_ETAT = Regex(
+        """(✅|🔀|❌|🏁)\s*(C-[0-9A-Z]{4})\s*(?:(?:→|->)\s*(C-[0-9A-Z]{4})(?:\s*·\s*(#[^\s·]{1,31}))?|(confirmée|rejetée|terminée))\s*$""")
+
+    /** L'état contenu dans un message (préfixe d'expéditeur toléré), ou null. */
+    fun lireEtat(texte: String): EtatCrise? {
+        val i = Etat.entries.mapNotNull { e -> texte.indexOf(e.emoji).takeIf { it >= 0 } }.minOrNull() ?: return null
+        val m = FORMAT_ETAT.matchEntire(texte.substring(i).trim()) ?: return null
+        val g = m.groupValues
+        val etat = Etat.entries.first { it.emoji == g[1] }
+        if ((etat == Etat.FUSIONNEE) != g[3].isNotEmpty()) return null
+        return EtatCrise(etat, g[2], g[3].ifEmpty { null }, g[4].ifEmpty { null })
+    }
     private const val ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 
     data class Annonce(val code: String, val nom: String, val type: String, val lat: Double, val lon: Double, val canal: String?)

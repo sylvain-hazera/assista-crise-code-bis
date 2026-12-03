@@ -251,7 +251,7 @@ class TestPlanDeCanaux:
                                                               balise):
         plan = plan_canaux(gw_moissac, "PROD")
 
-        assert [e["role"] for e in plan] == ["communautaire", "communautaire", "crise", "commune"]
+        assert [e["role"] for e in plan] == ["communautaire", "communautaire", "annonces", "crise", "commune"]
         assert [e["nom"] for e in plan[:2]] == ["Fr_Balise", "Fr_EMCOM"]
         assert all(e["disponible"] for e in plan)
 

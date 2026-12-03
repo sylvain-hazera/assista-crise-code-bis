@@ -7,6 +7,10 @@ import fr.assistacrise.mobile.domaine.RadioCrise
 import fr.assistacrise.mobile.domaine.sha256
 import fr.assistacrise.mobile.lien.MessageRadio
 import fr.assistacrise.mobile.lien.PiloteMeshCore
+import fr.assistacrise.mobile.lien.PiloteMeshtastic
+import fr.assistacrise.mobile.lien.PiloteRadio
+import fr.assistacrise.mobile.lien.meshtastic.AdminMeshtastic
+import fr.assistacrise.mobile.lien.meshtastic.CanalMeshtastic
 import fr.assistacrise.mobile.lien.Protocole
 import fr.assistacrise.mobile.lien.meshcore.AesEcbChiffre
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,6 +40,11 @@ import kotlinx.serialization.json.put
  *   `#ac-crises` ; la main courante attend le rattachement.
  * - **Retour du réseau** : `crises/rattacher/` (création idempotente, ou fusion avec une crise
  *   voisine choisie), puis les entrées en attente partent avec leur heure réelle.
+ * - **États** (03/12/2026) : le central dit sur le canal d'annonces ce que la cellule a décidé
+ *   (✅ confirmée, 🔀 fondue, ❌ rejetée, 🏁 terminée). Affichés ; la bascule après une fusion
+ *   est proposée, jamais faite d'office (canal ouvert : n'importe qui peut l'écrire).
+ * - **Meshtastic** : il ne sait pas écouter sans emplacement ; le canal `accrises` s'installe
+ *   dans un emplacement libre, puis la tablette y émet et y entend comme sur MeshCore.
  */
 class CrisesPilotage(private val app: Application) {
 
@@ -51,6 +60,9 @@ class CrisesPilotage(private val app: Application) {
     private val _proches = MutableStateFlow<List<Proche>>(emptyList())
     /** Dernier résultat du serveur (en ligne). */
     val proches: StateFlow<List<Proche>> = _proches
+    private val _etats = MutableStateFlow<Map<String, Pair<RadioCrise.EtatCrise, Long>>>(emptyMap())
+    /** Le dernier état entendu de chaque crise, par code radio, avec son heure. */
+    val etats: StateFlow<Map<String, Pair<RadioCrise.EtatCrise, Long>>> = _etats
     private val _fil = MutableStateFlow<List<Pair<Long, String>>>(emptyList())
     /** Ce qui s'est dit sur le canal de la crise du poste, entendu par la radio. */
     val fil: StateFlow<List<Pair<Long, String>>> = _fil
@@ -78,17 +90,64 @@ class CrisesPilotage(private val app: Application) {
         }
     }
 
-    /** Messages entendus sur les canaux écoutés (appelé par `PostePilotage.recu`). */
-    fun recu(messages: List<MessageRadio>) {
+    /** Messages entendus (appelé par `PostePilotage.recu`) : sur les canaux écoutés sans
+     * emplacement (MeshCore), ou dans un emplacement (Meshtastic `accrises`). */
+    fun recu(p: PiloteRadio, messages: List<MessageRadio>) {
         val maintenant = System.currentTimeMillis()
+        val canalDuPoste = app.posteHorsLigne.crise.value?.canal
         for (m in messages) {
-            val canal = m.canalEcoute ?: continue
-            if (canal == RadioCrise.CANAL_ANNONCES) {
+            if (m.reaction) continue
+            val canal = m.canalEcoute ?: p.canaux.firstOrNull { it.index == m.canal }?.nom ?: continue
+            if (RadioCrise.estCanalAnnonces(canal)) {
                 RadioCrise.lireAnnonce(m.texte)?.let { a -> _entendues.value = _entendues.value + (a.code to Entendue(a, maintenant)) }
-            } else if (canal == app.posteHorsLigne.crise.value?.canal) {
+                RadioCrise.lireEtat(m.texte)?.let { e -> _etats.value = _etats.value + (e.code to (e to maintenant)) }
+            } else if (canalDuPoste != null && fr.assistacrise.mobile.lien.cleCanal(canal) == fr.assistacrise.mobile.lien.cleCanal(canalDuPoste)) {
                 _fil.value = (_fil.value + (maintenant to m.texte)).takeLast(200)
             }
         }
+    }
+
+    /** L'état entendu de la crise du poste, ou null. */
+    fun etatDuPoste(): RadioCrise.EtatCrise? = app.posteHorsLigne.crise.value?.code?.let { _etats.value[it]?.first }
+
+    /**
+     * Après « 🔀 C-7K3Q → C-2B9F » : le poste écoute et écrit sur le canal de la crise cible. La
+     * crise du poste garde son identifiant : au retour du réseau, son code mène le serveur à la
+     * crise cible, et la main courante y part.
+     */
+    suspend fun basculer(e: RadioCrise.EtatCrise): String? {
+        val c = app.posteHorsLigne.crise.value ?: return "Aucune crise sur ce poste."
+        if (e.etat != RadioCrise.Etat.FUSIONNEE || e.code != c.code) return "Cet état ne concerne pas la crise du poste."
+        app.posteHorsLigne.choisirCrise(c.copy(canal = e.canal ?: c.canal))
+        app.posteHorsLigne.ecrire("Crise fondue par la cellule dans ${e.cible}" + (e.canal?.let { " : le poste passe sur le canal $it" } ?: "") + ".",
+                                  origine = "poste")
+        _fil.value = emptyList()
+        preparerEcoutes()
+        return null
+    }
+
+    private fun pilotesMeshtastic(): List<Pair<LiaisonRadio, PiloteMeshtastic>> = app.radio.toutes.mapNotNull { l ->
+        (l.piloteCourant as? PiloteMeshtastic)?.takeIf { it.prete }?.let { l to it }
+    }
+
+    /** Une radio Meshtastic branchée sans le canal `accrises` : il faut l'installer pour déclarer. */
+    fun meshtasticSansAnnonces(): Boolean =
+        pilotesMeshtastic().any { (_, p) -> p.canaux.none { RadioCrise.estCanalAnnonces(it.nom) } }
+
+    /** Écrit `accrises` dans le premier emplacement libre (1 à 7) des radios Meshtastic qui ne
+     * l'ont pas. Rend une erreur, ou null. */
+    suspend fun installerAnnoncesMeshtastic(): String? {
+        val cle = cleDuNom(RadioCrise.CANAL_ANNONCES_MESHTASTIC)
+        for ((l, p) in pilotesMeshtastic()) {
+            if (p.canaux.any { RadioCrise.estCanalAnnonces(it.nom) }) continue
+            val libre = (1..7).firstOrNull { i -> p.avance.canauxMeshtastic[i]?.let { it.role == 0 } ?: true }
+                ?: return "Aucun emplacement libre sur la radio Meshtastic : passez par « Préparer la radio » pour en libérer un."
+            val ok = l.envoyerAdmin(p.adminGroupe(listOf(AdminMeshtastic.ecrireCanal(
+                CanalMeshtastic(libre, RadioCrise.CANAL_ANNONCES_MESHTASTIC, role = 2, psk = cle)))))
+            kotlinx.coroutines.delay(1_500); l.relireAvance()
+            if (!ok) return "La radio Meshtastic n'a pas pris le canal : vérifiez la liaison, puis recommencez."
+        }
+        return null
     }
 
     /** Les crises proches à montrer : celles du serveur, puis les annonces entendues inconnues de lui. */
@@ -168,7 +227,9 @@ class CrisesPilotage(private val app: Application) {
         val c = app.posteHorsLigne.crise.value ?: return "Aucune crise sur ce poste."
         val code = c.code ?: return "Cette crise n'a pas de code radio : elle est annoncée par les passerelles."
         val texte = RadioCrise.texteAnnonce(RadioCrise.Annonce(code, c.nom, c.type ?: "Crise", c.lat ?: 0.0, c.lon ?: 0.0, c.canal))
-        if (!emettre(RadioCrise.CANAL_ANNONCES, texte)) return "La radio MeshCore n'a pas émis l'annonce (radio absente ?)."
+        if (!emettre(RadioCrise.CANAL_ANNONCES, texte))
+            return if (meshtasticSansAnnonces()) "La radio Meshtastic n'a pas le canal « accrises » : installez-le, puis réannoncez."
+                   else "Aucune radio n'a émis l'annonce (radio absente ?)."
         val lat = c.lat ?: return null
         val lon = c.lon ?: return null
         val marqueurs = RadioCrise.marqueursDeDeclaration(code, c.commune ?: c.nom, RadioCrise.Lieu(lat, lon),
@@ -194,11 +255,22 @@ class CrisesPilotage(private val app: Application) {
         return ok
     }
 
+    /** Émet sur le canal : en brut sur MeshCore (sans emplacement), et dans l'emplacement du
+     * même nom sur Meshtastic (`accrises` pour les annonces). Vrai si une radio l'a pris. */
     private suspend fun emettre(canal: String, texte: String): Boolean {
-        val (liaison, p) = piloteMeshCore() ?: return false
-        val trame = p.envoyerSurCanalBrut(cleDuNom(canal), app.radio.texteSelonLaZone(texte), System.currentTimeMillis() / 1000, chiffre)
-            ?: return false
-        return liaison.envoyerAdmin(listOf(trame))
+        var ok = false
+        piloteMeshCore()?.let { (liaison, p) ->
+            p.envoyerSurCanalBrut(cleDuNom(canal), app.radio.texteSelonLaZone(texte), System.currentTimeMillis() / 1000, chiffre)
+                ?.let { trame -> if (liaison.envoyerAdmin(listOf(trame))) ok = true }
+        }
+        for ((liaison, p) in pilotesMeshtastic()) {
+            val slot = if (RadioCrise.estCanalAnnonces(canal)) p.canaux.firstOrNull { RadioCrise.estCanalAnnonces(it.nom) }
+                       else p.canalNomme(canal)
+            slot ?: continue
+            val radio: PiloteRadio = p   // l'envoi simple, sans accusé ni réponse
+            if (liaison.envoyerAdmin(radio.envoyerSurCanal(slot.index, texte, System.currentTimeMillis() / 1000))) ok = true
+        }
+        return ok
     }
 
     /** Le département pour nommer un canal : celui d'un canal « #ac-XX-… » de la radio, sinon « fr ». */

@@ -56,6 +56,17 @@ MARQUEUR_DU_SIGNALEMENT = {
     "inondation / montée des eaux": ("🌊", ""),
 }
 SIGNALEMENT_PAR_DEFAUT = ("ℹ️", "")
+#: L'autre sens (03/12/2026, « chaque signalement a son pendant en marqueur et inversement ») :
+#: genre d'un marqueur → type de signalement. Secours, regroupement et objet restent des
+#: marqueurs seuls (décision de Sylvain) ; crise, CAI et CRM décrivent la crise elle-même.
+SIGNALEMENT_DU_GENRE = {"FEU": "Départ de feu", "INONDATION": "Inondation / montée des eaux",
+                        "DANGER": "Danger imminent", "INFO": "Information utile"}
+SIGNALEMENT_ROUTE = "Route barrée"
+#: Marqueurs d'une déclaration de crise : un nouveau marqueur du même genre portant le même code
+#: radio remplace l'ancien (CAI déplacé) ; « fermé » dans la note le retire de la carte.
+GENRES_DE_DECLARATION = {"CRISE", "CAI", "CRM"}
+_CODE_RADIO = re.compile(r"\bC-[0-9A-Z]{4}\b")
+_FERME = re.compile(r"\bferm[ée]e?\b", re.IGNORECASE)
 #: Longueur d'une note de signalement : la radio n'a pas de place pour plus.
 NOTE_SIGNALEMENT_MAX = 80
 
@@ -210,27 +221,120 @@ def enregistrer(environment, emoji, latitude, longitude, note="", *, crise=None,
     point = Point(float(longitude), float(latitude), srid=4326)
     genre = genre_de(emoji, note)[0]
     portee = MarqueurTerrain.objects.filter(environment=environment, crise=crise, manifestation=manifestation)
+    code = _CODE_RADIO.search(note or "") if genre in GENRES_DE_DECLARATION else None
+    ferme = code is not None and _FERME.search(note or "") is not None
     doublon = portee.filter(genre=genre, cree_le__gte=timezone.now() - datetime.timedelta(minutes=DOUBLON_MINUTES),
-                            location__distance_lte=(point, D(m=DOUBLON_RAYON_M))).first()
+                            location__distance_lte=(point, D(m=DOUBLON_RAYON_M)))
+    if ferme:
+        doublon = doublon.filter(actif=False)
+    doublon = doublon.first()
     if doublon is not None:
         return doublon, False
     ancien = None
     if genre in ROUTES:
         ancien = (portee.filter(actif=True, genre__in=ROUTES, location__distance_lte=(point, D(m=RAYON_ROUTE_M)))
                   .order_by("-cree_le").first())
+    elif code is not None:
+        # CAI, CRM ou crise d'une déclaration (03/12/2026) : le même code remplace, où qu'il soit.
+        # La note est chiffrée : comparée ici, jamais en SQL.
+        ancien = next((a for a in portee.filter(actif=True, genre=genre).order_by("-cree_le")[:50]
+                       if code.group(0) in (a.note or "")), None)
     m = MarqueurTerrain.objects.create(
         environment=environment, crise=crise, manifestation=manifestation, emoji=emoji, genre=genre, location=point,
         note=(note or "")[:500], auteur=auteur, auteur_libre=(auteur_libre or "")[:100], source=source,
-        canal_nom=(canal_nom or "")[:100], remplace=ancien, signalement_id=signalement_id,
+        canal_nom=(canal_nom or "")[:100], remplace=ancien, signalement_id=signalement_id, actif=not ferme,
     )
     if ancien is not None:
         ancien.actif = False
         ancien.save(update_fields=["actif", "modifie_le"])
+    if source != MarqueurTerrain.Source.SIGNALEMENT and manifestation is None and not signalement_id:
+        marqueur_en_signalement(m)
+    if genre == "SECOURS" and source in (MarqueurTerrain.Source.MESHTASTIC, MarqueurTerrain.Source.MESHCORE):
+        alerte_secours(m)
     if diffuser_radio:
         diffuser(m, sauf_protocole=sauf_protocole)
     if prevenir:
         prevenir_regulation(m)
     return m, True
+
+
+def type_de_signalement(m):
+    """Le libellé du type de signalement d'un marqueur, ou None (marqueur seul)."""
+    if m.genre in ROUTES and m.genre != "ROUTE_LIBEREE":
+        return SIGNALEMENT_ROUTE
+    return SIGNALEMENT_DU_GENRE.get(m.genre)
+
+
+def titre_du_signalement(m):
+    """« Route coupée dans 1 sens : arbre en travers » : le libellé, puis le message court."""
+    libelle = genre_de(m.emoji, m.note)[1]
+    libre = (note_libre(m.note) or "").replace("\n", " ").strip()
+    return (f"{libelle} : {libre}" if libre else libelle)[:150]
+
+
+def marqueur_en_signalement(m):
+    """Un marqueur du terrain (radio, application, site) devient un signalement (03/12/2026),
+    vu par la mairie comme ceux du public. Une route qui change d'état garde son signalement ;
+    un axe libéré le désactive. Ne lève jamais."""
+    try:
+        from django.db import transaction
+
+        from .models import Information, InformationType
+
+        ancien = m.remplace
+        if m.genre == "ROUTE_LIBEREE":
+            if ancien is not None and ancien.signalement_id:
+                for info in Information.objects.filter(id=ancien.signalement_id, actif=True):
+                    info.actif = False
+                    info.save(update_fields=["actif"])
+            return None
+        libelle = type_de_signalement(m)
+        if libelle is None:
+            return None
+        if ancien is not None and ancien.signalement_id and ancien.genre in ROUTES:
+            info = Information.objects.filter(id=ancien.signalement_id).first()
+            if info is not None:
+                info.title = titre_du_signalement(m)
+                info.save(update_fields=["title"])
+                type(m).objects.filter(pk=m.pk).update(signalement_id=info.id)
+                m.signalement_id = info.id
+                return info
+        type_ = InformationType.objects.filter(type__iexact=libelle).first()
+        if type_ is None:
+            return None
+        from .crises_radio import commune_proche
+
+        commune = commune_proche(m.location.y, m.location.x)
+        with transaction.atomic():
+            # Le signal post_save pose le marqueur d'un signalement après la transaction : il
+            # trouve celui-ci par `signalement_id` et n'en crée pas un second.
+            info = Information.objects.create(
+                environment=m.environment, title=titre_du_signalement(m), location=m.location,
+                first_name_information="", last_name_information="", email_information="", phone_information="",
+                information_type=type_, crisis=m.crise, commune_code=commune.code if commune else None,
+            )
+            type(m).objects.filter(pk=m.pk).update(signalement_id=info.id)
+            m.signalement_id = info.id
+        return info
+    except Exception:
+        logger.exception("Signalement du marqueur %s non créé.", getattr(m, "id", None))
+        return None
+
+
+def alerte_secours(m):
+    """Un 🆘 entendu par radio déclenche l'alerte SOS existante (03/12/2026). Ne lève jamais."""
+    try:
+        from .models import ProtocoleMesh
+        from .views import _signaler_sos_mesh
+
+        _signaler_sos_mesh(
+            None, protocole=ProtocoleMesh.MESHTASTIC if m.source == "MESHTASTIC" else ProtocoleMesh.MESHCORE,
+            contenu=f"Marqueur 🆘 {titre_du_signalement(m)} ({m.location.y:.5f}, {m.location.x:.5f})",
+            mot_cle_detecte="🆘 marqueur", canal_nom=m.canal_nom or None, expediteur_nom=nom_auteur(m),
+            expediteur_identifiant=f"marqueur:{m.location.y:.4f},{m.location.x:.4f}", environment=m.environment,
+        )
+    except Exception:
+        logger.exception("Alerte SOS du marqueur %s non levée.", getattr(m, "id", None))
 
 
 def crise_du_canal(canal):

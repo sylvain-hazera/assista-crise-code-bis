@@ -101,12 +101,16 @@ def canaux_du_perimetre(compagnon):
     naître, c'est la mutualisation."""
     from .models import CanalMeshtastic
 
+    from .crises_radio import CANAL_ANNONCES_MESHTASTIC
+
     institution_id = compagnon.institution_id
     if not institution_id:
         return CanalMeshtastic.objects.none()
+    # Le canal d'annonces des crises (03/12/2026) : chaque passerelle locale le sert aussi.
     return CanalMeshtastic.objects.filter(actif=True).filter(
         Q(institution_id=institution_id) | Q(equipe__institution_id=institution_id)
         | Q(crise__in=crises_de(compagnon.institution))
+        | Q(nom=CANAL_ANNONCES_MESHTASTIC, crise__isnull=True, equipe__isnull=True, institution__isnull=True)
     )
 
 
@@ -234,6 +238,15 @@ def plan_canaux(compagnon, environnement):
 
     institution = compagnon.institution
     if institution is not None:
+        # Les annonces et états des crises (03/12/2026) : une tablette sans data y déclare une
+        # crise, la passerelle l'entend et la remonte au central.
+        from .crises_radio import canal_annonces_meshtastic
+        annonces = canal_annonces_meshtastic(environnement)
+        entrees.append({
+            "nom": annonces.nom, "psk_hex": annonces.psk_hex, "role": "annonces",
+            "libelle": "Annonces des crises (déclarer, rejoindre)", "canal": str(annonces.id),
+            "public": True, "disponible": True,
+        })
         for crise in crises_de(institution):
             canal, _ = canal_crise(crise, environnement)
             entrees.append({

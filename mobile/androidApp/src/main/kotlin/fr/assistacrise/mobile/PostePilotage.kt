@@ -97,7 +97,7 @@ class PostePilotage(private val app: Application) {
     fun recu(liaison: LiaisonRadio, p: PiloteRadio, messages: List<fr.assistacrise.mobile.lien.MessageRadio>,
              directs: List<fr.assistacrise.mobile.lien.MessageDirect>) {
         if (!Poste.pilotage) return
-        app.crisesPilotage.recu(messages)
+        app.crisesPilotage.recu(p, messages)
         val protocole = p.protocole
         val cycle = cycles[liaison.id]?.second
         for (d in directs) {

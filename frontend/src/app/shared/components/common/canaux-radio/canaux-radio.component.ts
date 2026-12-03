@@ -78,7 +78,7 @@ export class CanauxRadioComponent implements OnChanges {
 
   /** Un canal en clé publique va être écrit : l'avertissement doit être lu avant. */
   get publicsEcrits(): boolean {
-    return this.operations.ecrire.some(o => o.entree.public && o.entree.role !== 'communautaire');
+    return this.operations.ecrire.some(o => o.entree.public && o.entree.role !== 'communautaire' && o.entree.role !== 'annonces');
   }
 
   get resume(): string {
@@ -142,7 +142,8 @@ export class CanauxRadioComponent implements OnChanges {
   }
 
   libelleRole(e: EntreePlan): string {
-    return e.role === 'crise' ? 'crise' : e.role === 'commune' ? 'commune' : 'communautaire';
+    return e.role === 'crise' ? 'crise' : e.role === 'commune' ? 'commune'
+      : e.role === 'annonces' ? 'annonces des crises' : 'communautaire';
   }
 
   async appliquer(): Promise<void> {

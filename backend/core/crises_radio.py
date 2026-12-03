@@ -19,6 +19,10 @@ import re
 import secrets
 
 CANAL_ANNONCES = "#ac-crises"
+#: Le même canal côté Meshtastic (03/12/2026) : 11 octets au plus, sans « # » ni tiret ; clé
+#: tirée du nom comme MeshCore (SHA-256 de « #accrises », 16 octets). Meshtastic ne sait pas
+#: écouter sans emplacement : la radio doit l'avoir dans un de ses canaux.
+CANAL_ANNONCES_MESHTASTIC = "accrises"
 ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 FORMAT_ANNONCE = re.compile(
     r"🆘\s*(?P<code>C-[0-9A-Z]{4})\s*·\s*(?P<nom>[^·]{1,40}?)\s*·\s*(?P<type>[^·]{1,24}?)\s*·\s*"
@@ -54,6 +58,42 @@ def canal_annonces(environnement):
         canal = CanalMeshCore.objects.create(nom=CANAL_ANNONCES, environment=environnement,
                                              cle_partagee_hex=CanalMeshCore.derive_cle_publique(CANAL_ANNONCES))
     return canal
+
+
+def cle_du_nom(nom):
+    import hashlib
+
+    return hashlib.sha256(("#" + nom.lstrip("#")).encode("utf-8")).hexdigest()[:32]
+
+
+def canal_annonces_meshtastic(environnement):
+    """Le canal `accrises` Meshtastic, créé au premier besoin (partagé par tous)."""
+    from .models import CanalMeshtastic
+
+    canal = CanalMeshtastic.objects.filter(nom=CANAL_ANNONCES_MESHTASTIC, equipe__isnull=True, crise__isnull=True,
+                                           environment=environnement).first()
+    if canal is None:
+        canal = CanalMeshtastic.objects.create(nom=CANAL_ANNONCES_MESHTASTIC, environment=environnement,
+                                               psk_hex=cle_du_nom(CANAL_ANNONCES_MESHTASTIC))
+    return canal
+
+
+def est_canal_annonces(canal):
+    """Le canal d'annonces des crises, de l'un ou l'autre protocole."""
+    if canal is None or canal.crise_id or getattr(canal, "equipe_id", None):
+        return False
+    return (canal.nom or "").strip().lstrip("#").lower() in {CANAL_ANNONCES.lstrip("#"), CANAL_ANNONCES_MESHTASTIC}
+
+
+def _deposer(environnement, texte):
+    """Un message SORTANT sur le canal d'annonces des deux protocoles : les passerelles l'émettent."""
+    from .models import DirectionMessageMesh, MessageCanalMeshCore, MessageCanalMeshtastic
+
+    MessageCanalMeshCore.objects.create(canal=canal_annonces(environnement), direction=DirectionMessageMesh.SORTANT,
+                                        contenu=texte, environment=environnement)
+    MessageCanalMeshtastic.objects.create(canal=canal_annonces_meshtastic(environnement),
+                                          direction=DirectionMessageMesh.SORTANT, contenu=texte,
+                                          environment=environnement)
 
 
 def texte_annonce(crise, environnement):
@@ -97,17 +137,72 @@ def crises_a_annoncer(environnement, avec_essai=False):
 
 
 def annoncer(environnement, avec_essai=False):
-    """Dépose une annonce par crise ouverte sur `#ac-crises` ; une passerelle l'émet en brut.
-    Rend le nombre d'annonces."""
-    from .models import DirectionMessageMesh, MessageCanalMeshCore
-
-    canal = canal_annonces(environnement)
+    """Dépose une annonce par crise ouverte sur `#ac-crises` (et `accrises` Meshtastic) ; une
+    passerelle l'émet. Rend le nombre d'annonces."""
     n = 0
     for crise in crises_a_annoncer(environnement, avec_essai):
-        MessageCanalMeshCore.objects.create(canal=canal, direction=DirectionMessageMesh.SORTANT,
-                                            contenu=texte_annonce(crise, environnement), environment=environnement)
+        _deposer(environnement, texte_annonce(crise, environnement))
         n += 1
     return n
+
+
+# ══ États d'une crise sur la radio (03/12/2026) ══════════════════════════════════════════════
+#
+# Le central dit au terrain, sur le canal d'annonces, ce que la cellule a décidé :
+#
+#     ✅ C-7K3Q confirmée
+#     🔀 C-7K3Q → C-2B9F · #ac-33-crise-talence
+#     ❌ C-7K3Q rejetée
+#     🏁 C-7K3Q terminée
+#
+# Seul le central les émet ; une tablette les affiche, et propose de basculer sur la crise cible
+# d'une fusion (jamais d'office : le canal est ouvert, n'importe qui pourrait l'écrire).
+
+ETATS = {"CONFIRMEE": ("✅", "confirmée"), "FUSIONNEE": ("🔀", ""), "REJETEE": ("❌", "rejetée"),
+         "TERMINEE": ("🏁", "terminée")}
+FORMAT_ETAT = re.compile(
+    r"(?P<emoji>✅|🔀|❌|🏁)\s*(?P<code>C-[0-9A-Z]{4})\s*(?:(?:→|->)\s*(?P<cible>C-[0-9A-Z]{4})"
+    r"(?:\s*·\s*(?P<canal>#[^\s·]{1,31}))?|(?P<mot>confirmée|rejetée|terminée))\s*$")
+
+
+def texte_etat(crise, etat, cible=None):
+    emoji, mot = ETATS[etat]
+    if etat == "FUSIONNEE":
+        from .canaux_locaux import canal_crise_meshcore
+
+        canal = canal_crise_meshcore(cible, cible.environment)[0]
+        return f"{emoji} {crise.code_radio} → {assurer_code(cible)} · {canal.nom}"
+    return f"{emoji} {crise.code_radio} {mot}"
+
+
+def lire_etat(texte):
+    """{etat, code, cible, canal} si `texte` est un état de crise (préfixe toléré), sinon None."""
+    for i, c in enumerate(texte or ""):
+        if c in "✅🔀❌🏁":
+            m = FORMAT_ETAT.match(texte[i:].strip())
+            if not m:
+                return None
+            etat = next(k for k, (e, _m) in ETATS.items() if e == m.group("emoji"))
+            if (etat == "FUSIONNEE") != bool(m.group("cible")):
+                return None
+            return {"etat": etat, "code": m.group("code"), "cible": m.group("cible"), "canal": m.group("canal")}
+    return None
+
+
+def annoncer_etat(crise, etat, cible=None):
+    """Dépose l'état d'une crise sur le canal d'annonces (deux protocoles). Seulement pour une
+    crise qui a un code radio (déclarée par radio, ou déjà annoncée). Ne lève jamais."""
+    import logging
+
+    try:
+        if not crise.code_radio:
+            return None
+        texte = texte_etat(crise, etat, cible)
+        _deposer(crise.environment, texte)
+        return texte
+    except Exception:
+        logging.getLogger(__name__).exception("État %s de la crise %s non annoncé.", etat, getattr(crise, "pk", None))
+        return None
 
 
 def annonces_entendues(environnement, heures=6):
@@ -222,8 +317,7 @@ def _declaration_entendue(message, institution_passerelle):
 
     from .models import CanalMeshCore, Crisis
 
-    canal = getattr(message, "canal", None)
-    if canal is None or canal.nom != CANAL_ANNONCES or canal.crise_id or getattr(canal, "equipe_id", None):
+    if not est_canal_annonces(getattr(message, "canal", None)):
         return None
     a = lire_annonce(message.contenu or "")
     if a is None or Crisis.objects.filter(code_radio=a["code"]).exists():
@@ -301,6 +395,7 @@ def decider(crise, decision, utilisateur, cible=None):
             crise.declaration_radio = Crisis.DeclarationRadio.CONFIRMEE
             crise.validator = utilisateur
             crise.save(update_fields=["declaration_radio", "validator"])
+            transaction.on_commit(lambda: annoncer_etat(crise, "CONFIRMEE"))
             return crise
         if decision == "FUSIONNER":
             if cible is None or cible.pk == crise.pk or cible.end_date is not None:
@@ -320,4 +415,6 @@ def decider(crise, decision, utilisateur, cible=None):
         crise.essai = True
         crise.validator = utilisateur
         crise.save(update_fields=["declaration_radio", "fusionnee_dans", "end_date", "essai", "validator"])
+        etat = "FUSIONNEE" if decision == "FUSIONNER" else "REJETEE"
+        transaction.on_commit(lambda: annoncer_etat(crise, etat, cible))
     return cible if decision == "FUSIONNER" else crise
