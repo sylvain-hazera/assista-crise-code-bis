@@ -143,8 +143,16 @@ private fun PagePilotage(modele: ModeleApplication, zone: String, visible: Boole
     val base = modele.urlPilotage()
     val jetons = modele.jetonsPourPage()
     val hote = Uri.parse(base).host
+    // Hors de /pilotage (administration ouverte par le bouton du haut), le retour Android ramène
+    // au poste : sans barre d'adresse, on y restait bloqué (03/12/2026).
+    var horsPilotage by remember { mutableStateOf(false) }
+    var vueWeb by remember { mutableStateOf<WebView?>(null) }
+    androidx.activity.compose.BackHandler(enabled = visible && horsPilotage) {
+        vueWeb?.loadUrl("$base/pilotage")
+    }
     AndroidView(modifier = Modifier.fillMaxSize(), factory = { contexte ->
         WebView(contexte).apply {
+            vueWeb = this
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.databaseEnabled = true
@@ -160,6 +168,12 @@ private fun PagePilotage(modele: ModeleApplication, zone: String, visible: Boole
                     if (demande.url.host == hote) return false
                     runCatching { contexte.startActivity(Intent(Intent.ACTION_VIEW, demande.url)) }
                     return true
+                }
+
+                // Appelé aussi pour les navigations internes d'Angular (pushState).
+                override fun doUpdateVisitedHistory(vue: WebView, url: String, recharge: Boolean) {
+                    val chemin = Uri.parse(url).path.orEmpty()
+                    horsPilotage = chemin.startsWith("/admin")
                 }
 
                 override fun onPageFinished(vue: WebView, url: String) {

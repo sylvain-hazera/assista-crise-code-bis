@@ -1,10 +1,11 @@
 import { Component, EventEmitter, HostBinding, Input, Output, inject } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { Router } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { AuthService } from '../../../auth/services/auth.service';
 import { BrandingService } from '../../../services/branding.service';
 import { SuiviPositionPermanentService } from '../../../services/suivi-position-permanent.service';
 import { ThemeService } from '../../../services/theme.service';
+import { RETOUR_PILOTAGE, pontPoste } from '../../../services/pont-poste';
 import { User, UserRole } from '../../../shared/models/user.model';
 import { AdminNotificationsComponent } from './admin-notifications/admin-notifications.component';
 import { SelecteurPerimetreComponent } from './selecteur-perimetre/selecteur-perimetre.component';
@@ -15,7 +16,7 @@ import { SelecteurPerimetreComponent } from './selecteur-perimetre/selecteur-per
 @Component({
   selector: 'app-admin-header',
   standalone: true,
-  imports: [AdminNotificationsComponent, SelecteurPerimetreComponent],
+  imports: [AdminNotificationsComponent, SelecteurPerimetreComponent, RouterLink],
   templateUrl: './admin-header.component.html',
   styleUrl: './admin-header.component.scss',
 })
@@ -31,6 +32,9 @@ export class AdminHeaderComponent {
   @Output() deconnexion = new EventEmitter<void>();
 
   showNotifications = false;
+  /** Retour au poste de pilotage : toujours dans l'APK Pilotage (sans barre d'adresse ni menu
+   * natif, on y restait bloqué, 03/12/2026), et dans le navigateur si l'on vient de /pilotage. */
+  readonly retourPilotage = !!pontPoste() || sessionStorage.getItem(RETOUR_PILOTAGE) === '1';
   showUserMenu = false;
 
   /** Le nom et le logo du domaine visité : sur app.reserve-resilience.org, un bénévole ne doit

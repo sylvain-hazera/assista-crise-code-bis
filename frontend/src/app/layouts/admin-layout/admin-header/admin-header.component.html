@@ -4,6 +4,11 @@
       <span class="material-icons">menu</span>
     </button>
   }
+  @if (retourPilotage) {
+    <a class="retour-pilotage" routerLink="/pilotage" title="Revenir au poste de pilotage">
+      <span class="material-icons" aria-hidden="true">arrow_back</span><span class="libelle">Pilotage</span>
+    </a>
+  }
 
   <div class="logo">
     <!-- Marque blanche : le nom et le logo de l'institution du domaine visité (core/branding.py). -->

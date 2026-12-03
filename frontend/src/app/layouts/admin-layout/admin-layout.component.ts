@@ -94,8 +94,12 @@ export class AdminLayoutComponent implements OnInit {
   }
 
   private checkScreenSize(): void {
-    this.isMobile = window.innerWidth <= 768;
-    this.sidebarOpen = false;
+    // On ne referme le menu que si l'on change vraiment de mode : dans l'APK Pilotage, la
+    // WebView reçoit des « resize » sans changement de largeur (bandeau natif du haut), et le
+    // menu se refermait aussitôt ouvert (03/12/2026).
+    const mobile = window.innerWidth <= 768;
+    if (mobile !== this.isMobile) this.sidebarOpen = false;
+    this.isMobile = mobile;
   }
 
   /** Bouton de l'en-tête. Desktop : masque/réaffiche le menu. Mobile : l'ouvre/le ferme. */

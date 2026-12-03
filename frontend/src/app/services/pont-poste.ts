@@ -16,3 +16,7 @@ export interface PontPoste {
 export function pontPoste(): PontPoste | null {
   return (window as unknown as { AssistaCrisePoste?: PontPoste }).AssistaCrisePoste ?? null;
 }
+
+/** Posé (sessionStorage) par le bouton « Administration » de /pilotage : l'en-tête de
+ * l'administration propose alors le retour au poste. */
+export const RETOUR_PILOTAGE = 'retour_pilotage';

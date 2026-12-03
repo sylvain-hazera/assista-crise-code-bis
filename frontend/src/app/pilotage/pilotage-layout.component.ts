@@ -8,7 +8,7 @@ import { AuthService } from '../auth/services/auth.service';
 import { BoutonFormationComponent } from '../shared/components/common/bouton-formation/bouton-formation.component';
 import { PilotageService } from './pilotage.service';
 import { SonnetteService } from '../services/sonnette.service';
-import { pontPoste } from '../services/pont-poste';
+import { RETOUR_PILOTAGE, pontPoste } from '../services/pont-poste';
 
 interface Onglet { lien: string; libelle: string; icone: string; avecCrise?: boolean; natif?: string; }
 
@@ -61,7 +61,7 @@ interface Onglet { lien: string; libelle: string; icone: string; avecCrise?: boo
         <span class="outils">
           <app-bouton-formation />
           @if (accesAdministration) {
-            <a class="administration" routerLink="/admin" title="Administration complète">
+            <a class="administration" routerLink="/admin" title="Administration complète" (click)="versAdministration()">
               <span class="material-icons" aria-hidden="true">tune</span><span class="libelle-admin">Administration</span>
             </a>
           }
@@ -366,6 +366,11 @@ export class PilotageLayoutComponent implements OnInit, OnDestroy {
   }
 
   private auRetour = (): void => { if (!document.hidden) this.pilotage.rafraichirTerrain(); };
+
+  /** L'administration saura proposer le retour au poste. */
+  versAdministration(): void {
+    try { sessionStorage.setItem(RETOUR_PILOTAGE, '1'); } catch { /* stockage refusé */ }
+  }
 
   ngOnDestroy(): void {
     document.removeEventListener('visibilitychange', this.auRetour);
