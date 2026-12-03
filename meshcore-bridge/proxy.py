@@ -18,7 +18,7 @@ Routage :
     à la fois (constaté : ça cassait la connexion réelle en pratique, pas juste en théorie).
   - trame du companion -> clients :
       - code < 0x80  : livrée uniquement au client dont la commande est actuellement en vol —
-        SAUF CONTACT_MSG_RECV/CHANNEL_MSG_RECV (0x07/0x08, voir CODES_MESSAGE_RECU) : un message
+        SAUF CONTACT_MSG_RECV/CHANNEL_MSG_RECV (0x07/0x08, et 0x10/0x11 en v3, voir CODES_MESSAGE_RECU) : un message
         reçu n'est délivré par le companion qu'UNE fois, au premier qui le demande après un
         MESSAGES_WAITING ; sans diffusion à tous, seul le client "gagnant" de la course
         (ex: Home Assistant) le verrait, jamais l'autre (ex: assista-crise).
@@ -161,7 +161,11 @@ PUSH_THRESHOLD = 0x80
 # MESSAGES_WAITING — sans ce traitement spécial, seul le client "gagnant" de la course voit le
 # contenu (constaté : avec Home Assistant ET assista-crise connectés, l'autre ne reçoit jamais
 # rien). On diffuse donc ces deux codes à tous les clients, pas seulement au demandeur.
-CODES_MESSAGE_RECU = {0x07, 0x08}
+# Les mêmes messages au format v3 (CONTACT_MSG_RECV_V3 / CHANNEL_MSG_RECV_V3, 16 et 17, avec le SNR) :
+# c'est ce que la radio envoie dès qu'un client s'annonce en version 3 (APP_START), soit toutes les
+# applications actuelles. Oubliés jusqu'au 03/12/2026 : chaque message n'allait qu'au client le plus
+# rapide (souvent le pont du serveur), la tablette et Home Assistant ne le voyaient jamais.
+CODES_MESSAGE_RECU = {0x07, 0x08, 0x10, 0x11}
 # 0.3s à l'origine : trop court sous charge réelle (plusieurs clients partageant la même
 # connexion companion, dont un qui sonde la batterie toutes les 5s) — une rafale multi-trames
 # (ex: CHANNEL_INFO, une par canal) qui dépasse ce délai de silence se fait couper en cours de
