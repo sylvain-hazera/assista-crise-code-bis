@@ -37,6 +37,7 @@ class TestDiffusionEmcom:
         msg_mc = MessageCanalMeshCore.objects.get(canal=canal_mc)
         assert msg_mt.contenu == msg_mc.contenu
         assert "4.2" in msg_mt.contenu and "Bordeaux" in msg_mt.contenu
+        assert "44.800N 0.600O" in msg_mt.contenu and msg_mt.contenu.isascii()
         assert SeismeDiffuse.objects.filter(event_id="fr-test-1").count() == 1
 
     def test_meshcore_diffuse_meme_sans_canal_meshtastic(self):
@@ -101,3 +102,36 @@ class TestDiffusionEmcom:
 
         assert diffuse is True
         assert MessageCanalMeshCore.objects.count() == 2
+
+
+@pytest.mark.django_db
+class TestHeureEtLieu:
+    """04/12/2026 : l'heure de l'événement et un lieu précis dans le message."""
+
+    def test_commune_proche_distance_direction_et_heure_de_paris(self):
+        import datetime
+
+        from core.models import Commune
+        Commune.objects.create(code="67482", nom="Strasbourg", centre_latitude=48.5734, centre_longitude=7.7521,
+                               departement_code="67")
+        CanalMeshCore.objects.create(nom='Public', cle_partagee_hex=CanalMeshCore.SECRET_PUBLIC_PAR_DEFAUT, actif=True)
+        quand = datetime.datetime(2026, 12, 4, 8, 52, tzinfo=datetime.timezone.utc)
+        evt = {**EVT, "event_id": "fr-test-hl", "date": quand, "latitude": 48.64, "longitude": 7.85,
+               "magnitude": 3.1, "lieu": "Strasbourg (Monde)"}
+
+        Command()._diffuser_emcom(evt)
+
+        assert MessageCanalMeshCore.objects.get().contenu == (
+            "Seisme M3.1 le 04/12 a 09h52, 10 km NE de Strasbourg (67), 48.640N 7.850E.")
+
+    def test_loin_de_toute_commune_le_libelle_du_catalogue_et_les_coordonnees(self):
+        import datetime
+
+        CanalMeshCore.objects.create(nom='Public', cle_partagee_hex=CanalMeshCore.SECRET_PUBLIC_PAR_DEFAUT, actif=True)
+
+        Command()._diffuser_emcom({**EVT, "event_id": "fr-test-loin",
+                                   "date": datetime.datetime(2026, 7, 1, 23, 30, tzinfo=datetime.timezone.utc), "lieu": "Golfe de Gascogne",
+                                   "latitude": 45.0, "longitude": -3.0})
+
+        assert MessageCanalMeshCore.objects.get().contenu == (
+            "Seisme M4.2 le 02/07 a 01h30, Golfe de Gascogne, 45.000N 3.000O.")   # heure d'été

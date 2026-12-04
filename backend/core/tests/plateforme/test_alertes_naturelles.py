@@ -68,6 +68,17 @@ class TestLeMoteur:
         assert _evaluer([_seisme("a", 3.8)]) == []                     # déjà dit
         assert _evaluer([_seisme("b", 3.0)]) == []                     # sous le seuil
 
+    def test_la_radio_dit_l_heure_du_seisme_pas_celle_de_l_envoi(self, mairie, agent):
+        """04/12/2026 : un message parti en retard reste juste."""
+        from core.models import CompagnonMeshCore, MessageMeshLog, NoeudMeshUtilisateur
+
+        CompagnonMeshCore.objects.create(nom="Radio mairie", connexion_type="TCP", institution=mairie, actif=True)
+        NoeudMeshUtilisateur.objects.create(utilisateur=agent, pubkey_hex="ab" * 32)
+        _regle(mairie)
+        secousse = MIDI - datetime.timedelta(hours=3, minutes=12)
+        _evaluer([{**_seisme("tard", 5.1), "date": secousse}])
+        assert MessageMeshLog.objects.get().contenu.startswith("ALERTE 24/11 09h48 : Seisme de magnitude 5.1")
+
     def test_hors_du_rayon_rien(self, mairie, agent):
         _regle(mairie, seuils={"rayon_km": 20})
         assert _evaluer([_seisme("loin", 5.0, lat=46.5, lon=4.4)]) == []
@@ -86,7 +97,9 @@ class TestLeMoteur:
         assert fort.niveau == "EXCEPTIONNEL" and fort.bilan["radio"] == 1
         direct = MessageMeshLog.objects.get()
         assert direct.compagnon == radio and direct.contact_pubkey_hex == "ab" * 32 and direct.direction == "SORTANT"
-        assert direct.contenu.startswith("ALERTE Seisme") and direct.contenu.isascii()
+        # L'heure (celle de détection, la source n'en donne pas ici), puis le séisme et ses coordonnées.
+        assert direct.contenu.startswith("ALERTE 24/11 13h00 : Seisme") and direct.contenu.isascii()
+        assert direct.contenu.endswith("45.500N 4.400E")
         # Jamais sur un canal partagé.
         assert not MessageCanalMeshCore.objects.filter(canal=canal).exists()
         assert NotificationApplication.objects.filter(utilisateur=agent, urgent=True).count() == 1

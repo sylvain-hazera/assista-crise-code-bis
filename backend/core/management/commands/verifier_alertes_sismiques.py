@@ -76,6 +76,7 @@ from core.models import (
     CanalMeshCore, CanalMeshtastic, MessageCanalMeshCore, MessageCanalMeshtastic,
     CompagnonMeshtastic, DirectionMessageMesh, StatutMessageMesh,
 )
+from core.lieu_radio import quand_et_ou
 from core.notifications_application import prevenir_administrateurs
 from core.views import _canal_est_dedie_urgence
 
@@ -312,7 +313,9 @@ class Command(BaseCommand):
         (SeismeDiffuse) et la notification admin portent sur l'ÉVÈNEMENT, pas sur chaque canal."""
         lieu_brut = evt["lieu"]
         lieu = lieu_brut.split("near ", 1)[1] if "near " in lieu_brut else lieu_brut
-        texte = f"Seisme M{evt['magnitude']:.1f} pres de {lieu}."
+        # Heure de l'événement et lieu précis (04/12/2026) : un message parti en retard reste
+        # juste, et « près de Strasbourg » devient « 8 km NE de Strasbourg (67), 48.621N 7.853E ».
+        texte = f"Seisme M{evt['magnitude']:.1f} {quand_et_ou(evt['latitude'], evt['longitude'], evt.get('date'), lieu)}."
 
         canal_meshtastic_nom, environment_mt = self._diffuser_emcom_meshtastic(texte)
         canaux_meshcore_noms, environment_mc = self._diffuser_emcom_meshcore(texte)

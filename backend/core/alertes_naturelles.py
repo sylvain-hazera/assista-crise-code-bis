@@ -52,6 +52,9 @@ class Evenement:
     #: Pour un événement qu'une seule valeur ne dit pas (grêle sous un orage, feu tout près) :
     #: le niveau est au moins celui-ci.
     au_moins: str | None = None
+    #: Heure de l'événement lui-même, quand la source la donne (séisme) : écrite dans le message
+    #: radio (04/12/2026), sinon l'heure de détection.
+    heure: datetime.datetime | None = None
 
 
 @dataclass
@@ -121,7 +124,10 @@ def _recent(instant, maintenant, duree):
 def _lieu(perimetre, latitude, longitude):
     commune = perimetre.plus_proche(latitude, longitude)
     d = distance_km(latitude, longitude, commune[2], commune[3])
-    return f"à {d:.0f} km de {commune[1]}" if d >= 1 else f"à {commune[1]}"
+    if d < 1:
+        return f"à {commune[1]}"
+    from .lieu_radio import direction
+    return f"à {d:.0f} km {direction(commune[2], commune[3], latitude, longitude)} de {commune[1]}"
 
 
 # ── Les détecteurs ────────────────────────────────────────────────────────────
@@ -137,7 +143,7 @@ def _seismes(perimetre, regle, maintenant, contexte):
         lus = contexte["seismes"]
     else:
         lus = [{"event_id": s.reference, "magnitude": s.magnitude, "latitude": s.location.y,
-                "longitude": s.location.x, "lieu": s.lieu}
+                "longitude": s.location.x, "lieu": s.lieu, "date": s.date}
                for s in Seisme.objects.filter(date__gte=maintenant - datetime.timedelta(hours=6), nature="earthquake",
                                               location__within=perimetre.polygone(rayon))]
     evenements = []
@@ -149,6 +155,7 @@ def _seismes(perimetre, regle, maintenant, contexte):
             cle=f"seisme-{s['event_id']}", valeur=round(float(s["magnitude"]), 1),
             titre=f"Séisme de magnitude {float(s['magnitude']):.1f} {_lieu(perimetre, s['latitude'], s['longitude'])}",
             detail="Source : BCSF-Rénass / EMSC.", latitude=s["latitude"], longitude=s["longitude"],
+            heure=s.get("date"),
             # Fort et tout proche : exceptionnel même un demi-degré sous le seuil.
             au_moins=EXCEPTIONNEL if d <= 30 and s["magnitude"] >= regle.seuil(EXCEPTIONNEL) - 0.5 else None))
     return evenements
@@ -676,6 +683,20 @@ def _compagnon(modele, institution):
             or actifs.filter(principal=True).first() or actifs.first())
 
 
+def texte_radio(alerte):
+    """« ALERTE 04/12 09h52 : Seisme de magnitude 4.1 a 8 km NE de X, 48.621N 7.853E » (04/12/2026) :
+    l'heure de l'événement d'abord, pour qu'un message parti en retard reste juste ; puis les
+    coordonnées, plus précises que la commune."""
+    from .lieu_radio import coordonnees, heure_radio
+
+    heure = heure_radio(getattr(alerte, "heure_evenement", None) or alerte.emise_le,
+                        getattr(getattr(alerte, "institution", None), "departement_code", None))
+    texte = f"ALERTE {heure} : {alerte.titre}" if heure else f"ALERTE {alerte.titre}"
+    if alerte.lieu is not None:
+        texte += f", {coordonnees(alerte.lieu.y, alerte.lieu.x)}"
+    return texte
+
+
 def _radio(regle, alerte, personnes):
     """Message radio DIRECT à la radio personnelle de chaque personne prévenue (décision de
     Sylvain du 24/11/2026 : « on passe en message direct pour ne pas inonder Fr_EMCOM ») —
@@ -685,7 +706,7 @@ def _radio(regle, alerte, personnes):
         NoeudMeshUtilisateur, NoeudUtilisateurMeshtastic, StatutMessageMesh,
     )
 
-    texte = _ascii(f"ALERTE {alerte.titre}")[:LONGUEUR_RADIO]
+    texte = _ascii(texte_radio(alerte))[:LONGUEUR_RADIO]
     ids = [p.pk for p in personnes]
     deposes = 0
     meshcore = _compagnon(CompagnonMeshCore, regle.institution)
@@ -805,6 +826,8 @@ def evaluer(phenomenes=None, maintenant=None, contexte=None):
                 institution=regle.institution, phenomene=phenomene.code, cle=evenement.cle[:120], niveau=niveau,
                 valeur=evenement.valeur, titre=evenement.titre[:200], detail=evenement.detail, lieu=point,
                 emise_le=maintenant, environment=regle.environment)
+            # Pas un champ : sert seulement au message radio de cette prévenance (04/12/2026).
+            alerte.heure_evenement = evenement.heure or maintenant
             try:
                 alerte.bilan = _prevenir(regle, alerte, maintenant)
                 alerte.save(update_fields=["bilan"])
