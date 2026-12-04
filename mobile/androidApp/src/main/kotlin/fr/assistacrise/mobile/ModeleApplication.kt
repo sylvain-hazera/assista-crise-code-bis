@@ -655,6 +655,28 @@ class ModeleApplication(private val app: Application) : ViewModel() {
         }
     }
 
+    /**
+     * APK pilotage (04/12/2026) : ce que le serveur a reçu par Internet sur les canaux de la radio
+     * connectée rejoint la messagerie radio, marqué « via Internet ». Premier passage : les deux
+     * dernières heures seulement. Le curseur suit l'heure du serveur (jamais celle de la tablette).
+     */
+    private suspend fun radioParInternet() {
+        if (!Poste.pilotage || compte.value?.peutPiloterLesMissions != true) return
+        for (liaison in app.radio.pretes()) {
+            val pilote = liaison.piloteCourant ?: continue
+            val canaux = pilote.canaux.map { it.nom }.filter { it.isNotBlank() }
+            if (canaux.isEmpty()) continue
+            val pr = pilote.protocole
+            val depuis = app.messagerieRadio.depuisParInternet(pr)
+            val r = app.api.radioParInternet(pr.name, canaux, if (depuis > 0) depuis else System.currentTimeMillis() - 2 * 3_600_000L)
+            if (r !is Reponse.Ok) continue
+            app.messagerieRadio.recevoirParInternet(r.valeur.messages, pilote)
+            // Plein (200) : on reprend après le dernier reçu ; sinon, à l'heure du serveur.
+            val suite = if (r.valeur.messages.size >= 200) r.valeur.messages.last().recuLeMs else r.valeur.maintenantMs
+            if (suite > 0) app.messagerieRadio.noterParInternet(pr, suite)
+        }
+    }
+
     fun garderLePlan() { viewModelScope.launch { synchroniserLeCoffre(force = true) } }
 
     fun effacerLePlan() { viewModelScope.launch { app.depotCoffre.toutEffacer(parLaPersonne = true) } }
@@ -1655,6 +1677,7 @@ class ModeleApplication(private val app: Application) : ViewModel() {
                     }
                     veiller()
                     synchroniserLeCoffre(force = false)
+                    radioParInternet()
                 }
                 is Reponse.Refus -> if (r.code == 401) {
                     // Session refusée (compte désactivé, tablette déclarée perdue) : le plan gardé

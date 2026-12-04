@@ -12,7 +12,7 @@ from .views_connexion import (
 )
 from .views_application import (
     AccuserNotificationsView, AppareilPerduView, AppareilsCollectiviteView, CoffreEffaceView,
-    MesMobilisationsView, MesNotificationsView, MonAppareilView, MonCoffreView, RepondreIndisponibleView,
+    MesMobilisationsView, MesNotificationsView, MonAppareilView, MonCoffreView, RadioParInternetView, RepondreIndisponibleView,
 )
 from .views_adresses import GeocodageInverseView, RechercheAdresseView, ZoneAtteignableView
 from .views_stocks import ArticleStockViewSet, DepotStockViewSet, EtatStockView, ImportStockView, InventaireStockView, MouvementStockViewSet, StockPointView
@@ -559,6 +559,7 @@ urlpatterns = [
     # Coffre de la collectivité dans l'APK pilotage (04/12/2026, core/coffre_collectivite.py).
     path('mon-coffre/', MonCoffreView.as_view(), name='mon_coffre'),
     path('mon-coffre/efface/', CoffreEffaceView.as_view(), name='mon_coffre_efface'),
+    path('radio-par-internet/', RadioParInternetView.as_view(), name='radio_par_internet'),
     path('appareils-collectivite/', AppareilsCollectiviteView.as_view(), name='appareils_collectivite'),
     path('appareils-collectivite/<uuid:pk>/perdu/', AppareilPerduView.as_view(), name='appareil_perdu'),
     path('mes-notifications/', MesNotificationsView.as_view(), name='mes_notifications'),

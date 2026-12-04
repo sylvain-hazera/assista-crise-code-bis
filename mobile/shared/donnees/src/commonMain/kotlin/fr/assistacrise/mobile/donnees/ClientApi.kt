@@ -803,6 +803,13 @@ class ClientApi(
         authentifie(HttpMethod.Get, "mon-coffre/?installation=$installation" + (version?.let { "&version=$it" } ?: ""))
             .transformer { it as JsonObject }
 
+    /** Messages de canal reçus par le serveur (MQTT, observateurs) sur les canaux de ma radio
+     * (04/12/2026) : la messagerie radio les montre « via Internet ». */
+    suspend fun radioParInternet(protocole: String, canaux: List<String>, depuisMs: Long): Reponse<RadioParInternet> =
+        authentifie(HttpMethod.Get, "radio-par-internet/?protocole=$protocole&depuis_ms=$depuisMs&canaux=" +
+            canaux.joinToString(",").encodeURLParameter())
+            .transformer { json.decodeFromJsonElement(RadioParInternet.serializer(), it) }
+
     /** La tablette confirme avoir effacé son coffre. */
     suspend fun coffreEfface(installation: String): Reponse<Unit> =
         authentifie(HttpMethod.Post, "mon-coffre/efface/", buildJsonObject { put("installation", installation) }).sansValeur()

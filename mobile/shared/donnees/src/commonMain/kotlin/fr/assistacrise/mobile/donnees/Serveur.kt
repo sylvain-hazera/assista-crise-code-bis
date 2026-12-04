@@ -79,3 +79,20 @@ class Serveur(private val magasin: Magasin, val urlCentral: String) {
         }
     }
 }
+
+/** Un message de canal reçu par le serveur, pas par ma radio (GET radio-par-internet/, 04/12/2026). */
+@Serializable
+data class MessageParInternet(
+    val id: String,
+    val canal: String,
+    val de: String? = null,
+    val auteur: String = "",
+    val texte: String,
+    @kotlinx.serialization.SerialName("recu_le_ms") val recuLeMs: Long,
+)
+
+@Serializable
+data class RadioParInternet(
+    val messages: List<MessageParInternet> = emptyList(),
+    @kotlinx.serialization.SerialName("maintenant_ms") val maintenantMs: Long = 0,
+)

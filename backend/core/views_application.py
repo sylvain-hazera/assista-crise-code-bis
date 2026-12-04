@@ -347,3 +347,76 @@ class AppareilPerduView(APIView):
             audit_log(request=request, action_code="MODIFICATION", objet_type="AppareilMobile", objet_id=appareil.id,
                       commentaire=f"Appareil retrouvé ({institution.nom}) : effacement annulé", institution=institution)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class RadioParInternetView(APIView):
+    """Messages de canal reçus par le serveur, pour la messagerie radio de l'APK (04/12/2026).
+
+    Constat du 04/12/2026 : la radio du bureau n'entend presque rien sur l'air ; ce qui arrive sur
+    Fr_BlaBla ou Fr_Tech passe par Internet (MQTT Gaulix, observateurs MeshCore) et le serveur
+    l'enregistre, mais l'APK ne voyait que ce que sa radio captait. Demande de Sylvain : les
+    remettre à l'APK par la synchro, marqués « via Internet ». Rien n'est réémis sur l'air.
+
+    GET ?protocole=MESHTASTIC|MESHCORE&canaux=Fr_Tech,Fr_BlaBla&depuis_ms=…
+    - seulement les canaux nommés (ceux de la radio de la tablette), communautaires ou de
+      l'institution de l'appelant, jamais un canal d'équipe (il a sa messagerie à lui) ;
+    - au plus `FENETRE` en arrière et `MAX` messages, du plus ancien au plus récent.
+    Rend {messages: [{id, canal, de, auteur, texte, recu_le_ms}], maintenant_ms}."""
+    MAX = 200
+    FENETRE = datetime.timedelta(hours=24)
+
+    def get_permissions(self):
+        from .permissions import IsInstitutionalActor
+        return [IsInstitutionalActor()]
+
+    def get(self, request):
+        from django.db.models import Q
+
+        from .models import (CanalMeshCore, CanalMeshtastic, ContactMeshtastic, DirectionMessageMesh,
+                             MessageCanalMeshCore, MessageCanalMeshtastic)
+
+        protocole = (request.query_params.get("protocole") or "").upper()
+        if protocole not in ("MESHTASTIC", "MESHCORE"):
+            return Response({"error": "protocole : MESHTASTIC ou MESHCORE."}, status=status.HTTP_400_BAD_REQUEST)
+        maintenant = timezone.now()
+        noms = {n.strip().lstrip("#").lower() for n in (request.query_params.get("canaux") or "").split(",") if n.strip()}
+        if not noms:
+            return Response({"messages": [], "maintenant_ms": int(maintenant.timestamp() * 1000)})
+        depuis = maintenant - self.FENETRE
+        try:
+            ms = int(request.query_params.get("depuis_ms") or 0)
+            if ms > 0:
+                depuis = max(depuis, datetime.datetime.fromtimestamp(ms / 1000, tz=datetime.timezone.utc))
+        except (TypeError, ValueError, OverflowError, OSError):
+            pass
+
+        modele_canal, modele_msg = ((CanalMeshtastic, MessageCanalMeshtastic) if protocole == "MESHTASTIC"
+                                    else (CanalMeshCore, MessageCanalMeshCore))
+        institution_id = getattr(request.user, "institution_id", None)
+        # Noms de canal en clair (un nom de canal radio est public) : jamais une colonne chiffrée.
+        canaux = {c.id: c.nom for c in modele_canal.objects.filter(actif=True, equipe__isnull=True)
+                  .filter(Q(institution__isnull=True) | Q(institution_id=institution_id))
+                  if c.nom.lstrip("#").lower() in noms}
+        if not canaux:
+            return Response({"messages": [], "maintenant_ms": int(maintenant.timestamp() * 1000)})
+        qs = (modele_msg.objects.filter(environment=get_active_environment(request), canal_id__in=canaux,
+                                        direction=DirectionMessageMesh.ENTRANT, date_creation__gt=depuis)
+              .select_related("expediteur").order_by("date_creation")[: self.MAX])
+        lus = list(qs)
+        noms_noeuds = {}
+        if protocole == "MESHTASTIC":
+            nums = {m.contact_node_num for m in lus if m.contact_node_num}
+            # long_name est chiffré : filtré sur node_num (en clair) seulement, le reste en Python.
+            for contact in ContactMeshtastic.objects.filter(node_num__in=nums).only("node_num", "long_name"):
+                if contact.long_name:
+                    noms_noeuds.setdefault(contact.node_num, contact.long_name)
+        messages = []
+        for m in lus:
+            num = getattr(m, "contact_node_num", None)
+            auteur = noms_noeuds.get(num) or (m.expediteur.get_full_name() if m.expediteur_id else "") or ""
+            messages.append({
+                "id": str(m.id), "canal": canaux[m.canal_id],
+                "de": f"!{num:08x}" if num else None, "auteur": auteur,
+                "texte": m.contenu, "recu_le_ms": int(m.date_creation.timestamp() * 1000),
+            })
+        return Response({"messages": messages, "maintenant_ms": int(maintenant.timestamp() * 1000)})

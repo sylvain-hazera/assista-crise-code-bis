@@ -144,3 +144,17 @@ fun sansDoublons(messages: List<MessageConversationRadio>): List<MessageConversa
     }
     return gardes
 }
+
+/**
+ * Un message reçu par le serveur (« via Internet », 04/12/2026) est-il déjà dans la conversation ?
+ * Même texte, à moins de `ecartMs` : entendu aussi par ma radio (même auteur, ou auteur inconnu
+ * d'un côté), ou c'est le mien qui revient par Internet.
+ */
+fun dejaDansLaConversation(liste: List<MessageConversationRadio>, auteur: String, texte: String, quandMs: Long,
+                           ecartMs: Long = 10 * 60_000L): Boolean {
+    val t = texte.trim()
+    return liste.any { m ->
+        kotlin.math.abs(m.horodatage - quandMs) <= ecartMs && (m.texte.trim() == t || m.texteEmis?.trim() == t) &&
+            (m.moi || auteur.isBlank() || m.auteur.isBlank() || m.auteur == auteur)
+    }
+}

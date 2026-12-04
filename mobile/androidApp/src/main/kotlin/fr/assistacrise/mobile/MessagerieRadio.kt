@@ -160,6 +160,40 @@ class MessagerieRadio(private val app: Application) {
         }
     }
 
+    /** Où en est la lecture des messages reçus par le serveur, par protocole (heure du serveur, ms). */
+    fun depuisParInternet(protocole: Protocole): Long = preferences.getLong("par-internet-${protocole.name}", 0L)
+    fun noterParInternet(protocole: Protocole, ms: Long) { preferences.edit().putLong("par-internet-${protocole.name}", ms).apply() }
+
+    /**
+     * Ce que le serveur a reçu sur les canaux de ma radio, par Internet (MQTT, observateurs) :
+     * 04/12/2026, « la radio du bureau n'entend presque rien sur l'air ». Rangé dans la
+     * conversation du canal à son heure, marqué « via Internet », compté non lu, sans sonnerie
+     * (Fr_BlaBla, c'est des dizaines de messages par jour). Déjà entendu par la radio, ou mon propre
+     * message qui revient : écarté. Rien n'est réémis sur l'air.
+     */
+    fun recevoirParInternet(messages: List<fr.assistacrise.mobile.donnees.MessageParInternet>, pilote: PiloteRadio): Int {
+        val pr = pilote.protocole
+        val index = pilote.canaux.associate { it.nom.trimStart('#').lowercase() to it.index }
+        var ajoutes = 0
+        for (m in messages) {
+            val i = index[m.canal.trimStart('#').lowercase()] ?: continue
+            val k = cle(pr, "c:$i")
+            // MeshCore écrit « Nom: texte » ; Meshtastic donne l'émetteur à part.
+            val coupe = if (pr == Protocole.MESHCORE && m.auteur.isBlank()) m.texte.indexOf(": ").takeIf { it in 1..32 } else null
+            val auteur = coupe?.let { m.texte.substring(0, it) }
+                ?: m.de?.let { de -> nomDuContact(cle(pr, "d:$de")).takeIf { it != de && it.isNotBlank() } }
+                ?: m.auteur.ifBlank { m.de ?: "" }
+            val texte = coupe?.let { m.texte.substring(it + 2) } ?: m.texte
+            RadioCrise.lireAccuse(m.texte)?.let { (nom, ref) -> noterAccuse(k, ref, nom ?: auteur.ifBlank { "?" }); continue }
+            if (pr == Protocole.MESHCORE && ReactionsRadio.lire(texte) != null) continue
+            if (fr.assistacrise.mobile.domaine.dejaDansLaConversation(_conversations.value[k].orEmpty(), auteur, texte, m.recuLeMs)) continue
+            ajouter(k, Message(false, auteur, texte, m.recuLeMs, parInternet = true, nomRadio = auteur.ifBlank { null }),
+                mention = app.alertes.estUneMention(texte))
+            ajoutes++
+        }
+        return ajoutes
+    }
+
     /** Envoie sur la conversation désignée par sa clé (canal ou direct, sur la radio de son protocole).
      * `repondA` : le message auquel on répond (réponse native Meshtastic, en plus du `@[Nom]`). */
     suspend fun envoyer(cle: String, texte: String, repondA: Long = 0): Boolean {
@@ -431,8 +465,8 @@ class MessagerieRadio(private val app: Application) {
 
     private fun ajouter(cle: String, m: Message, compter: Boolean = true, mention: Boolean = false) {
         val avant = _conversations.value[cle] ?: emptyList()
-        // Un message en différé se range à son heure d'origine, parmi les autres.
-        val liste = if (m.differe && avant.isNotEmpty() && m.horodatage < avant.last().horodatage) {
+        // Un message en différé, ou reçu par Internet, se range à son heure d'origine, parmi les autres.
+        val liste = if ((m.differe || m.parInternet) && avant.isNotEmpty() && m.horodatage < avant.last().horodatage) {
             val i = avant.indexOfFirst { it.horodatage > m.horodatage }.let { if (it < 0) avant.size else it }
             avant.subList(0, i) + m + avant.subList(i, avant.size)
         } else avant + m
