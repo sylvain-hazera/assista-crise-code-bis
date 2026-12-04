@@ -4,6 +4,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import fr.assistacrise.mobile.donnees.Magasin
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.KeyStore
@@ -38,7 +39,15 @@ class MagasinChiffre(private val dossier: File) : Magasin {
         }.getOrNull()
     }
 
-    override suspend fun ecrire(nom: String, contenu: String) = withContext(Dispatchers.IO) {
+    /** Un verrou par fichier (04/12/2026) : deux écritures simultanées du même fichier se
+     * disputaient le même `.tmp`, et la seconde échouait (« Écriture impossible »). */
+    private val verrous = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.sync.Mutex>()
+
+    override suspend fun ecrire(nom: String, contenu: String) = verrous.getOrPut(nom) { kotlinx.coroutines.sync.Mutex() }.withLock {
+        ecrireSeul(nom, contenu)
+    }
+
+    private suspend fun ecrireSeul(nom: String, contenu: String) = withContext(Dispatchers.IO) {
         val chiffre = Cipher.getInstance(TRANSFORMATION)
         chiffre.init(Cipher.ENCRYPT_MODE, cle())   // le Keystore tire lui-même un IV neuf
         chiffre.updateAAD(nom.toByteArray())

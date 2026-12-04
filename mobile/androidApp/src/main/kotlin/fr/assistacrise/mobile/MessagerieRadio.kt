@@ -18,6 +18,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import fr.assistacrise.mobile.domaine.MessageConversationRadio as Message
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
@@ -476,9 +477,21 @@ class MessagerieRadio(private val app: Application) {
         sauver()
     }
 
+    /** Une écriture à la fois, toujours de l'état le plus récent (04/12/2026) : 200 messages reçus
+     * par Internet d'un coup lançaient 200 écritures en parallèle du même fichier. Les demandes
+     * arrivées pendant une écriture n'en font qu'une, après elle. */
+    private val ecriture = kotlinx.coroutines.sync.Mutex()
+    @Volatile private var aEcrire = false
+
     private fun sauver() {
-        val instantane = _conversations.value
-        portee.launch { app.magasin.ecrire(FICHIER, json.encodeToString(FORME, instantane)) }
+        aEcrire = true
+        portee.launch {
+            ecriture.withLock {
+                if (!aEcrire) return@withLock
+                aEcrire = false
+                app.magasin.ecrire(FICHIER, json.encodeToString(FORME, _conversations.value))
+            }
+        }
     }
 
     companion object {
