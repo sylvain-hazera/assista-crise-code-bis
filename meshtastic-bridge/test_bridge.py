@@ -328,6 +328,40 @@ class CanalEntrantAppareilLocalTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(django.dm_entrants, [(0xBEEF, "pour moi")])
 
 
+class LiaisonPerdueAppareilLocalTest(unittest.IsolatedAsyncioTestCase):
+    """Régression du 04/12/2026 : après une coupure TCP, le pont gardait l'interface morte et
+    échouait toutes les 45 s pendant des heures. La perte doit arrêter ce companion (la
+    supervision le relance avec une interface neuve) et fermer l'ancienne."""
+
+    async def test_la_perte_de_liaison_arrete_le_companion_et_ferme_l_interface(self):
+        import asyncio
+        from pubsub import pub
+
+        fermetures = []
+
+        class Appareil(FauxAppareil):
+            def close(self):
+                fermetures.append(self)
+
+        appareil, autre = Appareil(), Appareil()
+        tache = asyncio.create_task(bridge._executer_compagnon_interface_locale(
+            FauxDjangoLocal(), {"id": "c1", "nom": "Bureau", "node_num": 0x1001},
+            construire_interface=lambda: appareil, libelle_connexion="TCP"))
+        try:
+            await asyncio.sleep(0.05)
+            pub.sendMessage("meshtastic.connection.lost", interface=autre)    # autre companion
+            await asyncio.sleep(0.05)
+            self.assertFalse(tache.done())
+            pub.sendMessage("meshtastic.connection.lost", interface=appareil)
+            with self.assertRaises(ExceptionGroup) as erreur:
+                await asyncio.wait_for(tache, 1)
+            self.assertTrue(erreur.exception.subgroup(ConnectionError))
+            self.assertEqual(fermetures, [appareil])
+        finally:
+            tache.cancel()
+            pub.unsubAll("meshtastic.connection.lost")
+
+
 # ── Échange des clés publiques (17/11/2026) ────────────────────────────────────────────────
 
 NOUS = 0x9999

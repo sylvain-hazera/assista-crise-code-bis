@@ -347,3 +347,34 @@ class TestVerificationDeFonctionnement:
         reponse = client_admin.get(reverse('auditlog-list'), {"page": 1, "page_size": 100, "masquer_systeme": "1"})
 
         assert str(sonde.id) not in {e["id"] for e in reponse.data["results"]}
+
+
+# ── Jeton expiré et recherche lisible (04/12/2026) ───────────────────────────────────────
+
+@pytest.mark.django_db
+class TestJetonExpireEtRecherche:
+    """Les ponts gardent leur jeton jusqu'au refus puis se réauthentifient : ces 401 sur un
+    jeton authentique mais expiré ne sont pas des échecs à montrer en rouge. Un jeton falsifié,
+    lui, reste noté. Et la recherche arrive à l'écran comme un objet, pas comme une chaîne."""
+
+    def _lignes_anonymes(self):
+        return AuditLog.objects.filter(utilisateur__isnull=True, succes=False).count()
+
+    def test_jeton_expire_non_journalise_mais_jeton_falsifie_oui(self, admin):
+        from rest_framework_simplejwt.tokens import AccessToken
+        expire = AccessToken.for_user(admin)
+        expire.set_exp(lifetime=-datetime.timedelta(minutes=5))
+        avant = self._lignes_anonymes()
+        reponse = APIClient().get(reverse('offer-list'), HTTP_AUTHORIZATION=f"Bearer {expire}")
+        assert reponse.status_code == 401
+        assert self._lignes_anonymes() == avant
+
+        faux = str(AccessToken.for_user(admin))[:-4] + "AAAA"
+        assert APIClient().get(reverse('offer-list'), HTTP_AUTHORIZATION=f"Bearer {faux}").status_code == 401
+        assert self._lignes_anonymes() == avant + 1
+
+    def test_la_recherche_est_un_objet_dans_l_api(self, client_admin, admin):
+        _log(utilisateur=admin, recherche={"compagnon": "abc"})
+        lignes = client_admin.get(reverse('auditlog-list')).data
+        lignes = lignes.get("results", lignes) if isinstance(lignes, dict) else lignes
+        assert {"compagnon": "abc"} in [l["recherche"] for l in lignes]

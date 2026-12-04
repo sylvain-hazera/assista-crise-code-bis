@@ -2863,6 +2863,9 @@ class AuditLogAdminSerializer(serializers.ModelSerializer):
     objet_libelle = serializers.SerializerMethodField()
     nb_objets = serializers.SerializerMethodField()
     commentaire = serializers.SerializerMethodField()
+    # EncryptedJSONField herite de TextField : sans cette declaration DRF en fait une chaine
+    # (« {'compagnon': ...} ») que l'ecran decoupait caractere par caractere (04/12/2026).
+    recherche = serializers.JSONField(read_only=True)
 
     def get_commentaire(self, obj):
         return commentaire_de_main_courante(obj)

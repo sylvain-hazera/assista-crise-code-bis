@@ -128,6 +128,8 @@ class AuditTraceMiddleware:
                 self._enrichir_ligne_explicite(request, response)
             elif self._sonde_ancien_satellite(request):
                 self._log_sonde(request)
+            elif self._jeton_expire(request, response):
+                pass
             elif not self._lecture_compte_service(request):
                 self._log(request, response)
         return response
@@ -142,6 +144,26 @@ class AuditTraceMiddleware:
             request.path == '/api/' and request.method in ('GET', 'HEAD')
             and not (user is not None and user.is_authenticated)
         )
+
+    def _jeton_expire(self, request, response):
+        """401 sur un jeton AUTHENTIQUE mais expire (04/12/2026) : les ponts et satellites
+        gardent leur jeton jusqu'au refus, puis se reauthentifient aussitot. Ce n'est ni une
+        tentative d'acces ni une panne ; la main courante en affichait des dizaines par heure,
+        en rouge, sous « Systeme / anonyme ». Un jeton falsifie ou illisible reste journalise."""
+        if response.status_code != 401:
+            return False
+        entete = request.META.get('HTTP_AUTHORIZATION', '')
+        if not entete.startswith('Bearer '):
+            return False
+        try:
+            from rest_framework_simplejwt.exceptions import TokenBackendExpiredToken
+            from rest_framework_simplejwt.state import token_backend
+            token_backend.decode(entete[7:].strip(), verify=True)
+        except TokenBackendExpiredToken:
+            return True
+        except Exception:
+            return False
+        return False
 
     def _log_sonde(self, request):
         try:

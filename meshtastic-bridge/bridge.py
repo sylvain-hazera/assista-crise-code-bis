@@ -1749,14 +1749,29 @@ async def _executer_compagnon_interface_locale(django, compagnon, construire_int
                 django.rapporter_cle_publique_appareil(compagnon["id"], cle),
             )
 
+    # 04/12/2026 : une liaison perdue (radio redemarree, proxy relance) n'etait jamais rouverte --
+    # les boucles continuaient sur l'interface morte (« Timed out waiting for connection
+    # completion » toutes les 45 s, toute la matinee). Desormais la perte arrete ce companion,
+    # et la supervision (_executer_compagnon) le relance avec une interface neuve.
+    liaison_perdue = asyncio.Event()
+    courante = {"iface": None}
+
     def on_lost(interface):
+        if courante["iface"] is not None and interface is not courante["iface"]:
+            return                                     # autre companion (pubsub est global)
         boucle.call_soon_threadsafe(file_a_planifier.put_nowait, django.rapporter_etat(compagnon["id"], "DECONNECTE"))
+        boucle.call_soon_threadsafe(liaison_perdue.set)
 
     pub.subscribe(on_receive, "meshtastic.receive")
     pub.subscribe(on_connection, "meshtastic.connection.established")
     pub.subscribe(on_lost, "meshtastic.connection.lost")
 
     iface = construire_interface()
+    courante["iface"] = iface
+
+    async def surveiller_liaison():
+        await liaison_perdue.wait()
+        raise ConnectionError(f"Liaison {libelle_connexion} perdue avec {compagnon['nom']}.")
 
     async def boucle_envoi_dm():
         while True:
@@ -1843,15 +1858,20 @@ async def _executer_compagnon_interface_locale(django, compagnon, construire_int
             await asyncio.sleep(TACHES_ADMIN_POLL_INTERVAL_SECONDS)
 
     try:
-        await asyncio.gather(
-            boucle_execution_planifiee(file_a_planifier),
-            boucle_envoi_dm(),
-            boucle_envoi_canaux_locale(),
-            boucle_taches_admin(),
-            boucle_cles_locale(django, compagnon, iface, node_num, libelle_connexion),
-            boucle_flush_telemetrie(django, compagnon["id"], tampon_telemetrie, compagnon.get("nom", "?")),
-            boucle_flush_contacts(django, compagnon["id"], tampon_contacts, compagnon.get("nom", "?")),
-        )
+        # TaskGroup et non gather : si la liaison tombe, toutes les boucles s'arretent ensemble
+        # (gather laisserait les autres tourner sur l'interface fermee).
+        async with asyncio.TaskGroup() as groupe:
+            for coro in (
+                surveiller_liaison(),
+                boucle_execution_planifiee(file_a_planifier),
+                boucle_envoi_dm(),
+                boucle_envoi_canaux_locale(),
+                boucle_taches_admin(),
+                boucle_cles_locale(django, compagnon, iface, node_num, libelle_connexion),
+                boucle_flush_telemetrie(django, compagnon["id"], tampon_telemetrie, compagnon.get("nom", "?")),
+                boucle_flush_contacts(django, compagnon["id"], tampon_contacts, compagnon.get("nom", "?")),
+            ):
+                groupe.create_task(coro)
     finally:
         pub.unsubscribe(on_receive, "meshtastic.receive")
         pub.unsubscribe(on_connection, "meshtastic.connection.established")
