@@ -238,6 +238,7 @@ export const NAV_ITEMS: NavItem[] = [
   // APK « Pilotage » (01/12/2026) : application Android de la cellule de crise, passerelle radio
   // et mode dégradé hors connexion. Jamais publique : téléchargée ici seulement.
   { icon: 'tablet_android', label: 'Application Pilotage', route: '/admin/application-pilotage', groupe: 'communications', visibilite: 'institutionnel' },
+  { icon: 'phonelink_lock', label: 'Tablettes de pilotage', route: '/admin/tablettes-pilotage', groupe: 'communications', visibilite: 'institutionnel' },
   // Plan d'emplacements des radios des membres (03/12/2026) : rôles et canaux de la structure.
   { icon: 'view_list', label: 'Canaux des radios des membres', route: '/admin/plan-emplacements', groupe: 'communications', visibilite: 'institutionnel' },
   // Toute la carte du réseau radio (10/11/2026).

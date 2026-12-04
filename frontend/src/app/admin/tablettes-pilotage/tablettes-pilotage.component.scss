@@ -1,0 +1,26 @@
+.tableau { overflow-x: auto; max-width: 64rem; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: .55rem .6rem; border-bottom: 1px solid var(--bordure, #d5e2e3); vertical-align: top; }
+th { font-size: .8rem; text-transform: uppercase; letter-spacing: .03em; color: var(--texte-secondaire, #5b6670); }
+td.date { font-variant-numeric: tabular-nums; white-space: nowrap; }
+tr.alerte { background: color-mix(in srgb, var(--danger, #b91c1c) 7%, transparent); }
+.moi, small { color: var(--texte-secondaire, #5b6670); }
+.detail { display: block; margin-top: .2rem; }
+.pastille {
+  display: inline-block; padding: .1rem .5rem; border-radius: 999px; font-size: .8rem;
+  background: var(--surface-2, #eef3f3);
+  &[data-etat='COFFRE'] { background: var(--ac-green-bg, #dcf2e5); color: var(--ac-green-text, #136c3a); }
+  &[data-etat='PERDU'] { background: var(--ac-red-bg, #fde2e2); color: var(--ac-red-text, #9b1c1c); }
+  &[data-etat='EFFACE'] { background: #e5e7eb; color: #374151; }
+}
+.actions { text-align: right; white-space: nowrap; }
+.etat { color: var(--texte-secondaire, #5b6670); }
+.erreur { color: var(--danger, #b91c1c); }
+.btn-secondary, .btn-danger {
+  display: inline-flex; align-items: center; gap: .35rem; padding: .25rem .5rem; font-size: .8rem;
+  border: 1px solid transparent; border-radius: 6px; cursor: pointer;
+  &:disabled { opacity: .5; cursor: not-allowed; }
+}
+.btn-secondary { background: var(--ac-surface, white); color: var(--ac-text, #374151); border-color: var(--ac-border-strong, #d1d5db); }
+.btn-danger { background: var(--ac-surface, white); color: var(--ac-red-text, #991b1b); border-color: var(--ac-red-border, #fecaca); }
+.btn-danger:hover:not(:disabled) { background: var(--ac-red-bg, #fef2f2); }

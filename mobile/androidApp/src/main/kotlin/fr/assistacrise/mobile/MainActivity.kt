@@ -159,7 +159,7 @@ class MainActivity : ComponentActivity() {
                     val ouverte = modele.notificationOuverte
                     if (ouverte != null && modele.grille.value?.campagne != null) modele.ouvrirNotification(ouverte) else modele.aller(Ecran.COMPTE)
                 }
-                BackHandler(enabled = ecran in setOf(Ecran.EQUIPES, Ecran.CARTE, Ecran.COMPTE, Ecran.MAIN_COURANTE, Ecran.CRISES_PILOTAGE) || (ecran == Ecran.AIDE && intervenant)) {
+                BackHandler(enabled = ecran in setOf(Ecran.EQUIPES, Ecran.CARTE, Ecran.COMPTE, Ecran.MAIN_COURANTE, Ecran.CRISES_PILOTAGE, Ecran.PLAN_COMMUNE) || (ecran == Ecran.AIDE && intervenant)) {
                     modele.aller(if (Poste.pilotage) Ecran.PILOTAGE else if (intervenant) Ecran.MISSIONS else Ecran.AIDE)
                 }
 
@@ -225,6 +225,7 @@ class MainActivity : ComponentActivity() {
                             ecran == Ecran.PILOTAGE -> if (!pageEnLigne) fr.assistacrise.mobile.ui.EcranPilotage(modele)
                             ecran == Ecran.MAIN_COURANTE -> fr.assistacrise.mobile.ui.EcranMainCourante(modele)
                             ecran == Ecran.CRISES_PILOTAGE -> fr.assistacrise.mobile.ui.EcranCrisesPilotage(modele)
+                            ecran == Ecran.PLAN_COMMUNE -> fr.assistacrise.mobile.ui.EcranPlanCommune(modele)
                             ecran == Ecran.INSCRIPTION -> EcranInscription(modele)
                             ecran == Ecran.COMPTE -> EcranCompte(modele, compte!!, intervenant)
                             ecran == Ecran.EQUIPES -> EcranEquipes(modele)

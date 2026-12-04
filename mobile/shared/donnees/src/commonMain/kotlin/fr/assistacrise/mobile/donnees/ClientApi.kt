@@ -60,6 +60,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -785,14 +786,26 @@ class ClientApi(
 
     // --- Notifications ------------------------------------------------------------------
 
-    /** Le téléphone se présente : c'est ce qui le rend joignable par une campagne. */
-    suspend fun presenterAppareil(installation: String, plateforme: String, version: String, notificationsAutorisees: Boolean): Reponse<Unit> =
+    /** Le téléphone se présente : c'est ce qui le rend joignable par une campagne. Rend vrai si
+     * le serveur ordonne d'effacer le coffre (tablette déclarée perdue, 04/12/2026). */
+    suspend fun presenterAppareil(installation: String, plateforme: String, version: String, notificationsAutorisees: Boolean): Reponse<Boolean> =
         authentifie(HttpMethod.Post, "mon-appareil/", buildJsonObject {
             put("installation", installation)
             put("plateforme", plateforme)
             put("version", version)
             put("notifications_autorisees", notificationsAutorisees)
-        }).sansValeur()
+        }).transformer { ((it as? JsonObject)?.get("effacer") as? JsonPrimitive)?.booleanOrNull == true }
+
+    // --- Coffre de la collectivité (04/12/2026, core/coffre_collectivite.py) ---------------
+
+    /** Le plan de la collectivité à garder hors ligne ; `version` connue : « inchangé » possible. */
+    suspend fun monCoffre(installation: String, version: String?): Reponse<JsonObject> =
+        authentifie(HttpMethod.Get, "mon-coffre/?installation=$installation" + (version?.let { "&version=$it" } ?: ""))
+            .transformer { it as JsonObject }
+
+    /** La tablette confirme avoir effacé son coffre. */
+    suspend fun coffreEfface(installation: String): Reponse<Unit> =
+        authentifie(HttpMethod.Post, "mon-coffre/efface/", buildJsonObject { put("installation", installation) }).sansValeur()
 
     /** À la déconnexion : ce téléphone ne joint plus ce compte. */
     suspend fun oublierAppareil(installation: String): Reponse<Unit> =

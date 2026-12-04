@@ -71,6 +71,8 @@ enum class Ecran {
     PILOTAGE, MAIN_COURANTE,
     /** APK pilotage (03/12/2026) : crises à proximité, créer, rejoindre, rattacher. */
     CRISES_PILOTAGE,
+    /** APK pilotage (04/12/2026) : le plan de la commune, gardé hors ligne dans le coffre. */
+    PLAN_COMMUNE,
     NOTIFICATIONS, NOTIFICATION, DISPONIBILITES, FICHE, INTERVENTIONS, DOSSIER,
     SCANNER, VERDICT, MOBILISATIONS, MON_COMPTE, DEGATS, RADIO_AVANCEE, RADIO_CONVERSATION, PREPARER_RADIO,
     MANIFESTATIONS, VEILLE, RELEVE,
@@ -637,10 +639,33 @@ class ModeleApplication(private val app: Application) : ViewModel() {
         }
     }
 
-    fun deconnecter() {
+    // --- Coffre de la collectivité (04/12/2026) -----------------------------------------------
+
+    val coffre = app.depotCoffre.etatCourant
+    var refusCoffre by mutableStateOf<String?>(null); private set
+
+    /** APK pilotage, comptes institutionnels : au plus toutes les 6 h, ou tout de suite si demandé. */
+    private suspend fun synchroniserLeCoffre(force: Boolean) {
+        if (!Poste.pilotage || compte.value?.peutPiloterLesMissions != true) return
+        refusCoffre = when (val r = app.depotCoffre.synchroniser(force)) {
+            fr.assistacrise.mobile.donnees.DepotCoffre.Resultat.Impossible ->
+                "Mettez un code de verrouillage sur la tablette pour garder le plan hors ligne."
+            is fr.assistacrise.mobile.donnees.DepotCoffre.Resultat.Echec -> if (force) r.message else null
+            else -> null
+        }
+    }
+
+    fun garderLePlan() { viewModelScope.launch { synchroniserLeCoffre(force = true) } }
+
+    fun effacerLePlan() { viewModelScope.launch { app.depotCoffre.toutEffacer(parLaPersonne = true) } }
+
+    suspend fun lirePlan(): CoffreCollectivite.Lecture = app.coffre.lire()
+
+        fun deconnecter() {
         viewModelScope.launch {
             // Tant que la session vit : dire au serveur que ce téléphone ne joint plus ce compte.
             Alertes.arreterLaVeille(app)
+            if (Poste.pilotage) app.depotCoffre.toutEffacer()
             app.notifications.toutEffacer()
             app.api.deconnecter()
             ServiceTerrain.actualiser(app)
@@ -1629,8 +1654,12 @@ class ModeleApplication(private val app: Application) : ViewModel() {
                         (app.api.satellitesLocaux() as? Reponse.Ok)?.let { app.serveur.retenirConnus(it.valeur) }
                     }
                     veiller()
+                    synchroniserLeCoffre(force = false)
                 }
                 is Reponse.Refus -> if (r.code == 401) {
+                    // Session refusée (compte désactivé, tablette déclarée perdue) : le plan gardé
+                    // hors ligne part avec elle (04/12/2026).
+                    if (Poste.pilotage) app.depotCoffre.toutEffacer()
                     // La session a été fermée par le client : retour à la connexion, en le disant.
                     aller(Ecran.CONNEXION)
                     message = r.message

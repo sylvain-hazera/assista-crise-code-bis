@@ -61,7 +61,9 @@ class MonAppareilView(APIView):
             )
         except AbonnementRefuse as refus:
             return Response({"error": str(refus)}, status=status.HTTP_400_BAD_REQUEST)
-        return Response({"id": appareil.id, "dernier_contact": appareil.dernier_contact})
+        # Tablette déclarée perdue (04/12/2026) : l'ordre d'effacer passe dès l'ouverture.
+        return Response({"id": appareil.id, "dernier_contact": appareil.dernier_contact,
+                         "effacer": appareil.perdu_le is not None})
 
     def delete(self, request):
         installation = str(request.data.get("installation")
@@ -187,3 +189,161 @@ class MesMobilisationsView(APIView):
             }
             for d in demandes
         ])
+
+
+# ── Coffre de la collectivité (04/12/2026, core/coffre_collectivite.py) ─────────────────────
+
+def _mon_appareil(request, installation):
+    from .models import AppareilMobile
+
+    installation = str(installation or "").strip()
+    if len(installation) < 16:
+        return None
+    return AppareilMobile.objects.filter(installation=installation[:64], utilisateur=request.user).first()
+
+
+class MonCoffreView(APIView):
+    """GET /api/mon-coffre/?installation=…&version=… : le coffre de la collectivité pour l'APK
+    pilotage. Tablette perdue : `effacer`, rien d'autre. Même version : `inchange` (l'échéance
+    repart quand même). Sinon le contenu entier, tracé à la main courante."""
+
+    def get_permissions(self):
+        from .permissions import IsInstitutionalActor
+        return [IsInstitutionalActor()]
+
+    def get(self, request):
+        from . import coffre_collectivite
+        from .audit import audit_log
+        from .views_pcs import _institution, _nommer
+
+        appareil = _mon_appareil(request, request.query_params.get("installation"))
+        if appareil is None:
+            return Response({"error": "Tablette inconnue : ouvrez l'application en ligne une première fois."},
+                            status=status.HTTP_403_FORBIDDEN)
+        if appareil.perdu_le is not None:
+            return Response({"effacer": True})
+        institution = _institution(request)
+        maintenant = timezone.now()
+        coffre = coffre_collectivite.contenu(request, institution, get_active_environment(request), _nommer(request))
+        appareil.coffre_synchro_le = maintenant
+        appareil.save(update_fields=["coffre_synchro_le"])
+        expire = coffre_collectivite.echeance(maintenant)
+        # En millisecondes aussi : l'APK compare sans bibliothèque de dates.
+        horaires = {"genere_le": maintenant, "expire_le": expire,
+                    "genere_le_ms": int(maintenant.timestamp() * 1000), "expire_le_ms": int(expire.timestamp() * 1000)}
+        if request.query_params.get("version") == coffre["version"]:
+            return Response({"inchange": True, "version": coffre["version"], **horaires})
+        audit_log(request=request, action_code="TELECHARGEMENT", objet_type="CoffreCollectivite",
+                  objet_id=appareil.id,
+                  commentaire=f"Plan de « {institution.nom} » gardé hors ligne sur une tablette de pilotage")
+        return Response({**coffre, **horaires})
+
+
+class CoffreEffaceView(APIView):
+    """POST /api/mon-coffre/efface/ {installation} : la tablette confirme l'effacement."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        appareil = _mon_appareil(request, request.data.get("installation"))
+        if appareil is None:
+            return Response(status=status.HTTP_404_NOT_FOUND)
+        appareil.coffre_efface_le = timezone.now()
+        appareil.save(update_fields=["coffre_efface_le"])
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+def _revoquer_sessions(utilisateur):
+    """Les jetons de rafraîchissement de la personne passent en liste noire : la tablette volée
+    ne peut plus renouveler sa session (l'accès en cours tombe à son expiration, une heure)."""
+    from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
+
+    n = 0
+    for jeton in OutstandingToken.objects.filter(user=utilisateur, expires_at__gt=timezone.now()):
+        _, cree = BlacklistedToken.objects.get_or_create(token=jeton)
+        n += int(cree)
+    return n
+
+
+def _appareils_de_la_collectivite(request):
+    from .models import AppareilMobile
+    from .views_pcs import _institution
+
+    institution = _institution(request)
+    return institution, AppareilMobile.objects.filter(utilisateur__institution=institution).select_related("utilisateur", "perdu_par")
+
+
+class AppareilsCollectiviteView(APIView):
+    """GET /api/appareils-collectivite/ : les téléphones et tablettes des membres de la
+    collectivité, avec l'état de leur coffre (04/12/2026)."""
+
+    def get_permissions(self):
+        from .permissions import IsInstitutionalActor
+        return [IsInstitutionalActor()]
+
+    def get(self, request):
+        from . import coffre_collectivite
+        from .views_pcs import _nommer
+
+        _, appareils = _appareils_de_la_collectivite(request)
+        nommer = _nommer(request)
+        lignes = []
+        for a in appareils:
+            if a.perdu_le and a.coffre_efface_le and a.coffre_efface_le >= a.perdu_le:
+                etat = "EFFACE"
+            elif a.perdu_le:
+                etat = "PERDU"
+            elif a.coffre_synchro_le:
+                etat = "COFFRE"
+            else:
+                etat = "SANS_COFFRE"
+            lignes.append({
+                "id": a.id, "titulaire": nommer(a.utilisateur), "moi": a.utilisateur_id == request.user.id,
+                "plateforme": a.plateforme, "version": a.version, "dernier_contact": a.dernier_contact,
+                "coffre_synchro_le": a.coffre_synchro_le,
+                "coffre_expire_le": coffre_collectivite.echeance(a.coffre_synchro_le) if a.coffre_synchro_le else None,
+                "perdu_le": a.perdu_le, "perdu_par": nommer(a.perdu_par) if a.perdu_par_id else "",
+                "coffre_efface_le": a.coffre_efface_le, "etat": etat,
+            })
+        return Response(lignes)
+
+
+class AppareilPerduView(APIView):
+    """POST /api/appareils-collectivite/<id>/perdu/ : déclarer perdue (ou volée) une tablette
+    d'un membre de la collectivité. DELETE : annuler, tant que l'effacement n'est pas confirmé.
+    Tracé à la main courante ; les sessions du titulaire sont révoquées."""
+
+    def get_permissions(self):
+        from .permissions import IsInstitutionalActor
+        return [IsInstitutionalActor()]
+
+    def _appareil(self, request, pk):
+        from django.shortcuts import get_object_or_404
+        institution, appareils = _appareils_de_la_collectivite(request)
+        return institution, get_object_or_404(appareils, pk=pk)
+
+    def post(self, request, pk):
+        from .audit import audit_log
+
+        institution, appareil = self._appareil(request, pk)
+        if appareil.perdu_le is None:
+            appareil.perdu_le, appareil.perdu_par, appareil.coffre_efface_le = timezone.now(), request.user, None
+            appareil.save(update_fields=["perdu_le", "perdu_par", "coffre_efface_le"])
+            revoques = _revoquer_sessions(appareil.utilisateur)
+            audit_log(request=request, action_code="MODIFICATION", objet_type="AppareilMobile", objet_id=appareil.id,
+                      commentaire=f"Appareil déclaré perdu ({institution.nom}) : coffre à effacer, "
+                                  f"{revoques} session(s) révoquée(s)", institution=institution)
+        return Response({"perdu_le": appareil.perdu_le})
+
+    def delete(self, request, pk):
+        from .audit import audit_log
+
+        institution, appareil = self._appareil(request, pk)
+        if appareil.coffre_efface_le is not None:
+            return Response({"error": "Le coffre est déjà effacé : rien à annuler."}, status=status.HTTP_409_CONFLICT)
+        if appareil.perdu_le is not None:
+            appareil.perdu_le = appareil.perdu_par = None
+            appareil.save(update_fields=["perdu_le", "perdu_par"])
+            audit_log(request=request, action_code="MODIFICATION", objet_type="AppareilMobile", objet_id=appareil.id,
+                      commentaire=f"Appareil retrouvé ({institution.nom}) : effacement annulé", institution=institution)
+        return Response(status=status.HTTP_204_NO_CONTENT)

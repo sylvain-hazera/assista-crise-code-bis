@@ -1,0 +1,53 @@
+<div class="page-header">
+  <h2>Tablettes de pilotage</h2>
+  <p class="page-hint">
+    Les téléphones et tablettes des membres de la collectivité. L'application Pilotage y garde le plan
+    communal, chiffré, pour décider sans réseau : annuaire de crise, fiches réflexes, lieux d'accueil, moyens.
+    Le registre des personnes vulnérables n'y figure qu'en nombres par quartier, jamais un nom. Il faut le code
+    ou l'empreinte de la personne pour l'ouvrir, et il s'efface seul après 90 jours sans connexion.
+  </p>
+</div>
+
+@if (chargement()) {
+  <p class="etat">Lecture des tablettes…</p>
+} @else if (tablettes().length === 0) {
+  <p class="etat">Aucun appareil : l'application n'a encore été ouverte par aucun membre.</p>
+} @else {
+  <div class="tableau">
+    <table>
+      <thead>
+        <tr><th>Titulaire</th><th>Appareil</th><th>Dernier contact</th><th>Plan hors ligne</th><th>État</th><th></th></tr>
+      </thead>
+      <tbody>
+        @for (t of tablettes(); track t.id) {
+          <tr [class.alerte]="t.etat === 'PERDU'">
+            <td>{{ t.titulaire }}@if (t.moi) { <span class="moi">(vous)</span> }</td>
+            <td>{{ t.plateforme }} · {{ t.version || '—' }}</td>
+            <td class="date">{{ t.dernier_contact | date:'dd/MM/yyyy HH:mm' }}</td>
+            <td class="date">
+              @if (t.coffre_synchro_le) {
+                à jour du {{ t.coffre_synchro_le | date:'dd/MM HH:mm' }}<br>
+                <small>s'efface le {{ t.coffre_expire_le | date:'dd/MM/yyyy' }} sans connexion</small>
+              } @else { — }
+            </td>
+            <td>
+              <span class="pastille" [attr.data-etat]="t.etat">{{ libelles[t.etat] }}</span>
+              @if (t.etat === 'PERDU' || t.etat === 'EFFACE') {
+                <small class="detail">déclarée le {{ t.perdu_le | date:'dd/MM HH:mm' }}@if (t.perdu_par) { par {{ t.perdu_par }} }</small>
+              }
+              @if (t.etat === 'EFFACE') { <small class="detail">effacé le {{ t.coffre_efface_le | date:'dd/MM HH:mm' }}</small> }
+            </td>
+            <td class="actions">
+              @if (t.etat === 'PERDU') {
+                <button type="button" class="btn-secondary sm" (click)="annuler(t)" [disabled]="enCours() === t.id">Retrouvée</button>
+              } @else if (t.etat !== 'EFFACE') {
+                <button type="button" class="btn-danger sm" (click)="declarerPerdue(t)" [disabled]="enCours() === t.id">Déclarer perdue</button>
+              }
+            </td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  </div>
+}
+@if (erreur()) { <p class="erreur" role="alert">{{ erreur() }}</p> }

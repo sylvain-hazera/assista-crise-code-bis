@@ -12982,6 +12982,16 @@ class AppareilMobile(models.Model):
     abonnement_push = EncryptedTextField(blank=True, default="")
     date_creation = models.DateTimeField(auto_now_add=True)
     dernier_contact = models.DateTimeField(default=timezone.now)
+    #: Coffre de la collectivité (04/12/2026, core/coffre_collectivite.py). Tablette déclarée
+    #: perdue : le serveur lui répond « effacer » au prochain contact ; la ligne n'est plus
+    #: supprimée à la déconnexion, sinon l'ordre se perdrait avec elle.
+    perdu_le = models.DateTimeField(null=True, blank=True)
+    perdu_par = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    #: La tablette a confirmé l'effacement de son coffre.
+    coffre_efface_le = models.DateTimeField(null=True, blank=True)
+    #: Dernier coffre servi (contenu ou « inchangé ») : la page des tablettes en déduit
+    #: l'échéance de péremption.
+    coffre_synchro_le = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["-dernier_contact"]

@@ -11,8 +11,8 @@ from .views_connexion import (
     SecondFacteurEtatView, SecondFacteurPreparerView, SecondFacteurRetirerView,
 )
 from .views_application import (
-    AccuserNotificationsView, MesMobilisationsView, MesNotificationsView, MonAppareilView,
-    RepondreIndisponibleView,
+    AccuserNotificationsView, AppareilPerduView, AppareilsCollectiviteView, CoffreEffaceView,
+    MesMobilisationsView, MesNotificationsView, MonAppareilView, MonCoffreView, RepondreIndisponibleView,
 )
 from .views_adresses import GeocodageInverseView, RechercheAdresseView, ZoneAtteignableView
 from .views_stocks import ArticleStockViewSet, DepotStockViewSet, EtatStockView, ImportStockView, InventaireStockView, MouvementStockViewSet, StockPointView
@@ -556,6 +556,11 @@ urlpatterns = [
     path('circuit-eau/<uuid:ident>/etat/', EtatActivationPointEauView.as_view(), name='circuit-eau-etat'),
     path('public/codis/<str:jeton>/', CarteCodisPublicView.as_view(), name='carte-codis'),
     path('mon-appareil/', MonAppareilView.as_view(), name='mon_appareil'),
+    # Coffre de la collectivité dans l'APK pilotage (04/12/2026, core/coffre_collectivite.py).
+    path('mon-coffre/', MonCoffreView.as_view(), name='mon_coffre'),
+    path('mon-coffre/efface/', CoffreEffaceView.as_view(), name='mon_coffre_efface'),
+    path('appareils-collectivite/', AppareilsCollectiviteView.as_view(), name='appareils_collectivite'),
+    path('appareils-collectivite/<uuid:pk>/perdu/', AppareilPerduView.as_view(), name='appareil_perdu'),
     path('mes-notifications/', MesNotificationsView.as_view(), name='mes_notifications'),
     path('mes-notifications/accuser/', AccuserNotificationsView.as_view(),
          name='accuser_notifications'),

@@ -86,8 +86,10 @@ def oublier_appareil(utilisateur, installation):
     """À la déconnexion : ce téléphone ne joint plus cette personne."""
     from .models import AppareilMobile
 
+    # Une tablette déclarée perdue garde sa ligne (04/12/2026) : l'ordre d'effacer son coffre
+    # doit l'attendre, même après une déconnexion.
     return AppareilMobile.objects.filter(
-        utilisateur=utilisateur, installation=installation,
+        utilisateur=utilisateur, installation=installation, perdu_le__isnull=True,
     ).delete()[0]
 
 

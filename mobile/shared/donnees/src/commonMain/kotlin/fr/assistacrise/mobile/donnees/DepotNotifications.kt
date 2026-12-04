@@ -51,6 +51,9 @@ class DepotNotifications(
     suspend fun installation(): String =
         magasin.lire(FICHIER_INSTALLATION) ?: nouvelIdentifiant().also { magasin.ecrire(FICHIER_INSTALLATION, it) }
 
+    /** Appelé quand le serveur ordonne d'effacer le coffre de la collectivité (APK pilotage). */
+    var quandEffacer: (suspend () -> Unit)? = null
+
     /** Ce qui a été dit au serveur la dernière fois, et quand (en mémoire seulement : au
      * redémarrage de l'application, le téléphone se présente de nouveau). */
     private var dejaPresente: Pair<String, TimeMark>? = null
@@ -68,7 +71,13 @@ class DepotNotifications(
         dejaPresente?.let { (s, quand) -> if (s == signature && quand.elapsedNow() < PRESENTATION_MAX) return Reponse.Ok(Unit) }
         val r = api.presenterAppareil(installation, plateforme, version, notificationsAutorisees)
         dejaPresente = if (r is Reponse.Ok) signature to horloge.markNow() else null
-        return r
+        // Tablette déclarée perdue (04/12/2026) : l'ordre d'effacer le coffre passe ici aussi.
+        if (r is Reponse.Ok && r.valeur) quandEffacer?.invoke()
+        return when (r) {
+            is Reponse.Ok -> Reponse.Ok(Unit)
+            is Reponse.Refus -> r
+            is Reponse.Injoignable -> r
+        }
     }
 
     /** Envoie les accusés qui attendent, puis relit la liste. */

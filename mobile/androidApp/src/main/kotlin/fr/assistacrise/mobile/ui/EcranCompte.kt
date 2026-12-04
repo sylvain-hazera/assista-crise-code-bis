@@ -126,6 +126,17 @@ fun EcranCompte(modele: ModeleApplication, compte: Compte, intervenant: Boolean)
             SectionPlantage(modele)
             // APK pilotage : la formation se bascule par le bouton du haut de la page (02/12/2026).
             if (!fr.assistacrise.mobile.Poste.pilotage) SectionFormation(modele)
+            // APK pilotage (04/12/2026) : le plan de la commune gardé hors ligne, ouvert d'ici en ligne.
+            if (fr.assistacrise.mobile.Poste.pilotage) {
+                val coffre by modele.coffre.collectAsStateWithLifecycle()
+                Spacer(Modifier.height(24.dp))
+                Text("Plan hors ligne", style = MaterialTheme.typography.titleMedium)
+                Text(if (coffre.present) "Le plan de la commune est gardé sur cette tablette, chiffré. Il s'ouvre avec votre code ou votre empreinte."
+                     else "Gardez le plan de la commune sur cette tablette pour décider sans réseau.", style = MaterialTheme.typography.bodyMedium)
+                OutlinedButton(onClick = { modele.aller(fr.assistacrise.mobile.Ecran.PLAN_COMMUNE) }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Plan de la commune")
+                }
+            }
             SectionRadio(modele)
 
             // Serveur : le central, ou le satellite du site quand le central ne répond pas (23/11/2026).

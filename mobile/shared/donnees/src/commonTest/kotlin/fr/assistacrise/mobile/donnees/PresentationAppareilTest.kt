@@ -74,4 +74,18 @@ class PresentationAppareilTest {
         b.notifications.presenter("ANDROID", "0.44.6", true, "u1")
         assertEquals(2, b.presentations())
     }
+
+    /** Tablette déclarée perdue (04/12/2026) : l'ordre d'effacer le coffre passe par la présentation. */
+    @Test fun lOrdreDEffacerArriveALaPresentation() = runTest {
+        val magasin = MagasinEnMemoire()
+        val session = Session(magasin).apply { ouvrir("A", "R", Compte(id = "u1")) }
+        val api = ClientApi(HttpClient(MockEngine {
+            respond("""{"effacer": true}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+        }), "https://exemple.test/api", session)
+        var ordres = 0
+        val notifications = DepotNotifications(api, magasin, TestTimeSource()) { "installation-de-test-0001" }
+        notifications.quandEffacer = { ordres++ }
+        assertIs<Reponse.Ok<Unit>>(notifications.presenter("ANDROID", "0.48.0", true, "u1"))
+        assertEquals(1, ordres)
+    }
 }

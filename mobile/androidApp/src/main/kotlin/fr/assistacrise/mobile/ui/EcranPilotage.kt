@@ -212,6 +212,7 @@ class PontPage(private val modele: ModeleApplication) {
             "COMPTE" -> Ecran.COMPTE
             "CARTE" -> Ecran.CARTE
             "CRISES" -> Ecran.CRISES_PILOTAGE
+            "PLAN" -> Ecran.PLAN_COMMUNE
             else -> return
         }
         principal.post { modele.aller(cible) }
@@ -275,6 +276,7 @@ private fun SituationHorsLigne(modele: ModeleApplication) {
                 TextButton(onClick = { modele.aller(Ecran.EQUIPES) }) { Text("Messagerie radio") }
                 TextButton(onClick = { modele.aller(Ecran.MAIN_COURANTE) }) { Text("Main courante") }
                 TextButton(onClick = { modele.aller(Ecran.CARTE) }) { Text("Carte hors ligne") }
+                TextButton(onClick = { modele.aller(Ecran.PLAN_COMMUNE) }) { Text("Plan de la commune") }
             }
         }
         val equipes = situation.obj("radio").liste("equipes")

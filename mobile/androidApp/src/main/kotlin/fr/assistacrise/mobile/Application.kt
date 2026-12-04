@@ -205,6 +205,15 @@ class Application : android.app.Application() {
     val lien by lazy { IndicateurLien() }
     val reseau by lazy { ObservateurReseau(this) }
     val notifications by lazy { DepotNotifications(api, magasin) { UUID.randomUUID().toString() } }
+
+    /** Coffre de la collectivité (04/12/2026) : le plan communal, lisible seulement après le code
+     * ou l'empreinte de la personne ; APK pilotage seulement. */
+    val coffre by lazy { CoffreCollectivite(this, File(filesDir, "coffre")) }
+    val depotCoffre by lazy {
+        fr.assistacrise.mobile.donnees.DepotCoffre(coffre, magasin, { notifications.installation() }, { System.currentTimeMillis() },
+            demander = { installation, version -> api.monCoffre(installation, version) },
+            confirmer = { installation -> api.coffreEfface(installation) })
+    }
     val benevole by lazy { DepotBenevole(api, magasin) }
     val veille by lazy {
         Veille(magasin, notifications, equipes, depot) { relire ->
@@ -277,6 +286,12 @@ class Application : android.app.Application() {
         pointsEau.restaurer()
         carteTerrain.restaurer()
         messagerieRadio.restaurer()
+        if (Poste.pilotage) {
+            depotCoffre.restaurer()
+            // 90 jours sans contact : le coffre s'efface, réseau ou pas.
+            depotCoffre.verifierPeremption()
+            notifications.quandEffacer = { depotCoffre.effacerSurOrdre() }
+        }
         restaure = true
     }
 
