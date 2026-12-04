@@ -2,6 +2,7 @@ import { Component, OnDestroy, OnInit } from '@angular/core';
 import { Subscription } from 'rxjs';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
 
 import { CompagnonMeshCoreService, EmplacementRadio } from '../../services/compagnon-meshcore.service';
 import { RelaisLocalService } from '../../services/relais-local.service';
@@ -45,7 +46,7 @@ interface LigneInfrastructure {
 @Component({
   selector: 'app-meshcore-companions',
   standalone: true,
-  imports: [CommonModule, FormsModule, RelaisLocauxComponent, ConnecterRadioComponent],
+  imports: [CommonModule, FormsModule, RelaisLocauxComponent, ConnecterRadioComponent, RouterLink],
   templateUrl: './meshcore-companions.component.html',
   styleUrl: './meshcore-companions.component.scss',
 })

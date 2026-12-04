@@ -30,12 +30,18 @@ object RadioCrise {
     // ── Annonces de crise sur #ac-crises ────────────────────────────────────────────────────
 
     const val CANAL_ANNONCES = "#ac-crises"
-    /** Le même canal sur Meshtastic (03/12/2026) : 11 octets, clé tirée du nom ; il faut un emplacement. */
-    const val CANAL_ANNONCES_MESHTASTIC = "accrises"
+    /** Côté Meshtastic (04/12/2026) : Fr_EMCOM, le canal d'urgence de la communauté Gaulix, que
+     * beaucoup de radios ont déjà (2e canal du QR officiel, clé par défaut « 01 »). Il faut un
+     * emplacement : Meshtastic ne sait pas écouter sans. */
+    const val CANAL_ANNONCES_MESHTASTIC = "Fr_EMCOM"
+    const val CLE_FR_EMCOM_HEX = "01"
+    /** Le canal du 03/12 (APK 0.46.2), encore reconnu. */
+    const val ANCIEN_CANAL_MESHTASTIC = "accrises"
 
     /** Le canal d'annonces, de l'un ou l'autre protocole (casse et « # » ignorés). */
     fun estCanalAnnonces(nom: String?): Boolean =
-        nom?.trim()?.removePrefix("#")?.lowercase() in setOf(CANAL_ANNONCES.removePrefix("#"), CANAL_ANNONCES_MESHTASTIC)
+        nom?.trim()?.removePrefix("#")?.lowercase() in
+            setOf(CANAL_ANNONCES.removePrefix("#"), CANAL_ANNONCES_MESHTASTIC.lowercase(), ANCIEN_CANAL_MESHTASTIC)
 
     // ── États d'une crise, émis par le central (03/12/2026) ─────────────────────────────────
     //   ✅ C-7K3Q confirmée · 🔀 C-7K3Q → C-2B9F · #canal · ❌ C-7K3Q rejetée · 🏁 C-7K3Q terminée

@@ -41,16 +41,20 @@ def scene(db, create_user):
 class TestPlanUrgence:
     def test_hors_crise_equipe_puis_commune(self, scene):
         plan = scene["membre"].get(reverse("team-plan-urgence", args=[scene["equipe"].id])).data
-        assert [e["role"] for e in plan["meshtastic"]] == ["equipe", "commune"]
-        assert plan["meshtastic"][0]["nom"].startswith("ac") and len(plan["meshtastic"][0]["cle_hex"]) == 32
+        assert [e["role"] for e in plan["meshtastic"]] == ["annonces", "equipe", "commune"]
+        assert plan["meshtastic"][0] == {"role": "annonces", "nom": "Fr_EMCOM", "cle_hex": "01", "version": "",
+                                         "libelle": "Alertes crises"}
+        assert plan["meshtastic"][1]["nom"].startswith("ac") and len(plan["meshtastic"][1]["cle_hex"]) == 32
         assert plan["crise"] is None
 
     def test_en_crise_crise_equipe_commune_dans_cet_ordre(self, scene):
         crise = Crisis.objects.create(name="Crue du Gier", type="INONDATION", location=Point(4.6, 45.5, srid=4326))
         scene["equipe"].assigned_crises.add(crise)
         plan = scene["membre"].get(reverse("team-plan-urgence", args=[scene["equipe"].id])).data
-        assert [e["role"] for e in plan["meshtastic"]] == ["crise", "equipe", "commune"]
-        assert [e["role"] for e in plan["meshcore"]][:2] == ["crise", "equipe"]
+        assert [e["role"] for e in plan["meshtastic"]] == ["annonces", "crise", "equipe", "commune"]
+        assert [e["role"] for e in plan["meshcore"]][:3] == ["annonces", "crise", "equipe"]
+        assert plan["meshcore"][0]["nom"] == "#ac-crises"
+        assert plan["meshtastic"][2]["libelle"].startswith("Équipe ")
         assert plan["nom_crise"] == "Crue du Gier"
 
     def test_reserve_aux_membres(self, scene):
@@ -69,7 +73,7 @@ class TestLienDeCanal:
         assert scene["membre"].get(url).status_code == 403
         donnees = scene["chef"].get(url).data
         noms = [n for n, _ in re_.lire_lien_meshtastic(donnees["meshtastic_lien"])]
-        assert noms[0].startswith("ac")
+        assert noms[0] == "Fr_EMCOM" and noms[1].startswith("ac")
 
     def test_lien_de_la_crise_clefs_publiques(self, scene):
         crise = Crisis.objects.create(name="Crue", type="INONDATION", location=Point(4.6, 45.5, srid=4326))

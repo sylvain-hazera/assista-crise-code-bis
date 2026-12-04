@@ -251,15 +251,15 @@ class TestPlanDeCanaux:
                                                               balise):
         plan = plan_canaux(gw_moissac, "PROD")
 
-        assert [e["role"] for e in plan] == ["communautaire", "communautaire", "annonces", "crise", "commune"]
+        assert [e["role"] for e in plan] == ["communautaire", "communautaire", "crise", "commune"]
         assert [e["nom"] for e in plan[:2]] == ["Fr_Balise", "Fr_EMCOM"]
         assert all(e["disponible"] for e in plan)
 
-    def test_un_communautaire_non_declare_n_est_pas_pousse(self, gw_moissac):
-        """Sa clé n'est pas inventée : sans déclaration, on ne peut pas l'écrire sur la radio."""
+    def test_un_communautaire_non_declare_prend_la_cle_de_convention(self, gw_moissac):
+        """Clé lue sur le QR code officiel de Gaulix (04/12/2026), pas inventée."""
         plan = plan_canaux(gw_moissac, "PROD")
         balise = next(e for e in plan if e["nom"] == "Fr_Balise")
-        assert balise["disponible"] is False and balise["psk_hex"] == ""
+        assert balise["disponible"] is True and balise["psk_hex"] == "01" and balise["canal"] is None
 
     def test_les_canaux_de_crise_et_de_commune_sont_publics(self, crue, gw_moissac):
         plan = plan_canaux(gw_moissac, "PROD")

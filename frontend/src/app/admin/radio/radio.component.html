@@ -87,17 +87,43 @@
             <strong>Planification radio</strong>
             <span>Jusqu'où porte un site, et est-ce que ça passe entre deux points.</span>
           </a>
+          <a routerLink="/admin/tableau-radio" class="carte">
+            <span class="material-icons">insights</span>
+            <strong>Tableau radio</strong>
+            <span>Occupation du canal, trafic, nœuds et traceroutes d'une passerelle.</span>
+          </a>
+          <a routerLink="/admin/plan-emplacements" class="carte">
+            <span class="material-icons">view_list</span>
+            <strong>Canaux des radios des membres</strong>
+            <span>Ce que « Préparer ma radio » installe : emplacements et canaux de la structure.</span>
+          </a>
           <a routerLink="/admin/meshtastic-companions" class="carte">
             <span class="material-icons">lan</span>
-            <strong>Meshtastic</strong>
-            <span>Companions, canaux, et administration à distance des nœuds.</span>
+            <strong>Passerelles Meshtastic</strong>
+            <span>Vos passerelles, leurs canaux et ce que la radio contient vraiment.</span>
           </a>
           <a routerLink="/admin/meshcore-companions" class="carte">
             <span class="material-icons">hub</span>
-            <strong>MeshCore</strong>
-            <span>Companions et canaux du second protocole.</span>
+            <strong>Passerelles MeshCore</strong>
+            <span>Vos passerelles MeshCore et leurs emplacements (ménage des orphelins).</span>
+          </a>
+          <a routerLink="/admin/meshtastic-administration" class="carte">
+            <span class="material-icons">tune</span>
+            <strong>Administration Meshtastic</strong>
+            <span>Lire et régler un nœud à distance, par la radio.</span>
+          </a>
+          <a routerLink="/admin/meshcore-administration" class="carte">
+            <span class="material-icons">settings_remote</span>
+            <strong>Administration MeshCore</strong>
+            <span>Réclamer un répéteur, puis l'administrer.</span>
           </a>
         </div>
+        <p class="explication avance">
+          Pour les spécialistes :
+          <a routerLink="/admin/meshcore-canaux">canaux MeshCore</a> ·
+          <a routerLink="/admin/meshtastic-canaux">canaux Meshtastic</a> ·
+          <a routerLink="/admin/brokers-meshcore">brokers MQTT MeshCore</a>.
+        </p>
         <p class="explication">
           Les positions des intervenants en mission restent sur la
           <a routerLink="/admin/carte">carte générale</a> : c'est là que vous les lirez, à côté des

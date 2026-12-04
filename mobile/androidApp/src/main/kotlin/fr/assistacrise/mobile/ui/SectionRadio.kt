@@ -275,19 +275,12 @@ private fun BlocRadio(modele: ModeleApplication, protocole: Protocole, etat: Lia
                 val nom = cc.nomPour(protocole == Protocole.MESHCORE) ?: return@forEach
                 val present = modele.canalDeCriseSurLaRadio(cc, protocole) != null
                 Text(
-                    if (present) "Canal de la crise « $nom » présent sur la radio"
-                    else "Canal de la crise « $nom » absent de cette radio : sans réseau, les messages de la crise n'y passeront pas.",
+                    if (present) "✅ Crise en cours : sur la radio"
+                    else "⚠️ Crise en cours : pas encore sur la radio — touchez « Préparer ma radio ».",
                     style = MaterialTheme.typography.bodySmall, color = if (present) EnLigne else Attente,
                     modifier = Modifier.padding(top = 4.dp),
                 )
-                if (!present) {
-                    Button(enabled = !modele.alignementEnCours, onClick = { modele.alignerRadio(protocole, cc.crise) },
-                           modifier = Modifier.padding(top = 4.dp)) {
-                        Text(if (modele.alignementEnCours) "Alignement…" else "Aligner la radio sur la crise")
-                    }
-                    Text("Ajoute Fr_Balise, Fr_EMCOM et le canal de la crise dans des emplacements libres, sans toucher aux autres. Canal lisible par tous : rien de personnel.",
-                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                // Un seul geste pour tout mettre (04/12/2026) : « Préparer ma radio », plus bas.
             }
             equipes.forEach { equipe ->
                 val canal = modele.canalRadioDe(equipe, protocole)
@@ -337,9 +330,9 @@ private fun PreparerEtRestaurer(modele: fr.assistacrise.mobile.ModeleApplication
     androidx.compose.runtime.LaunchedEffect(protocole, modele.preparationEnCours) { sauvegarde = modele.derniereSauvegarde(protocole) }
     Column(Modifier.padding(top = 8.dp)) {
         Button(onClick = { modele.ouvrirPreparation(protocole) }, modifier = Modifier.fillMaxWidth()) {
-            Text("Préparer la radio ${protocole.libelle} pour l'urgence")
+            Text("Préparer ma radio")
         }
-        Text("Canaux de la crise, de l'équipe et de la commune en 5, 6 et 7 (modifiables) ; ce qu'ils remplacent est sauvegardé.",
+        Text("Alertes crises, crise en cours, mon équipe et ma commune, en un geste. Marche aussi sans réseau ; ce qui est remplacé est gardé et remis à la fin.",
              style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         val s = sauvegarde
         if (s != null) {
@@ -350,8 +343,8 @@ private fun PreparerEtRestaurer(modele: fr.assistacrise.mobile.ModeleApplication
                 Text("Remettre la radio comme avant")
             }
         }
-        OutlinedButton(onClick = { modele.ouvrirPreparation(protocole, dedie = true) }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
-            Text("Préparer un nœud dédié de l'équipe")
+        TextButton(onClick = { modele.ouvrirPreparation(protocole, dedie = true) }, modifier = Modifier.padding(top = 2.dp)) {
+            Text("Préparer une radio de l'équipe (nœud dédié)")
         }
     }
     val s = sauvegarde

@@ -28,12 +28,12 @@ import androidx.compose.ui.unit.dp
 import fr.assistacrise.mobile.Ecran
 import fr.assistacrise.mobile.ModeleApplication
 
-private val LIBELLES = mapOf("crise" to "Canal de la crise", "equipe" to "Canal de l'équipe", "commune" to "Canal de la commune")
+private val LIBELLES = fr.assistacrise.mobile.domaine.PlanUrgence.LIBELLES
 
 /**
- * Préparer la radio (25/11/2026) : les canaux d'urgence en 5 (crise), 6 (équipe), 7 (commune).
- * L'intervenant voit ce que chaque emplacement contient, peut en choisir un autre, valide ;
- * ce qui est remplacé est sauvegardé sur le téléphone et sera remis en fin de crise.
+ * Préparer ma radio (25/11/2026, simplifié le 04/12/2026) : une liste à cocher en clair —
+ * alertes crises, crise en cours, mon équipe, ma commune. Les emplacements et noms techniques
+ * sont repliés sous « Détails » ; ce qui est remplacé est sauvegardé et remis en fin de crise.
  */
 @Composable
 fun EcranPreparerRadio(modele: ModeleApplication) {
@@ -46,34 +46,48 @@ fun EcranPreparerRadio(modele: ModeleApplication) {
     var montrerQr by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(if (modele.preparationDedie) "Préparer un nœud de l'équipe" else "Préparer la radio",
+            Text(if (modele.preparationDedie) "Préparer un nœud de l'équipe" else "Préparer ma radio",
                  style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
             TextButton(onClick = { modele.aller(Ecran.COMPTE) }) { Text("Fermer") }
         }
         Text(
-            if (modele.preparationDedie) "Nœud dédié : les canaux d'urgence sont écrits sans sauvegarde, puis le nœud est enregistré auprès de l'équipe."
-            else "Les emplacements d'urgence reçoivent les canaux de la crise, de l'équipe et de la commune. Ce qu'ils contiennent est sauvegardé sur ce téléphone et sera remis en fin de crise.",
+            if (modele.preparationDedie) "Nœud dédié : les canaux sont écrits sans sauvegarde, puis le nœud est enregistré auprès de l'équipe."
+            else "Votre radio reçoit les canaux utiles en crise. Ce qu'ils remplacent est gardé sur ce téléphone et remis à la fin.",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (plan == null) {
-            Text(if (modele.preparationEnCours) "Lecture des canaux de l'équipe et de la radio…" else "Canaux d'urgence indisponibles.")
+            Text(if (modele.preparationEnCours) "Lecture de l'équipe et de la radio…" else "Canaux indisponibles.")
             return@Column
         }
-        Text("Équipe ${plan.nomEquipe} · @${plan.indicatif}" + (plan.nomCrise?.let { " · crise « $it »" } ?: " · hors crise"),
-             style = MaterialTheme.typography.titleSmall)
-        // Canaux ouverts (03/12/2026) : clé tirée du nom, lisibles par qui connaît le nom.
-        Text("Canaux ouverts : pas de nom de personne ni d'adresse sur l'air.",
-             color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.bodySmall)
-        modele.propositions.forEach { p ->
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp)) {
-                    Text("${p.entree.libelle ?: LIBELLES[p.entree.role] ?: p.entree.role} : ${p.entree.nom}", style = MaterialTheme.typography.titleSmall)
-                    if (p.dejaPresent != null) {
-                        Text("Déjà sur la radio (emplacement ${p.dejaPresent}) : utilisé tel quel.", color = EnLigne, style = MaterialTheme.typography.bodySmall)
-                    } else {
-                        var ouvert by remember { mutableStateOf(false) }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Emplacement ${p.emplacement?.let(::libelle)}", modifier = Modifier.weight(1f))
+        if (modele.planHorsLigne) {
+            Text(if (plan.version == "local") "Sans réseau : alertes crises et canaux de l'équipe connus du téléphone. Les canaux à clé privée viendront au retour du réseau."
+                 else "Sans réseau : dernier plan reçu de l'équipe.",
+                 style = MaterialTheme.typography.bodySmall, color = Attente)
+        }
+        var details by remember { mutableStateOf(false) }
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                modele.propositions.forEach { p ->
+                    val nom = p.entree.libelle ?: LIBELLES[p.entree.role] ?: p.entree.role
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (p.dejaPresent != null) "✅" else "➕", modifier = Modifier.padding(end = 10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(nom, style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                when {
+                                    p.dejaPresent != null -> "Déjà sur la radio"
+                                    p.remplace != null -> "Sera ajouté, à la place de « ${p.remplace?.nom} »" + if (modele.preparationDedie) "" else " (gardé)"
+                                    else -> "Sera ajouté"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (p.dejaPresent != null) EnLigne else MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (details) {
+                                Text(p.entree.nom + (p.dejaPresent ?: p.emplacement)?.let { " · emplacement ${libelle(it)}" }.orEmpty(),
+                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        if (details && p.dejaPresent == null) {
+                            var ouvert by remember { mutableStateOf(false) }
                             TextButton(onClick = { ouvert = true }) { Text("Changer") }
                             DropdownMenu(expanded = ouvert, onDismissRequest = { ouvert = false }) {
                                 val prisParAutres = modele.propositions.filter { it !== p }.mapNotNull { it.emplacement ?: it.dejaPresent }.toSet()
@@ -85,18 +99,30 @@ fun EcranPreparerRadio(modele: ModeleApplication) {
                                 }
                             }
                         }
-                        Text(p.remplace?.let { "Actuellement « ${it.nom} » : sera remplacé" + (if (modele.preparationDedie) "." else " (sauvegardé).") }
-                             ?: "Emplacement libre.", style = MaterialTheme.typography.bodySmall,
-                             color = if (p.remplace != null) Attente else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                if (modele.propositions.none { it.entree.role == "crise" }) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("⚠️", modifier = Modifier.padding(end = 10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Crise en cours", style = MaterialTheme.typography.titleSmall)
+                            Text("Aucune pour l'instant : elle s'ajoutera quand l'équipe sera engagée.",
+                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
             }
         }
-        if (modele.propositions.isEmpty()) Text("Aucun canal d'urgence pour cette radio.", style = MaterialTheme.typography.bodySmall)
+        // Canaux ouverts (03/12/2026) : clé tirée du nom, lisibles par qui connaît le nom.
+        Text("Canaux ouverts : pas de nom de personne ni d'adresse sur l'air.",
+             color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.bodySmall)
+        TextButton(onClick = { details = !details }) { Text(if (details) "Masquer les détails" else "Détails (emplacements de la radio)") }
+        if (modele.propositions.isEmpty()) Text("Aucun canal pour cette radio.", style = MaterialTheme.typography.bodySmall)
         modele.erreurPreparation()?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Button(enabled = !modele.preparationEnCours && modele.erreurPreparation() == null && modele.propositions.any { it.emplacement != null },
                onClick = modele::validerPreparation, modifier = Modifier.fillMaxWidth()) {
-            Text(if (modele.preparationEnCours) "Écriture…" else if (modele.preparationDedie) "Écrire sur le nœud" else "Sauvegarder puis écrire")
+            Text(if (modele.preparationEnCours) "Écriture…" else if (modele.preparationDedie) "Écrire sur le nœud"
+                 else if (modele.propositions.all { it.dejaPresent != null }) "Radio prête" else "Préparer ma radio")
         }
         modele.lienCanauxUrgence()?.let { lien ->
             OutlinedButton(onClick = { montrerQr = !montrerQr }, modifier = Modifier.fillMaxWidth()) {

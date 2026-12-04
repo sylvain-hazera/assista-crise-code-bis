@@ -29,8 +29,21 @@ describe('Canal radio de l’équipe (25/11/2026)', () => {
     return fixture;
   }
 
-  it('montre le canal par défaut et le canal de la structure, jamais de clé ; pas de régénération d’une clé fournie', () => {
+  it('replie les options du référent radio : le débutant ne voit que le canal et « Renvoyer »', () => {
     const page = creer().nativeElement as HTMLElement;
+    const mt = page.querySelector('[data-protocole="MESHTASTIC"]')!.textContent!;
+    expect(mt).toContain('AC-RADIO');
+    expect(mt).toContain('Renvoyer les infos par radio');
+    expect(mt).not.toContain('Personnaliser');
+    expect(mt).not.toContain('Régénérer la clé');
+    expect(page.textContent).toContain('Options avancées');
+  });
+
+  it('options avancées : canal par défaut et canal de la structure, jamais de clé ; pas de régénération d’une clé fournie', () => {
+    const fixture = creer();
+    fixture.componentInstance.avance = true;
+    fixture.detectChanges();
+    const page = fixture.nativeElement as HTMLElement;
     const mt = page.querySelector('[data-protocole="MESHTASTIC"]')!.textContent!;
     const mc = page.querySelector('[data-protocole="MESHCORE"]')!.textContent!;
     expect(mt).toContain('AC-RADIO');

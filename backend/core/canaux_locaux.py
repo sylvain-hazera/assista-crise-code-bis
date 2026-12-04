@@ -32,6 +32,9 @@ from django.utils import timezone
 #: communauté (publiques par convention) : on les lit dans les canaux DÉCLARÉS dans Assista-Crise,
 #: on ne les invente jamais.
 CANAUX_COMMUNAUTAIRES = ("Fr_Balise", "Fr_EMCOM")
+#: Clés de convention, lues sur le QR code officiel de Gaulix (04/12/2026) : clé par défaut
+#: de Meshtastic pour les deux. Servent quand le canal déclaré dans Assista-Crise n'a pas de clé.
+CLES_COMMUNAUTAIRES = {"Fr_Balise": "01", "Fr_EMCOM": "01"}
 
 #: La clé publique par défaut de Meshtastic, sous sa forme courte : `01` désigne la clé connue
 #: de tous (`d4f1bb3a…`, voir meshtastic-bridge/crypto.py). « Public par défaut, tant pis ».
@@ -101,17 +104,35 @@ def canaux_du_perimetre(compagnon):
     naître, c'est la mutualisation."""
     from .models import CanalMeshtastic
 
-    from .crises_radio import CANAL_ANNONCES_MESHTASTIC
-
     institution_id = compagnon.institution_id
     if not institution_id:
         return CanalMeshtastic.objects.none()
-    # Le canal d'annonces des crises (03/12/2026) : chaque passerelle locale le sert aussi.
     return CanalMeshtastic.objects.filter(actif=True).filter(
         Q(institution_id=institution_id) | Q(equipe__institution_id=institution_id)
         | Q(crise__in=crises_de(compagnon.institution))
-        | Q(nom=CANAL_ANNONCES_MESHTASTIC, crise__isnull=True, equipe__isnull=True, institution__isnull=True)
     )
+
+
+def annonces_fr_emcom_a_diffuser(compagnon, limite):
+    """Sur Fr_EMCOM (canal partagé), une passerelle isolée n'émet que les annonces et états des
+    crises de SA commune (04/12/2026) : ni les diffusions du réseau, ni les crises des autres.
+    Tri en Python : le contenu peut être chiffré en base."""
+    from .crises_radio import CANAL_ANNONCES_MESHTASTIC, CODE_DANS_LE_TEXTE
+    from .models import DirectionMessageMesh, MessageCanalMeshtastic
+
+    if not compagnon.institution_id:
+        return []
+    codes = {c.code_radio for c in crises_de(compagnon.institution) if getattr(c, "code_radio", None)}
+    if not codes:
+        return []
+    ids = []
+    for m in MessageCanalMeshtastic.objects.filter(
+            direction=DirectionMessageMesh.SORTANT, date_creation__gte=limite, compagnon__isnull=True,
+            canal__nom__iexact=CANAL_ANNONCES_MESHTASTIC, canal__crise__isnull=True, canal__equipe__isnull=True):
+        trouve = CODE_DANS_LE_TEXTE.findall(m.contenu or "")
+        if trouve and trouve[0] in codes:
+            ids.append(m.pk)
+    return ids
 
 
 # ══ Noms courts ═══════════════════════════════════════════════════════════════
@@ -226,27 +247,20 @@ def plan_canaux(compagnon, environnement):
     entrees = []
     for nom in CANAUX_COMMUNAUTAIRES:
         canal = canal_communautaire(nom)
+        psk = ((canal.psk_hex or "") if canal else "") or CLES_COMMUNAUTAIRES.get(nom, "")
         entrees.append({
             "nom": canal.nom if canal else nom,
-            "psk_hex": (canal.psk_hex or "") if canal else "",
+            "psk_hex": psk,
             "role": "communautaire",
-            "libelle": "Canal communautaire " + nom,
+            "libelle": ("Fr_EMCOM : urgences et alertes des crises" if nom == "Fr_EMCOM"
+                        else "Canal communautaire " + nom),
             "canal": str(canal.id) if canal else None,
             "public": True,
-            "disponible": canal is not None and bool(canal.psk_hex),
+            "disponible": bool(psk),
         })
 
     institution = compagnon.institution
     if institution is not None:
-        # Les annonces et états des crises (03/12/2026) : une tablette sans data y déclare une
-        # crise, la passerelle l'entend et la remonte au central.
-        from .crises_radio import canal_annonces_meshtastic
-        annonces = canal_annonces_meshtastic(environnement)
-        entrees.append({
-            "nom": annonces.nom, "psk_hex": annonces.psk_hex, "role": "annonces",
-            "libelle": "Annonces des crises (déclarer, rejoindre)", "canal": str(annonces.id),
-            "public": True, "disponible": True,
-        })
         for crise in crises_de(institution):
             canal, _ = canal_crise(crise, environnement)
             entrees.append({
@@ -328,6 +342,7 @@ def messages_a_diffuser(compagnon, canal_id=None):
     ).exclude(statut=StatutMessageMesh.ECHEC).filter(
         Q(compagnon=compagnon)
         | (Q(compagnon__isnull=True) & Q(canal__in=canaux_du_perimetre(compagnon)))
+        | Q(pk__in=annonces_fr_emcom_a_diffuser(compagnon, limite))
     ).exclude(diffusions__compagnon=compagnon)
     if canal_id:
         qs = qs.filter(canal_id=canal_id)

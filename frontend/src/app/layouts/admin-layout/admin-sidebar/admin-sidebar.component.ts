@@ -233,6 +233,7 @@ export class AdminSidebarComponent {
   /** Rôle effectif (AuthService.getEffectiveRole) : masque ce qui ne pourrait pas charger.
    * Les gardes de route protègent aussi les URL. */
   isNavItemVisible(item: NavItem): boolean {
+    if (item.avance && !this.authService.isAdminPlateforme()) return false;
     switch (item.visibilite ?? 'institutionnel') {
       case 'tous':
         return true;

@@ -48,6 +48,9 @@ export interface NavItem {
   visibilite?: VisibiliteNav;
   /** Pastille : le nombre de choses qui attendent sur cette page. */
   compteur?: CompteurNav;
+  /** Écran de spécialiste (04/12/2026) : mêmes droits, mais absent du menu (sauf pour
+   * l'administrateur de la plateforme) ; on l'ouvre depuis le sommaire de l'Accueil radio. */
+  avance?: boolean;
 }
 
 export interface SousGroupeNav {
@@ -223,6 +226,9 @@ export const NAV_ITEMS: NavItem[] = [
   { icon: 'savings', label: 'Bénévolat', route: '/benevolat', groupe: 'association', visibilite: 'benevolat' },
 
   // ── Communications / Radio ───────────────────────────────────────────
+  // Menu court (04/12/2026, revue « débutant ») : l'essentiel ici ; tableau, diagnostic,
+  // planification, administration à distance et canaux bruts sont sur l'Accueil radio
+  // (sommaire), et restent au menu de l'administrateur de la plateforme.
   // « Accueil radio » est en `tous` : une institution sans radio doit pouvoir apprendre ce
   // qu'il lui faut et demander le droit. C'est aussi là que `radioGuard` renvoie.
   { icon: 'settings_input_antenna', label: 'Accueil radio', route: '/admin/radio', groupe: 'communications', visibilite: 'tous' },
@@ -233,31 +239,31 @@ export const NAV_ITEMS: NavItem[] = [
   // et mode dégradé hors connexion. Jamais publique : téléchargée ici seulement.
   { icon: 'tablet_android', label: 'Application Pilotage', route: '/admin/application-pilotage', groupe: 'communications', visibilite: 'institutionnel' },
   // Plan d'emplacements des radios des membres (03/12/2026) : rôles et canaux de la structure.
-  { icon: 'view_list', label: "Plan d'emplacements radio", route: '/admin/plan-emplacements', groupe: 'communications', visibilite: 'institutionnel' },
+  { icon: 'view_list', label: 'Canaux des radios des membres', route: '/admin/plan-emplacements', groupe: 'communications', visibilite: 'institutionnel' },
   // Toute la carte du réseau radio (10/11/2026).
   { icon: 'travel_explore', label: 'Carte radio', route: '/admin/carte-radio', groupe: 'communications', visibilite: 'radio' },
   // Occupation du canal, trafic par type, nœuds, traceroutes d'une passerelle (19/11/2026).
-  { icon: 'insights', label: 'Tableau radio', route: '/admin/tableau-radio', groupe: 'communications', visibilite: 'radio' },
+  { icon: 'insights', label: 'Tableau radio', route: '/admin/tableau-radio', groupe: 'communications', visibilite: 'radio', avance: true },
   // Relais sourds, liaisons à sens unique (backend/core/analyse_liaisons.py).
-  { icon: 'troubleshoot', label: 'Diagnostic radio', route: '/admin/diagnostic-radio', groupe: 'communications', visibilite: 'radio' },
+  { icon: 'troubleshoot', label: 'Diagnostic radio', route: '/admin/diagnostic-radio', groupe: 'communications', visibilite: 'radio', avance: true },
   // Jusqu'où porte un site (backend/core/relief_radio.py).
-  { icon: 'cell_tower', label: 'Planification radio', route: '/admin/couverture-radio', groupe: 'communications', visibilite: 'radio' },
+  { icon: 'cell_tower', label: 'Planification radio', route: '/admin/couverture-radio', groupe: 'communications', visibilite: 'radio', avance: true },
   // Boîtiers déployés sur site (satellite/README.md) : une machine, pas un poste radio.
   { icon: 'router', label: 'Satellites', route: '/admin/satellites', groupe: 'communications' },
 
   // Sous-cadre MeshCore
-  { icon: 'smartphone', label: 'Companions MeshCore (test)', route: '/admin/meshcore-companions', groupe: 'communications', sousGroupe: 'meshcore', visibilite: 'radio' },
-  { icon: 'forum', label: 'Canaux MeshCore (test)', route: '/admin/meshcore-canaux', groupe: 'communications', sousGroupe: 'meshcore', visibilite: 'radio' },
+  { icon: 'smartphone', label: 'Passerelles MeshCore', route: '/admin/meshcore-companions', groupe: 'communications', sousGroupe: 'meshcore', visibilite: 'radio' },
+  { icon: 'forum', label: 'Canaux MeshCore (test)', route: '/admin/meshcore-canaux', groupe: 'communications', sousGroupe: 'meshcore', visibilite: 'radio', avance: true },
   // Réclamer un répéteur, prouver qu'on le contrôle, puis l'administrer (TacheAdminMeshCore).
-  { icon: 'settings_remote', label: 'Administration MeshCore', route: '/admin/meshcore-administration', groupe: 'communications', sousGroupe: 'meshcore', visibilite: 'radio' },
+  { icon: 'settings_remote', label: 'Administration MeshCore', route: '/admin/meshcore-administration', groupe: 'communications', sousGroupe: 'meshcore', visibilite: 'radio', avance: true },
   // Brokers où des répéteurs observateurs republient ce qu'ils entendent (19/11/2026).
-  { icon: 'hub', label: 'Brokers MQTT MeshCore', route: '/admin/brokers-meshcore', groupe: 'communications', sousGroupe: 'meshcore', visibilite: 'radio' },
+  { icon: 'hub', label: 'Brokers MQTT MeshCore', route: '/admin/brokers-meshcore', groupe: 'communications', sousGroupe: 'meshcore', visibilite: 'radio', avance: true },
 
   // Sous-cadre Meshtastic
-  { icon: 'phone_android', label: 'Companions Meshtastic (test)', route: '/admin/meshtastic-companions', groupe: 'communications', sousGroupe: 'meshtastic', visibilite: 'radio' },
-  { icon: 'chat', label: 'Canaux Meshtastic (test)', route: '/admin/meshtastic-canaux', groupe: 'communications', sousGroupe: 'meshtastic', visibilite: 'radio' },
+  { icon: 'phone_android', label: 'Passerelles Meshtastic', route: '/admin/meshtastic-companions', groupe: 'communications', sousGroupe: 'meshtastic', visibilite: 'radio' },
+  { icon: 'chat', label: 'Canaux Meshtastic (test)', route: '/admin/meshtastic-canaux', groupe: 'communications', sousGroupe: 'meshtastic', visibilite: 'radio', avance: true },
   // Lire et modifier la configuration d'un nœud par la radio (TacheAdminMeshtastic).
-  { icon: 'tune', label: 'Administration Meshtastic', route: '/admin/meshtastic-administration', groupe: 'communications', sousGroupe: 'meshtastic', visibilite: 'radio' },
+  { icon: 'tune', label: 'Administration Meshtastic', route: '/admin/meshtastic-administration', groupe: 'communications', sousGroupe: 'meshtastic', visibilite: 'radio', avance: true },
 
   // ── Administration : la plateforme et ses comptes ────────────────────
   // Ouvert à tout compte institutionnel : c'est là que le bureau d'une association configure

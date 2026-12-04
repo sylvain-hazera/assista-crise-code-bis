@@ -44,31 +44,36 @@ type Mode = 'passerelle' | 'notre-cle' | 'cle-generee';
             }
           </div>
           @if (canal) {
-            <div class="canal-detail">
-              Clé {{ canal.cle_fournie ? 'fournie par la structure' : (canal.ouvert ? 'tirée du nom' : 'générée par la plateforme') }}
-              @if (canal.empreinte) { · empreinte <code>{{ canal.empreinte }}</code> }
-              @if (canal.sur_passerelle) { · installé sur la passerelle }
-            </div>
             @if (canal.ouvert) {
               <div class="canal-ouvert" role="note">
                 <span class="material-icons">lock_open</span>
                 Canal ouvert : qui connaît le nom peut le rejoindre. Pas de nom de personne ni d'adresse sur ce canal.
               </div>
             }
+            @if (avance) {
+              <div class="canal-detail">
+                Clé {{ canal.cle_fournie ? 'fournie par la structure' : (canal.ouvert ? 'tirée du nom' : 'générée par la plateforme') }}
+                @if (canal.empreinte) { · empreinte <code>{{ canal.empreinte }}</code> }
+                @if (canal.sur_passerelle) { · installé sur la passerelle }
+              </div>
+            }
           }
           @if (peutGerer) {
             <div class="canal-actions">
-              <button class="btn-secondary sm" type="button" (click)="ouvrir(p.code)" [disabled]="occupe">Personnaliser</button>
-              @if (canal?.personnalise) {
-                <button class="btn-secondary sm" type="button" (click)="parDefaut(p.code)" [disabled]="occupe">Revenir au canal par défaut</button>
-              }
               <button class="btn-secondary sm" type="button" (click)="renvoyer(p.code)" [disabled]="occupe"
                       title="Envoie nom et clé par message radio direct aux membres qui ont déclaré leur nœud">
                 Renvoyer les infos par radio
               </button>
-              @if (canal && !canal.cle_fournie) {
-                <button class="btn-danger sm" type="button" (click)="regenerer(p.code)" [disabled]="occupe"
-                        title="Nouvelle clé : un ancien détenteur qui n'est plus membre perd l'accès">Régénérer la clé</button>
+              @if (avance) {
+                <button class="btn-secondary sm" type="button" (click)="ouvrir(p.code)" [disabled]="occupe">Personnaliser</button>
+                @if (canal?.personnalise) {
+                  <button class="btn-secondary sm" type="button" (click)="parDefaut(p.code)" [disabled]="occupe">Revenir au canal par défaut</button>
+                }
+                <!-- Régénérer n'a de sens que pour une clé privée générée : un canal ouvert a la clé de son nom. -->
+                @if (canal && !canal.cle_fournie && !canal.ouvert) {
+                  <button class="btn-danger sm" type="button" (click)="regenerer(p.code)" [disabled]="occupe"
+                          title="Nouvelle clé : un ancien détenteur qui n'est plus membre perd l'accès">Régénérer la clé</button>
+                }
               }
             </div>
           }
@@ -123,6 +128,11 @@ type Mode = 'passerelle' | 'notre-cle' | 'cle-generee';
           }
         </div>
       }
+      @if (peutGerer) {
+        <button class="lien-avance" type="button" (click)="avance = !avance" [attr.aria-expanded]="avance">
+          {{ avance ? 'Masquer les options avancées' : 'Options avancées (référent radio) : canal de la structure, clé privée…' }}
+        </button>
+      }
       @if (peutGerer && equipe.id) {
         <div class="canal-qr">
           <app-qr-canaux-radio [equipe]="equipe.id" libelle="QR code des canaux d'urgence (crise, équipe, commune)"></app-qr-canaux-radio>
@@ -133,6 +143,7 @@ type Mode = 'passerelle' | 'notre-cle' | 'cle-generee';
     </div>
   `,
   styles: [`
+    .lien-avance { background: none; border: none; padding: .4rem 0; color: var(--ac-primary, #1e40af); cursor: pointer; text-decoration: underline; font-size: .85rem; }
     .canal-ligne { padding: .6rem 0; border-top: 1px solid var(--ac-border, #e5e7eb); }
     .canal-titre { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
     .canal-nom { font-family: ui-monospace, monospace; }
@@ -161,6 +172,8 @@ export class CanalRadioEquipeComponent implements OnChanges {
   ];
 
   edite: ProtocoleRadio | null = null;
+  /** Options du référent radio (04/12/2026) : repliées, le défaut suffit au débutant. */
+  avance = false;
   mode: Mode = 'notre-cle';
   nom = '';
   cle = '';

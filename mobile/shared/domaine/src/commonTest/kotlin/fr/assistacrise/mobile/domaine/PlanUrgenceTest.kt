@@ -39,7 +39,7 @@ class PlanUrgenceTest {
     }
 
     @Test fun meshCoreLesTroisDerniers() {
-        assertEquals(mapOf("crise" to 37, "equipe" to 38, "commune" to 39), PlanUrgence.emplacementsParDefaut(true, 40))
+        assertEquals(mapOf("annonces" to 36, "crise" to 37, "equipe" to 38, "commune" to 39), PlanUrgence.emplacementsParDefaut(true, 40))
     }
 
     @Test fun restaurerRemetLOrigineVideLesLibresEtGardeLEquipe() {
@@ -71,5 +71,18 @@ class PlanUrgenceTest {
         // L'intervenant garde la main.
         val choisi = PlanUrgence.proposer(listOf(equipePlan, adrasec), emptyList(), meshcore = false, choix = mapOf("structure:ADRA42" to 2))
         assertEquals(listOf(3, 2), choisi.map { it.emplacement })
+    }
+
+    @Test
+    fun planSansReseauAlertesEtCanauxOuvertsDeLEquipe() {
+        val equipe = Equipe(id = "e1", nom = "Les Cuves", canalMeshCore = "#ac-33-cuves", canalMeshtastic = "ac33cuves")
+        val plan = PlanUrgence.planLocal(equipe)
+        assertEquals(listOf("annonces", "equipe"), plan.meshcore.map { it.role })
+        assertEquals("#ac-crises", plan.meshcore[0].nom)
+        assertEquals(PlanUrgence.cleTireeDuNom("#ac-33-cuves"), plan.meshcore[1].cleHex)
+        assertEquals(EntreeUrgence("annonces", "Fr_EMCOM", "01", libelle = "Alertes crises"), plan.meshtastic[0])
+        // Même règle que le serveur : SHA-256 de « #nom », 16 octets.
+        assertEquals(32, plan.meshtastic[1].cleHex.length)
+        assertEquals(PlanUrgence.cleTireeDuNom("ac33cuves"), PlanUrgence.cleTireeDuNom("#ac33cuves"))
     }
 }

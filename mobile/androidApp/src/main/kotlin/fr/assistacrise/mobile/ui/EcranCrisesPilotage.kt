@@ -83,13 +83,13 @@ fun EcranCrisesPilotage(modele: ModeleApplication) {
                  else "Sans réseau : les crises annoncées sur la radio (#ac-crises), entendues sans emplacement.",
                  style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             info?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
-            // Meshtastic (03/12/2026) : sans le canal « accrises » dans un emplacement, rien ne part ni n'arrive.
+            // Meshtastic (04/12/2026) : sans Fr_EMCOM dans un emplacement, rien ne part ni n'arrive.
             if (crises.meshtasticSansAnnonces()) {
-                Text("La radio Meshtastic n'a pas le canal « accrises » : sans lui, elle ne peut ni déclarer ni entendre les crises.",
+                Text("La radio Meshtastic n'a pas Fr_EMCOM, le canal d'urgence de Gaulix : sans lui, elle ne peut ni déclarer ni entendre les crises.",
                      style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 OutlinedButton(onClick = { portee.launch {
-                    info = crises.installerAnnoncesMeshtastic() ?: "Canal « accrises » installé sur la radio Meshtastic."
-                } }) { Text("Installer « accrises » sur la radio Meshtastic") }
+                    info = crises.installerAnnoncesMeshtastic() ?: "Fr_EMCOM installé sur la radio Meshtastic."
+                } }) { Text("Installer Fr_EMCOM sur la radio Meshtastic") }
             }
         }
 

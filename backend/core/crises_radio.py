@@ -19,10 +19,16 @@ import re
 import secrets
 
 CANAL_ANNONCES = "#ac-crises"
-#: Le même canal côté Meshtastic (03/12/2026) : 11 octets au plus, sans « # » ni tiret ; clé
-#: tirée du nom comme MeshCore (SHA-256 de « #accrises », 16 octets). Meshtastic ne sait pas
-#: écouter sans emplacement : la radio doit l'avoir dans un de ses canaux.
-CANAL_ANNONCES_MESHTASTIC = "accrises"
+#: Côté Meshtastic (04/12/2026, décision de Sylvain) : on réutilise **Fr_EMCOM**, le canal
+#: d'urgence de la communauté Gaulix, que beaucoup de radios françaises ont déjà (2e canal du QR
+#: officiel, clé par défaut « 01 », vérifié sur https://gaulix.fr). Pas de canal ni d'emplacement
+#: de plus ; mais c'est un canal partagé : les rappels périodiques y sont espacés
+#: (RAPPEL_FR_EMCOM_HEURES), les états et premières annonces partent tout de suite.
+CANAL_ANNONCES_MESHTASTIC = "Fr_EMCOM"
+PSK_FR_EMCOM = "01"
+#: Le canal du 03/12 (APK 0.46.2), encore reconnu à l'écoute.
+ANCIEN_CANAL_MESHTASTIC = "accrises"
+RAPPEL_FR_EMCOM_HEURES = 3
 ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 FORMAT_ANNONCE = re.compile(
     r"🆘\s*(?P<code>C-[0-9A-Z]{4})\s*·\s*(?P<nom>[^·]{1,40}?)\s*·\s*(?P<type>[^·]{1,24}?)\s*·\s*"
@@ -67,14 +73,20 @@ def cle_du_nom(nom):
 
 
 def canal_annonces_meshtastic(environnement):
-    """Le canal `accrises` Meshtastic, créé au premier besoin (partagé par tous)."""
+    """Le canal Fr_EMCOM (communautaire, partagé par tous), créé au premier besoin. Sa clé est
+    celle de la convention Gaulix (« 01 ») : posée si la ligne n'en avait pas, sinon la passerelle
+    émettait en clair, avec une empreinte de canal que les vraies radios ignorent."""
     from .models import CanalMeshtastic
 
-    canal = CanalMeshtastic.objects.filter(nom=CANAL_ANNONCES_MESHTASTIC, equipe__isnull=True, crise__isnull=True,
-                                           environment=environnement).first()
+    canal = (CanalMeshtastic.objects.filter(nom__iexact=CANAL_ANNONCES_MESHTASTIC, equipe__isnull=True,
+                                            crise__isnull=True, environment=environnement)
+             .order_by("compagnon", "date_creation").first())
     if canal is None:
         canal = CanalMeshtastic.objects.create(nom=CANAL_ANNONCES_MESHTASTIC, environment=environnement,
-                                               psk_hex=cle_du_nom(CANAL_ANNONCES_MESHTASTIC))
+                                               psk_hex=PSK_FR_EMCOM)
+    elif not (canal.psk_hex or "").strip():
+        canal.psk_hex = PSK_FR_EMCOM
+        canal.save(update_fields=["psk_hex"])
     return canal
 
 
@@ -82,17 +94,37 @@ def est_canal_annonces(canal):
     """Le canal d'annonces des crises, de l'un ou l'autre protocole."""
     if canal is None or canal.crise_id or getattr(canal, "equipe_id", None):
         return False
-    return (canal.nom or "").strip().lstrip("#").lower() in {CANAL_ANNONCES.lstrip("#"), CANAL_ANNONCES_MESHTASTIC}
+    return (canal.nom or "").strip().lstrip("#").lower() in {
+        CANAL_ANNONCES.lstrip("#"), CANAL_ANNONCES_MESHTASTIC.lower(), ANCIEN_CANAL_MESHTASTIC}
 
 
-def _deposer(environnement, texte):
-    """Un message SORTANT sur le canal d'annonces des deux protocoles : les passerelles l'émettent."""
+def _deja_rappele(canal, texte):
+    """Vrai si la même crise a déjà été annoncée sur Fr_EMCOM depuis moins de
+    RAPPEL_FR_EMCOM_HEURES (comparaison en Python : le contenu peut être chiffré en base)."""
+    from django.utils import timezone
+
+    from .models import DirectionMessageMesh, MessageCanalMeshtastic
+
+    m = CODE_DANS_LE_TEXTE.search(texte or "")
+    if not m:
+        return False
+    depuis = timezone.now() - timezone.timedelta(hours=RAPPEL_FR_EMCOM_HEURES)
+    recents = MessageCanalMeshtastic.objects.filter(canal=canal, direction=DirectionMessageMesh.SORTANT,
+                                                    date_creation__gte=depuis).order_by("-date_creation")[:200]
+    return any(m.group(0) in (r.contenu or "") and "🆘" in (r.contenu or "") for r in recents)
+
+
+def _deposer(environnement, texte, rappel=False):
+    """Un message SORTANT sur le canal d'annonces des deux protocoles : les passerelles l'émettent.
+    `rappel` : annonce périodique, espacée sur Fr_EMCOM (canal partagé)."""
     from .models import DirectionMessageMesh, MessageCanalMeshCore, MessageCanalMeshtastic
 
     MessageCanalMeshCore.objects.create(canal=canal_annonces(environnement), direction=DirectionMessageMesh.SORTANT,
                                         contenu=texte, environment=environnement)
-    MessageCanalMeshtastic.objects.create(canal=canal_annonces_meshtastic(environnement),
-                                          direction=DirectionMessageMesh.SORTANT, contenu=texte,
+    emcom = canal_annonces_meshtastic(environnement)
+    if rappel and _deja_rappele(emcom, texte):
+        return
+    MessageCanalMeshtastic.objects.create(canal=emcom, direction=DirectionMessageMesh.SORTANT, contenu=texte,
                                           environment=environnement)
 
 
@@ -137,11 +169,11 @@ def crises_a_annoncer(environnement, avec_essai=False):
 
 
 def annoncer(environnement, avec_essai=False):
-    """Dépose une annonce par crise ouverte sur `#ac-crises` (et `accrises` Meshtastic) ; une
+    """Dépose une annonce par crise ouverte sur `#ac-crises` (et Fr_EMCOM, espacée) ; une
     passerelle l'émet. Rend le nombre d'annonces."""
     n = 0
     for crise in crises_a_annoncer(environnement, avec_essai):
-        _deposer(environnement, texte_annonce(crise, environnement))
+        _deposer(environnement, texte_annonce(crise, environnement), rappel=True)
         n += 1
     return n
 

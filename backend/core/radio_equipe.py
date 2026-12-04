@@ -517,7 +517,7 @@ def canaux_pour_membre(utilisateur, environnement):
 # commune. L'application les propose (modifiables), sauvegarde ce qu'elle remplace et le
 # restaure en fin de crise ; un canal déjà présent ailleurs sur la radio est utilisé tel quel.
 
-ROLES_URGENCE = ("crise", "equipe", "commune")
+ROLES_URGENCE = ("annonces", "crise", "equipe", "commune")
 
 
 def _canal_commune_meshcore(institution):
@@ -529,7 +529,8 @@ def _canal_commune_meshcore(institution):
 
 # ══ Plan d'emplacements de la structure (03/12/2026) ═══════════════════════════
 
-ROLES_PLATEFORME = ("crise", "equipe", "commune")
+#: « annonces » (04/12/2026) : Alertes crises, Fr_EMCOM ou #ac-crises.
+ROLES_PLATEFORME = ("annonces", "crise", "equipe", "commune")
 EMPLACEMENT_MAX = {MESHTASTIC: 7, MESHCORE: 39}
 
 
@@ -621,7 +622,8 @@ def plan_en_dict(institution, protocole):
 
 
 def plan_urgence(equipe, environnement):
-    """Par protocole, les canaux à mettre en 5, 6, 7, avec leurs clés (hex)."""
+    """Par protocole, les canaux d'urgence avec leurs clés (hex) et un libellé en clair :
+    alertes crises, crise, équipe, commune, puis les canaux de la structure."""
     from .canaux_locaux import canal_commune, canaux_de_crise
     from .salons_de_crise import crise_du_contexte
 
@@ -648,9 +650,27 @@ def plan_urgence(equipe, environnement):
             e["libelle"] = libelle
         return e
 
+    def annonces(protocole):
+        """« Alertes crises » (04/12/2026) : Fr_EMCOM en Meshtastic, #ac-crises en MeshCore. Clés
+        publiques connues de tous : la radio entend les crises déclarées autour d'elle."""
+        from .crises_radio import CANAL_ANNONCES, CANAL_ANNONCES_MESHTASTIC, PSK_FR_EMCOM
+
+        nom, k = ((CANAL_ANNONCES_MESHTASTIC, PSK_FR_EMCOM) if protocole == MESHTASTIC
+                  else (CANAL_ANNONCES, cle_tiree_du_nom(CANAL_ANNONCES)))
+        e = {"role": "annonces", "nom": nom, "cle_hex": k, "version": "", "libelle": "Alertes crises"}
+        if plans[protocole]["emplacements"].get("annonces"):
+            e["emplacement"] = plans[protocole]["emplacements"]["annonces"]
+        return e
+
+    nom_commune = (equipe.institution.nom if equipe.institution_id else "") or ""
+    libelles = {"crise": f"Crise {crise.name}" if crise else None, "equipe": f"Équipe {equipe.name}",
+                "commune": f"Commune {nom_commune}".strip() if nom_commune else None}
+
     def liste(protocole, crise_, equipe_, commune_):
-        sortie = [entree(protocole, "crise", crise_), entree(protocole, "equipe", equipe_),
-                  entree(protocole, "commune", commune_)]
+        sortie = [annonces(protocole),
+                  entree(protocole, "crise", crise_, libelles["crise"]),
+                  entree(protocole, "equipe", equipe_, libelles["equipe"]),
+                  entree(protocole, "commune", commune_, libelles["commune"])]
         for s in plans[protocole]["supplementaires"]:
             sortie.append(entree(protocole, "structure", s["canal_obj"], s["libelle"], s["emplacement"]))
         return [e for e in sortie if e]

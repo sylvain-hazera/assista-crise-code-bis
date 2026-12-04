@@ -103,7 +103,8 @@ class MessagerieRadio(private val app: Application) {
             val texte = coupe?.let { m.texte.substring(it + 2) } ?: m.texte
             val k = cle(pr, "c:${m.canal}")
             // « ✓ R-a3f2 » (03/12/2026) : un accusé « Reçu », posé sous mon message, pas un message.
-            if (pr == Protocole.MESHCORE) RadioCrise.lireAccuse(m.texte)?.let { (nom, ref) ->
+            // Sur les deux protocoles (04/12/2026) : jamais affiché comme un texte brut.
+            RadioCrise.lireAccuse(m.texte)?.let { (nom, ref) ->
                 noterAccuse(k, ref, nom ?: auteur.ifBlank { "?" }); continue
             }
             // La même trame remise deux fois (28/11/2026, « les messages s'affichent en double ») : écartée.

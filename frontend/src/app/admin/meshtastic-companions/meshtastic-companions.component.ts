@@ -2,6 +2,7 @@ import { Component, OnDestroy, OnInit } from '@angular/core';
 import { Subscription } from 'rxjs';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
 
 import { CompagnonMeshtasticService } from '../../services/compagnon-meshtastic.service';
 import { MeshLocalDetecterService } from '../../services/mesh-local-detecter.service';
@@ -32,7 +33,7 @@ import { ThFiltreComponent, ThTriComponent } from '../../shared/components/commo
 @Component({
   selector: 'app-meshtastic-companions',
   standalone: true,
-  imports: [CommonModule, FormsModule, ThTriComponent, ThFiltreComponent, ConnecterRadioComponent,
+  imports: [CommonModule, FormsModule, ThTriComponent, ThFiltreComponent, ConnecterRadioComponent, RouterLink,
             RelaisLocauxComponent],
   templateUrl: './meshtastic-companions.component.html',
   styleUrl: './meshtastic-companions.component.scss',

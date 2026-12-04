@@ -206,7 +206,7 @@ class TestDeclarationRadio:
 def _sortants(texte_contient):
     from core.models import MessageCanalMeshtastic
     mc = [m.contenu for m in MessageCanalMeshCore.objects.filter(direction="SORTANT", canal__nom="#ac-crises")]
-    mt = [m.contenu for m in MessageCanalMeshtastic.objects.filter(direction="SORTANT", canal__nom="accrises")]
+    mt = [m.contenu for m in MessageCanalMeshtastic.objects.filter(direction="SORTANT", canal__nom="Fr_EMCOM")]
     return [t for t in mc if texte_contient in t], [t for t in mt if texte_contient in t]
 
 
@@ -261,7 +261,7 @@ class TestMeshtastic:
     def test_une_passerelle_meshtastic_entend_la_declaration(self, pont, talence):
         from core.models import MessageCanalMeshtastic
         canal = cr.canal_annonces_meshtastic("PROD")
-        assert canal.psk_hex == cr.cle_du_nom("accrises")
+        assert canal.nom == "Fr_EMCOM" and canal.psk_hex == "01"
         r = pont.post(reverse("messagecanalmeshtastic-list"), {"canal": str(canal.id), "direction": "ENTRANT",
                                                                 "contenu": ANNONCE}, format="json")
         assert r.status_code in (200, 201), r.data
@@ -273,13 +273,48 @@ class TestMeshtastic:
         assert cr.annoncer("PROD") == 1
         assert len(_sortants("🆘")[1]) == 1
 
-    def test_le_plan_d_une_passerelle_locale_propose_accrises(self, mairie):
+    def test_les_rappels_sont_espaces_sur_fr_emcom(self, crue):
+        cr.annoncer("PROD")
+        cr.annoncer("PROD")
+        assert len(_sortants("🆘")[0]) == 2          # #ac-crises : à chaque tour
+        assert len(_sortants("🆘")[1]) == 1          # Fr_EMCOM : une fois par RAPPEL_FR_EMCOM_HEURES
+
+    def test_fr_emcom_existant_sans_cle_recoit_la_cle_gaulix(self, db):
+        from core.models import CanalMeshtastic
+        ancien = CanalMeshtastic.objects.create(nom="Fr_EMCOM", environment="PROD")
+        assert cr.canal_annonces_meshtastic("PROD").pk == ancien.pk
+        ancien.refresh_from_db()
+        assert ancien.psk_hex == "01"
+
+    def test_l_ancien_canal_accrises_reste_reconnu(self, db):
+        from core.models import CanalMeshtastic
+        assert cr.est_canal_annonces(CanalMeshtastic(nom="accrises"))
+        assert cr.est_canal_annonces(CanalMeshtastic(nom="Fr_EMCOM"))
+
+    def test_le_plan_d_une_passerelle_locale_sert_fr_emcom(self, mairie):
         from core.canaux_locaux import canaux_du_perimetre, plan_canaux
         from core.models import CompagnonMeshtastic
         compagnon = CompagnonMeshtastic.objects.create(nom="Relais mairie", institution=mairie, node_num=4242)
+        cr.canal_annonces_meshtastic("PROD")
         plan = plan_canaux(compagnon, "PROD")
-        assert [e for e in plan if e["role"] == "annonces"][0]["nom"] == "accrises"
-        assert canaux_du_perimetre(compagnon).filter(nom="accrises").exists()
+        emcom = [e for e in plan if e["nom"] == "Fr_EMCOM"][0]
+        assert emcom["psk_hex"] == "01" and emcom["disponible"]
+        assert not [e for e in plan if e["role"] == "annonces"]
+        assert not canaux_du_perimetre(compagnon).filter(nom="Fr_EMCOM").exists()
+
+    def test_une_passerelle_locale_n_emet_sur_fr_emcom_que_ses_crises(self, crue, mairie):
+        from core.canaux_locaux import messages_a_diffuser
+        from core.models import CompagnonMeshtastic, ImplicationInstitution, StatutImplication
+        compagnon = CompagnonMeshtastic.objects.create(nom="Relais mairie", institution=mairie, node_num=4243)
+        cr.annoncer("PROD")
+
+        def sur_emcom():
+            return [m.contenu for m in messages_a_diffuser(compagnon) if m.canal.nom == "Fr_EMCOM"]
+
+        assert sur_emcom() == []                      # crise d'une autre commune : pas relayée
+        ImplicationInstitution.objects.create(institution=mairie, crise=crue, actif=True,
+                                              statut=StatutImplication.VALIDEE)
+        assert len(sur_emcom()) == 1 and "🆘" in sur_emcom()[0]
 
 
 @pytest.mark.django_db

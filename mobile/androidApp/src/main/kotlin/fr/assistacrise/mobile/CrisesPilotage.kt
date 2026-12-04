@@ -43,8 +43,9 @@ import kotlinx.serialization.json.put
  * - **États** (03/12/2026) : le central dit sur le canal d'annonces ce que la cellule a décidé
  *   (✅ confirmée, 🔀 fondue, ❌ rejetée, 🏁 terminée). Affichés ; la bascule après une fusion
  *   est proposée, jamais faite d'office (canal ouvert : n'importe qui peut l'écrire).
- * - **Meshtastic** : il ne sait pas écouter sans emplacement ; le canal `accrises` s'installe
- *   dans un emplacement libre, puis la tablette y émet et y entend comme sur MeshCore.
+ * - **Meshtastic** : il ne sait pas écouter sans emplacement. Les annonces passent sur Fr_EMCOM
+ *   (04/12/2026), que la plupart des radios Gaulix ont déjà ; sinon il s'installe dans un
+ *   emplacement libre, puis la tablette y émet et y entend comme sur MeshCore.
  */
 class CrisesPilotage(private val app: Application) {
 
@@ -91,7 +92,7 @@ class CrisesPilotage(private val app: Application) {
     }
 
     /** Messages entendus (appelé par `PostePilotage.recu`) : sur les canaux écoutés sans
-     * emplacement (MeshCore), ou dans un emplacement (Meshtastic `accrises`). */
+     * emplacement (MeshCore), ou dans un emplacement (Meshtastic Fr_EMCOM). */
     fun recu(p: PiloteRadio, messages: List<MessageRadio>) {
         val maintenant = System.currentTimeMillis()
         val canalDuPoste = app.posteHorsLigne.crise.value?.canal
@@ -130,18 +131,19 @@ class CrisesPilotage(private val app: Application) {
         (l.piloteCourant as? PiloteMeshtastic)?.takeIf { it.prete }?.let { l to it }
     }
 
-    /** Une radio Meshtastic branchée sans le canal `accrises` : il faut l'installer pour déclarer. */
+    /** Une radio Meshtastic branchée sans Fr_EMCOM : il faut l'installer pour déclarer. */
     fun meshtasticSansAnnonces(): Boolean =
         pilotesMeshtastic().any { (_, p) -> p.canaux.none { RadioCrise.estCanalAnnonces(it.nom) } }
 
-    /** Écrit `accrises` dans le premier emplacement libre (1 à 7) des radios Meshtastic qui ne
-     * l'ont pas. Rend une erreur, ou null. */
+    /** Écrit Fr_EMCOM (clé Gaulix « 01 ») sur les radios Meshtastic qui ne l'ont pas : en 1 comme
+     * sur le QR code Gaulix si l'emplacement est libre, sinon dans le premier libre (1 à 7).
+     * Rend une erreur, ou null. */
     suspend fun installerAnnoncesMeshtastic(): String? {
-        val cle = cleDuNom(RadioCrise.CANAL_ANNONCES_MESHTASTIC)
+        val cle = byteArrayOf(RadioCrise.CLE_FR_EMCOM_HEX.toInt(16).toByte())
         for ((l, p) in pilotesMeshtastic()) {
             if (p.canaux.any { RadioCrise.estCanalAnnonces(it.nom) }) continue
             val libre = (1..7).firstOrNull { i -> p.avance.canauxMeshtastic[i]?.let { it.role == 0 } ?: true }
-                ?: return "Aucun emplacement libre sur la radio Meshtastic : passez par « Préparer la radio » pour en libérer un."
+                ?: return "Aucun emplacement libre sur la radio Meshtastic : passez par « Préparer ma radio » pour en libérer un."
             val ok = l.envoyerAdmin(p.adminGroupe(listOf(AdminMeshtastic.ecrireCanal(
                 CanalMeshtastic(libre, RadioCrise.CANAL_ANNONCES_MESHTASTIC, role = 2, psk = cle)))))
             kotlinx.coroutines.delay(1_500); l.relireAvance()
@@ -228,7 +230,7 @@ class CrisesPilotage(private val app: Application) {
         val code = c.code ?: return "Cette crise n'a pas de code radio : elle est annoncée par les passerelles."
         val texte = RadioCrise.texteAnnonce(RadioCrise.Annonce(code, c.nom, c.type ?: "Crise", c.lat ?: 0.0, c.lon ?: 0.0, c.canal))
         if (!emettre(RadioCrise.CANAL_ANNONCES, texte))
-            return if (meshtasticSansAnnonces()) "La radio Meshtastic n'a pas le canal « accrises » : installez-le, puis réannoncez."
+            return if (meshtasticSansAnnonces()) "La radio Meshtastic n'a pas le canal Fr_EMCOM : installez-le, puis réannoncez."
                    else "Aucune radio n'a émis l'annonce (radio absente ?)."
         val lat = c.lat ?: return null
         val lon = c.lon ?: return null
@@ -256,7 +258,7 @@ class CrisesPilotage(private val app: Application) {
     }
 
     /** Émet sur le canal : en brut sur MeshCore (sans emplacement), et dans l'emplacement du
-     * même nom sur Meshtastic (`accrises` pour les annonces). Vrai si une radio l'a pris. */
+     * même nom sur Meshtastic (Fr_EMCOM pour les annonces). Vrai si une radio l'a pris. */
     private suspend fun emettre(canal: String, texte: String): Boolean {
         var ok = false
         piloteMeshCore()?.let { (liaison, p) ->

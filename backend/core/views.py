@@ -10366,15 +10366,16 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         if compagnon is None:
             return Response({"error": "Aucune passerelle Meshtastic reliée à un appareil réel pour administrer ce nœud."}, status=400)
         plan = plan_urgence(team, environnement)
-        par_role = {"crise": 5, "equipe": 6, "commune": 7}
+        par_role = {"annonces": 4, "crise": 5, "equipe": 6, "commune": 7}
         creees = 0
         for entree in plan["meshtastic"]:
+            index = entree.get("emplacement") or par_role.get(entree["role"])
             canal = _Canal.objects.filter(nom=entree["nom"], actif=True, environment=environnement).first()
-            if canal is None:
+            if canal is None or not index:
                 continue
             TacheAdminMeshtastic.objects.create(
                 compagnon=compagnon, node_num_cible=node_num, type_tache=TypeTacheAdminMeshtastic.DEFINIR_CANAL,
-                parametres={"index": par_role[entree["role"]], "canal": str(canal.id), "role": entree["role"]},
+                parametres={"index": index, "canal": str(canal.id), "role": entree["role"]},
                 demande_par=request.user, environment=environnement)
             creees += 1
         noeud.configure_le = timezone.now()
@@ -24082,7 +24083,7 @@ class MessageCanalMeshtasticViewSet(EnvironmentScopedViewSetMixin, viewsets.Mode
         if message.direction == DirectionMessageMesh.ENTRANT:
             from .messages_terrain import depuis_radio
             from .routage_canaux import ranger_message_canal
-            # Crise déclarée par radio sur « accrises » (03/12/2026) : comme sur MeshCore.
+            # Crise déclarée par radio sur Fr_EMCOM (04/12/2026, ex-« accrises ») : comme sur MeshCore.
             from .crises_radio import declaration_entendue
             declaration_entendue(message, institution_passerelle=getattr(self.request.user, "institution", None))
             terrain = depuis_radio(message.contenu, "MESHTASTIC")

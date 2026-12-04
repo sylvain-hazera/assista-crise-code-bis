@@ -82,14 +82,16 @@ describe('AdminSidebarComponent', () => {
     // rien, et il est renvoyé vers « Accueil radio » s'il force l'URL (radioGuard).
     auth.isInstitutionalEffective.and.returnValue(true);
     expect(component.isNavItemVisible(item('Carte radio'))).toBeFalse();
-    expect(component.isNavItemVisible(item('Companions Meshtastic (test)'))).toBeFalse();
+    expect(component.isNavItemVisible(item('Passerelles Meshtastic'))).toBeFalse();
     expect(component.isNavItemVisible(item('Accueil radio'))).toBeTrue();
 
     // Un porteur de nœud NON institutionnel les voit toutes : c'est le droit intermédiaire.
     auth.isInstitutionalEffective.and.returnValue(false);
     auth.getCurrentUser.and.returnValue({ acces_radio: true } as any);
     expect(component.isNavItemVisible(item('Carte radio'))).toBeTrue();
-    expect(component.isNavItemVisible(item('Administration Meshtastic'))).toBeTrue();
+    expect(component.isNavItemVisible(item('Passerelles Meshtastic'))).toBeTrue();
+    // Menu court (04/12/2026) : l'administration à distance est sur l'Accueil radio.
+    expect(component.isNavItemVisible(item('Administration Meshtastic'))).toBeFalse();
     // Mais rien d'autre : un satellite est une machine, pas un poste radio.
     expect(component.isNavItemVisible(item('Satellites'))).toBeFalse();
     expect(component.isNavItemVisible(item('Signalements'))).toBeFalse();
@@ -109,7 +111,7 @@ describe('AdminSidebarComponent', () => {
       ].map(i => i.label);
 
       expect(directes).toContain('Accueil radio');
-      expect(dansSousCadre).toContain('Canaux MeshCore (test)');
+      expect(dansSousCadre).toContain('Passerelles MeshCore');
       expect(directes.filter(l => dansSousCadre.includes(l))).toEqual([]);
       // Le mode réduit affiche tout à plat : la somme des deux doit couvrir le cadre entier.
       expect(directes.length + dansSousCadre.length)

@@ -65,12 +65,43 @@ data class SauvegardeRadio(
 data class ActionRestauration(val index: Int, val vers: CanalComplet?, val modifieDepuis: Boolean = false)
 
 object PlanUrgence {
-    val ROLES = listOf("crise", "equipe", "commune")
+    val ROLES = listOf("annonces", "crise", "equipe", "commune")
 
-    /** Les emplacements proposés par rôle : Meshtastic 5, 6, 7 ; MeshCore les trois derniers. */
+    /** Ce que voit l'intervenant, sans jargon (04/12/2026). */
+    val LIBELLES = mapOf("annonces" to "Alertes crises", "crise" to "Crise en cours", "equipe" to "Mon équipe",
+                         "commune" to "Ma commune", "structure" to "Canal de la structure")
+
+    /** Les emplacements proposés par rôle : Meshtastic 4 (alertes), 5, 6, 7 ; MeshCore les quatre derniers. */
     fun emplacementsParDefaut(meshcore: Boolean, total: Int = 40): Map<String, Int> =
-        if (meshcore) mapOf("crise" to total - 3, "equipe" to total - 2, "commune" to total - 1)
-        else mapOf("crise" to 5, "equipe" to 6, "commune" to 7)
+        if (meshcore) mapOf("annonces" to total - 4, "crise" to total - 3, "equipe" to total - 2, "commune" to total - 1)
+        else mapOf("annonces" to 4, "crise" to 5, "equipe" to 6, "commune" to 7)
+
+    /** Clé d'un canal ouvert : les 16 premiers octets du SHA-256 de « #nom » (règle du serveur). */
+    fun cleTireeDuNom(nom: String): String =
+        sha256(("#" + nom.removePrefix("#")).encodeToByteArray()).copyOf(16)
+            .joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
+
+    /**
+     * Le plan sans réseau (04/12/2026) : les alertes crises (noms et clés connus de tous), plus
+     * les canaux de l'équipe et de sa crise dont l'application connaît le nom (dernière
+     * synchronisation). Ces canaux par défaut sont ouverts : leur clé se tire du nom. Un canal
+     * personnalisé à clé privée n'est pas retrouvable ainsi : il faut le plan reçu du serveur.
+     */
+    fun planLocal(equipe: Equipe): PlanUrgenceServeur {
+        fun ouvert(role: String, nom: String?, libelle: String) =
+            nom?.takeIf { it.isNotBlank() }?.let { EntreeUrgence(role, it, cleTireeDuNom(it), libelle = libelle) }
+        val crise = equipe.canalCrise
+        return PlanUrgenceServeur(
+            equipe = equipe.id, nomEquipe = equipe.nom, indicatif = equipe.indicatif, crise = crise?.crise,
+            version = "local",
+            meshtastic = listOfNotNull(
+                EntreeUrgence("annonces", RadioCrise.CANAL_ANNONCES_MESHTASTIC, RadioCrise.CLE_FR_EMCOM_HEX, libelle = LIBELLES["annonces"]),
+                ouvert("crise", crise?.meshtastic, "Crise en cours"), ouvert("equipe", equipe.canalMeshtastic, "Équipe ${equipe.nom}")),
+            meshcore = listOfNotNull(
+                EntreeUrgence("annonces", RadioCrise.CANAL_ANNONCES, cleTireeDuNom(RadioCrise.CANAL_ANNONCES), libelle = LIBELLES["annonces"]),
+                ouvert("crise", crise?.meshcore, "Crise en cours"), ouvert("equipe", equipe.canalMeshCore, "Équipe ${equipe.nom}")),
+        )
+    }
 
     private fun memeCanal(a: CanalComplet, nom: String, cleHex: String) =
         a.actif && PlanRadio.normaliser(a.nom) == PlanRadio.normaliser(nom) && a.cleHex.equals(cleHex, ignoreCase = true)

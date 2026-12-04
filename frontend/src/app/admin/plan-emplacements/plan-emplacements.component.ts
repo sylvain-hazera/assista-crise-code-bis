@@ -18,9 +18,10 @@ interface PlanProtocole {
 }
 
 const ROLES = [
-  { code: 'crise', libelle: 'Canal de la crise' },
-  { code: 'equipe', libelle: "Canal de l'équipe" },
-  { code: 'commune', libelle: 'Canal de la commune' },
+  { code: 'annonces', libelle: 'Alertes crises (Fr_EMCOM / #ac-crises)' },
+  { code: 'crise', libelle: 'Crise en cours' },
+  { code: 'equipe', libelle: 'Mon équipe' },
+  { code: 'commune', libelle: 'Ma commune' },
 ];
 
 /**
@@ -36,7 +37,7 @@ const ROLES = [
   template: `
     <div class="page">
       <header class="entete">
-        <h1>Plan d'emplacements radio</h1>
+        <h1>Canaux des radios des membres</h1>
         <p class="page-hint">
           Où chaque radio des membres range les canaux d'urgence. Laissez vide pour garder l'emplacement
           proposé par l'application. Vous pouvez aussi ajouter les canaux de votre structure (un canal repris de
@@ -159,8 +160,8 @@ export class PlanEmplacementsComponent implements OnInit {
 
   /** Les emplacements que l'application propose sans plan (domaine/PlanUrgence.kt). */
   defaut(p: PlanProtocole, role: string): number {
-    const meshtastic: Record<string, number> = { crise: 5, equipe: 6, commune: 7 };
-    const meshcore: Record<string, number> = { crise: 37, equipe: 38, commune: 39 };
+    const meshtastic: Record<string, number> = { annonces: 4, crise: 5, equipe: 6, commune: 7 };
+    const meshcore: Record<string, number> = { annonces: 36, crise: 37, equipe: 38, commune: 39 };
     return (p.protocole === 'MESHCORE' ? meshcore : meshtastic)[role];
   }
 

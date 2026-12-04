@@ -337,6 +337,8 @@ class ModeleApplication(private val app: Application) : ViewModel() {
     /** Nœud dédié d'équipe : écrit sans sauvegarde, puis enregistré auprès du serveur. */
     var preparationDedie by mutableStateOf(false); private set
     var preparationEnCours by mutableStateOf(false); private set
+    /** Plan pris sans réseau (dernier reçu ou plan local) : l'écran le dit. */
+    var planHorsLigne by mutableStateOf(false); private set
     private var choixEmplacements = emptyMap<String, Int>()
 
     /** L'équipe pour laquelle on prépare : celle engagée sur une crise, sinon la première. */
@@ -348,15 +350,22 @@ class ModeleApplication(private val app: Application) : ViewModel() {
         preparationDedie = dedie
         choixEmplacements = emptyMap()
         planUrgence = null
+        planHorsLigne = false
         propositions = emptyList()
         aller(Ecran.PREPARER_RADIO)
         viewModelScope.launch {
             preparationEnCours = true
             try {
+                // Sans réseau (04/12/2026) : le dernier plan reçu, sinon le plan local (alertes crises,
+                // canaux ouverts de l'équipe et de sa crise) : la radio se prépare aussi sur le terrain.
                 when (val r = app.api.planUrgence(equipe.id)) {
-                    is Reponse.Ok -> planUrgence = r.valeur
+                    is Reponse.Ok -> { planUrgence = r.valeur; preparation.garderPlan(r.valeur) }
                     is Reponse.Refus -> { message = "Plan refusé : ${r.message}"; return@launch }
-                    is Reponse.Injoignable -> { message = "Il faut le réseau pour lire les canaux d'urgence de l'équipe."; return@launch }
+                    is Reponse.Injoignable -> {
+                        planUrgence = preparation.dernierPlan(equipe.id)
+                            ?: fr.assistacrise.mobile.domaine.PlanUrgence.planLocal(equipe)
+                        planHorsLigne = true
+                    }
                 }
                 preparation.relire(app.radio.pour(protocole))
                 recalculerPropositions()

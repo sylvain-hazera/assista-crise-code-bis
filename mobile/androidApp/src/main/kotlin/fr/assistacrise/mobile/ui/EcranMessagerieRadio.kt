@@ -56,6 +56,16 @@ import java.util.Locale
 /** Une ligne de la liste : un canal du nœud, ou un contact. */
 private data class Entree(val cle: String, val nom: String, val detail: String)
 
+/** Le nom en clair d'un canal (04/12/2026) : « Alertes crises », « Équipe Les Cuves »,
+ * « Crise en cours » ; null pour un autre canal, affiché sous son nom technique. */
+internal fun libelleCanalRadio(modele: ModeleApplication, nom: String, index: Int): String? {
+    if (fr.assistacrise.mobile.domaine.RadioCrise.estCanalAnnonces(nom)) return "Alertes crises"
+    modele.equipeDuCanalRadio(index)?.let { return "Équipe ${it.nom}" }
+    val crise = modele.equipes.value.mapNotNull { it.canalCrise }.any { cc ->
+        listOfNotNull(cc.meshcore, cc.meshtastic).any { it.removePrefix("#").equals(nom.removePrefix("#"), ignoreCase = true) } }
+    return if (crise) "Crise en cours" else null
+}
+
 /**
  * La radio dans l'écran Équipes (22/11/2026), pour l'utilisateur radio avancé : tous les canaux
  * du nœud connecté, et ses contacts (recherche par nom), chacun ouvrant une conversation.
@@ -82,7 +92,9 @@ fun PanneauRadio(modele: ModeleApplication) {
     fun k(reste: String) = MessagerieRadio.cle(pr, reste)
 
     val canaux = pilote.canaux.map { c ->
-        Entree(k("c:${c.index}"), c.nom, modele.equipeDuCanalRadio(c.index)?.let { "Canal ${c.index} · canal de l'équipe ${it.nom}" } ?: "Canal ${c.index}")
+        libelleCanalRadio(modele, c.nom, c.index).let { clair ->
+            Entree(k("c:${c.index}"), clair ?: c.nom, if (clair != null) "${c.nom} · canal ${c.index}" else "Canal ${c.index}")
+        }
     }
     val contacts = when (pilote) {
         is PiloteMeshtastic -> avance.noeuds.values.filter { it.numero != avance.monNoeud }.sortedByDescending { it.dernierContact ?: 0 }
@@ -150,7 +162,8 @@ fun EcranConversationRadio(modele: ModeleApplication) {
     val (protocole, reste) = MessagerieRadio.lireCle(cle) ?: return
     val canal = reste.startsWith("c:")
     val pilote = modele.piloteDe(protocole)
-    val titre = if (canal) pilote?.canaux?.firstOrNull { "c:${it.index}" == reste }?.let { "Canal « ${it.nom} »" } ?: "Canal ${reste.removePrefix("c:")}"
+    val titre = if (canal) pilote?.canaux?.firstOrNull { "c:${it.index}" == reste }
+        ?.let { libelleCanalRadio(modele, it.nom, it.index) ?: "Canal « ${it.nom} »" } ?: "Canal ${reste.removePrefix("c:")}"
                 else modele.nomDuContactRadio(cle)
     var texte by rememberSaveable(cle) { mutableStateOf("") }
     var repondreA by androidx.compose.runtime.remember(cle) { mutableStateOf<fr.assistacrise.mobile.domaine.MessageConversationRadio?>(null) }

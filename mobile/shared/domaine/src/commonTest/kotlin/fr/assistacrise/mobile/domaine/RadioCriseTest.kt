@@ -64,7 +64,7 @@ class RadioCriseTest {
         assertEquals(RadioCrise.Etat.TERMINEE, RadioCrise.lireEtat("🏁 C-7K3Q terminée")?.etat)
         assertEquals(null, RadioCrise.lireEtat("S:✅:0:44.8,-0.5:axe libre"))
         assertEquals(null, RadioCrise.lireEtat("🔀 C-7K3Q rejetée"))
-        assertTrue(RadioCrise.estCanalAnnonces("#ac-crises") && RadioCrise.estCanalAnnonces("AcCrises"))
+        assertTrue(RadioCrise.estCanalAnnonces("#ac-crises") && RadioCrise.estCanalAnnonces("AcCrises") && RadioCrise.estCanalAnnonces("fr_emcom"))
         assertTrue(!RadioCrise.estCanalAnnonces("#ac-33-cuves"))
     }
 }

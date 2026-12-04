@@ -62,6 +62,15 @@ class PreparationRadio(private val magasin: Magasin) {
         magasin.ecrire(cle(protocole, s.radio), json.encodeToString(ListSerializer(SauvegardeRadio.serializer()), liste))
     }
 
+    /** Le dernier plan d'urgence reçu pour une équipe (clés comprises : magasin chiffré), pour
+     * préparer la radio sans réseau. */
+    suspend fun garderPlan(plan: PlanUrgenceServeur) {
+        magasin.ecrire("plan-urgence-${plan.equipe}", json.encodeToString(PlanUrgenceServeur.serializer(), plan))
+    }
+
+    suspend fun dernierPlan(equipe: String): PlanUrgenceServeur? =
+        magasin.lire("plan-urgence-$equipe")?.let { runCatching { json.decodeFromString(PlanUrgenceServeur.serializer(), it) }.getOrNull() }
+
     /** Relit la radio : sa table de canaux à jour (Meshtastic répond à la relecture). */
     suspend fun relire(liaison: LiaisonRadio) { liaison.relireAvance(); delay(2_500) }
 
