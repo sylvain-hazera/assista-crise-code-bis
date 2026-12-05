@@ -788,12 +788,15 @@ class ClientApi(
 
     /** Le téléphone se présente : c'est ce qui le rend joignable par une campagne. Rend vrai si
      * le serveur ordonne d'effacer le coffre (tablette déclarée perdue, 04/12/2026). */
-    suspend fun presenterAppareil(installation: String, plateforme: String, version: String, notificationsAutorisees: Boolean): Reponse<Boolean> =
+    suspend fun presenterAppareil(installation: String, plateforme: String, version: String, notificationsAutorisees: Boolean,
+                                  application: String = ""): Reponse<Boolean> =
         authentifie(HttpMethod.Post, "mon-appareil/", buildJsonObject {
             put("installation", installation)
             put("plateforme", plateforme)
             put("version", version)
             put("notifications_autorisees", notificationsAutorisees)
+            // « assista-crise.pilotage » (05/12/2026) : la page des tablettes distingue les deux APK.
+            if (application.isNotEmpty()) put("application", application)
         }).transformer { ((it as? JsonObject)?.get("effacer") as? JsonPrimitive)?.booleanOrNull == true }
 
     // --- Coffre de la collectivité (04/12/2026, core/coffre_collectivite.py) ---------------

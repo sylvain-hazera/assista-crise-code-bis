@@ -16,8 +16,12 @@ class CoffreTest {
     private class FauxCoffre(var possible: Boolean = true) : CoffreChiffre {
         var contenu: String? = null
         var effacements = 0
+        var refuseLaCle = false
         override fun possible() = possible
-        override suspend fun ecrire(contenu: String) { this.contenu = contenu }
+        override suspend fun ecrire(contenu: String) {
+            if (refuseLaCle) throw IllegalStateException("Secure lock screen must be enabled to create keys requiring user authentication")
+            this.contenu = contenu
+        }
         override suspend fun present() = contenu != null
         override suspend fun effacer() { contenu = null; effacements++ }
     }
@@ -46,6 +50,16 @@ class CoffreTest {
     private fun inchange(version: String, genere: Long) = Reponse.Ok(buildJsonObject {
         put("inchange", true); put("version", version); put("genere_le_ms", genere); put("expire_le_ms", genere + 90 * jour)
     })
+
+    @Test
+    fun cle_refusee_par_le_keystore_sans_planter() = runTest {
+        val b = Banc()
+        b.coffre.refuseLaCle = true
+        b.reponses += contenu("v1", t0)
+        assertEquals(DepotCoffre.Resultat.Impossible, b.depot.synchroniser())
+        assertEquals(null, b.coffre.contenu)
+        assertEquals(null, b.depot.etatCourant.value.version)
+    }
 
     @Test
     fun telecharge_puis_inchange_repousse_l_echeance() = runTest {

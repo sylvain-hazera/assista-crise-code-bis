@@ -1708,7 +1708,8 @@ class ModeleApplication(private val app: Application) : ViewModel() {
      * de lire, c'est lui apprendre à couper les notifications.
      */
     private suspend fun veiller() {
-        app.notifications.presenter("ANDROID", BuildConfig.VERSION_NAME, app.alertes.autorisees, compte.value?.id.orEmpty())
+        app.notifications.presenter("ANDROID", BuildConfig.VERSION_NAME, app.alertes.autorisees, compte.value?.id.orEmpty(),
+            "${BuildConfig.CLE_APPLICATION}.${BuildConfig.POSTE}")
         app.veille.relever(relire = false) { alerte -> faireSonner(alerte) }
         nonVues = app.notifications.nonVues()
     }

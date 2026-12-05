@@ -65,11 +65,12 @@ class DepotNotifications(
      * compte) ou toutes les 30 min, ce qui suffit à « vu pour la dernière fois » (le serveur
      * compte en jours qui est joignable).
      */
-    suspend fun presenter(plateforme: String, version: String, notificationsAutorisees: Boolean, compte: String = ""): Reponse<Unit> {
+    suspend fun presenter(plateforme: String, version: String, notificationsAutorisees: Boolean, compte: String = "",
+                          application: String = ""): Reponse<Unit> {
         val installation = installation()
-        val signature = "$installation|$plateforme|$version|$notificationsAutorisees|$compte"
+        val signature = "$installation|$plateforme|$version|$notificationsAutorisees|$compte|$application"
         dejaPresente?.let { (s, quand) -> if (s == signature && quand.elapsedNow() < PRESENTATION_MAX) return Reponse.Ok(Unit) }
-        val r = api.presenterAppareil(installation, plateforme, version, notificationsAutorisees)
+        val r = api.presenterAppareil(installation, plateforme, version, notificationsAutorisees, application)
         dejaPresente = if (r is Reponse.Ok) signature to horloge.markNow() else null
         // Tablette déclarée perdue (04/12/2026) : l'ordre d'effacer le coffre passe ici aussi.
         if (r is Reponse.Ok && r.valeur) quandEffacer?.invoke()

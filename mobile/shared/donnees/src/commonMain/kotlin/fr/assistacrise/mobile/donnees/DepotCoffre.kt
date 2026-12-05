@@ -126,7 +126,15 @@ class DepotCoffre(
             enregistrer(base)
             return Resultat.Inchange
         }
-        coffre.ecrire(o.toString())
+        // Le Keystore peut refuser la clé même quand un verrouillage est déclaré (04/12/2026,
+        // « Secure lock screen must be enabled ») : on le dit, l'application ne tombe pas.
+        try {
+            coffre.ecrire(o.toString())
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return Resultat.Impossible
+        }
         enregistrer(base.copy(version = version))
         return Resultat.Remplace
     }

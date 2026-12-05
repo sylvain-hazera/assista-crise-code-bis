@@ -60,6 +60,8 @@ export class TerrainService {
     // serveur garde celui qu'il a.
     return this.http.post(`${this.api}/mon-appareil/`, {
       installation: TerrainService.installation(), plateforme: 'WEB', version: 'pwa',
+      // Espace terrain ou pilotage (05/12/2026) : la page des tablettes les distingue.
+      application: location.pathname.startsWith('/pilotage') ? 'web.pilotage' : 'web.terrain',
       notifications_autorisees: notificationsAutorisees,
       ...(abonnement !== undefined ? { abonnement_push: abonnement } : {}),
     });
