@@ -131,7 +131,7 @@ def cercle(longitude: float, latitude: float, rayon_m: float = RAYON_M) -> list:
     return [contour + [contour[0]]]
 
 
-def secteurs(personnes, commune_code: str, environment) -> dict:
+def secteurs(personnes, commune_code: str, environment, request=None) -> dict:
     """Les cercles à tracer, et le nombre de fiches qu'on n'a pas su situer.
 
     Aucune propriété sur les cercles : ni nom, ni besoin, ni identifiant, ni rayon. Deux
@@ -139,9 +139,16 @@ def secteurs(personnes, commune_code: str, environment) -> dict:
     pas, parce que « deux personnes ici » est une information que l'équipe doit avoir."""
     from .rattachement_adresses import Releve
 
+    from . import coffre
+    from .rattachement_adresses import non_rattachees
+
     personnes = list(personnes)
     index = Releve(commune_code, environment)
     releve = index.adresses
+    # Les fiches rattachées se situent par leur lien, sans rien ouvrir. Les autres : leur seule
+    # adresse est ouverte au coffre, au nom de l'appelant et sous son plafond, puis oubliée.
+    coffre.ouvrir(non_rattachees(personnes, index), request, motif="Carte : secteurs des personnes sensibles",
+                  champs=["adresse"])
     points = [(a.location.x, a.location.y) for a in releve]
 
     cercles, situees = [], []

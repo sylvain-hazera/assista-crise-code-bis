@@ -223,7 +223,10 @@ TYPES_FICHES = {
     'Dossier': ("Dossier", ('numero', 'titre'), ('numero', 'titre'), ()),
     'Mission': ("Mission", ('titre',), ('titre',), ()),
     'RecherchePersonne': ("Recherche de personne", ('prenom', 'nom'), (), ('nom', 'prenom', 'contact_email', 'contact_telephone')),
-    'PersonneVulnerable': ("Personne vulnérable", ('prenom', 'nom'), (), ('nom', 'prenom', 'telephone')),
+    # Scellée pour le coffre (core/coffre.py) : ni libellé nominatif ni recherche par le nom,
+    # qui ouvriraient tout le registre pour afficher un journal. On la retrouve par son
+    # identifiant, ou depuis le registre lui-même.
+    'PersonneVulnerable': ("Personne vulnérable", (), (), ()),
     'Habitation': ("Habitation", ('adresse',), (), ('adresse',)),
     'Institution': ("Institution", ('nom',), ('nom',), ()),
     'PointOperationnel': ("Point opérationnel", ('nom',), ('nom',), ()),

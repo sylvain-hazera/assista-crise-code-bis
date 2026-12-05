@@ -547,3 +547,31 @@ groups:
         annotations:
           summary: "The host security probe has stopped"
           description: "scripts/114/sonde-securite.sh no longer runs (systemctl --user status sonde-securite.timer): shells in containers and outbound traffic are no longer watched."
+
+      # The vault (05/12/2026, backend/coffre_fort/): sole holder of the key that opens the
+      # register of vulnerable people and identity documents.
+      - alert: VaultDown
+        expr: up{job="coffre"} == 0 or absent(up{job="coffre"})
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "The vault is down: the vulnerable people register cannot be read"
+          description: "ac_coffre_fort does not answer. Names and addresses of the register return 503; the map still shows linked records. docker logs ac_coffre_fort; docker compose -f docker-compose.114.yml up -d coffre-fort."
+      - alert: VaultRefusedOpenings
+        expr: increase(coffre_refus_total[15m]) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "The vault refused {{ $value | humanize }} request(s) over its hourly ceiling"
+          description: "Someone tried to read more of the register than allowed. Normal use never reaches the ceilings: check the vault journal (docker exec ac_coffre_fort tail /journal/coffre.jsonl) and the audit trail."
+      - alert: VaultMassOpening
+        expr: coffre_fiches_derniere_heure > 0.5 * coffre_plafond_global
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | humanize }} register records opened in the last hour"
+          description: "Over half the vault's global hourly ceiling. Check who opens what in the vault journal (docker exec ac_coffre_fort tail /journal/coffre.jsonl)."
+      - alert: VaultIdentityFilesMass
+        expr: coffre_fichiers_derniere_heure > 30
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | humanize }} identity documents opened in the last hour"
+          description: "A reserve manager checks a few documents at a time. Check the vault journal (docker exec ac_coffre_fort tail /journal/coffre.jsonl)."

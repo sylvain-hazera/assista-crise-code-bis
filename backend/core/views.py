@@ -7449,6 +7449,19 @@ class PersonneVulnerableViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelVie
     def get_permissions(self):
         return [IsInstitutionalActor()]
 
+    def get_serializer(self, *args, **kwargs):
+        """Toute fiche rendue est d'abord ouverte au coffre (core/coffre.py), en une demande pour
+        la page entière, au nom de l'appelant. Un queryset est figé en liste : sans quoi le
+        serializer le relirait en base, et rendrait des fiches restées scellées."""
+        if args and not isinstance(args[0], (dict, str)):
+            from . import coffre
+            donnees = args[0]
+            objets = [donnees] if isinstance(donnees, PersonneVulnerable) else list(donnees)
+            coffre.ouvrir(objets, self.request, motif=f"Registre des personnes vulnérables : {self.action}")
+            if not isinstance(donnees, PersonneVulnerable):
+                args = (objets, *args[1:])
+        return super().get_serializer(*args, **kwargs)
+
     def get_queryset(self):
         from .vulnerabilites import filter_personnes_vulnerables_queryset
         qs = super().get_queryset()
@@ -7525,10 +7538,27 @@ class PersonneVulnerableViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelVie
             commune_code=commune_code,
             cree_par=self.request.user,
         )
+        self._rattacher_si_exacte(personne)
         audit_log(
             request=self.request, action_code="CREATION", objet_type="PersonneVulnerable",
             objet_id=personne.id, commentaire="Recensement personne vulnérable",
         )
+
+    @staticmethod
+    def _rattacher_si_exacte(personne):
+        """À l'écriture, le backend a l'adresse en clair : si elle est mot pour mot une adresse
+        du relevé de la commune, la fiche y est rattachée tout de suite. La carte et la
+        simulation d'inondation situent ensuite la fiche par ce lien, sans rien ouvrir au coffre."""
+        from . import coffre
+        from .rattachement_adresses import cle_d_adresse, Releve
+        adresse = personne.__dict__.get("adresse")
+        if personne.adresse_ban_id or not adresse or isinstance(adresse, coffre.Scelle):
+            return
+        releve = Releve(personne.commune_code, personne.environment)
+        trouvee = releve.par_cle.get(cle_d_adresse(adresse)) if releve.disponible else None
+        if trouvee is not None and trouvee.ban_id:
+            personne.adresse_ban_id = trouvee.ban_id
+            personne.save(update_fields=["adresse_ban_id"])
 
     def _verifier_adresse_rattachee(self, serializer, commune_code):
         """Un lien vers une adresse ne s'enregistre que s'il désigne une adresse du relevé de la
@@ -7590,6 +7620,10 @@ class PersonneVulnerableViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelVie
         personnes = list(self.get_queryset().filter(commune_code=commune_code, actif=True))
         environment = get_active_environment(request)
         releve = Releve(commune_code, environment)
+        from . import coffre
+        from .rattachement_adresses import non_rattachees
+        coffre.ouvrir(non_rattachees(personnes, releve), request, motif="Registre : rattachement aux adresses",
+                      champs=["nom", "prenom", "adresse"])
         etat = etat_du_rattachement(personnes, releve)
         etat["releve_demande"] = False
         if not releve.disponible:
@@ -7627,6 +7661,10 @@ class PersonneVulnerableViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelVie
         self._refuser_si_non_accede(commune_code)
         releve = Releve(commune_code, get_active_environment(request))
         personnes = {str(p.id): p for p in self.get_queryset().filter(commune_code=commune_code, actif=True)}
+        from . import coffre
+        from .rattachement_adresses import non_rattachees
+        coffre.ouvrir(non_rattachees(personnes.values(), releve), request,
+                      motif="Registre : rattachement des correspondances exactes", champs=["nom", "prenom", "adresse"])
         faites = []
         for fiche in etat_du_rattachement(personnes.values(), releve)["a_rattacher"]:
             if fiche["propositions"] and fiche["propositions"][0]["exacte"]:
@@ -7638,13 +7676,18 @@ class PersonneVulnerableViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelVie
             audit_log(request=request, action_code="MODIFICATION", objet_type="PersonneVulnerable", objet_id=None,
                       exposition=AuditLog.Exposition.LISTE_SANS_COORDONNEES, objets_ids=faites,
                       commentaire=f"{len(faites)} fiche(s) rattachée(s) à leur adresse (correspondance exacte), commune {commune_code}")
-        return Response(etat_du_rattachement(
-            list(self.get_queryset().filter(commune_code=commune_code, actif=True)), releve) | {"rattachees_a_l_instant": len(faites)})
+        # Les fiches déjà en mémoire, déjà ouvertes : relire la base les rendrait scellées.
+        return Response(etat_du_rattachement(list(personnes.values()), releve)
+                        | {"rattachees_a_l_instant": len(faites)})
 
     def perform_update(self, serializer):
         self._refuser_si_non_accede(serializer.instance.commune_code)
         self._verifier_adresse_rattachee(serializer, serializer.instance.commune_code)
         serializer.save()
+        if "adresse" in serializer.validated_data and "adresse_ban_id" not in serializer.validated_data:
+            serializer.instance.adresse_ban_id = None   # nouvelle adresse : l'ancien lien ne vaut plus
+            serializer.instance.save(update_fields=["adresse_ban_id"])
+        self._rattacher_si_exacte(serializer.instance)
         audit_log(
             request=self.request, action_code="MODIFICATION", objet_type="PersonneVulnerable",
             objet_id=serializer.instance.id, commentaire="Modification fiche personne vulnérable",
@@ -7679,8 +7722,11 @@ class PersonneVulnerableViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelVie
             raise ValidationError({"commune_code": "Précisez la commune."})
         self._refuser_si_non_accede(commune_code)
         personnes = list(self.get_queryset().filter(commune_code=commune_code, actif=True))
+        from . import coffre
+        from .rattachement_adresses import Releve, degats_constates, non_rattachees
+        coffre.ouvrir(non_rattachees(personnes, Releve(commune_code, get_active_environment(request))), request,
+                      motif="Registre : exposition à l'inondation", champs=["adresse"])
         seuils = seuils_du_registre(personnes, commune_code, get_active_environment(request))
-        from .rattachement_adresses import Releve, degats_constates
         degats = degats_constates(personnes, Releve(commune_code, get_active_environment(request)), get_active_environment(request))
         return Response({
             "seuils": {str(identifiant): seuil for identifiant, seuil in seuils.items()},
@@ -7720,7 +7766,7 @@ class PersonneVulnerableViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelVie
         environment = get_active_environment(request)
         personnes = list(PersonneVulnerable.objects.filter(
             commune_code=commune_code, actif=True, environment=environment))
-        resultat = secteurs_vulnerables.secteurs(personnes, commune_code, environment)
+        resultat = secteurs_vulnerables.secteurs(personnes, commune_code, environment, request)
         fiches = resultat.pop("_fiches")
         # Aucune adresse connue : le relevé simple est demandé ici, pour sa propre commune
         # seulement. Les secteurs ne dépendent pas d'une simulation d'inondation.
@@ -7760,6 +7806,8 @@ class PersonneVulnerableViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelVie
         self._refuser_si_non_accede(commune_code)
 
         personnes = list(self.get_queryset().filter(commune_code=commune_code, actif=True))
+        from . import coffre
+        coffre.ouvrir(personnes, request, motif="Registre : édition PDF")
         # Le niveau d'eau qui atteint chaque adresse, d'après la simulation (hypothèse) : qui
         # tient le registre doit savoir chez qui aller en premier quand l'eau monte.
         from .enjeux_exposes import seuils_du_registre
@@ -8803,7 +8851,7 @@ class HabitationViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         if commune_code:
             from . import secteurs_vulnerables
             personnes = list(PersonneVulnerable.objects.filter(commune_code=commune_code, actif=True, environment=environment))
-            resultat = secteurs_vulnerables.secteurs(personnes, commune_code, environment)
+            resultat = secteurs_vulnerables.secteurs(personnes, commune_code, environment, request)
             fiches = resultat.pop("_fiches")
             cercles = [f["geometry"]["coordinates"][0] for f in resultat["features"]]
             if fiches:
@@ -14346,8 +14394,12 @@ class PieceIdentiteReserveViewSet(viewsets.ModelViewSet):
             objet_id=piece.id, commentaire=champ,
         )
         # .open("rb") (PAS fichier.path/open() direct, voir le docstring d'EncryptedFileSystemStorage) :
-        # c'est ce qui passe par le storage et déchiffre à la volée.
-        return FileResponse(fichier.open("rb"))
+        # c'est ce qui passe par le storage et déchiffre à la volée. Scellé pour le coffre
+        # (core/coffre.py) : le coffre ne rend la clé du fichier que dans ce contexte, au nom de
+        # l'appelant et sous son plafond de fichiers.
+        from . import coffre
+        with coffre.contexte(request, f"Pièce d'identité : {champ}", piece.id):
+            return FileResponse(fichier.open("rb"))
 
     @action(detail=True, methods=["get"], url_path="telecharger-recto")
     def telecharger_recto(self, request, pk=None):

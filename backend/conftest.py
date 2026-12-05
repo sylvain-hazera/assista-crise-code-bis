@@ -46,6 +46,17 @@ def _main_courante_sans_dedoublonnage(settings):
 
 
 @pytest.fixture(autouse=True)
+def _coffre_local_neuf():
+    """Sous pytest le coffre tourne en mémoire (core/coffre.py, clé tirée par config/settings.py)
+    et compte les fiches ouvertes par heure. Chaque test repart d'un coffre neuf : sinon les
+    ouvertures des tests précédents finiraient par atteindre ses plafonds."""
+    from core import coffre
+    coffre._local = None
+    yield
+    coffre._local = None
+
+
+@pytest.fixture(autouse=True)
 def _jetons_centraux_oublies():
     """Les synchronisations du satellite gardent leur jeton d'accès en mémoire tout au long du
     processus (core/jeton_central.py, 30/11/2026). Chaque test repart sans : sinon un jeton

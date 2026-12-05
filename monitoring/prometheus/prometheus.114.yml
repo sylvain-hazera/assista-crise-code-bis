@@ -38,6 +38,10 @@ scrape_configs:
   - job_name: django
     static_configs: [{ targets: ['backend:8000'] }]
 
+  # Le coffre (05/12/2026) : fiches ouvertes, refus, plafond. Aucun nom, aucun compte.
+  - job_name: coffre
+    static_configs: [{ targets: ['coffre-fort:8010'] }]
+
   # --- services, via leurs exporters
   - job_name: postgres
     static_configs: [{ targets: ['postgres-exporter:9187'] }]

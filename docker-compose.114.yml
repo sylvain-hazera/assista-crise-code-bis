@@ -209,6 +209,11 @@ services:
       # 12 processus (30/11/2026, 6 auparavant via backend.env) : la machine a 12 cœurs, et une
       # relève de téléphone coûte ~0,4 s de serveur. ~135 Mo par processus.
       - GUNICORN_WORKERS=12
+      # Le coffre (05/12/2026, core/coffre.py) : le backend scelle avec la clé publique et demande
+      # l'ouverture au service coffre-fort, seul à détenir la clé privée.
+      - COFFRE_URL=http://coffre-fort:8010
+      - COFFRE_CLE_PUBLIQUE_FILE=/run/secrets/coffre_cle_publique
+      - COFFRE_JETON_FILE=/run/secrets/coffre_jeton
     # Les mêmes secrets que le broker : `manage.py initialiser_comptes_mqtt` enregistre en base
     # les comptes d'amorçage (exporter, pont, passerelle1). Sans eux, la première création de
     # compte depuis le web réécrirait les fichiers SANS ces comptes, coupant l'exporteur et le
@@ -224,7 +229,8 @@ services:
     # web installées (core/web_push.py) ; le backend en tire la clé publique donnée au navigateur.
     secrets: [mqtt_exporter_password, mqtt_pont_password, mqtt_passerelle1_password, meteofrance_cle_api,
               openweathermap_cle_api, signature_satellites_web, vapid_prive,
-              django_secret_key, db_pass, field_encryption_key, field_blind_index_key, file_encryption_key, oidc_rsa_private_key, grafana_jwt_private_key, redis_password, email_password]
+              django_secret_key, db_pass, field_encryption_key, field_blind_index_key, file_encryption_key, oidc_rsa_private_key, grafana_jwt_private_key, redis_password, email_password,
+              coffre_cle_publique, coffre_jeton]
     volumes:
       - media_volume:/app/media
       - matrix_bridge_data:/data          # jeton du bot Matrix, partagé avec matrix-bridge
@@ -233,10 +239,42 @@ services:
       - ${ITINERAIRE_HOTE:-/home/sylvain/itineraire}:/srv/itineraire:ro
       # APK « Pilotage » : version.json lu par core/views_applications.py.
       - ${APK_PILOTAGE_HOTE:-/home/sylvain/apk-pilotage}:/srv/apk-pilotage:ro
-    networks: [back, db, front]
+    networks: [back, db, front, coffre]
     depends_on:
       db: { condition: service_healthy }
       redis: { condition: service_started }
+
+  # Le coffre (05/12/2026, backend/coffre_fort/) : seul détenteur de la clé privée qui ouvre le
+  # registre des personnes vulnérables et les pièces d'identité. Il compte les fiches ouvertes,
+  # refuse au-delà de ses plafonds (par compte et tous comptes confondus, par heure) et tient son
+  # propre journal, hors d'atteinte du backend. Un intrus maître du backend n'obtient plus le
+  # registre d'un coup : quelques milliers de fiches par heure au plus, sous les alertes.
+  # Même image que le backend, sans Django : réseau interne à lui seul (backend et Prometheus),
+  # aucune sortie, aucune base, aucun Redis. Plafonds réglables ici sans toucher au reste.
+  coffre-fort:
+    <<: [*service, *backend-durci]
+    image: assista-crise-backend:prod
+    container_name: ac_coffre_fort
+    entrypoint: ["python", "-m", "coffre_fort.serveur"]
+    environment:
+      - COFFRE_CLE_PRIVEE_FILE=/run/secrets/coffre_cle_privee
+      - COFFRE_JETON_FILE=/run/secrets/coffre_jeton
+      - COFFRE_JOURNAL=/journal/coffre.jsonl
+      - COFFRE_PLAFOND_COMPTE=3000
+      - COFFRE_PLAFOND_GLOBAL=10000
+      - COFFRE_PLAFOND_FICHIERS_COMPTE=20
+      - COFFRE_PLAFOND_FICHIERS_GLOBAL=100
+    secrets: [coffre_cle_privee, coffre_jeton]
+    volumes:
+      - coffre_journal:/journal
+    tmpfs: ["/tmp:size=16m"]
+    mem_limit: 192m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/sante', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks: [coffre]
 
   # La sonnette (30/11/2026, backend/sonnette_asgi.py) : une connexion silencieuse par téléphone,
   # qui le prévient de ce qui le concerne. Hors gunicorn : des milliers de connexions qui dorment
@@ -304,10 +342,11 @@ services:
       - GRAFANA_JWT_PRIVATE_KEY_FILE=/run/secrets/grafana_jwt_private_key
       - EMAIL_HOST_PASSWORD_FILE=/run/secrets/email_password
       - REDIS_PASSWORD_FILE=/run/secrets/redis_password
+      - COFFRE_CLE_PUBLIQUE_FILE=/run/secrets/coffre_cle_publique   # sceller, jamais ouvrir
       - SONNETTE_REDIS_URL=redis://redis:6379/2
     # Les notifications poussées partent d'ici (core/tasks.pousser_notification_task).
     secrets: [vapid_prive,
-              django_secret_key, db_pass, field_encryption_key, field_blind_index_key, file_encryption_key, oidc_rsa_private_key, grafana_jwt_private_key, redis_password, email_password]
+              django_secret_key, db_pass, field_encryption_key, field_blind_index_key, file_encryption_key, oidc_rsa_private_key, grafana_jwt_private_key, redis_password, email_password, coffre_cle_publique]
     volumes:
       - media_volume:/app/media
       - matrix_bridge_data:/data
@@ -344,8 +383,9 @@ services:
       - GRAFANA_JWT_PRIVATE_KEY_FILE=/run/secrets/grafana_jwt_private_key
       - EMAIL_HOST_PASSWORD_FILE=/run/secrets/email_password
       - REDIS_PASSWORD_FILE=/run/secrets/redis_password
+      - COFFRE_CLE_PUBLIQUE_FILE=/run/secrets/coffre_cle_publique   # sceller, jamais ouvrir
       - SONNETTE_REDIS_URL=redis://redis:6379/2
-    secrets: [django_secret_key, db_pass, field_encryption_key, field_blind_index_key, file_encryption_key, oidc_rsa_private_key, grafana_jwt_private_key, redis_password, email_password]
+    secrets: [django_secret_key, db_pass, field_encryption_key, field_blind_index_key, file_encryption_key, oidc_rsa_private_key, grafana_jwt_private_key, redis_password, email_password, coffre_cle_publique]
     volumes:
       - media_volume:/app/media
     networks: [back, db, front]
@@ -635,7 +675,7 @@ services:
     volumes:
       - ./monitoring/prometheus/prometheus.114.yml:/etc/prometheus/prometheus.114.yml:ro
       - prometheus_data:/prometheus
-    networks: [monitoring, back]         # back : scrape de backend:8000/metrics
+    networks: [monitoring, back, coffre]   # back : scrape de backend:8000/metrics ; coffre : coffre-fort:8010/metrics
 
   alertmanager:
     <<: *service-supervision
@@ -804,6 +844,11 @@ secrets:
   oidc_rsa_private_key: { file: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/cles/oidc_rsa_private_key" }
   grafana_jwt_private_key: { file: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/cles/grafana_jwt_private_key" }
   redis_password: { file: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/cles/redis_password" }
+  # Le coffre (scripts/114/preparer-coffre.sh). La clé privée n'est montée que dans coffre-fort.
+  # SA PERTE REND LE REGISTRE ILLISIBLE : elle part avec la sauvegarde de configuration (NAS).
+  coffre_cle_privee: { file: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/cles/coffre_cle_privee" }
+  coffre_cle_publique: { file: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/cles/coffre_cle_publique" }
+  coffre_jeton: { file: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/cles/coffre_jeton" }
   grafana_admin_password: { file: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/grafana_admin_password.txt" }
   pg_monitoring_password: { file: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/pg_monitoring_password.txt" }
   email_password:         { file: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/email_password.txt" }
@@ -837,6 +882,10 @@ networks:
   back:      { external: true, name: assista-back }
   db:        { external: true, name: assista-db }
   monitoring: { name: assista-monitoring }
+  # backend <-> coffre-fort (et Prometheus) uniquement ; interne : aucune sortie vers l'extérieur.
+  coffre:
+    name: assista-coffre
+    internal: true
   # ac_proxy <-> ac_grafana uniquement.
   grafana-proxy:
     name: assista-grafana-proxy
@@ -858,6 +907,8 @@ volumes:
   # par migrer-vers-compose.sh.
   fail2ban_data:          { external: true, name: ac_fail2ban_data }
   redis_data:             { external: true, name: ac_redis_data }
+  # Journal du coffre (une ligne par demande d'ouverture). Le backend n'y a pas accès.
+  coffre_journal:         { name: ac_coffre_journal }
   prometheus_data:        { name: ac_prometheus_data }
   alertmanager_data:      { name: ac_alertmanager_data }
   grafana_data:           { name: ac_grafana_data }

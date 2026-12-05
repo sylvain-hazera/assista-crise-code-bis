@@ -30,6 +30,7 @@ import difflib
 
 from .models import AdresseSimuleeInondation, Habitation
 from .secteurs_vulnerables import cle_d_adresse
+from .coffre import Scelle
 
 #: En deçà, deux adresses ne se ressemblent pas assez pour être proposées l'une pour l'autre.
 RESSEMBLANCE_MIN = 0.72
@@ -132,7 +133,12 @@ class Releve:
         de son adresse (les fiches saisies avant le rattachement). None si on ne la retrouve pas."""
         if personne.adresse_ban_id and personne.adresse_ban_id in self.par_ban:
             return self.par_ban[personne.adresse_ban_id]
-        cle = cle_d_adresse(personne.adresse)
+        adresse = personne.__dict__.get("adresse")
+        if isinstance(adresse, Scelle):
+            # Restée scellée (core/coffre.py) : la carte ouverte à tous les acteurs ne situe une
+            # fiche que par son lien ; le texte ne s'ouvre que pour les personnes habilitées.
+            return None
+        cle = cle_d_adresse(adresse)
         return self.par_cle.get(cle) if cle else None
 
     def chercher(self, texte: str) -> list:
@@ -159,6 +165,12 @@ class Releve:
     @staticmethod
     def _proposition(adresse, exacte: bool) -> dict:
         return {"ban_id": adresse.ban_id, "adresse": adresse.adresse, "exacte": exacte}
+
+
+def non_rattachees(personnes, releve: Releve) -> list:
+    """Les fiches qu'aucun lien ne rattache à une adresse du relevé : les seules dont il faut
+    ouvrir l'adresse au coffre pour la retrouver par son texte."""
+    return [p for p in personnes if not (p.adresse_ban_id and p.adresse_ban_id in releve.par_ban)]
 
 
 def etat_du_rattachement(personnes, releve: Releve) -> dict:

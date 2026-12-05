@@ -18,6 +18,7 @@ from .validators import (
 )
 from .crypto_fields import EncryptedTextField, EncryptedEmailField, EncryptedJSONField, blind_index
 from .file_crypto import get_encrypted_file_storage
+from .coffre import ScelleTextField, get_coffre_file_storage
 
 # Nom de fichier stocké = UUID : pas de collision, pas de fuite via le nom d'origine, pas de
 # dépassement de max_length (100). Une fonction par champ : upload_to doit être une fonction nommée
@@ -4769,19 +4770,20 @@ class StatutQualification(models.TextChoices):
 
 class PieceIdentiteReserve(EnvironmentScopedModel):
     """Permis ou pièce d'identité d'un candidat à une réserve en marque blanche (exigence
-    d'assurance du partenaire). Fichier chiffré au repos (core/file_crypto.py,
-    FILE_ENCRYPTION_KEY). Préfixe documents/ bloqué par proxy/nginx.conf : ne pas le changer
+    d'assurance du partenaire). Fichier scellé pour le coffre (core/coffre.py, 05/12/2026) : seul
+    le coffre rend la clé d'un fichier, sous plafond, dans un `coffre.contexte`. Les fichiers
+    antérieurs, chiffrés par FILE_ENCRYPTION_KEY (core/file_crypto.py), se relisent encore. Préfixe documents/ bloqué par proxy/nginx.conf : ne pas le changer
     sans ajouter le blocage correspondant."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     utilisateur = models.ForeignKey(User, on_delete=models.CASCADE, related_name="pieces_identite_reserve")
 
     permis_recto = models.FileField(
-        storage=get_encrypted_file_storage, upload_to=secure_document_path, max_length=255,
+        storage=get_coffre_file_storage, upload_to=secure_document_path, max_length=255,
         null=True, blank=True, validators=[validate_identity_document_file],
     )
     permis_verso = models.FileField(
-        storage=get_encrypted_file_storage, upload_to=secure_document_path, max_length=255,
+        storage=get_coffre_file_storage, upload_to=secure_document_path, max_length=255,
         null=True, blank=True, validators=[validate_identity_document_file],
     )
 
@@ -8520,7 +8522,10 @@ class ModeConsentementVulnerabilite(models.TextChoices):
 class PersonneVulnerable(EnvironmentScopedModel):
     """Registre communal des personnes vulnérables (art. L121-6-1 du CASF), permanent, radié par
     actif=False. Donnée très sensible : accès uniquement via core/vulnerabilites.py.
-    Identifiants chiffrés."""
+    Identifiants scellés pour le coffre (core/coffre.py, 05/12/2026) : nom, prénom, adresse,
+    téléphones, aidant et demandeur ne se relisent qu'en passant par coffre.ouvrir(), sous les
+    plafonds du coffre. `adresse_ban_id` reste chiffré par le backend : la carte et la
+    simulation d'inondation en ont besoin sans ouvrir de fiche, et il ne nomme personne."""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
 
     institution_declarante = models.ForeignKey(
@@ -8538,27 +8543,27 @@ class PersonneVulnerable(EnvironmentScopedModel):
         help_text="Quartier/secteur optionnel (catalogue Zone de l'institution déclarante).",
     )
 
-    nom = EncryptedTextField()
-    prenom = EncryptedTextField()
-    adresse = EncryptedTextField()
+    nom = ScelleTextField()
+    prenom = ScelleTextField()
+    adresse = ScelleTextField()
     #: Identifiant de cette adresse dans la Base Adresse Nationale, quand la fiche a été
     #: rattachée à une adresse de la commune (core/rattachement_adresses.py). Chiffré comme
     #: l'adresse : il la désigne aussi sûrement qu'elle. Vide = adresse libre, non rattachée.
     adresse_ban_id = EncryptedTextField(null=True, blank=True)
-    telephone = EncryptedTextField(null=True, blank=True)
+    telephone = ScelleTextField(null=True, blank=True)
 
     categories = models.ManyToManyField(
         TypeVulnerabilite, related_name="personnes", blank=True,
         help_text="Catégories fonctionnelles cochées -- voir TypeVulnerabilite.__doc__ (jamais de diagnostic).",
     )
 
-    contact_aidant_nom = EncryptedTextField(null=True, blank=True)
-    contact_aidant_telephone = EncryptedTextField(null=True, blank=True)
+    contact_aidant_nom = ScelleTextField(null=True, blank=True)
+    contact_aidant_telephone = ScelleTextField(null=True, blank=True)
 
     mode_consentement = models.CharField(
         max_length=30, choices=ModeConsentementVulnerabilite.choices,
     )
-    demandeur_consentement = EncryptedTextField(
+    demandeur_consentement = ScelleTextField(
         max_length=255, blank=True,
         help_text="Texte libre (pas de FK) : souvent un tiers non-institutionnel (voisin, CCAS "
                    "cité par son nom) -- une FK obligerait à créer un faux contact institutionnel.",

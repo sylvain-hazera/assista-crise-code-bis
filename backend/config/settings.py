@@ -77,6 +77,19 @@ if SECRET_KEY == _DEV_FALLBACK_SECRET_KEY and not (DEBUG or _RUNNING_TESTS):
         "publique. En dev : ./scripts/init-secrets.sh (ajoute SECRET_KEY au .env) ou DEBUG=True."
     )
 
+# Le coffre (05/12/2026, core/coffre.py et coffre_fort/) : registre des personnes vulnérables et
+# pièces d'identité scellés pour un service à part, seul à détenir la clé privée.
+# - Production : clé publique (sceller) + adresse et jeton du coffre (demander l'ouverture).
+# - Postes de développement et tests : la clé privée sur place, le coffre tourne en mémoire.
+# - Rien de configuré (satellites) : ces champs restent chiffrés comme avant (Fernet).
+COFFRE_CLE_PUBLIQUE = env_secret('COFFRE_CLE_PUBLIQUE', '')
+COFFRE_URL = os.environ.get('COFFRE_URL', '')
+COFFRE_JETON = env_secret('COFFRE_JETON', '')
+COFFRE_CLE_PRIVEE = env_secret('COFFRE_CLE_PRIVEE', '')
+if _RUNNING_TESTS and not COFFRE_CLE_PUBLIQUE:
+    from coffre_fort.noyau import nouvelle_paire as _nouvelle_paire_coffre
+    COFFRE_CLE_PRIVEE, COFFRE_CLE_PUBLIQUE = _nouvelle_paire_coffre()
+
 
 ALLOWED_HOSTS = [
     'localhost', '172.16.1.114', '127.0.0.1',

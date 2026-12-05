@@ -12,6 +12,7 @@ Ce qui est vérifié ici tient en une phrase : **il faut DEUX actes**, celui de 
 (la désignation) et celui de la personne (l'engagement au secret), et aucun des deux ne vaut
 sans l'autre.
 """
+from core import coffre
 import pytest
 from django.test import RequestFactory
 from django.utils import timezone
@@ -255,7 +256,9 @@ class TestPersonneVulnerableViewSet:
         assert response.status_code == 201, response.data
         personne = PersonneVulnerable.objects.get(pk=response.data["id"])
         assert personne.institution_declarante_id == mairie.id
-        assert personne.nom == "Dupont"  # déchiffré transparemment à la lecture ORM
+        assert isinstance(personne.nom, coffre.Scelle)   # scellé : illisible sans le coffre
+        coffre.ouvrir([personne], motif="test")
+        assert personne.nom == "Dupont"
 
     def test_lecture_fermee_tant_que_lengagement_nest_pas_signe(self, create_user, mairie, maire):
         """La liste doit être vide, et non pas partiellement filtrée : tant que l'engagement
@@ -644,7 +647,9 @@ class TestEditionPdfDuRegistre:
         self._inscrire(mairie, "arnaud", zone=centre)
         self._inscrire(mairie, "Martin", zone=bourg)
 
-        groupes = lignes_du_registre(PersonneVulnerable.objects.filter(institution_declarante=mairie))
+        fiches = list(PersonneVulnerable.objects.filter(institution_declarante=mairie))
+        coffre.ouvrir(fiches, motif="test")   # la vue PDF ouvre le registre avant de le mettre en page
+        groupes = lignes_du_registre(fiches)
 
         assert [quartier for quartier, _ in groupes] == ["bourg", "Centre", SANS_QUARTIER]
         assert [fiche["nom"] for fiche in groupes[1][1]] == ["arnaud Jeanne", "Zola Jeanne"]
@@ -903,6 +908,7 @@ class TestRattachementAuxAdresses:
         assert client.post(f"/api/personnes-vulnerables/{proche.id}/rattacher/", {"ban_id": "38185_0001_00012"},
                            format="json").status_code == 200
         proche.refresh_from_db()
+        coffre.ouvrir([proche], motif="test")
         assert proche.adresse_ban_id == "38185_0001_00012" and proche.adresse == "12 rue de l Eglize"   # texte non réécrit
         assert client.post(f"/api/personnes-vulnerables/{proche.id}/rattacher/", {"ban_id": "inconnu"}, format="json").status_code == 400
         client.post(f"/api/personnes-vulnerables/{proche.id}/rattacher/", {"ban_id": ""}, format="json")

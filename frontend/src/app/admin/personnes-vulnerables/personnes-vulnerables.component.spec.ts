@@ -1,7 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { HttpTestingController } from '@angular/common/http/testing';
 
-import { PersonnesVulnerablesComponent } from './personnes-vulnerables.component';
+import { PersonnesVulnerablesComponent, messageCoffre } from './personnes-vulnerables.component';
 import { fournisseursDeTest } from '../../testing/test-providers';
 import { environment } from '../../../environments/environment';
 import { EtatRegistreVulnerables } from '../../shared/models/habilitation-registre.model';
@@ -150,5 +150,18 @@ describe('PersonnesVulnerablesComponent — édition du registre', () => {
 
       expect(fixture.componentInstance.rattachement).toBeNull();
     });
+  });
+});
+
+describe('messageCoffre', () => {
+  it('reprend le message du serveur quand le coffre refuse ou manque', () => {
+    expect(messageCoffre({ status: 429, error: { detail: 'Réessayez dans 12 min.' } })).toBe('Réessayez dans 12 min.');
+    expect(messageCoffre({ status: 503, error: null })).toContain('PDF imprimé');
+    expect(messageCoffre({ status: 429, error: new Blob() })).toContain('Plafond');
+  });
+
+  it("laisse les autres erreurs au message de l'écran", () => {
+    expect(messageCoffre({ status: 403, error: { detail: 'non' } })).toBeNull();
+    expect(messageCoffre({ status: 500 })).toBeNull();
   });
 });

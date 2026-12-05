@@ -8,6 +8,18 @@ import { EtatRegistreVulnerables } from '../../shared/models/habilitation-regist
 import { PersonneVulnerableModalComponent } from './personne-vulnerable-modal/personne-vulnerable-modal.component';
 import { EngagementSecretModalComponent } from './engagement-secret-modal/engagement-secret-modal.component';
 
+/** Le coffre (05/12/2026) : noms et adresses du registre ne s'ouvrent que par lui. 429 : son
+ *  plafond horaire de lecture est atteint ; 503 : il ne répond pas. Le message du serveur dit
+ *  quoi faire (attendre, ou se servir du PDF imprimé). Le PDF arrive en Blob : message fixe. */
+export function messageCoffre(err: { status?: number; error?: unknown }): string | null {
+  if (err?.status !== 429 && err?.status !== 503) return null;
+  const detail = (err.error as { detail?: unknown } | null)?.detail;
+  if (typeof detail === 'string' && detail) return detail;
+  return err.status === 429
+    ? 'Plafond de lecture des données protégées atteint pour cette heure. Réessayez plus tard.'
+    : 'Le coffre des données protégées ne répond pas : le PDF imprimé du registre reste la copie de secours.';
+}
+
 /**
  * Registre communal des personnes vulnérables (recensement PCS, voir PersonneVulnerable côté
  * backend).
@@ -97,8 +109,8 @@ export class PersonnesVulnerablesComponent implements OnInit {
         this.isLoading = false;
         if (this.peutEcrire) this.chargerRattachement();
       },
-      error: () => {
-        this.errorMessage = 'Impossible de charger le registre des personnes vulnérables.';
+      error: (err) => {
+        this.errorMessage = messageCoffre(err) ?? 'Impossible de charger le registre des personnes vulnérables.';
         this.isLoading = false;
       },
     });
@@ -241,9 +253,10 @@ export class PersonnesVulnerablesComponent implements OnInit {
         lien.click();
         URL.revokeObjectURL(url);
       },
-      error: () => {
+      error: (err) => {
         this.editionEnCours = false;
-        this.errorMessage = "Impossible d'éditer le registre. Vérifiez que vous êtes toujours désigné pour le tenir.";
+        this.errorMessage = messageCoffre(err)
+          ?? "Impossible d'éditer le registre. Vérifiez que vous êtes toujours désigné pour le tenir.";
       },
     });
   }

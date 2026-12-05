@@ -833,3 +833,53 @@ tests:
             exp_annotations:
               summary: "The host security probe has stopped"
               description: "scripts/114/sonde-securite.sh no longer runs (systemctl --user status sonde-securite.timer): shells in containers and outbound traffic are no longer watched."
+
+  - name: the vault goes down
+    interval: 1m
+    input_series:
+      - series: 'up{job="coffre", instance="coffre-fort:8010"}'
+        values: '1 1 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: VaultDown
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: VaultDown
+        exp_alerts:
+          - exp_labels: { severity: critical, job: coffre, instance: "coffre-fort:8010" }
+            exp_annotations:
+              summary: "The vault is down: the vulnerable people register cannot be read"
+              description: "ac_coffre_fort does not answer. Names and addresses of the register return 503; the map still shows linked records. docker logs ac_coffre_fort; docker compose -f docker-compose.114.yml up -d coffre-fort."
+
+  - name: the vault refuses and counts
+    interval: 1m
+    input_series:
+      - series: 'coffre_refus_total'
+        values: '0 0 0 2 2'
+      - series: 'coffre_fiches_derniere_heure'
+        values: '100 6000 6000 6000 6000'
+      - series: 'coffre_plafond_global'
+        values: '10000x4'
+      - series: 'coffre_fichiers_derniere_heure'
+        values: '3x4'
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: VaultMassOpening
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: VaultRefusedOpenings
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "The vault refused 2 request(s) over its hourly ceiling"
+              description: "Someone tried to read more of the register than allowed. Normal use never reaches the ceilings: check the vault journal (docker exec ac_coffre_fort tail /journal/coffre.jsonl) and the audit trail."
+      - eval_time: 2m
+        alertname: VaultMassOpening
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "6k register records opened in the last hour"
+              description: "Over half the vault's global hourly ceiling. Check who opens what in the vault journal (docker exec ac_coffre_fort tail /journal/coffre.jsonl)."
+      - eval_time: 4m
+        alertname: VaultIdentityFilesMass
+        exp_alerts: []
