@@ -14684,3 +14684,126 @@ def _poser_empreintes(sender, instance, **kwargs):
 for _nom in JETONS_CHIFFRES:
     models.signals.pre_save.connect(_poser_empreintes, sender=globals()[_nom],
                                     dispatch_uid=f"empreinte-jeton-{_nom}")
+
+
+class EvenementPCS(models.TextChoices):
+    PRE_ALERTE = "PRE_ALERTE", "Pré-alerte"
+    ACTIVATION = "ACTIVATION", "Activation du plan"
+    SUIVI = "SUIVI", "Suivi"
+
+
+class ServicePartenairePCS(models.TextChoices):
+    SIDPC = "SIDPC", "SIDPC / cabinet du préfet"
+    PERMANENCE = "PERMANENCE", "Permanence"
+    COD = "COD", "COD (centre opérationnel départemental)"
+    CODIS = "CODIS", "CODIS"
+    CORG = "CORG", "CORG (gendarmerie)"
+    CIC = "CIC", "CIC (police)"
+    AUTRE = "AUTRE", "Autre"
+
+
+class ContactActivationPCS(EnvironmentScopedModel):
+    """Une adresse de la fiche d'un partenaire (préfecture, SDIS, gendarmerie…), prévenue
+    automatiquement quand une commune de son secteur se met en pré-alerte, active son plan
+    communal de sauvegarde ou le fait évoluer (05/12/2026, core/diffusion_pcs.py).
+
+    La fiche appartient au partenaire : avec un compte, il tient ses adresses. Les communes
+    complètent ce qu'il n'a pas mis -- ou, sans compte, la remplissent pour toutes les communes du
+    secteur. Une adresse saisie par le partenaire (`ajoutee_par_institution` vide) ne se modifie
+    pas depuis une mairie. Adresse chiffrée : jamais cherchée en SQL, comparée par son empreinte."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    institution = models.ForeignKey(Institution, on_delete=models.CASCADE, related_name="contacts_activation_pcs")
+    service = models.CharField(max_length=12, choices=ServicePartenairePCS.choices, default=ServicePartenairePCS.AUTRE)
+    #: Précision libre : « Cabinet – bureau de la sécurité civile », « CODIS 42 »…
+    libelle = models.CharField(max_length=120, blank=True, default="")
+    email = EncryptedEmailField()
+    email_bidx = models.CharField(max_length=64, db_index=True, default="")
+    pre_alerte = models.BooleanField(default=True)
+    activation = models.BooleanField(default=True)
+    #: Points de situation, post-urgence, direction des opérations, fin de crise.
+    suivi = models.BooleanField(default=True)
+    actif = models.BooleanField(default=True)
+    #: La commune qui a complété la fiche ; vide = le partenaire lui-même.
+    ajoutee_par_institution = models.ForeignKey(Institution, on_delete=models.SET_NULL, null=True, blank=True,
+                                                related_name="+")
+    cree_par = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    cree_le = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["service", "cree_le"]
+
+    def save(self, *args, **kwargs):
+        from .crypto_fields import blind_index
+        self.email = (self.email or "").strip().lower()
+        self.email_bidx = blind_index(self.email)
+        super().save(*args, **kwargs)
+
+    def recoit(self, evenement):
+        return self.actif and {EvenementPCS.PRE_ALERTE: self.pre_alerte, EvenementPCS.ACTIVATION: self.activation,
+                               EvenementPCS.SUIVI: self.suivi}.get(evenement, False)
+
+
+class EnvoiActivationPCS(EnvironmentScopedModel):
+    """Un message automatique parti vers une adresse (05/12/2026). Une même nouvelle ne part
+    qu'une fois à la même adresse (empreinte), qu'elle vienne de la fiche du partenaire ou de
+    l'annuaire de la commune. Porte le jeton des deux liens du message : « bien reçu » et
+    « suivre en ligne » (créer son compte), qui ne conditionnent jamais l'envoi."""
+
+    class Statut(models.TextChoices):
+        ENVOYE = "ENVOYE", "Envoyé"
+        ECHEC = "ECHEC", "Échec"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    crise = models.ForeignKey("Crisis", on_delete=models.CASCADE, related_name="envois_activation_pcs")
+    commune = models.ForeignKey(Institution, on_delete=models.CASCADE, related_name="+")
+    #: Le partenaire prévenu (fiche trouvée ou créée) ; vide pour une adresse d'annuaire sans fiche.
+    destinataire = models.ForeignKey(Institution, on_delete=models.SET_NULL, null=True, blank=True,
+                                     related_name="activations_pcs_recues")
+    destinataire_nom = models.CharField(max_length=255, blank=True, default="")
+    #: Pour une adresse d'annuaire : quel genre de partenaire (prefecture, sdis, gendarmerie, sous_pref).
+    genre = models.CharField(max_length=20, blank=True, default="")
+    contact = models.ForeignKey(ContactActivationPCS, on_delete=models.SET_NULL, null=True, blank=True, related_name="envois")
+    interlocuteur = models.ForeignKey("InterlocuteurAlertePCS", on_delete=models.SET_NULL, null=True, blank=True,
+                                      related_name="+")
+    email = EncryptedEmailField()
+    email_bidx = models.CharField(max_length=64, default="")
+    evenement = models.CharField(max_length=12, choices=EvenementPCS.choices)
+    #: Ce qui est annoncé, en clair : « Pré-alerte », « Point de situation n° 3 », « Fin de crise »…
+    detail = models.CharField(max_length=200, blank=True, default="")
+    cle = models.CharField(max_length=120)
+    jeton = models.CharField(max_length=64, unique=True)
+    statut = models.CharField(max_length=6, choices=Statut.choices, default=Statut.ENVOYE)
+    envoye_le = models.DateTimeField(auto_now_add=True)
+    accuse_le = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-envoye_le"]
+        constraints = [models.UniqueConstraint(fields=["crise", "commune", "cle", "email_bidx"],
+                                               name="envoi_activation_pcs_unique")]
+
+
+class OuvertureCOD(EnvironmentScopedModel):
+    """Le centre opérationnel départemental d'une préfecture est ouvert (05/12/2026). Tant
+    qu'une ouverture n'est pas fermée, les adresses « COD » de la fiche de la préfecture
+    reçoivent les activations de PCS ; fermé, elles ne reçoivent rien, et les autres adresses
+    de la fiche (SIDPC, permanence…) continuent comme avant. Une ligne par ouverture : l'historique
+    dit quand le COD a tourné."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    institution = models.ForeignKey(Institution, on_delete=models.CASCADE, related_name="ouvertures_cod")
+    ouvert_le = models.DateTimeField(default=timezone.now)
+    ouvert_par = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    ferme_le = models.DateTimeField(null=True, blank=True)
+    ferme_par = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+
+    class Meta:
+        ordering = ["-ouvert_le"]
+        constraints = [models.UniqueConstraint(fields=["institution"], condition=models.Q(ferme_le__isnull=True),
+                                               name="une_ouverture_cod_en_cours")]
+
+    @classmethod
+    def en_cours(cls, institution):
+        if institution is None:
+            return None
+        return cls.objects.filter(institution=institution, ferme_le__isnull=True).first()

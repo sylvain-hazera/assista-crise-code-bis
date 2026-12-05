@@ -1,0 +1,17 @@
+.page { min-height: 100vh; background: var(--ac-surface-2, #f3f5f5); padding: 1.5rem 1rem 3rem; display: flex; justify-content: center; }
+.carte { max-width: 34rem; width: 100%; background: var(--ac-surface, #fff); border-radius: 12px; box-shadow: 0 6px 24px rgba(0, 0, 0, .07); padding: 1.75rem; }
+.sur-titre { margin: 0; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; color: var(--ac-text-muted, #5b6670); }
+h1 { font-size: 1.3rem; margin: .25rem 0; text-wrap: balance; }
+h2 { font-size: 1rem; margin: 0 0 .5rem; }
+.sous, .aide { color: var(--ac-text-muted, #5b6670); font-size: .9rem; }
+.bloc { margin-top: 1.25rem; padding-top: 1.25rem; border-top: 1px solid var(--bordure, #dfe6e7); }
+.ok { color: var(--ac-green-text, #136c3a); }
+.erreur { color: var(--danger, #b91c1c); margin-top: 1rem; }
+form { display: flex; flex-direction: column; gap: .6rem; }
+label { display: flex; flex-direction: column; gap: .2rem; font-size: .85rem; }
+input { padding: .5rem; border: 1px solid var(--ac-border-strong, #cfd6d8); border-radius: 6px; font: inherit; }
+button { padding: .55rem 1rem; border-radius: 6px; border: 1px solid var(--ac-primary, #0e7490); background: var(--ac-surface, #fff);
+  color: var(--ac-primary, #0e7490); cursor: pointer; font: inherit; align-self: flex-start;
+  &:disabled { opacity: .5; cursor: not-allowed; }
+  &:focus-visible { outline: 2px solid var(--ac-primary, #0e7490); outline-offset: 2px; } }
+.principal { background: var(--ac-primary, #0e7490); color: #fff; }

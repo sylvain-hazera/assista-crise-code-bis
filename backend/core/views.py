@@ -3794,6 +3794,14 @@ class CrisisViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
             preparer_checklist_pcs(crise, institution_pcs)
         except Exception:
             logger.exception("Échec de préparation de la checklist PCS/PICS pour la crise %s.", crise.id)
+            institution_pcs = None
+        # Les partenaires abonnés (SDIS, préfecture, gendarmerie…) sont prévenus de l'activation
+        # (05/12/2026, core/diffusion_pcs.py) : déclarer la crise vaut activation du plan.
+        if institution_pcs is not None:
+            from .diffusion_pcs import annoncer
+            from .models import EvenementPCS
+            annoncer(crise, institution_pcs, EvenementPCS.ACTIVATION, "Activation du plan",
+                     "ACTIVATION:declaration", auteur=self.request.user)
 
     def perform_update(self, serializer):
         """Décision utilisateur du 2026-09-18 : un utilisateur d'une collectivité ne peut pas
@@ -3995,6 +4003,13 @@ class CrisisViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
             request, crise, f"Crise clôturée : {crise.name}",
             f"La crise « {crise.name} » a été clôturée par {user.email}.",
         )
+        # Les partenaires déjà prévenus d'une activation sur cette crise apprennent sa fin
+        # (05/12/2026, core/diffusion_pcs.py).
+        from .diffusion_pcs import annoncer
+        from .models import EnvoiActivationPCS, EvenementPCS, Institution as _Institution
+        communes = EnvoiActivationPCS.objects.filter(crise=crise).values_list("commune_id", flat=True).distinct()
+        for commune in _Institution.objects.filter(pk__in=list(communes)).select_related("type"):
+            annoncer(crise, commune, EvenementPCS.SUIVI, "Fin de crise", "SUIVI:fin", auteur=user)
 
         return Response({"status": "ok", "end_date": crise.end_date})
 
@@ -14574,7 +14589,9 @@ class AccountActivationView(generics.GenericAPIView):
         # UserViewSet.institution_suggestion/confirmer_institution/creer_mon_institution),
         # avec le rôle de son choix plutôt qu'un rôle deviné. Idempotent (find_... ne modifie
         # rien côté utilisateur) : un second clic ne duplique rien.
-        if not already_enabled and getattr(user, 'type', None) == UserRole.LOCAL_AUTHORITY:
+        # Compte déjà rattaché à la création (invitation, lien d'un message d'activation de PCS) :
+        # rien à chercher, et pas d'alerte « sans institution » (05/12/2026).
+        if not already_enabled and getattr(user, 'type', None) == UserRole.LOCAL_AUTHORITY and not user.institution_id:
             matched_institution = find_institution_for_pending_user(user, request)
             audit_log(
                 request=request,

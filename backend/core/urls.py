@@ -10,6 +10,9 @@ from .views_connexion import (
     SecondFacteurCodesSecoursView, SecondFacteurConfirmerView, SecondFacteurEnvoyerCodeView,
     SecondFacteurEtatView, SecondFacteurPreparerView, SecondFacteurRetirerView,
 )
+from .views_activations_pcs import (
+    ActivationPCSView, ActivationsPCSView, CODView, SuiviPCSBienRecuView, SuiviPCSCompteView, SuiviPCSPublicView,
+)
 from .views_application import (
     AccuserNotificationsView, AppareilCollectiviteView, AppareilPerduView, AppareilsCollectiviteView, CoffreEffaceView,
     MesMobilisationsView, MesNotificationsView, MonAppareilView, MonCoffreView, RadioParInternetView, RepondreIndisponibleView,
@@ -561,6 +564,12 @@ urlpatterns = [
     path('mon-coffre/efface/', CoffreEffaceView.as_view(), name='mon_coffre_efface'),
     path('radio-par-internet/', RadioParInternetView.as_view(), name='radio_par_internet'),
     path('appareils-collectivite/', AppareilsCollectiviteView.as_view(), name='appareils_collectivite'),
+    path('activations-pcs/', ActivationsPCSView.as_view(), name='activations_pcs'),
+    path('activations-pcs/cod/', CODView.as_view(), name='activation_pcs_cod'),
+    path('activations-pcs/<uuid:pk>/', ActivationPCSView.as_view(), name='activation_pcs'),
+    path('suivi-pcs/<str:jeton>/', SuiviPCSPublicView.as_view(), name='suivi_pcs'),
+    path('suivi-pcs/<str:jeton>/bien-recu/', SuiviPCSBienRecuView.as_view(), name='suivi_pcs_bien_recu'),
+    path('suivi-pcs/<str:jeton>/compte/', SuiviPCSCompteView.as_view(), name='suivi_pcs_compte'),
     path('appareils-collectivite/<uuid:pk>/', AppareilCollectiviteView.as_view(), name='appareil_collectivite'),
     path('appareils-collectivite/<uuid:pk>/perdu/', AppareilPerduView.as_view(), name='appareil_perdu'),
     path('mes-notifications/', MesNotificationsView.as_view(), name='mes_notifications'),

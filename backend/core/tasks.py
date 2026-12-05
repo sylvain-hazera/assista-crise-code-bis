@@ -338,3 +338,10 @@ def envoyer_campagne_invitation_task(campagne_id: str, institution_ids: list):
               commentaire=(f"Campagne « Rejoindre votre collectivité » par {campagne.connecteur_libelle} : "
                            f"{campagne.envoyees} envoyée(s), {campagne.echecs} échec(s), "
                            f"{campagne.sans_adresse} sans adresse, {campagne.deja_membres} déjà présente(s)"))
+
+
+@shared_task(acks_late=True, time_limit=600, soft_time_limit=570)
+def diffuser_activation_pcs_task(crise_id, commune_id, evenement, detail, cle, auteur_id=None):
+    """Pré-alerte, activation ou suivi d'un PCS : prévient les partenaires abonnés (core/diffusion_pcs.py)."""
+    from .diffusion_pcs import diffuser
+    return diffuser(crise_id, commune_id, evenement, detail, cle, auteur_id)

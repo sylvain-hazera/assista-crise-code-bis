@@ -37,6 +37,8 @@ from .models import (
     ActionCellule, DecisionCellule, EtatCellule, InjectExercice, MesureRetex, PointSituation, PosteCellule,
     RecueilFaits, SituationEnvisageable,
 )
+from .diffusion_pcs import annoncer
+from .models import EvenementPCS
 from .permissions import get_active_environment
 from .views_cellule import _crise, _mc, _nom, institution_de_la_cellule
 
@@ -109,6 +111,14 @@ class EtatCelluleViewSet(viewsets.GenericViewSet):
                     texte += " La préfecture doit être informée de l'activation du plan (CGCT, art. L2212-4)."
                     _preparer_liste_a_prevenir(crise, institution)
                 _mc(request, institution, crise, texte, importance="IMPORTANTE", lien=etat)
+                # Partenaires abonnés prévenus (05/12/2026, core/diffusion_pcs.py).
+                evenement, detail = {
+                    EtatCellule.Posture.VIGILANCE: (EvenementPCS.PRE_ALERTE, "Pré-alerte"),
+                    EtatCellule.Posture.ACTIVE: (EvenementPCS.ACTIVATION, "Activation du plan"),
+                    EtatCellule.Posture.POST_URGENCE: (EvenementPCS.SUIVI, "Post-urgence"),
+                }[posture]
+                annoncer(crise, institution, evenement, detail, f"{evenement}:{maintenant.isoformat()}",
+                         auteur=request.user)
         if dos:
             if dos not in EtatCellule.Dos.values:
                 raise ValidationError({"error": "Direction des opérations : MAIRE ou PREFET."})
@@ -121,6 +131,10 @@ class EtatCelluleViewSet(viewsets.GenericViewSet):
                          "sauvegarde sur la commune." if dos == EtatCellule.Dos.PREFET
                          else "Le maire reprend la direction des opérations de secours.")
                 _mc(request, institution, crise, texte, importance="CRITIQUE", lien=etat)
+                annoncer(crise, institution, EvenementPCS.SUIVI,
+                         "Le préfet prend la direction des opérations" if dos == EtatCellule.Dos.PREFET
+                         else "Le maire reprend la direction des opérations",
+                         f"SUIVI:dos:{maintenant.isoformat()}", auteur=request.user)
         if request.data.get("prefecture_informee") and not etat.prefecture_informee_le:
             etat.prefecture_informee_le = parse_datetime(request.data.get("prefecture_informee_le") or "") or maintenant
             etat.save()

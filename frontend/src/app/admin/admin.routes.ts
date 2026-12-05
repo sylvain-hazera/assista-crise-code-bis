@@ -101,6 +101,7 @@ export const ADMIN_ROUTES: Routes = [
   // APK « Pilotage » (01/12/2026) : jamais publique, téléchargée ici par les institutions.
   { path: 'plan-emplacements', loadComponent: () => import('./plan-emplacements/plan-emplacements.component').then(m => m.PlanEmplacementsComponent), canActivate: [institutionalEffectiveGuard] },
   { path: 'application-pilotage', loadComponent: () => import('./application-pilotage/application-pilotage.component').then(m => m.ApplicationPilotageComponent), canActivate: [institutionalEffectiveGuard] },
+  { path: 'activations-pcs', loadComponent: () => import('./activations-pcs/activations-pcs.component').then(m => m.ActivationsPcsComponent), canActivate: [institutionalEffectiveGuard] },
   { path: 'tablettes-pilotage', loadComponent: () => import('./tablettes-pilotage/tablettes-pilotage.component').then(m => m.TablettesPilotageComponent), canActivate: [institutionalEffectiveGuard] },
   { path: 'carte-radio', loadComponent: () => import('./carte-radio/carte-radio.component').then(m => m.CarteRadioComponent), canActivate: [radioGuard] },
   // Les pages ci-dessous passent de `institutionalEffectiveGuard` a `radioGuard` : le critere

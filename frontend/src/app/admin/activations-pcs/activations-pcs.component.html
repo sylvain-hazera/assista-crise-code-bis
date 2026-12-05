@@ -1,0 +1,154 @@
+<div class="page-header">
+  <h2>Activations de PCS</h2>
+  <p class="page-hint">
+    Quand une commune se met en pré-alerte, active son plan communal de sauvegarde ou le fait évoluer (point de situation,
+    post-urgence, direction des opérations, fin de crise), un point de situation daté part automatiquement aux adresses
+    ci-dessous, en parallèle de l'appel de la commune. Rien ne part pour une crise d'essai ni en démonstration.
+  </p>
+</div>
+
+<!-- Tableau d'adresses, partagé par les deux vues. -->
+<ng-template #tableau let-contacts>
+  <div class="tableau">
+    <table>
+      <thead>
+        <tr><th>Service</th><th>Adresse</th><th>Saisie par</th><th>Pré-alerte</th><th>Activation</th><th>Suivi</th><th>En service</th><th></th></tr>
+      </thead>
+      <tbody>
+        @for (c of contacts; track c.id) {
+          <tr [class.inactif]="!c.actif">
+            <td>{{ c.service_libelle }}@if (c.libelle) { <small class="detail">{{ c.libelle }}</small> }</td>
+            <td class="email">{{ c.email }}</td>
+            <td>
+              @if (c.par_le_partenaire) { <span class="tenue">le service</span> } @else { {{ c.ajoutee_par }} }
+            </td>
+            @for (champ of ['pre_alerte', 'activation', 'suivi', 'actif']; track champ) {
+              <td><input type="checkbox" [checked]="c[champ]" [disabled]="!c.modifiable" (change)="basculer(c, $any(champ))"
+                         [attr.aria-label]="champ + ' : ' + c.email"></td>
+            }
+            <td class="actions">
+              @if (c.modifiable) { <button type="button" class="btn-danger sm" (click)="retirer(c)">Retirer</button> }
+              @else { <span class="verrou" title="Saisie par le service lui-même ou une autre commune">non modifiable</span> }
+            </td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  </div>
+</ng-template>
+
+<!-- Formulaire d'ajout, partagé. -->
+<ng-template #ajout let-cle="cle" let-services="services">
+  <form class="ajout" (ngSubmit)="ajouter(cle)">
+    <label>Service
+      <select [name]="'service-' + cle" [(ngModel)]="formulaire(cle).service">
+        @for (s of services; track s[0]) { <option [value]="s[0]">{{ s[1] }}</option> }
+      </select>
+    </label>
+    <label>Précision <input [name]="'libelle-' + cle" [(ngModel)]="formulaire(cle).libelle" placeholder="Bureau sécurité civile…" maxlength="120"></label>
+    <label>Adresse <input [name]="'email-' + cle" type="email" required [(ngModel)]="formulaire(cle).email" placeholder="adresse@service.fr"></label>
+    <fieldset>
+      <legend>Prévenir de</legend>
+      <label class="case"><input type="checkbox" [name]="'pa-' + cle" [(ngModel)]="formulaire(cle).pre_alerte"> pré-alerte</label>
+      <label class="case"><input type="checkbox" [name]="'ac-' + cle" [(ngModel)]="formulaire(cle).activation"> activation</label>
+      <label class="case"><input type="checkbox" [name]="'su-' + cle" [(ngModel)]="formulaire(cle).suivi"> suivi</label>
+    </fieldset>
+    <button type="submit" class="btn-primary" [disabled]="enCours() || !formulaire(cle).email.trim()">Ajouter</button>
+  </form>
+</ng-template>
+
+
+<!-- État du COD de la préfecture : bascule réservée à la préfecture, ou aux communes si elle n'a pas de compte. -->
+<ng-template #bandeauCod let-cod let-peut="peut">
+  <div class="cod" [class.ouvert]="cod.ouvert" role="status">
+    <div>
+      <p class="cod-etat">
+        @if (cod.ouvert) { <b>COD ouvert</b> depuis le {{ cod.ouvert_le | date:'dd/MM à HH:mm' }}@if (cod.ouvert_par) { par {{ cod.ouvert_par }} } }
+        @else { <b>COD fermé</b>@if (cod.ferme_le) { depuis le {{ cod.ferme_le | date:'dd/MM à HH:mm' }} } }
+      </p>
+      <p class="aide">
+        Les adresses « COD » ({{ cod.adresses_cod }}) ne reçoivent les activations que COD ouvert ; les autres adresses
+        reçoivent toujours.@if (!cod.adresses_cod) { Ajoutez une adresse au service « COD » pour qu'elle serve. }
+      </p>
+    </div>
+    @if (peut) {
+      @if (cod.ouvert) {
+        <button type="button" class="btn-secondary" (click)="basculerCOD(false)" [disabled]="enCours()">Fermer le COD</button>
+      } @else {
+        <button type="button" class="btn-danger" (click)="basculerCOD(true)" [disabled]="enCours()">Ouvrir le COD</button>
+      }
+    }
+  </div>
+</ng-template>
+
+@if (partenaire(); as p) {
+  @if (p.cod) { <ng-container *ngTemplateOutlet="bandeauCod; context: { $implicit: p.cod, peut: true }"></ng-container> }
+  <p class="secteur">
+    Secteur de {{ p.institution }} :
+    @if (p.secteur.nom) { <strong>{{ p.secteur.nom }}</strong> <span class="niveau">{{ p.secteur.niveau_libelle }}</span> }
+    @else { <strong>non renseigné</strong> — complétez la commune du siège pour recevoir les activations. }
+  </p>
+  <section>
+    <h3>Vos adresses</h3>
+    <p class="aide">Les communes peuvent compléter votre fiche ; en modifiant une adresse qu'elles ont ajoutée, vous la
+      reprenez à votre compte et elles ne peuvent plus y toucher.</p>
+    @if (p.contacts.length) { <ng-container *ngTemplateOutlet="tableau; context: { $implicit: p.contacts }"></ng-container> }
+    @else { <p class="etat">Aucune adresse : personne n'est prévenu pour l'instant.</p> }
+    <ng-container *ngTemplateOutlet="ajout; context: { cle: 'moi', services: p.services }"></ng-container>
+  </section>
+  <section>
+    <h3>Dernières activations reçues</h3>
+    <ng-container *ngTemplateOutlet="historique; context: { $implicit: p.historique, accuses: false }"></ng-container>
+  </section>
+}
+
+@if (commune(); as c) {
+  <p class="aide">Les fiches des partenaires de votre département. Un partenaire inscrit tient ses adresses ; vous
+    complétez ce qu'il n'a pas mis, et ce que vous ajoutez sert aussi aux autres communes du département. Tant qu'une
+    fiche n'a aucune adresse, c'est le contact de votre annuaire de crise qui est prévenu.</p>
+  @for (f of c.fiches; track f.genre) {
+    <section class="fiche">
+      <h3>
+        {{ f.institution?.nom || f.libelle }}
+        @if (f.institution?.a_un_compte) { <span class="badge compte">inscrit</span> }
+        @else if (f.fiche) { <span class="badge">sans compte</span> }
+      </h3>
+      @if (f.cod) { <ng-container *ngTemplateOutlet="bandeauCod; context: { $implicit: f.cod, peut: f.peut_basculer_cod }"></ng-container> }
+      @if (f.contacts.length) { <ng-container *ngTemplateOutlet="tableau; context: { $implicit: f.contacts }"></ng-container> }
+      @if (f.annuaire.length) {
+        <p class="annuaire" [class.remplace]="!f.annuaire_utilise">
+          Annuaire de crise :
+          @for (a of f.annuaire; track a.email) { <span>{{ a.organisme || a.nom }} &lt;{{ a.email }}&gt;</span> }
+          — @if (f.annuaire_utilise) { prévenu par défaut. } @else { remplacé par les adresses de la fiche. }
+        </p>
+      } @else if (!f.contacts.length) {
+        <p class="etat">Personne n'est prévenu : ajoutez une adresse.</p>
+      }
+      @if (f.fiche) { <ng-container *ngTemplateOutlet="ajout; context: { cle: f.genre, services: c.services }"></ng-container> }
+      @else { <p class="aide">Les adresses de la sous-préfecture se tiennent dans votre annuaire de crise.</p> }
+    </section>
+  }
+  <section>
+    <h3>Derniers messages partis</h3>
+    <ng-container *ngTemplateOutlet="historique; context: { $implicit: c.historique, accuses: true }"></ng-container>
+  </section>
+}
+
+<ng-template #historique let-liste let-accuses="accuses">
+  @if (!liste.length) { <p class="etat">Rien pour l'instant.</p> }
+  @else {
+    <ul class="historique">
+      @for (h of liste; track $index) {
+        <li>
+          <span class="date">{{ h.envoye_le | date:'dd/MM/yyyy HH:mm' }}</span>
+          <span class="pastille" [attr.data-evenement]="h.evenement">{{ libelleEvenement(h.evenement) }}</span>
+          <strong>{{ h.qui }}</strong> — {{ h.detail }} <small>({{ h.crise }})</small>
+          @if (accuses) { <small class="accuse">{{ h.accuses }}/{{ h.adresses }} accusé(s) de réception</small> }
+        </li>
+      }
+    </ul>
+  }
+</ng-template>
+
+@if (info()) { <p class="info" role="status">{{ info() }}</p> }
+@if (erreur()) { <p class="erreur" role="alert">{{ erreur() }}</p> }

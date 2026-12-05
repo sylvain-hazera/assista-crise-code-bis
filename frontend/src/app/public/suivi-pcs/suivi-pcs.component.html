@@ -1,0 +1,47 @@
+<main class="page">
+  <section class="carte">
+    @if (introuvable()) {
+      <h1>Lien inconnu</h1>
+      <p class="sous">Ce lien ne correspond à aucun message. Vérifiez qu'il a été copié en entier.</p>
+    } @else if (message(); as m) {
+      <p class="sur-titre">{{ m.destinataire }}</p>
+      <h1>{{ m.commune }} — {{ m.detail }}</h1>
+      <p class="sous">{{ m.crise }} · message du {{ m.envoye_le | date:'dd/MM/yyyy à HH:mm' }}</p>
+
+      <div class="bloc">
+        @if (m.accuse_le) {
+          <p class="ok">Réception confirmée le {{ m.accuse_le | date:'dd/MM à HH:mm' }}. La commune le voit dans sa main courante.</p>
+        } @else {
+          <button type="button" class="principal" (click)="bienRecu()" [disabled]="enCours()">Bien reçu</button>
+          <p class="aide">La commune verra que son message est arrivé.</p>
+        }
+      </div>
+
+      <div class="bloc">
+        <h2>Suivre la crise en ligne</h2>
+        @if (compteCree(); as c) {
+          <p class="ok">Compte créé. Ouvrez le message d'activation envoyé à cette adresse pour le confirmer.</p>
+          @if (!c.rattache) {
+            <p class="aide">Votre adresse n'est pas une adresse de service public : un administrateur confirmera votre
+              rattachement à {{ c.institution }} avant que vous voyiez la crise.</p>
+          }
+        } @else if (m.compte_existant) {
+          <p>Un compte existe déjà pour cette adresse. <a routerLink="/login">Connectez-vous</a> pour suivre la crise.</p>
+        } @else if (m.peut_creer_compte) {
+          <p class="aide">Avec un compte, {{ m.destinataire }} suit en ligne les crises des communes de son secteur et tient
+            elle-même les adresses à prévenir.</p>
+          <form (ngSubmit)="creerCompte()">
+            <label>Prénom <input name="prenom" [(ngModel)]="prenom" required autocomplete="given-name"></label>
+            <label>Nom <input name="nom" [(ngModel)]="nom" required autocomplete="family-name"></label>
+            <button type="submit" [disabled]="enCours() || !prenom.trim() || !nom.trim()">Créer mon compte</button>
+          </form>
+        } @else {
+          <p class="aide">Ce message ne désigne pas de service auquel rattacher un compte.</p>
+        }
+      </div>
+      @if (erreur()) { <p class="erreur" role="alert">{{ erreur() }}</p> }
+    } @else {
+      <p class="sous">Lecture du message…</p>
+    }
+  </section>
+</main>

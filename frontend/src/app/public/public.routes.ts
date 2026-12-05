@@ -94,6 +94,11 @@ export const PUBLIC_ROUTES: Routes = [
         loadComponent: () => import('./codis/carte-codis.component').then(m => m.CarteCodisComponent)
       },
       {
+        // Lien des messages automatiques d'activation de PCS (05/12/2026, core/diffusion_pcs.py).
+        path: 'suivi-pcs/:jeton',
+        loadComponent: () => import('./suivi-pcs/suivi-pcs.component').then(m => m.SuiviPcsComponent)
+      },
+      {
         path: 'confirmation-pcs/:token',
         loadComponent: () => import('./confirmation-pcs/confirmation-pcs.component')
           .then(m => m.ConfirmationPcsComponent)
