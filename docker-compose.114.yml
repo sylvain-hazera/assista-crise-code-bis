@@ -497,75 +497,9 @@ services:
       timeout: 5s
       retries: 12
 
-  # ------------------------------------------------------------------ Matrix / Element
-  synapse:
-    # Matrix arrêté le 24/11/2026 : ne démarre plus avec le reste (docker compose --profile matrix
-    # up -d le relance, volumes intacts).
-    profiles: ["matrix"]
-    <<: *service
-    image: matrixdotorg/synapse:latest
-    container_name: ac_synapse
-    env_file:
-      - { path: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/synapse.env", format: raw }
-    volumes:
-      - matrix_synapse_data:/data
-      - /home/sylvain/matrix-synapse-modules:/modules:ro
-    networks: [back, matrix-db]
-    depends_on: [synapse-db]
-
-  synapse-db:
-    # Matrix arrêté le 24/11/2026 : ne démarre plus avec le reste (docker compose --profile matrix
-    # up -d le relance, volumes intacts).
-    profiles: ["matrix"]
-    <<: *service
-    image: postgres:15
-    container_name: ac_synapse_db
-    env_file:
-      - { path: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/synapse-db.env", format: raw }
-    volumes:
-      - matrix_synapse_db_data:/var/lib/postgresql/data
-    networks: [matrix-db]
-
-  mas:
-    # Matrix arrêté le 24/11/2026 : ne démarre plus avec le reste (docker compose --profile matrix
-    # up -d le relance, volumes intacts).
-    profiles: ["matrix"]
-    <<: *service
-    image: ghcr.io/element-hq/matrix-authentication-service:latest
-    container_name: ac_mas
-    command: ["server", "-c", "/data/config.yaml"]
-    ports: ["172.16.1.114:8086:8080"]
-    volumes:
-      - matrix_mas_data:/data
-    networks: [matrix-db, back]
-    depends_on: [synapse-db]
-
-  element-web:
-    # Matrix arrêté le 24/11/2026 : ne démarre plus avec le reste (docker compose --profile matrix
-    # up -d le relance, volumes intacts).
-    profiles: ["matrix"]
-    <<: *service
-    image: vectorim/element-web:latest
-    container_name: ac_element_web
-    ports: ["172.16.1.114:8082:80"]
-    volumes:
-      - /home/sylvain/element-web-config-114/config.json:/app/config.json:ro
-    networks: [back]
-
-  matrix-bridge:
-    # Matrix arrêté le 24/11/2026 : ne démarre plus avec le reste (docker compose --profile matrix
-    # up -d le relance, volumes intacts).
-    profiles: ["matrix"]
-    <<: *service
-    image: assista-crise-matrix-bridge:prod
-    build: ./matrix-bridge
-    container_name: ac_matrix_bridge
-    env_file:
-      - { path: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/matrix-bridge.env", format: raw }
-    volumes:
-      - matrix_bridge_data:/data
-    networks: [back]
-    depends_on: [synapse, backend]
+  # Matrix / Element : retiré le 05/12/2026 (arrêté depuis le 24/11). Les volumes synapse, base
+  # synapse et MAS sont archivés chiffrés sur le NAS (assita-backup/<hôte>/matrix-archive/) ; le
+  # code reste dans l'historique git. matrix_bridge_data reste : le backend y lit encore /data.
 
   # ------------------------------------------------------------------ réseaux mesh (LoRa)
   # Ponts MeshCore (01/12/2026) : UN service pour tous les compagnons. Le superviseur lit la page
@@ -902,7 +836,6 @@ networks:
   front:     { external: true, name: assista-front }
   back:      { external: true, name: assista-back }
   db:        { external: true, name: assista-db }
-  matrix-db: { external: true, name: assista-matrix-db }
   monitoring: { name: assista-monitoring }
   # ac_proxy <-> ac_grafana uniquement.
   grafana-proxy:
@@ -914,9 +847,6 @@ volumes:
   postgres_data:          { external: true, name: assista-crise_postgres_data }
   media_volume:           { external: true, name: assista-crise_media_volume }
   matrix_bridge_data:     { external: true, name: matrix_bridge_data_114 }
-  matrix_mas_data:        { external: true, name: matrix_mas_data_114 }
-  matrix_synapse_data:    { external: true, name: matrix_synapse_data_114 }
-  matrix_synapse_db_data: { external: true, name: matrix_synapse_db_data }
   proxy_nginx_logs:       { external: true, name: proxy_nginx_logs }
   ssh_journal_logs:       { external: true, name: ssh_journal_logs }
   waf_modsec_logs:        { external: true, name: waf_modsec_logs }

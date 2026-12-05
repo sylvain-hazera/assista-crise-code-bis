@@ -1,0 +1,32 @@
+# Base de test de pytest et des vérifications de migrations sur .114 (05/12/2026).
+# Lancée à la main le 12/11/2026, hors de tout fichier compose ; déclarée ici pour être tracée et
+# durcie comme le reste. Les tests tournent dans des conteneurs jetables de l'image du backend
+# branchés sur ac-mig-net (DB_HOST=ac_mig_db). Aucun port publié : joignable de ce seul réseau.
+# N'y mettre que des données de test ou de démonstration, jamais une copie de la production.
+#
+#   docker compose -f docker-compose.tests.yml up -d
+name: assista-tests
+
+services:
+  mig-db:
+    image: postgis/postgis:15-3.3
+    container_name: ac_mig_db
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      # Identifiants de test, sans valeur hors de ce réseau isolé.
+      - POSTGRES_DB=assista-db
+      - POSTGRES_USER=assista
+      - POSTGRES_PASSWORD=assista
+    volumes:
+      - mig_db_data:/var/lib/postgresql/data
+    networks: [mig]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+networks:
+  mig: { external: true, name: ac-mig-net }
+
+volumes:
+  mig_db_data: { name: ac_mig_db_data }
