@@ -33,7 +33,8 @@ def _redis():
         return None
     if _client is None:
         import redis
-        _client = redis.Redis.from_url(url, socket_timeout=0.5, socket_connect_timeout=0.5)
+        from config.redis_auth import url_redis
+        _client = redis.Redis.from_url(url_redis(url), socket_timeout=0.5, socket_connect_timeout=0.5)
     return _client
 
 

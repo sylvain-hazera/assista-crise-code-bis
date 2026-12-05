@@ -21,6 +21,14 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
+# Fichiers statiques rassemblés à la construction (05/12/2026) : en production le conteneur tourne
+# en lecture seule (read_only du compose), entrypoint.sh ne peut plus les écrire au démarrage. Les
+# valeurs ci-dessous ne servent qu'à charger les réglages, aucune n'atteint l'image finale.
+RUN SECRET_KEY=construction DB_PASS=construction DB_USER=construction \
+    FIELD_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= FIELD_BLIND_INDEX_KEY=construction \
+    FILE_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
+    python manage.py collectstatic --noinput -v 0
+
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 

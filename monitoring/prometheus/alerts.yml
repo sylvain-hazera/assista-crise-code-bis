@@ -495,3 +495,55 @@ groups:
         annotations:
           summary: "The Meteo-France API key expires in {{ $value | printf \"%.0f\" }} days"
           description: "Generate a new key on portail-api.meteofrance.fr and replace the meteofrance_cle_api secret."
+
+  # Intrusion and data theft (05/12/2026, after the Gironde Numerique breach: a webshell, then
+  # 374 GB taken over several days without anyone noticing). Business side: the audit trail,
+  # read per account (core/metrics.py, SecuriteCollector). Host side: scripts/114/sonde-securite.sh
+  # (user systemd timer, every minute), read through the node-exporter textfile collector.
+  - name: security
+    rules:
+      # Thresholds from 14 days of production (05/12/2026): at most 471 personal records, 2
+      # downloads and 627 traced requests for one account in 15 minutes.
+      - alert: MassReadOfPersonalRecords
+        expr: assista_securite_fiches_personnes_max_15m > 1500
+        labels: { severity: warning }
+        annotations:
+          summary: "One account received {{ $value }} personal records in 15 minutes"
+          description: "Far above normal use. Find the account on the audit trail page (last 15 minutes, sorted by account) and check it is a real person doing real work; otherwise disable it."
+
+      - alert: MassDownloads
+        expr: assista_securite_telechargements_max_15m > 15
+        labels: { severity: warning }
+        annotations:
+          summary: "One account made {{ $value }} downloads or exports in 15 minutes"
+          description: "Documents, PDFs or exports pulled in bulk. Check the account on the audit trail page (actions Telechargement and Export)."
+
+      - alert: AccountAtRobotPace
+        expr: assista_securite_requetes_max_15m > 2500
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "One account made {{ $value }} requests in 15 minutes"
+          description: "No person clicks that fast: a script is using a personal account's token. Check the account and its IP addresses on the audit trail page."
+
+      - alert: ShellInContainer
+        expr: max by (name) (assista_conteneur_processus_suspects) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "A shell or network tool is running in {{ $labels.name }}"
+          description: "These containers never start one by themselves. If nobody on the team ran docker exec just now, treat it as an intrusion: docker top {{ $labels.name }}, then stop the container."
+
+      - alert: HostOutboundTrafficUnusual
+        expr: increase(assista_hote_octets_emis_total[1h]) > 10e9 or increase(assista_hote_octets_emis_total[6h]) > 30e9
+        labels: { severity: warning }
+        annotations:
+          summary: "The server sent {{ $value | humanize1024 }}B recently"
+          description: "Normal is under 1 GB per hour (nightly backups to the NAS included). Look at which container sends (docker stats, nethogs) before assuming a crisis surge."
+
+      - alert: SecurityProbeMissing
+        expr: absent(assista_sonde_securite_derniere_execution_secondes) or time() - assista_sonde_securite_derniere_execution_secondes > 600
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "The host security probe has stopped"
+          description: "scripts/114/sonde-securite.sh no longer runs (systemctl --user status sonde-securite.timer): shells in containers and outbound traffic are no longer watched."

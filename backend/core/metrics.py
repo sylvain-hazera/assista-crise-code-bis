@@ -424,10 +424,75 @@ class SatelliteCollector(Collector):
         yield attente
 
 
+class SecuriteCollector(Collector):
+    """Collecte massive de données (05/12/2026, après l'attaque de Gironde Numérique : 374 Go
+    sortis en plusieurs jours sans que personne ne le voie).
+
+    Lu dans la main courante des 15 dernières minutes, compte par compte, sans jamais exposer le
+    compte lui-même (labels bornés) : seulement le plus gros lecteur. Pour savoir qui, la page
+    Main courante, filtrée sur la période.
+
+    - `assista_securite_fiches_personnes_max_15m` : fiches de personnes renvoyées (listes,
+      fiches, exports) au compte qui en a reçu le plus ;
+    - `assista_securite_telechargements_max_15m` : téléchargements et exports du même genre ;
+    - `assista_securite_requetes_max_15m` : requêtes tracées, quel qu'en soit l'objet -- un
+      rythme qu'aucune personne n'atteint à la main.
+
+    Comptes de service exclus (ponts radio, satellites) : ils lisent en boucle par nature."""
+
+    # Fiches qui portent des personnes ou leurs coordonnées (objet_type de la main courante).
+    TYPES_PERSONNES = ("User", "PersonneVulnerable", "Offer", "Request", "Information",
+                       "ContactInstitution", "InterlocuteurAlertePCS", "Habitation",
+                       "QualificationMembre", "delegationgestion-personnes", "ma_fiche_benevole")
+
+    def describe(self):
+        return []
+
+    def collect(self):
+        try:
+            yield from self._lectures()
+        except Exception:
+            logger.exception("Could not collect security metrics")
+
+    @classmethod
+    def _lectures(cls):
+        from datetime import timedelta
+
+        from django.db.models import F, Func, IntegerField, Q, Sum
+        from django.db.models.functions import Coalesce
+
+        from .models import AuditLog
+
+        depuis = timezone.now() - timedelta(minutes=15)
+        cardinal = Coalesce(Func(F("objets_ids"), function="cardinality", output_field=IntegerField()), 0)
+        par_compte = (AuditLog.objects
+                      .filter(environment="PROD", date_action__gte=depuis, compte_systeme=False,
+                              utilisateur__isnull=False)
+                      .values("utilisateur")
+                      .annotate(fiches=Coalesce(Sum(cardinal, filter=Q(objet_type__in=cls.TYPES_PERSONNES)), 0),
+                                telechargements=Count("id", filter=Q(action__code__in=("TELECHARGEMENT", "EXPORT"))),
+                                requetes=Count("id")))
+        # Une ligne par compte actif dans le quart d'heure : quelques dizaines, le maximum se prend ici.
+        lignes = list(par_compte)
+        maxima = {cle: max((ligne[cle] for ligne in lignes), default=0)
+                  for cle in ("fiches", "telechargements", "requetes")}
+        for nom, cle, aide in (
+                ("assista_securite_fiches_personnes_max_15m", "fiches",
+                 "Personal records returned to the busiest account over the last 15 minutes"),
+                ("assista_securite_telechargements_max_15m", "telechargements",
+                 "Downloads and exports by the busiest account over the last 15 minutes"),
+                ("assista_securite_requetes_max_15m", "requetes",
+                 "Traced requests by the busiest account over the last 15 minutes")):
+            jauge = GaugeMetricFamily(nom, aide)
+            jauge.add_metric([], maxima[cle] or 0)
+            yield jauge
+
+
 # Source unique des collecteurs personnalisés : `register()` les met dans le registre global, et
 # `metrics_view` dans le registre neuf du mode multi-processus. Les deux DOIVENT lire la même
 # liste — voir le commentaire de metrics_view.
-COLLECTEURS = (BusinessStateCollector, MeshStateCollector, VeilleCollector, SatelliteCollector)
+COLLECTEURS = (BusinessStateCollector, MeshStateCollector, VeilleCollector, SatelliteCollector,
+               SecuriteCollector)
 
 
 def register():

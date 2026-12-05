@@ -25,8 +25,12 @@ x-logging: &logging
     driver: json-file
     options: { max-size: "10m", max-file: "3" }
 
+# no-new-privileges (05/12/2026) : un processus ne gagne jamais de droits en lançant un binaire
+# setuid (su, mount, passwd...) -- le chemin « webshell puis root via binaire SUID » de l'attaque
+# de Gironde Numérique (décembre 2026). Sans effet sur gosu/su-exec, qui baissent les droits.
 x-service: &service
   restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
   <<: *logging
 
 # Pile de supervision : `always` et non `unless-stopped`. La nuance n'est pas cosmétique --
@@ -37,7 +41,17 @@ x-service: &service
 # devrait prévenir qui manque -- donc elle ne doit pas pouvoir dépendre d'un geste manuel oublié.
 x-service-supervision: &service-supervision
   restart: always
+  security_opt: ["no-new-privileges:true"]
   <<: *logging
+
+# Conteneurs de l'image du backend (05/12/2026) : système de fichiers en lecture seule (aucun
+# webshell ni outil déposé, code inaltérable), /tmp en mémoire, aucune capacité Linux (ils
+# tournent en appuser et n'écoutent que sur des ports > 1024). Ils n'écrivent que dans leurs
+# volumes (media, mqtt, /data). Les fichiers statiques sont rassemblés à la construction.
+x-backend-durci: &backend-durci
+  read_only: true
+  cap_drop: [ALL]
+  tmpfs: ["/tmp:size=1g"]
 
 services:
   # ------------------------------------------------------------------ point d'entrée public
@@ -163,13 +177,24 @@ services:
     networks: [front]
 
   backend:
-    <<: *service
+    <<: [*service, *backend-durci]
     image: assista-crise-backend:prod
     build: ./backend
     container_name: ac_backend
     env_file:
       - { path: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/backend.env", format: raw }
     environment:
+      # Clés et mots de passe lus dans des fichiers (secrets Docker), plus dans l'environnement :
+      # ils ne fuient ni par une page d'erreur, ni par l'environnement d'un processus enfant.
+      - SECRET_KEY_FILE=/run/secrets/django_secret_key
+      - DB_PASS_FILE=/run/secrets/db_pass
+      - FIELD_ENCRYPTION_KEY_FILE=/run/secrets/field_encryption_key
+      - FIELD_BLIND_INDEX_KEY_FILE=/run/secrets/field_blind_index_key
+      - FILE_ENCRYPTION_KEY_FILE=/run/secrets/file_encryption_key
+      - OIDC_RSA_PRIVATE_KEY_FILE=/run/secrets/oidc_rsa_private_key
+      - GRAFANA_JWT_PRIVATE_KEY_FILE=/run/secrets/grafana_jwt_private_key
+      - EMAIL_HOST_PASSWORD_FILE=/run/secrets/email_password
+      - REDIS_PASSWORD_FILE=/run/secrets/redis_password
       # Dossier où Django écrit les comptes du broker MQTT (core/mqtt_comptes.py). Pas un secret,
       # donc déclaré ici plutôt que dans backend.env (hors dépôt).
       - MQTT_COMPTES_DIR=/var/lib/assista/mqtt
@@ -198,7 +223,8 @@ services:
     # vapid_prive : clé (PEM, P-256) qui signe les notifications poussées vers les applications
     # web installées (core/web_push.py) ; le backend en tire la clé publique donnée au navigateur.
     secrets: [mqtt_exporter_password, mqtt_pont_password, mqtt_passerelle1_password, meteofrance_cle_api,
-              openweathermap_cle_api, signature_satellites_web, vapid_prive]
+              openweathermap_cle_api, signature_satellites_web, vapid_prive,
+              django_secret_key, db_pass, field_encryption_key, field_blind_index_key, file_encryption_key, oidc_rsa_private_key, grafana_jwt_private_key, redis_password, email_password]
     volumes:
       - media_volume:/app/media
       - matrix_bridge_data:/data          # jeton du bot Matrix, partagé avec matrix-bridge
@@ -216,7 +242,7 @@ services:
   # qui le prévient de ce qui le concerne. Hors gunicorn : des milliers de connexions qui dorment
   # y coûtent quelques Ko chacune. Même image que le backend.
   sonnette:
-    <<: *service
+    <<: [*service, *backend-durci]
     image: assista-crise-backend:prod
     container_name: ac_sonnette
     entrypoint: ["uvicorn"]
@@ -227,7 +253,19 @@ services:
     env_file:
       - { path: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/backend.env", format: raw }
     environment:
+      # Clés et mots de passe lus dans des fichiers (secrets Docker), plus dans l'environnement :
+      # ils ne fuient ni par une page d'erreur, ni par l'environnement d'un processus enfant.
+      - SECRET_KEY_FILE=/run/secrets/django_secret_key
+      - DB_PASS_FILE=/run/secrets/db_pass
+      - FIELD_ENCRYPTION_KEY_FILE=/run/secrets/field_encryption_key
+      - FIELD_BLIND_INDEX_KEY_FILE=/run/secrets/field_blind_index_key
+      - FILE_ENCRYPTION_KEY_FILE=/run/secrets/file_encryption_key
+      - OIDC_RSA_PRIVATE_KEY_FILE=/run/secrets/oidc_rsa_private_key
+      - GRAFANA_JWT_PRIVATE_KEY_FILE=/run/secrets/grafana_jwt_private_key
+      - EMAIL_HOST_PASSWORD_FILE=/run/secrets/email_password
+      - REDIS_PASSWORD_FILE=/run/secrets/redis_password
       - SONNETTE_REDIS_URL=redis://redis:6379/2
+    secrets: [django_secret_key, db_pass, field_encryption_key, field_blind_index_key, file_encryption_key, oidc_rsa_private_key, grafana_jwt_private_key, redis_password, email_password]
     ulimits:
       nofile: { soft: 262144, hard: 262144 }
     sysctls:
@@ -243,7 +281,7 @@ services:
       redis: { condition: service_started }
 
   celery-worker:
-    <<: *service
+    <<: [*service, *backend-durci]
     image: assista-crise-backend:prod
     container_name: ac_celery_worker
     entrypoint: ["celery"]
@@ -255,9 +293,21 @@ services:
       - { path: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/backend.env", format: raw }
     # Les tâches aussi sonnent (notifications créées en tâche de fond, core/sonnette.py).
     environment:
+      # Clés et mots de passe lus dans des fichiers (secrets Docker), plus dans l'environnement :
+      # ils ne fuient ni par une page d'erreur, ni par l'environnement d'un processus enfant.
+      - SECRET_KEY_FILE=/run/secrets/django_secret_key
+      - DB_PASS_FILE=/run/secrets/db_pass
+      - FIELD_ENCRYPTION_KEY_FILE=/run/secrets/field_encryption_key
+      - FIELD_BLIND_INDEX_KEY_FILE=/run/secrets/field_blind_index_key
+      - FILE_ENCRYPTION_KEY_FILE=/run/secrets/file_encryption_key
+      - OIDC_RSA_PRIVATE_KEY_FILE=/run/secrets/oidc_rsa_private_key
+      - GRAFANA_JWT_PRIVATE_KEY_FILE=/run/secrets/grafana_jwt_private_key
+      - EMAIL_HOST_PASSWORD_FILE=/run/secrets/email_password
+      - REDIS_PASSWORD_FILE=/run/secrets/redis_password
       - SONNETTE_REDIS_URL=redis://redis:6379/2
     # Les notifications poussées partent d'ici (core/tasks.pousser_notification_task).
-    secrets: [vapid_prive]
+    secrets: [vapid_prive,
+              django_secret_key, db_pass, field_encryption_key, field_blind_index_key, file_encryption_key, oidc_rsa_private_key, grafana_jwt_private_key, redis_password, email_password]
     volumes:
       - media_volume:/app/media
       - matrix_bridge_data:/data
@@ -271,7 +321,7 @@ services:
   # processus, priorité processeur basse : il ne prend jamais la place des alertes et des
   # notifications, que celery-worker traite seul sur la file par défaut.
   celery-worker-lourd:
-    <<: *service
+    <<: [*service, *backend-durci]
     image: assista-crise-backend:prod
     container_name: ac_celery_worker_lourd
     entrypoint: ["celery"]
@@ -283,7 +333,19 @@ services:
       - { path: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/backend.env", format: raw }
     # Les tâches aussi sonnent (notifications créées en tâche de fond, core/sonnette.py).
     environment:
+      # Clés et mots de passe lus dans des fichiers (secrets Docker), plus dans l'environnement :
+      # ils ne fuient ni par une page d'erreur, ni par l'environnement d'un processus enfant.
+      - SECRET_KEY_FILE=/run/secrets/django_secret_key
+      - DB_PASS_FILE=/run/secrets/db_pass
+      - FIELD_ENCRYPTION_KEY_FILE=/run/secrets/field_encryption_key
+      - FIELD_BLIND_INDEX_KEY_FILE=/run/secrets/field_blind_index_key
+      - FILE_ENCRYPTION_KEY_FILE=/run/secrets/file_encryption_key
+      - OIDC_RSA_PRIVATE_KEY_FILE=/run/secrets/oidc_rsa_private_key
+      - GRAFANA_JWT_PRIVATE_KEY_FILE=/run/secrets/grafana_jwt_private_key
+      - EMAIL_HOST_PASSWORD_FILE=/run/secrets/email_password
+      - REDIS_PASSWORD_FILE=/run/secrets/redis_password
       - SONNETTE_REDIS_URL=redis://redis:6379/2
+    secrets: [django_secret_key, db_pass, field_encryption_key, field_blind_index_key, file_encryption_key, oidc_rsa_private_key, grafana_jwt_private_key, redis_password, email_password]
     volumes:
       - media_volume:/app/media
     networks: [back, db, front]
@@ -295,13 +357,26 @@ services:
   # la page « Brokers MQTT MeshCore ». Même image que le backend ; un seul exemplaire (deux
   # compteraient chaque observation deux fois). Attend seul qu'une source soit déclarée.
   observateurs-meshcore:
-    <<: *service
+    <<: [*service, *backend-durci]
     image: assista-crise-backend:prod
     container_name: ac_observateurs_meshcore
     entrypoint: ["python", "manage.py"]
     command: ["ingerer_observateurs_meshcore", "--service"]
     env_file:
       - { path: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/backend.env", format: raw }
+    environment:
+      # Clés et mots de passe lus dans des fichiers (secrets Docker), plus dans l'environnement :
+      # ils ne fuient ni par une page d'erreur, ni par l'environnement d'un processus enfant.
+      - SECRET_KEY_FILE=/run/secrets/django_secret_key
+      - DB_PASS_FILE=/run/secrets/db_pass
+      - FIELD_ENCRYPTION_KEY_FILE=/run/secrets/field_encryption_key
+      - FIELD_BLIND_INDEX_KEY_FILE=/run/secrets/field_blind_index_key
+      - FILE_ENCRYPTION_KEY_FILE=/run/secrets/file_encryption_key
+      - OIDC_RSA_PRIVATE_KEY_FILE=/run/secrets/oidc_rsa_private_key
+      - GRAFANA_JWT_PRIVATE_KEY_FILE=/run/secrets/grafana_jwt_private_key
+      - EMAIL_HOST_PASSWORD_FILE=/run/secrets/email_password
+      - REDIS_PASSWORD_FILE=/run/secrets/redis_password
+    secrets: [django_secret_key, db_pass, field_encryption_key, field_blind_index_key, file_encryption_key, oidc_rsa_private_key, grafana_jwt_private_key, redis_password, email_password]
     networks: [back, db, front]
     depends_on:
       db: { condition: service_healthy }
@@ -310,7 +385,7 @@ services:
   # minutes, analysée dès sa parution (core/orages.py). Même image que le backend ; la clé
   # Météo-France est le seul secret dont il a besoin.
   orages:
-    <<: *service
+    <<: [*service, *backend-durci]
     # Image d'analyse météo : celle du backend, plus pysteps, OpenCV et le décodeur radar BALTRAD
     # (backend/Dockerfile.meteo). Construite APRÈS celle du backend (scripts/114/deployer.sh).
     image: assista-crise-meteo:prod
@@ -320,9 +395,22 @@ services:
     command: ["analyser_orages", "--service"]
     env_file:
       - { path: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/backend.env", format: raw }
+    environment:
+      # Clés et mots de passe lus dans des fichiers (secrets Docker), plus dans l'environnement :
+      # ils ne fuient ni par une page d'erreur, ni par l'environnement d'un processus enfant.
+      - SECRET_KEY_FILE=/run/secrets/django_secret_key
+      - DB_PASS_FILE=/run/secrets/db_pass
+      - FIELD_ENCRYPTION_KEY_FILE=/run/secrets/field_encryption_key
+      - FIELD_BLIND_INDEX_KEY_FILE=/run/secrets/field_blind_index_key
+      - FILE_ENCRYPTION_KEY_FILE=/run/secrets/file_encryption_key
+      - OIDC_RSA_PRIVATE_KEY_FILE=/run/secrets/oidc_rsa_private_key
+      - GRAFANA_JWT_PRIVATE_KEY_FILE=/run/secrets/grafana_jwt_private_key
+      - EMAIL_HOST_PASSWORD_FILE=/run/secrets/email_password
+      - REDIS_PASSWORD_FILE=/run/secrets/redis_password
     # eumetsat_api : « clé:secret » du Data Store d'EUMETSAT, pour la foudre vue par satellite.
     # lsasaf_identifiants : « identifiant:mot de passe » du LSA SAF, pour les feux suivis par MTG.
-    secrets: [meteofrance_cle_api, eumetsat_api, lsasaf_identifiants]
+    secrets: [meteofrance_cle_api, eumetsat_api, lsasaf_identifiants,
+              django_secret_key, db_pass, field_encryption_key, field_blind_index_key, file_encryption_key, oidc_rsa_private_key, grafana_jwt_private_key, redis_password, email_password]
     networks: [back, db, front]
     depends_on:
       db: { condition: service_healthy }
@@ -330,13 +418,26 @@ services:
   # Impacts de foudre Blitzortung, À TITRE INDICATIF (19/11/2026) : relais MQTT public, affichés
   # dans la veille et sur la carte, jamais analysés ni annoncés (conditions de Blitzortung.org).
   blitzortung:
-    <<: *service
+    <<: [*service, *backend-durci]
     image: assista-crise-backend:prod
     container_name: ac_blitzortung
     entrypoint: ["python", "manage.py"]
     command: ["ecouter_blitzortung", "--service"]
     env_file:
       - { path: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/backend.env", format: raw }
+    environment:
+      # Clés et mots de passe lus dans des fichiers (secrets Docker), plus dans l'environnement :
+      # ils ne fuient ni par une page d'erreur, ni par l'environnement d'un processus enfant.
+      - SECRET_KEY_FILE=/run/secrets/django_secret_key
+      - DB_PASS_FILE=/run/secrets/db_pass
+      - FIELD_ENCRYPTION_KEY_FILE=/run/secrets/field_encryption_key
+      - FIELD_BLIND_INDEX_KEY_FILE=/run/secrets/field_blind_index_key
+      - FILE_ENCRYPTION_KEY_FILE=/run/secrets/file_encryption_key
+      - OIDC_RSA_PRIVATE_KEY_FILE=/run/secrets/oidc_rsa_private_key
+      - GRAFANA_JWT_PRIVATE_KEY_FILE=/run/secrets/grafana_jwt_private_key
+      - EMAIL_HOST_PASSWORD_FILE=/run/secrets/email_password
+      - REDIS_PASSWORD_FILE=/run/secrets/redis_password
+    secrets: [django_secret_key, db_pass, field_encryption_key, field_blind_index_key, file_encryption_key, oidc_rsa_private_key, grafana_jwt_private_key, redis_password, email_password]
     networks: [back, db, front]
     depends_on:
       db: { condition: service_healthy }
@@ -345,6 +446,14 @@ services:
     <<: *service
     image: redis:7-alpine
     container_name: ac_redis
+    # Mot de passe (05/12/2026) : écrit dans un fichier de configuration à l'intérieur du conteneur,
+    # jamais sur la ligne de commande (visible de tout l'hôte par ps). Le reste des réglages reste
+    # celui d'usine, comme avant (sauvegarde RDB dans /data).
+    entrypoint: ["sh", "-c"]
+    command:
+      - umask 077 && printf 'requirepass %s\n' "$$(cat /run/secrets/redis_password)" > /tmp/redis.conf
+        && chown redis /tmp/redis.conf && exec docker-entrypoint.sh redis-server /tmp/redis.conf
+    secrets: [redis_password]
     volumes:
       - redis_data:/data
     networks: [back]
@@ -750,6 +859,17 @@ services:
     networks: [monitoring]
 
 secrets:
+  # Clés et mots de passe des conteneurs du backend (05/12/2026), sortis de backend.env : un
+  # fichier chacun, propriétaire sylvain, groupe 10001 (appuser), mode 0440. Préparés par
+  # scripts/114/preparer-secrets-backend.sh.
+  django_secret_key: { file: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/cles/django_secret_key" }
+  db_pass: { file: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/cles/db_pass" }
+  field_encryption_key: { file: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/cles/field_encryption_key" }
+  field_blind_index_key: { file: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/cles/field_blind_index_key" }
+  file_encryption_key: { file: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/cles/file_encryption_key" }
+  oidc_rsa_private_key: { file: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/cles/oidc_rsa_private_key" }
+  grafana_jwt_private_key: { file: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/cles/grafana_jwt_private_key" }
+  redis_password: { file: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/cles/redis_password" }
   grafana_admin_password: { file: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/grafana_admin_password.txt" }
   pg_monitoring_password: { file: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/pg_monitoring_password.txt" }
   email_password:         { file: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/email_password.txt" }

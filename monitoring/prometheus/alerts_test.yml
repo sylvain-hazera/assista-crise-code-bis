@@ -725,3 +725,111 @@ tests:
             exp_annotations:
               summary: "https://x takes 7.5 s to answer"
               description: "The home page takes more than 5 seconds for 10 minutes, as a visitor would see it."
+
+  - name: one account harvesting personal records
+    interval: 1m
+    input_series:
+      - series: 'assista_securite_fiches_personnes_max_15m'
+        values: '0 2400x5'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: MassReadOfPersonalRecords
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "One account received 2400 personal records in 15 minutes"
+              description: "Far above normal use. Find the account on the audit trail page (last 15 minutes, sorted by account) and check it is a real person doing real work; otherwise disable it."
+
+  - name: normal work on personal records is not an alert
+    interval: 1m
+    input_series:   # the busiest 15 minutes of the last two weeks in production
+      - series: 'assista_securite_fiches_personnes_max_15m'
+        values: '471x20'
+      - series: 'assista_securite_telechargements_max_15m'
+        values: '2x20'
+      - series: 'assista_securite_requetes_max_15m'
+        values: '627x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: MassReadOfPersonalRecords
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: MassDownloads
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: AccountAtRobotPace
+        exp_alerts: []
+
+  - name: a script using a personal token
+    interval: 1m
+    input_series:
+      - series: 'assista_securite_requetes_max_15m'
+        values: '4000x10'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: AccountAtRobotPace
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: AccountAtRobotPace
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "One account made 4000 requests in 15 minutes"
+              description: "No person clicks that fast: a script is using a personal account's token. Check the account and its IP addresses on the audit trail page."
+
+  - name: a shell appears in the backend
+    interval: 1m
+    input_series:
+      - series: 'assista_conteneur_processus_suspects{name="ac_backend"}'
+        values: '0 0 1 1'
+      - series: 'assista_conteneur_processus_suspects{name="ac_proxy"}'
+        values: '0 0 0 0'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: ShellInContainer
+        exp_alerts:
+          - exp_labels: { severity: critical, name: ac_backend }
+            exp_annotations:
+              summary: "A shell or network tool is running in ac_backend"
+              description: "These containers never start one by themselves. If nobody on the team ran docker exec just now, treat it as an intrusion: docker top ac_backend, then stop the container."
+
+  - name: tens of gigabytes leaving the server
+    interval: 1m
+    input_series:   # 300 MB a minute = 18 GB an hour
+      - series: 'assista_hote_octets_emis_total{device="enp3s0"}'
+        values: '0+300000000x90'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: HostOutboundTrafficUnusual
+        exp_alerts: []
+      - eval_time: 61m
+        alertname: HostOutboundTrafficUnusual
+        exp_alerts:
+          - exp_labels: { severity: warning, device: enp3s0 }
+            exp_annotations:
+              summary: "The server sent 16.76GiB recently"
+              description: "Normal is under 1 GB per hour (nightly backups to the NAS included). Look at which container sends (docker stats, nethogs) before assuming a crisis surge."
+
+  - name: the nightly backup to the NAS is not a theft
+    interval: 1m
+    input_series:   # ~1.1 GB dump plus media and WAL, spread over the hour
+      - series: 'assista_hote_octets_emis_total{device="enp3s0"}'
+        values: '0+40000000x120'
+    alert_rule_test:
+      - eval_time: 120m
+        alertname: HostOutboundTrafficUnusual
+        exp_alerts: []
+
+  - name: the security probe stops
+    interval: 1m
+    input_series:
+      - series: 'assista_sonde_securite_derniere_execution_secondes'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: SecurityProbeMissing
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "The host security probe has stopped"
+              description: "scripts/114/sonde-securite.sh no longer runs (systemctl --user status sonde-securite.timer): shells in containers and outbound traffic are no longer watched."

@@ -5,6 +5,8 @@ from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
 
+from config.redis_auth import url_redis
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
@@ -22,10 +24,10 @@ _DEV_FALLBACK_SECRET_KEY = 'django-insecure-HSLgGBNlaGBJ4kyaracScLRPa3tFJhK6LOEb
 SECRET_KEY = env_secret('SECRET_KEY', _DEV_FALLBACK_SECRET_KEY)
 
 # Clés de chiffrement des données personnelles, sans valeur de repli (DOCUMENTATION.md, § 10.1).
-FIELD_ENCRYPTION_KEY = os.environ.get('FIELD_ENCRYPTION_KEY', '')
-FIELD_BLIND_INDEX_KEY = os.environ.get('FIELD_BLIND_INDEX_KEY', '')
+FIELD_ENCRYPTION_KEY = env_secret('FIELD_ENCRYPTION_KEY', '')
+FIELD_BLIND_INDEX_KEY = env_secret('FIELD_BLIND_INDEX_KEY', '')
 
-FILE_ENCRYPTION_KEY = os.environ.get('FILE_ENCRYPTION_KEY', '')
+FILE_ENCRYPTION_KEY = env_secret('FILE_ENCRYPTION_KEY', '')
 
 # email est chiffré : l'unicité exigée par auth.E003 porte sur User.email_bidx
 SILENCED_SYSTEM_CHECKS = ['auth.E003']
@@ -319,7 +321,7 @@ SERVER_URL = os.environ.get(
 OAUTH2_PROVIDER = {
     "OIDC_ENABLED": True,
     # PEM sur une ligne (\n littéraux) : un --env-file Docker n'accepte pas de valeur multiligne
-    "OIDC_RSA_PRIVATE_KEY": os.environ.get("OIDC_RSA_PRIVATE_KEY", "").replace("\\n", "\n"),
+    "OIDC_RSA_PRIVATE_KEY": env_secret("OIDC_RSA_PRIVATE_KEY", "").replace("\\n", "\n"),
     "OAUTH2_VALIDATOR_CLASS": "core.oidc.AssistaCriseOIDCValidator",
     # fixe : Synapse appelle /o/token/ via backend:8000, l'iss déduit du Host serait faux
     "OIDC_ISS_ENDPOINT": os.environ.get("OIDC_ISS_ENDPOINT", "https://www.assista-crise.fr/o"),
@@ -335,7 +337,7 @@ OAUTH2_PROVIDER = {
 
 # Clé privée des jetons de connexion à Grafana (core/grafana.py), PEM sur une ligne comme
 # OIDC_RSA_PRIVATE_KEY. Vide : la supervision dans l'admin répond 503, le reste fonctionne.
-GRAFANA_JWT_PRIVATE_KEY = os.environ.get("GRAFANA_JWT_PRIVATE_KEY", "").replace("\\n", "\n")
+GRAFANA_JWT_PRIVATE_KEY = env_secret("GRAFANA_JWT_PRIVATE_KEY", "").replace("\\n", "\n")
 
 # Dossier partagé avec le conteneur du broker MQTT, où Django écrit `passwd` et `acl`
 # (core/mqtt_comptes.py). Vide : les comptes restent administrables en base mais rien n'est
@@ -426,8 +428,9 @@ if not DEBUG:
 
 
 # Celery : simulation d'inondation, trop longue pour une requête HTTP (DOCUMENTATION.md, § 5.8)
-CELERY_BROKER_URL = os.environ.get('CELERY_BROKER_URL', 'redis://redis:6379/0')
-CELERY_RESULT_BACKEND = os.environ.get('CELERY_RESULT_BACKEND', 'redis://redis:6379/0')
+# Mot de passe de Redis ajouté par url_redis (config/redis_auth.py), jamais écrit dans l'adresse.
+CELERY_BROKER_URL = url_redis(os.environ.get('CELERY_BROKER_URL', 'redis://redis:6379/0'))
+CELERY_RESULT_BACKEND = url_redis(os.environ.get('CELERY_RESULT_BACKEND', 'redis://redis:6379/0'))
 CELERY_TASK_TIME_LIMIT = 600
 CELERY_TASK_SOFT_TIME_LIMIT = 540
 CELERY_TASK_ACKS_LATE = True  # une tâche interrompue (redéploiement) est relancée

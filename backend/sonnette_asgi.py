@@ -28,6 +28,7 @@ os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
 django.setup()
 
 import redis.asyncio as aioredis  # noqa: E402
+from config.redis_auth import url_redis  # noqa: E402
 from asgiref.sync import sync_to_async  # noqa: E402
 from django.db import close_old_connections  # noqa: E402
 from rest_framework_simplejwt.exceptions import TokenError  # noqa: E402
@@ -64,7 +65,7 @@ async def _noter_vu(uid):
         _vus.clear()
     try:
         if _lecture is None:
-            _lecture = aioredis.Redis.from_url(os.environ["SONNETTE_REDIS_URL"])
+            _lecture = aioredis.Redis.from_url(url_redis(os.environ["SONNETTE_REDIS_URL"]))
         await _lecture.set(f"sonnette-vu:{uid}", str(maintenant), ex=12 * 3600)
     except Exception:
         pass
@@ -76,7 +77,7 @@ async def _compteur_actuel(uid):
     global _lecture
     try:
         if _lecture is None:
-            _lecture = aioredis.Redis.from_url(os.environ["SONNETTE_REDIS_URL"])
+            _lecture = aioredis.Redis.from_url(url_redis(os.environ["SONNETTE_REDIS_URL"]))
         return int(await _lecture.get(f"sonnette-n:{uid}") or 0)
     except Exception:
         return None
@@ -87,7 +88,7 @@ async def _distribuer():
     personne visée. Se reconnecte seul si Redis redémarre."""
     while True:
         try:
-            client = aioredis.Redis.from_url(os.environ["SONNETTE_REDIS_URL"])
+            client = aioredis.Redis.from_url(url_redis(os.environ["SONNETTE_REDIS_URL"]))
             abonnement = client.pubsub(ignore_subscribe_messages=True)
             await abonnement.psubscribe(PREFIXE + "*")
             async for message in abonnement.listen():

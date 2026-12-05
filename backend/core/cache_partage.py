@@ -21,5 +21,6 @@ def cache():
         return cache_par_defaut
     if _partage is None:
         from django.core.cache.backends.redis import RedisCache
-        _partage = RedisCache(url, {"KEY_PREFIX": "assista", "TIMEOUT": 900})
+        from config.redis_auth import url_redis
+        _partage = RedisCache(url_redis(url), {"KEY_PREFIX": "assista", "TIMEOUT": 900})
     return _partage

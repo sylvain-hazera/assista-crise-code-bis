@@ -1,0 +1,9 @@
+# Sonde de sécurité de l'hôte (scripts/114/sonde-securite.sh). Installation :
+#   cp scripts/114/systemd/sonde-securite.* ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now sonde-securite.timer
+[Unit]
+Description=Sonde de securite Assista-Crise (trafic sortant, shells dans les conteneurs)
+
+[Service]
+Type=oneshot
+ExecStart=/home/sylvain/assista-crise-code-bis/scripts/114/sonde-securite.sh

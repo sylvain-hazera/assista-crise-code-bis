@@ -17,7 +17,11 @@ for f in grafana_admin_password pg_monitoring_password; do
 done
 
 # Mot de passe SMTP d'Alertmanager : le même compte no-reply@assista-crise.fr que l'application.
-grep '^EMAIL_HOST_PASSWORD=' "$D/backend.env" | cut -d= -f2- | tr -d '\n' > "$D/email_password.txt"
+# Depuis le 05/12/2026 ce fichier est aussi celui du backend (EMAIL_HOST_PASSWORD_FILE) et la
+# valeur a quitté backend.env (preparer-secrets-backend.sh --retirer) : on ne l'écrase plus.
+if [ ! -s "$D/email_password.txt" ]; then
+  grep '^EMAIL_HOST_PASSWORD=' "$D/backend.env" | cut -d= -f2- | tr -d '\n' > "$D/email_password.txt"
+fi
 chmod 644 "$D/grafana_admin_password.txt" "$D/pg_monitoring_password.txt" "$D/email_password.txt"
 
 # Mot de passe transmis par stdin (\set), jamais en argument : il n'apparaît dans aucune liste

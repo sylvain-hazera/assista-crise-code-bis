@@ -94,7 +94,13 @@ echo "Creating default qualifications..."
 python manage.py initialiser_catalogue_qualifications --silencieux
 
 echo "Collecting static files..."
-python manage.py collectstatic --noinput
+# En production le conteneur est en lecture seule et l'image porte déjà ses fichiers statiques
+# (rassemblés à la construction, voir le Dockerfile) ; ailleurs on les rassemble comme avant.
+if [ -w /app/staticfiles ] || { [ ! -e /app/staticfiles ] && [ -w /app ]; }; then
+    python manage.py collectstatic --noinput
+else
+    echo "Système de fichiers en lecture seule : fichiers statiques de l'image."
+fi
 
 echo "Starting server..."
 exec "$@"
