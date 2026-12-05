@@ -1,10 +1,11 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { CommonModule, NgTemplateOutlet } from '@angular/common';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 
 import { environment } from '../../../environments/environment';
 
 export type EtatTablette = 'COFFRE' | 'SANS_COFFRE' | 'PERDU' | 'EFFACE';
+export type PosteAppareil = 'PILOTAGE' | 'INTERVENANT' | 'NAVIGATEUR' | 'INCONNU';
 
 export interface TabletteCollectivite {
   id: string;
@@ -12,6 +13,12 @@ export interface TabletteCollectivite {
   moi: boolean;
   plateforme: string;
   version: string;
+  application: string;
+  poste: PosteAppareil;
+  /** Encore en service : ni remplacée par une autre installation, ni muette depuis 30 jours. */
+  active: boolean;
+  remplacee: boolean;
+  date_creation: string;
   dernier_contact: string;
   coffre_synchro_le: string | null;
   coffre_expire_le: string | null;
@@ -28,7 +35,7 @@ export interface TabletteCollectivite {
 @Component({
   selector: 'app-tablettes-pilotage',
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, NgTemplateOutlet],
   templateUrl: './tablettes-pilotage.component.html',
   styleUrl: './tablettes-pilotage.component.scss',
 })
@@ -40,6 +47,20 @@ export class TablettesPilotageComponent implements OnInit {
   readonly chargement = signal(true);
   readonly erreur = signal('');
   readonly enCours = signal<string | null>(null);
+  /** Tablettes de pilotage seulement, ou aussi les téléphones intervenants et les navigateurs. */
+  readonly tous = signal(false);
+
+  readonly enService = computed(() => this.tablettes().filter((t) => t.active));
+  readonly pilotage = computed(() => this.enService().filter((t) => t.poste === 'PILOTAGE'));
+  readonly affichees = computed(() => (this.tous() ? this.enService() : this.pilotage()));
+  readonly anciennes = computed(() => this.tablettes().filter((t) => !t.active));
+
+  readonly postes: Record<PosteAppareil, string> = {
+    PILOTAGE: 'Pilotage',
+    INTERVENANT: 'Intervenant',
+    NAVIGATEUR: 'Navigateur',
+    INCONNU: 'Application',
+  };
 
   readonly libelles: Record<EtatTablette, string> = {
     COFFRE: 'Plan hors ligne à jour',
@@ -49,6 +70,10 @@ export class TablettesPilotageComponent implements OnInit {
   };
 
   ngOnInit(): void { this.charger(); }
+
+  // Le tableau est un ng-template (partagé par les deux listes), dont le contexte n'est pas typé.
+  nomDuPoste(t: TabletteCollectivite): string { return this.postes[t.poste] ?? 'Application'; }
+  libelleEtat(t: TabletteCollectivite): string { return this.libelles[t.etat] ?? t.etat; }
 
   charger(): void {
     this.http.get<TabletteCollectivite[]>(`${this.api}/`).subscribe({
@@ -67,6 +92,27 @@ export class TablettesPilotageComponent implements OnInit {
 
   annuler(t: TabletteCollectivite): void {
     this.agir(t, this.http.delete(`${this.api}/${t.id}/perdu/`));
+  }
+
+  retirer(t: TabletteCollectivite): void {
+    this.agir(t, this.http.delete(`${this.api}/${t.id}/`));
+  }
+
+  /** Retire d'un coup toutes les anciennes installations (une tablette perdue n'en fait jamais partie). */
+  retirerLesAnciennes(): void {
+    const liste = this.anciennes().filter((t) => t.etat !== 'PERDU');
+    if (!liste.length || !confirm(`Retirer ${liste.length} ancienne(s) installation(s) de la liste ?\n\n`
+      + `Un appareil encore utilisé reviendra de lui-même à sa prochaine connexion.`)) return;
+    this.enCours.set('anciennes');
+    this.erreur.set('');
+    let restant = liste.length;
+    const fin = () => { if (--restant === 0) { this.enCours.set(null); this.charger(); } };
+    for (const t of liste) {
+      this.http.delete(`${this.api}/${t.id}/`).subscribe({
+        next: fin,
+        error: () => { this.erreur.set('Certaines installations n\'ont pas pu être retirées.'); fin(); },
+      });
+    }
   }
 
   private agir(t: TabletteCollectivite, requete: ReturnType<HttpClient['post']>): void {

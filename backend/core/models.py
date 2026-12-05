@@ -12992,6 +12992,11 @@ class AppareilMobile(models.Model):
     #: Dernier coffre servi (contenu ou « inchangé ») : la page des tablettes en déduit
     #: l'échéance de péremption.
     coffre_synchro_le = models.DateTimeField(null=True, blank=True)
+    #: Quelle application s'est présentée (05/12/2026) : « assista-crise.pilotage »,
+    #: « reserve-resilience.intervenant », « web.terrain »… Vide avant l'APK 0.48.3. Sans elle, la
+    #: page des tablettes mêlait l'APK pilotage, l'APK intervenant du même téléphone et les
+    #: navigateurs d'essai.
+    application = models.CharField(max_length=40, blank=True, default="")
 
     class Meta:
         ordering = ["-dernier_contact"]

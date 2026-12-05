@@ -11,7 +11,7 @@ from .views_connexion import (
     SecondFacteurEtatView, SecondFacteurPreparerView, SecondFacteurRetirerView,
 )
 from .views_application import (
-    AccuserNotificationsView, AppareilPerduView, AppareilsCollectiviteView, CoffreEffaceView,
+    AccuserNotificationsView, AppareilCollectiviteView, AppareilPerduView, AppareilsCollectiviteView, CoffreEffaceView,
     MesMobilisationsView, MesNotificationsView, MonAppareilView, MonCoffreView, RadioParInternetView, RepondreIndisponibleView,
 )
 from .views_adresses import GeocodageInverseView, RechercheAdresseView, ZoneAtteignableView
@@ -561,6 +561,7 @@ urlpatterns = [
     path('mon-coffre/efface/', CoffreEffaceView.as_view(), name='mon_coffre_efface'),
     path('radio-par-internet/', RadioParInternetView.as_view(), name='radio_par_internet'),
     path('appareils-collectivite/', AppareilsCollectiviteView.as_view(), name='appareils_collectivite'),
+    path('appareils-collectivite/<uuid:pk>/', AppareilCollectiviteView.as_view(), name='appareil_collectivite'),
     path('appareils-collectivite/<uuid:pk>/perdu/', AppareilPerduView.as_view(), name='appareil_perdu'),
     path('mes-notifications/', MesNotificationsView.as_view(), name='mes_notifications'),
     path('mes-notifications/accuser/', AccuserNotificationsView.as_view(),

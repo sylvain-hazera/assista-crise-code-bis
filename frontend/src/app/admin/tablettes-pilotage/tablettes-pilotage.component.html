@@ -13,25 +13,71 @@
 } @else if (tablettes().length === 0) {
   <p class="etat">Aucun appareil : l'application n'a encore été ouverte par aucun membre.</p>
 } @else {
+  <div class="filtre" role="group" aria-label="Appareils affichés">
+    <button type="button" [class.actif]="!tous()" [attr.aria-pressed]="!tous()" (click)="tous.set(false)">
+      Tablettes de pilotage <span class="nb">{{ pilotage().length }}</span>
+    </button>
+    <button type="button" [class.actif]="tous()" [attr.aria-pressed]="tous()" (click)="tous.set(true)">
+      Tous les appareils en service <span class="nb">{{ enService().length }}</span>
+    </button>
+  </div>
+
+  @if (affichees().length === 0) {
+    <p class="etat">
+      @if (tous()) { Aucun appareil en service. }
+      @else { Aucune tablette de pilotage en service. Les téléphones intervenants et les navigateurs sont dans « Tous les appareils ». }
+    </p>
+  } @else {
+    <ng-container *ngTemplateOutlet="tableau; context: { $implicit: affichees(), anciennes: false }"></ng-container>
+  }
+
+  @if (anciennes().length) {
+    <details class="anciennes">
+      <summary>
+        Anciennes installations <span class="nb">{{ anciennes().length }}</span>
+        <small>remplacées par une réinstallation, ou sans connexion depuis 30 jours</small>
+      </summary>
+      <p class="aide">
+        Une mise à jour de l'application garde sa ligne. Une nouvelle ligne apparaît quand l'application est
+        désinstallée puis réinstallée, que ses données sont effacées, ou qu'un navigateur est vidé. Les deux
+        applications, Intervenant et Pilotage, installées sur le même téléphone, font aussi deux lignes.
+      </p>
+      <button type="button" class="btn-secondary sm" (click)="retirerLesAnciennes()" [disabled]="enCours() === 'anciennes'">
+        Retirer toutes les anciennes installations
+      </button>
+      <ng-container *ngTemplateOutlet="tableau; context: { $implicit: anciennes(), anciennes: true }"></ng-container>
+    </details>
+  }
+}
+@if (erreur()) { <p class="erreur" role="alert">{{ erreur() }}</p> }
+
+<ng-template #tableau let-liste let-anciennes="anciennes">
   <div class="tableau">
     <table>
       <thead>
-        <tr><th>Titulaire</th><th>Appareil</th><th>Dernier contact</th><th>Plan hors ligne</th><th>État</th><th></th></tr>
+        <tr><th>Titulaire</th><th>Application</th><th>Dernier contact</th><th>Plan hors ligne</th><th>État</th><th></th></tr>
       </thead>
       <tbody>
-        @for (t of tablettes(); track t.id) {
+        @for (t of liste; track t.id) {
           <tr [class.alerte]="t.etat === 'PERDU'">
             <td>{{ t.titulaire }}@if (t.moi) { <span class="moi">(vous)</span> }</td>
-            <td>{{ t.plateforme }} · {{ t.version || '—' }}</td>
+            <td>
+              <span class="poste" [attr.data-poste]="t.poste">{{ nomDuPoste(t) }}</span>
+              {{ t.plateforme === 'WEB' ? 'navigateur' : 'Android ' + (t.version || '') }}
+              @if (t.poste === 'INCONNU') { <small class="detail">version d'avant la 0.48.3, qui ne dit pas laquelle</small> }
+              <small class="detail">installée le {{ t.date_creation | date:'dd/MM/yyyy' }}@if (t.remplacee) { · remplacée depuis }</small>
+            </td>
             <td class="date">{{ t.dernier_contact | date:'dd/MM/yyyy HH:mm' }}</td>
             <td class="date">
-              @if (t.coffre_synchro_le) {
-                à jour du {{ t.coffre_synchro_le | date:'dd/MM HH:mm' }}<br>
-                <small>s'efface le {{ t.coffre_expire_le | date:'dd/MM/yyyy' }} sans connexion</small>
+              @if (t.etat === 'EFFACE') {
+                —
+              } @else if (t.coffre_synchro_le) {
+                à jour du {{ t.coffre_synchro_le | date:'dd/MM HH:mm' }}
+                @if (t.coffre_expire_le) { <br><small>s'efface le {{ t.coffre_expire_le | date:'dd/MM/yyyy' }} sans connexion</small> }
               } @else { — }
             </td>
             <td>
-              <span class="pastille" [attr.data-etat]="t.etat">{{ libelles[t.etat] }}</span>
+              <span class="pastille" [attr.data-etat]="t.etat">{{ libelleEtat(t) }}</span>
               @if (t.etat === 'PERDU' || t.etat === 'EFFACE') {
                 <small class="detail">déclarée le {{ t.perdu_le | date:'dd/MM HH:mm' }}@if (t.perdu_par) { par {{ t.perdu_par }} }</small>
               }
@@ -40,7 +86,9 @@
             <td class="actions">
               @if (t.etat === 'PERDU') {
                 <button type="button" class="btn-secondary sm" (click)="annuler(t)" [disabled]="enCours() === t.id">Retrouvée</button>
-              } @else if (t.etat !== 'EFFACE') {
+              } @else if (anciennes || t.etat === 'EFFACE') {
+                <button type="button" class="btn-secondary sm" (click)="retirer(t)" [disabled]="enCours() === t.id">Retirer</button>
+              } @else {
                 <button type="button" class="btn-danger sm" (click)="declarerPerdue(t)" [disabled]="enCours() === t.id">Déclarer perdue</button>
               }
             </td>
@@ -49,5 +97,4 @@
       </tbody>
     </table>
   </div>
-}
-@if (erreur()) { <p class="erreur" role="alert">{{ erreur() }}</p> }
+</ng-template>

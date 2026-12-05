@@ -58,6 +58,7 @@ class MonAppareilView(APIView):
                 notifications_autorisees=request.data.get("notifications_autorisees", True),
                 # Application web : l'abonnement aux notifications poussées (absent ailleurs).
                 abonnement_push=request.data.get("abonnement_push"),
+                application=str(request.data.get("application") or ""),
             )
         except AbonnementRefuse as refus:
             return Response({"error": str(refus)}, status=status.HTTP_400_BAD_REQUEST)
@@ -273,9 +274,42 @@ def _appareils_de_la_collectivite(request):
     return institution, AppareilMobile.objects.filter(utilisateur__institution=institution).select_related("utilisateur", "perdu_par")
 
 
+#: Sans contact depuis plus longtemps, une installation passe dans « anciennes installations ».
+INACTIF_APRES = datetime.timedelta(days=30)
+
+
+def _poste_appareil(a):
+    """PILOTAGE, INTERVENANT, NAVIGATEUR ou INCONNU (APK d'avant la 0.48.3, qui ne disait pas
+    laquelle elle était). Une ancienne APK qui a déjà gardé le plan est forcément la pilotage."""
+    app = a.application or ""
+    if app.endswith(".pilotage"):
+        return "PILOTAGE"
+    if app.endswith(".intervenant"):
+        return "INTERVENANT"
+    if app.startswith("web.") or a.plateforme == "WEB":
+        return "NAVIGATEUR"
+    if a.coffre_synchro_le or a.perdu_le:
+        return "PILOTAGE"
+    return "INCONNU"
+
+
+def _remplacee(a, appareils):
+    """Une installation que la même personne a remplacée : une autre de la même application, sur
+    la même plateforme, est apparue après son dernier contact (réinstallation, appli effacée,
+    navigateur vidé). Une mise à jour, elle, garde son identifiant."""
+    for b in appareils:
+        if (b.id != a.id and b.utilisateur_id == a.utilisateur_id and b.plateforme == a.plateforme
+                and (not a.application or not b.application or a.application == b.application)
+                and b.date_creation > a.dernier_contact):
+            return True
+    return False
+
+
 class AppareilsCollectiviteView(APIView):
     """GET /api/appareils-collectivite/ : les téléphones et tablettes des membres de la
-    collectivité, avec l'état de leur coffre (04/12/2026)."""
+    collectivité, avec l'état de leur coffre (04/12/2026). Chaque ligne dit quelle application
+    s'est présentée (`poste`) et si elle est encore en service (`active`) : une installation
+    remplacée ou muette depuis 30 jours ne l'est plus (05/12/2026)."""
 
     def get_permissions(self):
         from .permissions import IsInstitutionalActor
@@ -286,7 +320,9 @@ class AppareilsCollectiviteView(APIView):
         from .views_pcs import _nommer
 
         _, appareils = _appareils_de_la_collectivite(request)
+        appareils = list(appareils)
         nommer = _nommer(request)
+        maintenant = timezone.now()
         lignes = []
         for a in appareils:
             if a.perdu_le and a.coffre_efface_le and a.coffre_efface_le >= a.perdu_le:
@@ -297,15 +333,50 @@ class AppareilsCollectiviteView(APIView):
                 etat = "COFFRE"
             else:
                 etat = "SANS_COFFRE"
+            remplacee = _remplacee(a, appareils)
+            # Une tablette perdue reste en vue tant que son plan n'est pas effacé.
+            active = etat == "PERDU" or (not remplacee and maintenant - a.dernier_contact <= INACTIF_APRES)
             lignes.append({
                 "id": a.id, "titulaire": nommer(a.utilisateur), "moi": a.utilisateur_id == request.user.id,
-                "plateforme": a.plateforme, "version": a.version, "dernier_contact": a.dernier_contact,
+                "plateforme": a.plateforme, "version": a.version, "application": a.application,
+                "poste": _poste_appareil(a), "active": active, "remplacee": remplacee,
+                "date_creation": a.date_creation, "dernier_contact": a.dernier_contact,
                 "coffre_synchro_le": a.coffre_synchro_le,
-                "coffre_expire_le": coffre_collectivite.echeance(a.coffre_synchro_le) if a.coffre_synchro_le else None,
+                # Plan effacé : plus d'échéance à annoncer.
+                "coffre_expire_le": (coffre_collectivite.echeance(a.coffre_synchro_le)
+                                     if a.coffre_synchro_le and etat != "EFFACE" else None),
                 "perdu_le": a.perdu_le, "perdu_par": nommer(a.perdu_par) if a.perdu_par_id else "",
                 "coffre_efface_le": a.coffre_efface_le, "etat": etat,
             })
+        lignes.sort(key=lambda l: (l["titulaire"].lower(), -l["dernier_contact"].timestamp()))
         return Response(lignes)
+
+
+class AppareilCollectiviteView(APIView):
+    """DELETE /api/appareils-collectivite/<id>/ : retirer de la liste une ancienne installation
+    (05/12/2026). Refusé pour une tablette perdue dont le plan n'est pas effacé : l'ordre
+    d'effacer partirait avec la ligne. Un appareil encore en service revient à son prochain
+    contact, et il ne reçoit plus de notifications d'ici là."""
+
+    def get_permissions(self):
+        from .permissions import IsInstitutionalActor
+        return [IsInstitutionalActor()]
+
+    def delete(self, request, pk):
+        from django.shortcuts import get_object_or_404
+        from .audit import audit_log
+
+        institution, appareils = _appareils_de_la_collectivite(request)
+        appareil = get_object_or_404(appareils, pk=pk)
+        if appareil.perdu_le and not (appareil.coffre_efface_le and appareil.coffre_efface_le >= appareil.perdu_le):
+            return Response({"error": "Tablette déclarée perdue : elle reste dans la liste jusqu'à l'effacement de son plan."},
+                            status=status.HTTP_409_CONFLICT)
+        ident = appareil.id
+        appareil.delete()
+        audit_log(request=request, action_code="SUPPRESSION", objet_type="AppareilMobile", objet_id=ident,
+                  commentaire=f"Ancienne installation retirée de la liste des tablettes ({institution.nom})",
+                  institution=institution)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class AppareilPerduView(APIView):

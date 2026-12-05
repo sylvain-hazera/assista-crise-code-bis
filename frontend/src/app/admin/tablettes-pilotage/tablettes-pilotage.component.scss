@@ -24,3 +24,24 @@ tr.alerte { background: color-mix(in srgb, var(--danger, #b91c1c) 7%, transparen
 .btn-secondary { background: var(--ac-surface, white); color: var(--ac-text, #374151); border-color: var(--ac-border-strong, #d1d5db); }
 .btn-danger { background: var(--ac-surface, white); color: var(--ac-red-text, #991b1b); border-color: var(--ac-red-border, #fecaca); }
 .btn-danger:hover:not(:disabled) { background: var(--ac-red-bg, #fef2f2); }
+.nb { font-variant-numeric: tabular-nums; opacity: .75; margin-left: .25rem; }
+.filtre {
+  display: inline-flex; gap: 0; margin: 0 0 1rem; border: 1px solid var(--ac-border-strong, #d1d5db); border-radius: 8px; overflow: hidden;
+  button {
+    padding: .4rem .8rem; font-size: .85rem; border: 0; background: var(--ac-surface, white); color: var(--ac-text, #374151); cursor: pointer;
+    & + button { border-left: 1px solid var(--ac-border-strong, #d1d5db); }
+    &.actif { background: var(--surface-2, #eef3f3); font-weight: 600; }
+    &:focus-visible { outline: 2px solid var(--ac-focus, #0e7490); outline-offset: -2px; }
+  }
+}
+.poste {
+  display: inline-block; padding: 0 .4rem; margin-right: .25rem; border-radius: 4px; font-size: .75rem; font-weight: 600;
+  background: var(--surface-2, #eef3f3);
+  &[data-poste='PILOTAGE'] { background: #dbeafe; color: #1e3a8a; }
+}
+.anciennes {
+  margin-top: 1.5rem; max-width: 64rem;
+  summary { cursor: pointer; font-weight: 600; padding: .3rem 0; small { font-weight: 400; margin-left: .5rem; } }
+  .aide { color: var(--texte-secondaire, #5b6670); font-size: .875rem; max-width: 65ch; }
+  > button { margin-bottom: .5rem; }
+}

@@ -9,6 +9,8 @@ Ce que ces tests verrouillent :
    déconnexion ; les sessions du titulaire sont révoquées.
 5. Chaque contenu servi laisse une ligne de main courante.
 """
+import datetime
+
 import pytest
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -166,3 +168,55 @@ class TestTablettePerdue:
         t = _tablette(etranger)
         assert _client(maire).post(f"/api/appareils-collectivite/{t.id}/perdu/").status_code == 404
         assert _client(maire).get("/api/appareils-collectivite/").data == []
+
+
+@pytest.mark.django_db
+class TestListeDesTablettes:
+    """05/12/2026 : la même tablette apparaissait plusieurs fois (APK intervenant et pilotage du
+    même téléphone, réinstallation, navigateurs d'essai)."""
+
+    def _presenter(self, u, installation, application="", plateforme="ANDROID"):
+        return _client(u).post("/api/mon-appareil/", {
+            "installation": installation, "plateforme": plateforme, "version": "0.48.3",
+            "application": application}, format="json")
+
+    def test_l_application_est_retenue_et_dit_le_poste(self, maire):
+        self._presenter(maire, "pilotage-0123456789", "assista-crise.pilotage")
+        self._presenter(maire, "intervenant-0123456789", "assista-crise.intervenant")
+        self._presenter(maire, "navigateur-0123456789", "web.terrain", plateforme="WEB")
+        # Une ancienne version, qui ne la dit pas, ne l'efface pas.
+        self._presenter(maire, "pilotage-0123456789", "")
+        postes = {l["application"]: l["poste"] for l in _client(maire).get("/api/appareils-collectivite/").data}
+        assert postes == {"assista-crise.pilotage": "PILOTAGE", "assista-crise.intervenant": "INTERVENANT",
+                          "web.terrain": "NAVIGATEUR"}
+
+    def test_installation_remplacee_et_installation_muette_ne_sont_plus_actives(self, maire):
+        ancienne = _tablette(maire, "ancienne")
+        AppareilMobile.objects.filter(pk=ancienne.pk).update(dernier_contact=timezone.now() - datetime.timedelta(hours=2))
+        neuve = _tablette(maire, "neuve")
+        muette = moteur.enregistrer_appareil(maire, "muette-0123456789", "WEB", "pwa")
+        AppareilMobile.objects.filter(pk=muette.pk).update(dernier_contact=timezone.now() - datetime.timedelta(days=40))
+        lignes = {l["id"]: l for l in _client(maire).get("/api/appareils-collectivite/").data}
+        assert lignes[neuve.id]["active"] is True
+        assert lignes[ancienne.id]["active"] is False and lignes[ancienne.id]["remplacee"] is True
+        assert lignes[muette.id]["active"] is False and lignes[muette.id]["remplacee"] is False
+
+    def test_plan_efface_sans_echeance(self, maire):
+        t = _tablette(maire)
+        _client(maire).get(URL, {"installation": t.installation})
+        _client(maire).post(f"/api/appareils-collectivite/{t.id}/perdu/")
+        _client(maire).post(f"{URL}efface/", {"installation": t.installation}, format="json")
+        assert _client(maire).get("/api/appareils-collectivite/").data[0]["coffre_expire_le"] is None
+
+    def test_retirer_une_ancienne_installation_mais_pas_une_tablette_perdue(self, maire):
+        vieille, perdue = _tablette(maire, "vieille"), _tablette(maire, "perdue")
+        _client(maire).post(f"/api/appareils-collectivite/{perdue.id}/perdu/")
+        assert _client(maire).delete(f"/api/appareils-collectivite/{vieille.id}/").status_code == 204
+        assert _client(maire).delete(f"/api/appareils-collectivite/{perdue.id}/").status_code == 409
+        assert list(AppareilMobile.objects.filter(utilisateur=maire)) == [perdue]
+        assert AuditLog.objects.filter(objet_type="AppareilMobile", objet_id=str(vieille.id),
+                                       action__code="SUPPRESSION").exists()
+
+    def test_retirer_chez_une_autre_collectivite_introuvable(self, maire, create_user, autre_mairie):
+        t = _tablette(_agent(create_user, autre_mairie, "loin@coffre.fr"))
+        assert _client(maire).delete(f"/api/appareils-collectivite/{t.id}/").status_code == 404

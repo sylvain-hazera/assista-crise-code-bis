@@ -17,6 +17,7 @@ autorisees`, que le suivi affiche à côté.
 """
 import datetime
 import json
+import re
 import logging
 
 from django.db import transaction
@@ -57,7 +58,7 @@ def joignables_par_application(utilisateur_ids):
 
 
 def enregistrer_appareil(utilisateur, installation, plateforme="", version="",
-                         notifications_autorisees=True, abonnement_push=None):
+                         notifications_autorisees=True, abonnement_push=None, application=""):
     """Le téléphone se présente. Idempotent : appelé à chaque ouverture de l'application.
 
     Un téléphone qui change de compte (déconnexion, puis connexion d'une autre personne) suit
@@ -76,6 +77,10 @@ def enregistrer_appareil(utilisateur, installation, plateforme="", version="",
     }
     # Application web : l'abonnement aux notifications poussées (vérifié, lève
     # AbonnementRefuse). Absent : on garde celui qu'on a ; vide : on l'oublie.
+    # Quelle application (05/12/2026) : absente chez les anciennes versions, on garde la valeur connue.
+    application = re.sub(r"[^a-z0-9.\-]", "", str(application or "").lower())[:40]
+    if application:
+        valeurs["application"] = application
     if abonnement_push is not None:
         valeurs["abonnement_push"] = json.dumps(valider_abonnement(abonnement_push)) if abonnement_push else ""
     appareil, _ = AppareilMobile.objects.update_or_create(installation=installation[:64], defaults=valeurs)
