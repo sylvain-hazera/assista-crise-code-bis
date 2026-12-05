@@ -570,6 +570,11 @@ def appliquer(ordre, central, machine, env, fichier_cle):
             raise Echec("Des fichiers du dépôt ont été modifiés sur place : la mise à jour "
                         "les écraserait. Rien n'a été modifié. Sur place : git status")
         if machine.espace_libre_go() < ESPACE_LIBRE_MIN_GO:
+            # Place qui manque (05/12/2026, satellite de Fred plein à 99 % de cache de
+            # construction) : on nettoie d'abord, sans rien retirer de ce qui sert.
+            machine.journal.append("Place insuffisante : nettoyage automatique d'abord.")
+            nettoyer(machine)
+        if machine.espace_libre_go() < ESPACE_LIBRE_MIN_GO:
             raise Echec(f"Moins de {ESPACE_LIBRE_MIN_GO} Go libres sur le disque : la "
                         "construction risquerait de le remplir. Rien n'a été modifié.")
 
@@ -636,6 +641,12 @@ def appliquer(ordre, central, machine, env, fichier_cle):
             raise Echec(f"Le satellite a redémarré mais ne va pas bien : {explication}. "
                         "Le diagnostic est à la fin du journal. La sauvegarde de la base est "
                         "dans satellite/sauvegardes/.")
+        # Chaque construction laisse 2 à 4 Go de cache : sans ce ménage, le disque se remplit
+        # au fil des mises à jour (05/12/2026). Un nettoyage raté ne défait pas la mise à jour.
+        try:
+            nettoyer(machine)
+        except Exception as erreur:  # noqa: BLE001
+            machine.journal.append(f"(nettoyage après mise à jour interrompu : {erreur!r})")
         return "REUSSIE", "Mise à jour terminée.", commit
     except Echec as echec:
         machine.journal.append(f"ÉCHEC : {echec}")
@@ -774,15 +785,21 @@ def action_depot(machine, env):
     return "État du dépôt relevé : voir le journal."
 
 
-def action_nettoyage(machine, env):
+def nettoyer(machine):
     """Libère de la place sans rien retirer de ce qui sert : le cache de construction de plus
-    d'un jour et les images orphelines. Ni conteneur, ni volume, ni sauvegarde."""
+    d'un jour et les images orphelines. Ni conteneur, ni volume, ni sauvegarde. Rend la place
+    libre avant et après, en Go. Aussi lancé par la mise à jour, avant et après (05/12/2026)."""
     avant = machine.espace_libre_go()
     machine.journal.append("── Nettoyage")
     machine.lancer(["docker", "builder", "prune", "-f", "--filter", "until=24h"], delai=1800)
     machine.lancer(["docker", "image", "prune", "-f"], delai=1800)
     apres = machine.espace_libre_go()
     machine.journal.append(f"Place libre : {avant:.1f} Go → {apres:.1f} Go")
+    return avant, apres
+
+
+def action_nettoyage(machine, env):
+    avant, apres = nettoyer(machine)
     return f"{max(0.0, apres - avant):.1f} Go libérés ; {apres:.1f} Go libres."
 
 

@@ -150,7 +150,9 @@ class TestLaSignatureAvantTout:
         assert resultat == ("REUSSIE", "Mise à jour terminée.", poste["v3"])
         assert machine.commit_installe() == poste["v3"]
         # L'ordre des gestes : sauvegarde, construction, PUIS redémarrage.
-        assert machine.appels == ["sauvegarde", "docker build", "installer.sh demarrer"]
+        # Puis le ménage du cache de construction (05/12/2026).
+        assert machine.appels == ["sauvegarde", "docker build", "installer.sh demarrer",
+                                  "docker until=24h", "docker -f"]
         assert central.rapports[0][0] == "EN_COURS"
 
     def test_une_signature_d_une_autre_cle_ne_change_rien(self, poste, cles):
@@ -585,6 +587,35 @@ class TestDiagnosticEtRedemarrage:
         statut, _, _ = agent.agir({"id": "o", "action": "NETTOYAGE"}, CentralFactice(), Espionne(poste["dossier"]), {})
         assert statut == "REUSSIE"
         assert lancees == ["docker builder prune -f --filter until=24h", "docker image prune -f"]
+
+    def test_place_qui_manque_nettoyage_puis_mise_a_jour(self, poste):
+        """05/12/2026 : le satellite de Fred refusait de se mettre à jour, plein de cache."""
+        class Pleine(MachineFactice):
+            libre = 2
+
+            def lancer(self, commande, cwd=None, delai=600, entree=None):
+                if [str(c) for c in commande][:3] == ["docker", "builder", "prune"]:
+                    Pleine.libre = 18
+                return super().lancer(commande, cwd, delai, entree)
+
+            def espace_libre_go(self):
+                return Pleine.libre
+
+        machine = Pleine(poste["dossier"])
+        resultat = agent.appliquer(poste["ordre"](poste["v3"]), CentralFactice(), machine, {}, poste["cle"])
+        assert resultat[0] == "REUSSIE"
+        assert machine.appels[:3] == ["docker until=24h", "docker -f", "sauvegarde"]
+
+    def test_toujours_pleine_apres_nettoyage_rien_n_est_modifie(self, poste):
+        class Pleine(MachineFactice):
+            def espace_libre_go(self):
+                return 1
+
+        machine = Pleine(poste["dossier"])
+        resultat = agent.appliquer(poste["ordre"](poste["v3"]), CentralFactice(), machine, {}, poste["cle"])
+        assert resultat[0] == "ECHOUEE" and "Go libres" in resultat[1]
+        assert machine.commit_installe() == poste["v2"]
+        assert machine.appels == ["docker until=24h", "docker -f"]
 
     def test_un_mot_inconnu_est_refuse_sans_rien_lancer(self, poste):
         machine = MachineBavarde(poste["dossier"])
