@@ -102,8 +102,12 @@ def find_institution_by_known_domain(user):
     """Trouve (sans rattacher personne) l'institution propriétaire du domaine email de
     l'utilisateur, si déjà connu (InstitutionDomaine, alimenté par une précédente confirmation
     de l'annuaire)."""
+    from .auth_validation import est_messagerie_publique
+
     domain = (user.email or '').rsplit('@', 1)[-1].strip().lower()
-    if not domain:
+    # Une boîte @wanadoo.fr ne désigne aucune mairie, même si un domaine public traînait en
+    # base (05/12/2026).
+    if not domain or est_messagerie_publique(domain):
         return None
 
     institution_domaine = InstitutionDomaine.objects.filter(
@@ -154,7 +158,7 @@ def find_or_create_institution_from_annuaire(user, annuaire_match, request=None)
     indépendante de qui s'y rattache ensuite, contrairement au ContactInstitution/rôle de CET
     utilisateur (voir attach_user_with_role, décidé explicitement après confirmation)."""
     domain = annuaire_match.get('domain')
-    nom = annuaire_match.get('nom') or domain
+    nom = annuaire_match.get('nom') or domain or ''
     commune_code = (user.pending_commune_code or '').strip()
     institution_type = _type_institution_de_lannuaire(annuaire_match)
 
@@ -217,7 +221,8 @@ def find_or_create_institution_from_annuaire(user, annuaire_match, request=None)
         institution.commune_nom = user.pending_commune_name or ''
         institution.save(update_fields=['commune_code', 'commune_nom'])
 
-    if domain:
+    from .auth_validation import est_messagerie_publique
+    if domain and not est_messagerie_publique(domain):
         institution_domaine, domaine_created = InstitutionDomaine.objects.get_or_create(
             institution=institution,
             domaine=domain,
@@ -367,7 +372,66 @@ def attach_user_with_role(user, institution, role_code, request=None, fonction='
         )
 
     _clear_pending_institution_fields(user)
+    if contact_created or affectation_created:
+        _prevenir_les_membres(user, institution, role, request)
     return contact
+
+
+#: Rôles dont les titulaires sont prévenus en premier qu'une personne a rejoint la collectivité.
+ROLES_A_PREVENIR = ("DOS", "RAC", "RESPONSABLE", "REFERENT")
+
+
+def _prevenir_les_membres(user, institution, role, request=None):
+    """Une personne s'est rattachée elle-même à une collectivité, avec le rôle qu'elle a
+    choisi : les membres déjà en place en sont prévenus, par email et dans l'application
+    (05/12/2026). Le choix reste libre -- personne n'attend de validation -- mais une arrivée
+    qui n'a rien à faire là se voit et se retire. Prévenus d'abord : les titulaires de rôles
+    de direction (DOS, RAC, responsable, référent) ; s'il n'y en a pas, tous les membres.
+    Ne lève jamais : un message raté ne défait pas un rattachement."""
+    from django.utils import timezone
+
+    from .models import ContactInstitution
+    from .notifications_application import notifier
+
+    try:
+        affectations = AffectationRoleOperationnel.objects.filter(
+            institution=institution, actif=True).exclude(utilisateur=user).select_related('utilisateur', 'role')
+        dirigeants = {a.utilisateur for a in affectations if a.role and a.role.code in ROLES_A_PREVENIR}
+        destinataires = dirigeants or {a.utilisateur for a in affectations} | {
+            c.utilisateur for c in ContactInstitution.objects.filter(institution=institution)
+            .exclude(utilisateur=user).exclude(utilisateur__isnull=True).select_related('utilisateur')}
+        destinataires = [d for d in destinataires if d.is_active and d.email]
+        if not destinataires:
+            return 0
+        qui = f"{user.first_name} {user.last_name}".strip() or user.email
+        quand = timezone.localtime().strftime("%d/%m/%Y à %Hh%M")
+        titre = f"{qui} a rejoint {institution.nom}"
+        corps = f"{qui} ({user.email}) s'est rattaché(e) le {quand} avec le rôle « {role.libelle} »."
+        for d in destinataires:
+            message = (
+                f"Bonjour {d.first_name},\n\n{corps}\n\n"
+                "Ce rôle a été choisi par la personne elle-même lors de son inscription. Si vous ne "
+                "la connaissez pas, ou si ce rôle ne lui revient pas, retirez-la ou changez son rôle "
+                "depuis la liste des membres de votre collectivité, ou répondez à ce message.\n\n"
+                "{signature}"
+            )
+            try:
+                send_branded_mail(request, institution, subject=titre, message=message,
+                                  recipient_list=[d.email], fail_silently=True)
+            except Exception:  # noqa: BLE001
+                logger.warning("Email d'arrivée non envoyé à %s", d.pk, exc_info=True)
+            try:
+                notifier(d, "INFORMATION", titre, corps, institution=institution)
+            except Exception:  # noqa: BLE001
+                logger.warning("Notification d'arrivée non déposée pour %s", d.pk, exc_info=True)
+        if request is not None:
+            audit_log(request=request, action_code="ENVOI_EMAIL", objet_type="Institution", objet_id=institution.id,
+                      commentaire=f"Arrivée de {user.email} ({role.libelle}) signalée à "
+                                  f"{len(destinataires)} membre(s) de {institution.nom}")
+        return len(destinataires)
+    except Exception:  # noqa: BLE001
+        logger.warning("Membres de %s non prévenus d'une arrivée", institution.pk, exc_info=True)
+        return 0
 
 
 def _clear_pending_institution_fields(user):

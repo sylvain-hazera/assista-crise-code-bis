@@ -5,6 +5,28 @@ import urllib.request
 from typing import Tuple
 
 
+#: Messageries ouvertes à tous (fournisseurs d'accès, webmails). Beaucoup de petites mairies
+#: publient dans l'annuaire une adresse chez l'un d'eux (mairie.x@wanadoo.fr). Leur domaine ne
+#: prouve RIEN : n'importe qui peut s'y ouvrir une boîte. Pour elles, seule l'adresse exacte
+#: publiée par l'annuaire vaut preuve (le mail d'activation montre qu'on y a accès), et le
+#: domaine n'est jamais retenu comme celui d'une institution (05/12/2026).
+DOMAINES_MESSAGERIE_PUBLIQUE = frozenset({
+    "wanadoo.fr", "orange.fr", "free.fr", "freesbee.fr", "libertysurf.fr", "aliceadsl.fr", "alice.fr",
+    "sfr.fr", "neuf.fr", "cegetel.net", "club-internet.fr", "9online.fr", "noos.fr", "numericable.fr",
+    "numericable.com", "bbox.fr", "laposte.net", "voila.fr", "tiscali.fr", "nordnet.fr", "akeonet.com",
+    "gmail.com", "googlemail.com", "hotmail.fr", "hotmail.com", "live.fr", "live.com", "msn.com",
+    "outlook.fr", "outlook.com", "yahoo.fr", "yahoo.com", "ymail.com", "icloud.com", "me.com", "mac.com",
+    "aol.com", "aol.fr", "gmx.fr", "gmx.com", "gmx.net", "protonmail.com", "proton.me", "pm.me",
+    "mailo.com", "netcourrier.com", "zaclys.net", "infonie.fr", "worldonline.fr", "dbmail.com",
+})
+
+
+def est_messagerie_publique(domaine: str) -> bool:
+    """Vrai pour un domaine de messagerie ouverte à tous, ou l'un de ses sous-domaines."""
+    domaine = (domaine or "").strip().lower().rstrip(".")
+    return any(domaine == d or domaine.endswith("." + d) for d in DOMAINES_MESSAGERIE_PUBLIQUE)
+
+
 class InstitutionEmailValidator:
     """Valide les emails des comptes institutionnels publics et collectivités locales."""
 
@@ -122,7 +144,11 @@ class InstitutionEmailValidator:
 
     @staticmethod
     def _extract_domain_candidates(record: dict):
-        """Retourne les domaines email plausibles d'un enregistrement annuaire (email officiel, puis site web)."""
+        """Retourne les domaines email plausibles d'un enregistrement annuaire (email officiel, puis site web).
+
+        Adresse officielle chez une messagerie ouverte à tous (mairie.x@wanadoo.fr) : c'est
+        l'ADRESSE ENTIÈRE qui est rendue, jamais le domaine -- sinon toute boîte @wanadoo.fr
+        passerait pour la mairie (05/12/2026). Un site hébergé chez l'un d'eux ne compte pas."""
         fields = (record or {}).get("fields", record) or {}
         candidates = []
 
@@ -132,7 +158,9 @@ class InstitutionEmailValidator:
         if isinstance(email, dict):
             email = email.get("valeur")
         if isinstance(email, str) and "@" in email:
-            candidates.append(email.strip().lower().split("@", 1)[1])
+            email = email.strip().lower()
+            domaine = email.split("@", 1)[1]
+            candidates.append(email if est_messagerie_publique(domaine) else domaine)
 
         site = InstitutionEmailValidator._maybe_parse_json(fields.get("site_internet"))
         if isinstance(site, dict):
@@ -146,7 +174,7 @@ class InstitutionEmailValidator:
                     hostname = urllib.parse.urlparse(url).hostname
                 except ValueError:
                     hostname = None
-                if hostname:
+                if hostname and not est_messagerie_publique(hostname):
                     candidates.append(hostname.lower().removeprefix("www."))
 
         return candidates
@@ -168,14 +196,20 @@ class InstitutionEmailValidator:
         return None
 
     @staticmethod
-    def _match_annuaire_domain(domain: str, institution_name: str, commune_name: str = "", commune_code: str = ""):
+    def _match_annuaire_domain(domain: str, institution_name: str, commune_name: str = "", commune_code: str = "",
+                               email: str = ""):
         """Confirme (ou non) qu'un domaine email correspond à une institution connue de l'annuaire officiel,
         à n'importe quel échelon administratif (commune, département, région).
 
         Vérifie d'abord le cache local (InstitutionDomaine, alimenté par une précédente confirmation
         de l'annuaire) avant d'appeler l'API réelle, pour éviter de la resolliciter à chaque inscription
-        sur un domaine déjà connu. Lecture seule : aucune écriture n'a lieu ici."""
-        if domain:
+        sur un domaine déjà connu. Lecture seule : aucune écriture n'a lieu ici.
+
+        Messagerie ouverte à tous (05/12/2026) : ni cache, ni domaine ; seule l'adresse exacte
+        publiée par l'annuaire correspond, et le résultat ne porte pas de domaine à retenir."""
+        email = (email or "").strip().lower()
+        publique = est_messagerie_publique(domain)
+        if domain and not publique:
             from .models import InstitutionDomaine
 
             cached = InstitutionDomaine.objects.filter(
@@ -204,14 +238,19 @@ class InstitutionEmailValidator:
         for record in records:
             fields = record.get("fields", record) if isinstance(record, dict) else {}
             for candidate in InstitutionEmailValidator._extract_domain_candidates(record):
-                if domain == candidate or domain.endswith(f".{candidate}"):
+                if "@" in candidate:
+                    correspond = bool(email) and email == candidate
+                else:
+                    correspond = not publique and (domain == candidate or domain.endswith(f".{candidate}"))
+                if correspond:
                     pivot = InstitutionEmailValidator._maybe_parse_json(fields.get("pivot"))
                     if isinstance(pivot, list):
                         pivot = pivot[0] if pivot else None
                     type_service_local = pivot.get("type_service_local") if isinstance(pivot, dict) else None
                     matches.append({
                         "matched": True,
-                        "domain": candidate,
+                        # Adresse exacte d'une messagerie publique : aucun domaine à retenir.
+                        "domain": None if "@" in candidate else candidate,
                         "nom": fields.get("nom") or institution_name,
                         "type_service_local": type_service_local,
                         "_departement": InstitutionEmailValidator._record_departement_code(fields),
@@ -476,7 +515,8 @@ class InstitutionEmailValidator:
         # de l'administration l'emporte sur les heuristiques regex ci-dessous (qui ne couvrent pas
         # tous les domaines institutionnels réels, ex: sdis33.fr). Aucune écriture en base ici :
         # cette fonction doit rester pure (aussi utilisée pour une simple pré-vérification).
-        annuaire_match = InstitutionEmailValidator._match_annuaire_domain(domain, institution_name, commune_name, commune_code)
+        annuaire_match = InstitutionEmailValidator._match_annuaire_domain(
+            domain, institution_name, commune_name, commune_code, email=email)
         if annuaire_match.get("matched"):
             return True, "Validation institutionnelle confirmée via l'annuaire de l'administration", {
                 "institution": {"name": institution_name or "", "type": institution_type or ""},
