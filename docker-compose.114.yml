@@ -908,7 +908,7 @@ volumes:
   fail2ban_data:          { external: true, name: ac_fail2ban_data }
   redis_data:             { external: true, name: ac_redis_data }
   # Journal du coffre (une ligne par demande d'ouverture). Le backend n'y a pas accès.
-  coffre_journal:         { name: ac_coffre_journal }
+  coffre_journal:         { external: true, name: ac_coffre_journal }   # créé par scripts/114/preparer-coffre.sh
   prometheus_data:        { name: ac_prometheus_data }
   alertmanager_data:      { name: ac_alertmanager_data }
   grafana_data:           { name: ac_grafana_data }
