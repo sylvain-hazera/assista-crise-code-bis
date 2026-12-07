@@ -461,5 +461,11 @@ CELERY_TASK_ACKS_LATE = True  # une tâche interrompue (redéploiement) est rela
 # Annonces visibles par defaut dans le departement, plus les collectivites des departements
 # voisins a moins de ce rayon (en km, entre centres de communes).
 PLATEXCO_RAYON_LIMITROPHE_KM = float(os.environ.get("PLATEXCO_RAYON_LIMITROPHE_KM", "15"))
-# Adresse du site Platexco, pour les liens des emails. Local tant que le domaine n'est pas pris.
+# Adresse du site Platexco, pour les liens des emails.
 PLATEXCO_URL = os.environ.get("PLATEXCO_URL", "https://platexco.fr")
+# Expéditeur des notifications Platexco : la boîte contact@platexco.fr chez IONOS, avec sa
+# propre connexion SMTP (IONOS refuse un expéditeur qui n'est pas le compte connecté). Sans mot
+# de passe, les notifications partent du compte SMTP d'Assista-Crise, comme avant.
+PLATEXCO_EMAIL_HOST_USER = os.environ.get("PLATEXCO_EMAIL_HOST_USER", "contact@platexco.fr")
+PLATEXCO_EMAIL_HOST_PASSWORD = env_secret("PLATEXCO_EMAIL_HOST_PASSWORD", "")
+PLATEXCO_DEFAULT_FROM_EMAIL = os.environ.get("PLATEXCO_DEFAULT_FROM_EMAIL", "Platexco <contact@platexco.fr>")

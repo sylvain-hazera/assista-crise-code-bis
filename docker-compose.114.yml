@@ -203,6 +203,9 @@ services:
       - OIDC_RSA_PRIVATE_KEY_FILE=/run/secrets/oidc_rsa_private_key
       - GRAFANA_JWT_PRIVATE_KEY_FILE=/run/secrets/grafana_jwt_private_key
       - EMAIL_HOST_PASSWORD_FILE=/run/secrets/email_password
+      # Platexco : notifications envoyées depuis contact@platexco.fr (fichier vide = repli sur
+      # le compte d'Assista-Crise). Seul le backend en envoie, à la validation des échanges.
+      - PLATEXCO_EMAIL_HOST_PASSWORD_FILE=/run/secrets/platexco_email_password
       - REDIS_PASSWORD_FILE=/run/secrets/redis_password
       # Dossier où Django écrit les comptes du broker MQTT (core/mqtt_comptes.py). Pas un secret,
       # donc déclaré ici plutôt que dans backend.env (hors dépôt).
@@ -239,7 +242,7 @@ services:
     secrets: [mqtt_exporter_password, mqtt_pont_password, mqtt_passerelle1_password, meteofrance_cle_api,
               openweathermap_cle_api, signature_satellites_web, vapid_prive,
               django_secret_key, db_pass, field_encryption_key, field_blind_index_key, file_encryption_key, oidc_rsa_private_key, grafana_jwt_private_key, redis_password, email_password,
-              coffre_cle_publique, coffre_jeton]
+              platexco_email_password, coffre_cle_publique, coffre_jeton]
     volumes:
       - media_volume:/app/media
       - matrix_bridge_data:/data          # jeton du bot Matrix, partagé avec matrix-bridge
@@ -861,6 +864,9 @@ secrets:
   grafana_admin_password: { file: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/grafana_admin_password.txt" }
   pg_monitoring_password: { file: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/pg_monitoring_password.txt" }
   email_password:         { file: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/email_password.txt" }
+  # Mot de passe de la boîte contact@platexco.fr (IONOS), déposé par Sylvain lui-même. Fichier
+  # vide = notifications Platexco envoyées par le compte d'Assista-Crise.
+  platexco_email_password: { file: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/cles/platexco_email_password" }
   grafana_jwt_public:     { file: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/grafana_jwt_public.pem" }
   # URL de ping du dead man's switch (healthchecks.io). C'est un secret : qui la connaît peut
   # envoyer de faux battements et faire taire le seul dispositif capable de signaler l'arrêt de

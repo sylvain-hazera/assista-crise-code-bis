@@ -255,17 +255,38 @@ class CollectivitesView(APIView):
         return Response(resultats)
 
 
+def _connexion_platexco():
+    """Connexion SMTP de la boite contact@platexco.fr, ou None si son mot de passe n'est pas
+    depose (les notifications partent alors du compte d'Assista-Crise, comme avant)."""
+    mot_de_passe = getattr(settings, "PLATEXCO_EMAIL_HOST_PASSWORD", "")
+    if not mot_de_passe:
+        return None
+    from django.core.mail import get_connection
+    return get_connection(username=settings.PLATEXCO_EMAIL_HOST_USER, password=mot_de_passe)
+
+
 def _notifier(request, echange, destinataire: Institution, sujet, texte):
     """Previent les referents de l'autre collectivite. Jamais bloquant."""
     try:
-        from core.branding import send_branded_mail_env_aware
         ids = droits.referents(destinataire, echange.environment)
         adresses = [u.email for u in User.objects.filter(pk__in=ids, is_active=True) if u.email]
         if not adresses:
             return
         lien = f"{getattr(settings, 'PLATEXCO_URL', '').rstrip('/')}/echanges"
-        send_branded_mail_env_aware(request, destinataire, f"[Platexco] {sujet}",
-                                    f"{texte}\n\n{lien}\n", adresses)
+        sujet, message = f"[Platexco] {sujet}", f"{texte}\n\n{lien}\n"
+        connexion = _connexion_platexco()
+        if connexion is None:
+            from core.branding import send_branded_mail_env_aware
+            send_branded_mail_env_aware(request, destinataire, sujet, message, adresses)
+            return
+        from core.audit import send_mail_logged
+        from core.models import Environment
+        if echange.environment == Environment.DEMO:
+            # Meme garde-fou que send_mail_env_aware : en DEMO, rien ne part vers des tiers.
+            adresses, sujet = [request.user.email], f"[DEMO] {sujet}"
+        send_mail_logged(request, subject=sujet, message=message,
+                         from_email=settings.PLATEXCO_DEFAULT_FROM_EMAIL,
+                         recipient_list=adresses, connection=connexion)
     except Exception:  # pragma: no cover - un email perdu ne defait pas l'echange
         logger.exception("Platexco : notification non envoyee")
 

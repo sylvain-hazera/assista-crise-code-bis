@@ -241,6 +241,19 @@ class TestEchanges:
         assert r.status_code == 201, r.content
         return r.json()
 
+    def test_notification_envoyee_par_la_boite_platexco(self, monde, settings, mailoutbox):
+        settings.PLATEXCO_EMAIL_HOST_PASSWORD = "mot-de-passe-de-test"
+        self._proposer(monde)
+        assert mailoutbox, "le referent du fournisseur doit etre prevenu"
+        assert mailoutbox[-1].from_email == settings.PLATEXCO_DEFAULT_FROM_EMAIL
+        assert mailoutbox[-1].subject.startswith("[Platexco]")
+
+    def test_sans_mot_de_passe_repli_sur_le_compte_assista_crise(self, monde, settings, mailoutbox):
+        settings.PLATEXCO_EMAIL_HOST_PASSWORD = ""
+        self._proposer(monde)
+        assert mailoutbox
+        assert mailoutbox[-1].from_email != settings.PLATEXCO_DEFAULT_FROM_EMAIL
+
     def test_double_validation(self, monde):
         e = self._proposer(monde)
         assert e["etat"] == "PROPOSE"
