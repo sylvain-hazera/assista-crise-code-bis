@@ -18,6 +18,7 @@ export interface Moi {
   peut_designer?: boolean;
   a_valider?: number;
   rayon_limitrophe_km?: number;
+  position?: [number, number] | null;
   choix?: { type: Choix[]; nature: Choix[]; categorie: Choix[]; disponibilite: Choix[] };
 }
 
@@ -39,6 +40,8 @@ export interface Annonce {
   photos: { id: string; url: string }[];
   creneaux: Creneau[];
   distance_km: number | null;
+  /** Centre de la commune de la collectivité, [lon, lat] ; null si la commune est inconnue. */
+  position: [number, number] | null;
   est_a_nous: boolean;
 }
 

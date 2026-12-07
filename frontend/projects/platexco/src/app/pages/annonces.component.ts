@@ -3,10 +3,11 @@ import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { EtoilesComponent, PhotoDirective, PictoComponent } from '../commun';
 import { Annonce, FiltresAnnonces, Portee, PlatexcoService, messageErreur } from '../platexco.service';
+import { CarteAnnoncesComponent } from './carte-annonces.component';
 
 @Component({
   selector: 'px-annonces',
-  imports: [FormsModule, RouterLink, EtoilesComponent, PhotoDirective, PictoComponent],
+  imports: [FormsModule, RouterLink, EtoilesComponent, PhotoDirective, PictoComponent, CarteAnnoncesComponent],
   template: `
     <div class="page">
       <div class="entete-page">
@@ -71,7 +72,16 @@ import { Annonce, FiltresAnnonces, Portee, PlatexcoService, messageErreur } from
           } @else if (!annonces().length) {
             <div class="vide">Aucune annonce ne correspond. Élargissez à la région ou à toute la France.</div>
           } @else {
-            <p class="compte etiquette chiffres">{{ annonces().length }} annonce{{ annonces().length > 1 ? 's' : '' }}</p>
+            <div class="barre-resultats">
+              <p class="compte etiquette chiffres">{{ annonces().length }} annonce{{ annonces().length > 1 ? 's' : '' }}</p>
+              <div class="vues" role="group" aria-label="Affichage">
+                <button type="button" [class.actif]="vue() === 'liste'" [attr.aria-pressed]="vue() === 'liste'" (click)="vue.set('liste')">Liste</button>
+                <button type="button" [class.actif]="vue() === 'carte'" [attr.aria-pressed]="vue() === 'carte'" (click)="vue.set('carte')">Carte</button>
+              </div>
+            </div>
+            @if (vue() === 'carte') {
+              <px-carte-annonces [annonces]="annonces()" [centre]="platexco.moi()?.position ?? null" />
+            } @else {
             <div class="grille">
               @for (a of annonces(); track a.id) {
                 <a class="annonce" [routerLink]="['/annonces', a.id]">
@@ -93,6 +103,7 @@ import { Annonce, FiltresAnnonces, Portee, PlatexcoService, messageErreur } from
                 </a>
               }
             </div>
+            }
           }
         </section>
       </div>
@@ -104,7 +115,13 @@ import { Annonce, FiltresAnnonces, Portee, PlatexcoService, messageErreur } from
     fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 6px; }
     legend { margin-bottom: 4px; }
     .case { display: flex; align-items: center; gap: 8px; font-size: .95rem; cursor: pointer; }
-    .compte { margin: 0 0 10px; }
+    .barre-resultats { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 10px; }
+    .compte { margin: 0; }
+    .vues { display: inline-flex; border: 1px solid var(--trait); border-radius: var(--rayon); overflow: hidden; }
+    .vues button { background: var(--surface); color: inherit; border: 0; padding: 6px 14px; font: 600 .9rem/1.2 var(--corps); cursor: pointer; }
+    .vues button + button { border-left: 1px solid var(--trait); }
+    .vues button.actif { background: var(--anthracite); color: #fff; }
+    .vues button:focus-visible { outline: 2px solid var(--orange); outline-offset: -2px; }
     .grille { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 16px; }
     .annonce { display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--trait);
                border-radius: var(--rayon); overflow: hidden; color: inherit; text-decoration: none;
@@ -128,6 +145,7 @@ export class AnnoncesComponent {
   readonly annonces = signal<Annonce[]>([]);
   readonly chargement = signal(true);
   readonly erreur = signal('');
+  readonly vue = signal<'liste' | 'carte'>('liste');
   readonly types = [
     { code: 'PRET', libelle: 'Prêt' }, { code: 'ECHANGE', libelle: 'Échange' }, { code: 'DON', libelle: 'Don' },
   ];

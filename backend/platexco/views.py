@@ -33,6 +33,10 @@ def _choix(enum):
     return [{"code": c, "libelle": l} for c, l in enum.choices]
 
 
+def _lon_lat(centre):
+    return [centre[1], centre[0]] if centre else None
+
+
 class MoiView(APIView):
     """Ce que l'ecran doit savoir de la personne : sa collectivite, ses droits, ce qui attend."""
     permission_classes = [IsAuthenticated]
@@ -56,6 +60,8 @@ class MoiView(APIView):
             "peut_designer": droits.peut_designer(request, collectivite),
             "a_valider": a_valider,
             "rayon_limitrophe_km": visibilite.rayon_limitrophe_km(),
+            # Centre de la commune [lon, lat], pour centrer la carte des annonces.
+            "position": _lon_lat(visibilite.centre_de(collectivite)),
             "choix": {"type": _choix(TypeAnnonce), "nature": _choix(Nature),
                       "categorie": _choix(Categorie), "disponibilite": _choix(Disponibilite)},
         })
@@ -121,12 +127,14 @@ class AnnonceViewSet(viewsets.ModelViewSet):
             annonces.sort(key=lambda a: dist.get(a.institution_id, 1e9))
         ctx = self.get_serializer_context()
         ctx["distances"] = dist
+        ctx["positions"] = visibilite.centres(a.institution.commune_code for a in annonces)
         return Response(AnnonceSerializer(annonces, many=True, context=ctx).data)
 
     def retrieve(self, request, *args, **kwargs):
         annonce = self.get_object()
         ctx = self.get_serializer_context()
         ctx["distances"] = visibilite.distances(self._collectivite(), [annonce.institution])
+        ctx["positions"] = visibilite.centres([annonce.institution.commune_code])
         return Response(AnnonceSerializer(annonce, context=ctx).data)
 
     def _a_nous(self, annonce):
@@ -526,4 +534,4 @@ class EntraideCriseView(APIView):
         dist = {a.institution_id: round(visibilite.distance_km(centre, connus[a.institution.commune_code]), 1)
                 for a in annonces if centre and a.institution.commune_code in connus}
         annonces.sort(key=lambda a: dist.get(a.institution_id, 1e9))
-        return Response(AnnonceSerializer(annonces, many=True, context={"distances": dist, "request": request}).data)
+        return Response(AnnonceSerializer(annonces, many=True, context={"distances": dist, "positions": connus, "request": request}).data)

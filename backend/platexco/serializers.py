@@ -26,6 +26,7 @@ class AnnonceSerializer(serializers.ModelSerializer):
     photos = serializers.SerializerMethodField()
     creneaux = CreneauSerializer(many=True, read_only=True)
     distance_km = serializers.SerializerMethodField()
+    position = serializers.SerializerMethodField()
     est_a_nous = serializers.SerializerMethodField()
     type_libelle = serializers.CharField(source="get_type_display", read_only=True)
     nature_libelle = serializers.CharField(source="get_nature_display", read_only=True)
@@ -39,7 +40,7 @@ class AnnonceSerializer(serializers.ModelSerializer):
             "contrepartie_souhaitee", "disponibilite", "delai_jours",
             "contact_nom", "contact_fonction", "contact_telephone", "contact_email",
             "etat", "cree_le", "modifie_le", "publiee_le", "photos", "creneaux",
-            "distance_km", "est_a_nous",
+            "distance_km", "position", "est_a_nous",
         ]
         read_only_fields = ["etat", "cree_le", "modifie_le", "publiee_le"]
 
@@ -48,6 +49,12 @@ class AnnonceSerializer(serializers.ModelSerializer):
 
     def get_distance_km(self, obj):
         return self.context.get("distances", {}).get(obj.institution_id)
+
+    def get_position(self, obj):
+        """[lon, lat] du centre de la commune de la collectivite (donnee publique du referentiel),
+        jamais l'adresse ou le lieu de remise ; None si la commune est inconnue."""
+        centre = self.context.get("positions", {}).get(obj.institution.commune_code)
+        return [centre[1], centre[0]] if centre else None
 
     def get_est_a_nous(self, obj):
         regard = self.context.get("collectivite")

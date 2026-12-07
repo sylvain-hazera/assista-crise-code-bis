@@ -165,6 +165,17 @@ class TestVisibilite:
         annonce = c.get("/api/platexco/annonces/").json()[0]
         assert 25 < annonce["distance_km"] < 35
 
+    def test_position_au_centre_de_la_commune(self, monde):
+        """La carte place l'annonce au centre de la commune (referentiel public), [lon, lat]."""
+        _annonce(_client(monde["maire_bordeaux"]), titre="Tracteur")
+        c = _client(monde["agent_libourne"])
+        lon, lat = c.get("/api/platexco/annonces/").json()[0]["position"]
+        _, lat_b, lon_b, _, _ = COMMUNES[monde["bordeaux"].commune_code]
+        assert (lat, lon) == (lat_b, lon_b)
+        moi = c.get("/api/platexco/moi/").json()
+        _, lat_l, lon_l, _, _ = COMMUNES[monde["libourne"].commune_code]
+        assert moi["position"] == [lon_l, lat_l]
+
     def test_on_ne_modifie_pas_l_annonce_d_un_autre(self, monde):
         a = _annonce(_client(monde["maire_bordeaux"]))
         r = _client(monde["maire_libourne"]).patch(f"/api/platexco/annonces/{a['id']}/", {"titre": "X"}, format="json")
