@@ -176,6 +176,15 @@ services:
     container_name: ac_frontend
     networks: [front]
 
+  # Platexco (platexco.fr) : fichiers statiques du second projet Angular. L'API est celle du
+  # backend ; ac_proxy route par nom de domaine (voir proxy/nginx.conf).
+  platexco:
+    <<: *service
+    image: assista-crise-platexco:prod
+    build: { context: ./frontend, dockerfile: Dockerfile.platexco }
+    container_name: ac_platexco
+    networks: [front]
+
   backend:
     <<: [*service, *backend-durci]
     image: assista-crise-backend:prod

@@ -1,0 +1,265 @@
+@use './fonts';
+
+// Platexco : l'orange des véhicules de voirie, sur l'anthracite du bitume.
+// Orange signalisation pour les aplats et les chevrons ; un orange plus sombre pour le texte et
+// les liens (contraste suffisant sur fond clair) ; neutres tirés vers l'orange, jamais gris pur.
+:root {
+  --orange: #ea6a12;
+  --orange-texte: #b04a06;
+  --orange-pale: #fdebdc;
+  --anthracite: #25292d;
+  --bitume: #3b4045;
+  --neutre-fort: #25292d;
+  --fond: #f4f2ef;
+  --surface: #ffffff;
+  --surface-2: #faf8f6;
+  --trait: #ddd7d0;
+  --texte: #1f2326;
+  --texte-doux: #5f5a55;
+  --sur-orange: #ffffff;
+  --vert: #2e7d32;
+  --vert-pale: #e3f1e4;
+  --attente: #7a5a00;
+  --attente-pale: #fff3c9;
+  --rouge: #b3261e;
+  --rouge-pale: #fbe3e1;
+  --ombre: 0 1px 2px rgba(37, 41, 45, .08), 0 6px 18px rgba(37, 41, 45, .06);
+  --rayon: 6px;
+  --affichage: 'Barlow Condensed', 'Arial Narrow', 'Roboto Condensed', sans-serif;
+  --corps: 'Barlow', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --orange: #ff7a1f;
+    --orange-texte: #ff9d57;
+    --orange-pale: #3a2414;
+    --anthracite: #0f1113;
+    --bitume: #2a2e32;
+    --neutre-fort: #c9c3bc;
+    --fond: #17191b;
+    --surface: #212427;
+    --surface-2: #1b1e20;
+    --trait: #393e43;
+    --texte: #ece9e5;
+    --texte-doux: #aaa39c;
+    --sur-orange: #1a0d03;
+    --vert: #7cc47f;
+    --vert-pale: #1d3320;
+    --attente: #f0cf6b;
+    --attente-pale: #3a3015;
+    --rouge: #f28b82;
+    --rouge-pale: #3d1f1d;
+    --ombre: 0 1px 2px rgba(0, 0, 0, .4);
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme="dark"] {
+  --orange: #ff7a1f;
+  --orange-texte: #ff9d57;
+  --orange-pale: #3a2414;
+  --anthracite: #0f1113;
+  --bitume: #2a2e32;
+  --neutre-fort: #c9c3bc;
+  --fond: #17191b;
+  --surface: #212427;
+  --surface-2: #1b1e20;
+  --trait: #393e43;
+  --texte: #ece9e5;
+  --texte-doux: #aaa39c;
+  --sur-orange: #1a0d03;
+  --vert: #7cc47f;
+  --vert-pale: #1d3320;
+  --attente: #f0cf6b;
+  --attente-pale: #3a3015;
+  --rouge: #f28b82;
+  --rouge-pale: #3d1f1d;
+  --ombre: 0 1px 2px rgba(0, 0, 0, .4);
+  color-scheme: dark;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body { margin: 0; }
+
+body {
+  background: var(--fond);
+  color: var(--texte);
+  font-family: var(--corps);
+  font-size: 16px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3 {
+  font-family: var(--affichage);
+  font-weight: 700;
+  line-height: 1.1;
+  text-wrap: balance;
+  margin: 0;
+}
+h1 { font-size: 2.25rem; text-transform: uppercase; letter-spacing: .01em; }
+h2 { font-size: 1.5rem; }
+h3 { font-size: 1.15rem; font-weight: 600; }
+
+a { color: var(--orange-texte); }
+a:hover { text-decoration-thickness: 2px; }
+
+:focus-visible { outline: 3px solid var(--orange); outline-offset: 2px; }
+
+.etiquette {
+  font-family: var(--affichage);
+  font-weight: 600;
+  font-size: .8rem;
+  text-transform: uppercase;
+  letter-spacing: .08em;
+  color: var(--texte-doux);
+}
+
+.chiffres { font-variant-numeric: tabular-nums; }
+
+// Bande de chevrons : la signature des engins de voirie. Une seule fois par écran, en bordure.
+.chevrons {
+  height: 8px;
+  background: repeating-linear-gradient(-45deg, var(--orange) 0 12px, var(--surface) 12px 24px);
+}
+
+.page {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 28px 20px 64px;
+  display: grid;
+  gap: 24px;
+}
+
+.entete-page {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 12px 24px;
+  p { margin: 6px 0 0; color: var(--texte-doux); max-width: 62ch; }
+}
+
+.carte {
+  background: var(--surface);
+  border: 1px solid var(--trait);
+  border-radius: var(--rayon);
+  padding: 20px;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 16px;
+  border: 1px solid var(--trait);
+  border-radius: var(--rayon);
+  background: var(--surface);
+  color: var(--texte);
+  font: 600 .95rem/1 var(--corps);
+  text-decoration: none;
+  cursor: pointer;
+  &:hover:not(:disabled) { border-color: var(--texte-doux); }
+  &:disabled { opacity: .55; cursor: not-allowed; }
+}
+.btn-primaire {
+  background: var(--orange);
+  border-color: var(--orange);
+  color: var(--sur-orange);
+  &:hover:not(:disabled) { filter: brightness(1.06); border-color: var(--orange); }
+}
+.btn-sombre {
+  background: var(--anthracite);
+  border-color: var(--anthracite);
+  color: #fff;
+}
+.btn-lien {
+  border: 0;
+  background: none;
+  color: var(--orange-texte);
+  padding: 0;
+  min-height: 0;
+  text-decoration: underline;
+}
+
+.champ {
+  display: grid;
+  gap: 6px;
+  label { font-weight: 600; font-size: .92rem; }
+  small { color: var(--texte-doux); }
+}
+input, select, textarea {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid var(--trait);
+  border-radius: var(--rayon);
+  background: var(--surface);
+  color: var(--texte);
+  font: 400 1rem/1.4 var(--corps);
+  &:focus { outline: 2px solid var(--orange); outline-offset: 0; border-color: var(--orange); }
+}
+textarea { min-height: 96px; resize: vertical; }
+input[type="checkbox"], input[type="radio"] { width: auto; min-height: 0; accent-color: var(--orange); }
+
+// Type d'annonce : la forme dit le type autant que le texte.
+.type {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  font: 700 .78rem/1.6 var(--affichage);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  border-radius: 3px;
+  &.PRET { background: var(--anthracite); color: #fff; }
+  &.ECHANGE { background: var(--orange-pale); color: var(--orange-texte); border: 1px solid var(--orange); }
+  &.DON { background: var(--vert-pale); color: var(--vert); }
+}
+
+.etat {
+  display: inline-block;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: .82rem;
+  font-weight: 600;
+  &.PROPOSE, &.BROUILLON { background: var(--attente-pale); color: var(--attente); }
+  &.VALIDE, &.PUBLIEE { background: var(--vert-pale); color: var(--vert); }
+  &.REFUSE, &.ANNULE, &.RETIREE { background: var(--rouge-pale); color: var(--rouge); }
+}
+
+.crise {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 3px;
+  background: var(--rouge-pale);
+  color: var(--rouge);
+  font-size: .8rem;
+  font-weight: 600;
+}
+
+.message {
+  padding: 12px 14px;
+  border-radius: var(--rayon);
+  border: 1px solid var(--trait);
+  background: var(--surface-2);
+  &.erreur { border-color: var(--rouge); background: var(--rouge-pale); color: var(--rouge); }
+  &.succes { border-color: var(--vert); background: var(--vert-pale); color: var(--vert); }
+}
+
+.vide {
+  padding: 32px;
+  text-align: center;
+  color: var(--texte-doux);
+  border: 1px dashed var(--trait);
+  border-radius: var(--rayon);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}

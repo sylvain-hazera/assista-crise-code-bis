@@ -96,6 +96,8 @@ ALLOWED_HOSTS = [
     'assista-crise.fr', 'www.assista-crise.fr', 'demo.assista-crise.fr', 'assista-crise.duckdns.org',
     # marque blanche : le domaine du partenaire est un CNAME de cj., les deux Host arrivent ici
     'cj.assista-crise.fr', 'app.reserve-resilience.org',
+    # Platexco : même backend, servi sur son propre domaine (backend/platexco)
+    'platexco.fr', 'www.platexco.fr',
     # appels internes des services-ponts via http://backend:8000/
     'backend',
 ]
@@ -108,6 +110,8 @@ CSRF_TRUSTED_ORIGINS = [
     "https://assista-crise.duckdns.org",
     "https://cj.assista-crise.fr",
     "https://app.reserve-resilience.org",
+    "https://platexco.fr",
+    "https://www.platexco.fr",
 
     "http://172.16.1.114",
     "https://172.16.1.114",
@@ -134,6 +138,7 @@ INSTALLED_APPS = [
     'drf_spectacular',
     'django_filters',
     'core',
+    'platexco',
     "django.contrib.gis",
     'oauth2_provider',
     'django_prometheus',
@@ -245,6 +250,8 @@ CORS_ALLOWED_ORIGINS = [
     "https://demo.assista-crise.fr:4200",
     "https://cj.assista-crise.fr",
     "https://app.reserve-resilience.org",
+    "https://platexco.fr",
+    "https://www.platexco.fr",
     "https://localhost:4200",
     "https://127.0.0.1:4200",
     "https://frontend:4200",  # Pour Docker
@@ -448,3 +455,11 @@ CELERY_TASK_TIME_LIMIT = 600
 CELERY_TASK_SOFT_TIME_LIMIT = 540
 CELERY_TASK_ACKS_LATE = True  # une tâche interrompue (redéploiement) est relancée
 
+
+
+# ── Platexco, la plateforme d'echange des collectivites (platexco/, 06/12/2026) ─────────────
+# Annonces visibles par defaut dans le departement, plus les collectivites des departements
+# voisins a moins de ce rayon (en km, entre centres de communes).
+PLATEXCO_RAYON_LIMITROPHE_KM = float(os.environ.get("PLATEXCO_RAYON_LIMITROPHE_KM", "15"))
+# Adresse du site Platexco, pour les liens des emails. Local tant que le domaine n'est pas pris.
+PLATEXCO_URL = os.environ.get("PLATEXCO_URL", "https://platexco.fr")

@@ -38,6 +38,7 @@ urlpatterns = [
     # proxifie déjà vers le backend, et ne pas entrer en conflit avec le préfixe
     # /admin utilisé par le SPA Angular côté frontend.
     path('django-admin/', admin.site.urls),
+    path('api/platexco/', include('platexco.urls')),
     path('api/', include('core.urls')),
 
     path('api/schema/', SpectacularAPIView.as_view(), name='schema'),

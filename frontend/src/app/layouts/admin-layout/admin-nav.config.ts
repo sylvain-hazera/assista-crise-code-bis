@@ -159,6 +159,8 @@ export const NAV_ITEMS: NavItem[] = [
   // Qui tient quel créneau, jour par jour (le tour de garde, pas l'appartenance).
   { icon: 'calendar_month', label: 'Planning des équipes', route: '/admin/planning-equipes', groupe: 'crise', sousGroupe: 'crise-agir' },
   { icon: 'groups', label: 'Ressources mobilisées', route: '/admin/ressources-mobilisees', groupe: 'crise', sousGroupe: 'crise-agir' },
+  // Ce que les collectivités autour de la crise prêtent ou donnent sur Platexco (06/12/2026).
+  { icon: 'agriculture', label: 'Matériel des voisins', route: '/admin/materiel-voisins', groupe: 'crise', sousGroupe: 'crise-agir' },
   { icon: 'home_work', label: 'Centres', route: '/admin/centres', groupe: 'crise', sousGroupe: 'crise-agir' },
   // Questionnaires remplis sur place, même sans réseau (core/formulaires_terrain.py).
   { icon: 'edit_note', label: 'Formulaires de terrain', route: '/admin/formulaires-terrain', groupe: 'crise', sousGroupe: 'crise-agir' },

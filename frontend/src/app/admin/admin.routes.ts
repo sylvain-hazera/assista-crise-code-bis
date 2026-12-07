@@ -19,6 +19,7 @@ export const ADMIN_ROUTES: Routes = [
   { path: 'crises/:crisisId/stocks', loadComponent: () => import('./stocks-comparaison/stocks-comparaison.component').then(m => m.StocksComparaisonComponent), canActivate: [institutionalEffectiveGuard] },
   { path: 'crises/:id/demarrage', loadComponent: () => import('./crise-demarrage/crise-demarrage.component').then(m => m.CriseDemarrageComponent), canActivate: [institutionalEffectiveGuard] },
   { path: 'centres', loadComponent: () => import('./centres/centres.component').then(m => m.CentresComponent), canActivate: [institutionalEffectiveGuard] },
+  { path: 'materiel-voisins', loadComponent: () => import('./materiel-voisins/materiel-voisins.component').then(m => m.MaterielVoisinsComponent), canActivate: [institutionalEffectiveGuard] },
   { path: 'ressources-mobilisees', loadComponent: () => import('./ressources-mobilisees/ressources-mobilisees.component').then(m => m.RessourcesMobiliseesComponent), canActivate: [institutionalEffectiveGuard] },
   { path: 'supervision-pc-crise', loadComponent: () => import('./supervision-pc-crise/supervision-pc-crise.component').then(m => m.SupervisionPcCriseComponent), canActivate: [institutionalEffectiveGuard] },
   { path: 'demandes-mobilisation', loadComponent: () => import('./demandes-mobilisation/demandes-mobilisation.component').then(m => m.DemandesMobilisationComponent), canActivate: [institutionalEffectiveGuard] },
