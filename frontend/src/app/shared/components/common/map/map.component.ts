@@ -8,7 +8,7 @@ import { styleCarte } from '../../../utils/carte-style';
 import maplibregl from 'maplibre-gl';
 import * as turf from '@turf/turf';
 import { CrisisService } from '../../../../services/crisis.service';
-import { forkJoin, Subscription } from 'rxjs';
+import { forkJoin, of, Subscription } from 'rxjs';
 import { Crisis } from '../../../models/crisis.model';
 import { OfferService } from '../../../../services/offer.service';
 import { Offer } from '../../../models/offer.model';
@@ -179,6 +179,10 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
   isInstitutional = false;
   /** Les points d'eau incendie ne se montrent qu'aux comptes connectés (24/11/2026). */
   get connecte(): boolean { return !this.modeOuvert && this.authService.isLoggedIn(); }
+  /** Visiteur non connecté sur la carte de crise (07/12/2026, demande de Sylvain) : le minimum,
+   * zones de crise, signalements, centres d'accueil et postes de secours ou de soins. Ni
+   * demandes ni offres, ni veille du territoire, ni outil de zone atteignable. */
+  get visiteur(): boolean { return !this.modeOuvert && !this.modeMeteo && !this.authService.isLoggedIn(); }
 
   // Panneau des calques replié par défaut (gênant sur mobile une fois déplié).
   layersPanelOpen = false;
@@ -284,6 +288,13 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
       this.layersPanelOpen = true;
       this.runWhenMapReady(() => this.onLayerToggle());
       return;
+    }
+
+    if (this.visiteur) {
+      for (const cle of Object.keys(this.layerVisibility) as (keyof LayerVisibility)[]) {
+        this.layerVisibility[cle] = false;
+      }
+      Object.assign(this.layerVisibility, { crises: true, informations: true, centresHebergement: true, postesSecours: true });
     }
 
     // Load user location and center map on it if available, otherwise keep default center
@@ -2134,9 +2145,10 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
 
   loadHelpData() {
     this.subscription = forkJoin({
-      requests: this.requestService.getAll(),
+      // Visiteur non connecté : ni demandes ni offres (voir `visiteur`).
+      requests: this.visiteur ? of([] as Request[]) : this.requestService.getAll(),
       // L'annuaire de bénévoles n'est pas affiché sur la carte de crise.
-      proposals: this.offerService.getAll({ exclude_type: 'Bénévolat' }),
+      proposals: this.visiteur ? of([] as Offer[]) : this.offerService.getAll({ exclude_type: 'Bénévolat' }),
       informations: this.informationService.getAll()
     }).subscribe({
       next: ({ requests, proposals, informations }) => {

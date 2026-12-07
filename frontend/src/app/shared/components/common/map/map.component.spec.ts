@@ -2,6 +2,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { HttpTestingController } from '@angular/common/http/testing';
 
 import { MapComponent } from './map.component';
+import { AuthService } from '../../../../auth/services/auth.service';
 import { fournisseursDeTest } from '../../../../testing/test-providers';
 import { environment } from '../../../../../environments/environment';
 import { PluiePrevue, PrecipitationsHiver, RafalesPrevues, VentPrevu } from '../../../models/veille.model';
@@ -382,6 +383,7 @@ describe('MapComponent', () => {
     });
 
     it('charge les cercles à la première activation, et ne montre au clic que le libellé du serveur', () => {
+      spyOn(TestBed.inject(AuthService), 'isLoggedIn').and.returnValue(true);
       component.isInstitutional = true;
       component.layersPanelOpen = true;   // le panneau des calques est replié par défaut
       fixture.detectChanges();
@@ -429,6 +431,48 @@ describe('MapComponent', () => {
       component.onLayerToggle();
       http.expectOne(r => r.url === `${api}/personnes-vulnerables/secteurs/`).flush({ detail: 'refus' }, { status: 403, statusText: 'Forbidden' });
       expect(component.noteSecteursVulnerables).toContain('secteurs indisponibles');
+    });
+  });
+
+  /** Visiteur non connecté (07/12/2026) : zones de crise, signalements, centres d'accueil et
+   * postes de secours ou de soins, rien d'autre. */
+  describe('visiteur non connecté', () => {
+    function creer(connecte: boolean): MapComponent {
+      spyOn(TestBed.inject(AuthService), 'isLoggedIn').and.returnValue(connecte);
+      const f = TestBed.createComponent(MapComponent);
+      f.componentInstance.layersPanelOpen = true;
+      f.detectChanges();
+      return f.componentInstance;
+    }
+
+    it('ne garde que les quatre calques du minimum', () => {
+      const c = creer(false);
+      expect(c.visiteur).toBeTrue();
+      const actifs = Object.entries(c.layerVisibility).filter(([, v]) => v).map(([k]) => k).sort();
+      expect(actifs).toEqual(['centresHebergement', 'crises', 'informations', 'postesSecours']);
+    });
+
+    it('ne propose ni demandes, ni offres, ni veille, ni zone atteignable', () => {
+      spyOn(TestBed.inject(AuthService), 'isLoggedIn').and.returnValue(false);
+      const f = TestBed.createComponent(MapComponent);
+      f.componentInstance.layersPanelOpen = true;
+      f.detectChanges();
+      const texte = (f.nativeElement as HTMLElement).querySelector('.layer-toggle-panel')!.textContent!;
+      expect(texte).toContain('Zones de crise');
+      expect(texte).toContain('Signalements');
+      expect(texte).toContain("Centres d'hébergement");
+      expect(texte).toContain('Postes de secours');
+      expect(texte).not.toContain('Demandes');
+      expect(texte).not.toContain('Offres');
+      expect(texte).not.toContain('Pluie');
+      expect(texte).not.toContain('Zone atteignable');
+    });
+
+    it('un compte connecté garde toute la carte', () => {
+      const c = creer(true);
+      expect(c.visiteur).toBeFalse();
+      expect(c.layerVisibility.requests).toBeTrue();
+      expect(c.layerVisibility.offers).toBeTrue();
     });
   });
 });
