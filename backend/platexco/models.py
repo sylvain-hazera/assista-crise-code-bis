@@ -82,6 +82,16 @@ class Annonce(EnvironmentScopedModel):
         max_length=10, choices=Disponibilite.choices, default=Disponibilite.IMMEDIATE)
     delai_jours = models.PositiveSmallIntegerField(null=True, blank=True)
 
+    #: Le materiel peut etre mobilise en cas d'urgence, de crise ou de situation exceptionnelle
+    #: (filtre « mobilisable en crise » des annonces).
+    mobilisable_crise = models.BooleanField(default=False)
+    #: Ou le materiel est range : un lieu de stockage d'Assista-Crise (core.DepotStock), le meme
+    #: que dans la gestion des stocks de la collectivite. Son nom se montre aux autres
+    #: collectivites, son adresse seulement a la collectivite qui publie.
+    lieu_stockage = models.ForeignKey(
+        "core.DepotStock", on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="platexco_annonces")
+
     # Le contact est un agent : chiffre, comme toute donnee de personne.
     contact_nom = EncryptedTextField(blank=True, default="")
     contact_fonction = EncryptedTextField(blank=True, default="")

@@ -399,3 +399,50 @@ class TestCrise:
             "annonce_id": a["id"], "crise_id": str(crise.id)}, format="json")
         assert r.status_code == 201
         assert r.json()["crise_nom"] == "Crue a Libourne"
+
+
+class TestMobilisableEtLieuStockage:
+    def test_filtre_mobilisable_en_crise(self, monde):
+        c = _client(monde["maire_libourne"])
+        _annonce(c, titre="Groupe electrogene", mobilisable_crise=True)
+        _annonce(c, titre="Podium")
+        assert _titres(c, mobilisable="1") == {"Groupe electrogene"}
+        assert _titres(c) == {"Groupe electrogene", "Podium"}
+
+    def test_creer_un_lieu_partage_avec_les_stocks(self, monde):
+        from core.models import DepotStock
+        c = _client(monde["maire_libourne"])
+        r = c.post("/api/platexco/lieux-stockage/", {"nom": "Centre technique", "adresse": "2 rue des Ateliers"},
+                   format="json")
+        assert r.status_code == 201, r.content
+        lieu = DepotStock.objects.get(pk=r.json()["id"])
+        assert lieu.institution == monde["libourne"] and lieu.point is None
+        # Le meme lieu, vu depuis la gestion des stocks d'Assista-Crise.
+        assert c.get("/api/stocks/depots/").status_code == 200
+        assert [l["nom"] for l in c.get("/api/platexco/lieux-stockage/").json()] == ["Centre technique"]
+        doublon = c.post("/api/platexco/lieux-stockage/", {"nom": "centre technique"}, format="json")
+        assert doublon.status_code == 400
+
+    def test_reutiliser_un_lieu_existant_adresse_privee(self, monde):
+        from core.models import DepotStock
+        a_libourne = _annonce(_client(monde["maire_libourne"]), titre="Sable")
+        env = Annonce.objects.get(pk=a_libourne["id"]).environment
+        lieu = DepotStock.objects.create(institution=monde["libourne"], environment=env, nom="Garage municipal",
+                                         adresse="1 avenue de la Gare")
+        c = _client(monde["maire_libourne"])
+        a = _annonce(c, titre="Tracteur", lieu_stockage=str(lieu.id))
+        assert a["lieu_stockage_nom"] == "Garage municipal"
+        assert a["lieu_stockage_adresse"] == "1 avenue de la Gare"
+        vu = _client(monde["maire_bordeaux"]).get(f"/api/platexco/annonces/{a['id']}/").json()
+        assert vu["lieu_stockage_nom"] == "Garage municipal"
+        assert vu["lieu_stockage_adresse"] is None
+
+    def test_pas_le_lieu_d_une_autre_collectivite(self, monde):
+        from core.models import DepotStock
+        a = _annonce(_client(monde["maire_bordeaux"]), titre="Barrieres")
+        env = Annonce.objects.get(pk=a["id"]).environment
+        lieu = DepotStock.objects.create(institution=monde["bordeaux"], environment=env, nom="Depot Bordeaux")
+        r = _client(monde["maire_libourne"]).post("/api/platexco/annonces/", {
+            "type": "PRET", "titre": "Tracteur", "etoiles": 3, "lieu_stockage": str(lieu.id)}, format="json")
+        assert r.status_code == 400
+        assert "lieu_stockage" in r.json()

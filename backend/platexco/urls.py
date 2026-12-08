@@ -10,6 +10,7 @@ router.register("echanges", views.EchangeViewSet, basename="platexco-echange")
 urlpatterns = [
     path("moi/", views.MoiView.as_view(), name="platexco-moi"),
     path("photos/<uuid:photo_id>/", views.PhotoView.as_view(), name="platexco-photo"),
+    path("lieux-stockage/", views.LieuxStockageView.as_view(), name="platexco-lieux-stockage"),
     path("collectivites/", views.CollectivitesView.as_view(), name="platexco-collectivites"),
     path("referents/", views.ReferentsView.as_view(), name="platexco-referents"),
     path("recap/", views.RecapView.as_view(), name="platexco-recap"),

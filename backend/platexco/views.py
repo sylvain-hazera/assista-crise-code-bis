@@ -16,7 +16,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from core.audit import audit_log
-from core.models import Crisis, Institution, User
+from core.models import Crisis, DepotStock, Institution, User
 from core.permissions import IsInstitutionalActor, get_active_environment, nom_affichable
 
 from . import compteurs, documents, droits, photos, visibilite
@@ -82,7 +82,7 @@ class AnnonceViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         regard = self._collectivite()
         base = (Annonce.objects.filter(environment=self._env())
-                .select_related("institution").prefetch_related("photos", "creneaux"))
+                .select_related("institution", "lieu_stockage").prefetch_related("photos", "creneaux"))
         if self.action != "list":
             # Une annonce publiee se lit partout ; un brouillon ou une annonce retiree, seulement
             # chez soi.
@@ -98,6 +98,8 @@ class AnnonceViewSet(viewsets.ModelViewSet):
         for champ in ("type", "nature", "categorie"):
             if p.get(champ):
                 qs = qs.filter(**{f"{champ}__in": p[champ].split(",")})
+        if p.get("mobilisable") == "1":
+            qs = qs.filter(mobilisable_crise=True)
         if p.get("etoiles_max"):
             qs = qs.filter(etoiles__lte=int(p["etoiles_max"]))
         if p.get("etoiles_min"):
@@ -234,6 +236,40 @@ class PhotoView(APIView):
         reponse = FileResponse(photo.fichier.open("rb"), content_type="image/jpeg")
         reponse["Cache-Control"] = "private, max-age=86400"
         return reponse
+
+
+class LieuxStockageView(APIView):
+    """Les lieux de stockage de la collectivite, ceux de la gestion des stocks d'Assista-Crise
+    (core.DepotStock) : on en choisit un pour une annonce, ou on en cree un, qui apparait alors
+    aussi dans les stocks d'Assista-Crise. Jamais le stock d'un point de crise."""
+    permission_classes = [IsAuthenticated, droits.EstAgentCollectivite]
+
+    @staticmethod
+    def _json(lieu):
+        return {"id": str(lieu.id), "nom": lieu.nom, "adresse": lieu.adresse or ""}
+
+    def get(self, request):
+        collectivite = droits.collectivite_ou_refus(request)
+        lieux = DepotStock.objects.filter(
+            institution=collectivite, environment=get_active_environment(request),
+            point__isnull=True, actif=True).order_by("nom")
+        return Response([self._json(l) for l in lieux])
+
+    def post(self, request):
+        collectivite = droits.collectivite_ou_refus(request)
+        droits.exiger_agir(request, collectivite)
+        env = get_active_environment(request)
+        nom = str(request.data.get("nom") or "").strip()[:120]
+        if not nom:
+            raise ValidationError({"nom": "Donnez un nom au lieu (centre technique, garage…)."})
+        if DepotStock.objects.filter(institution=collectivite, environment=env, nom__iexact=nom).exists():
+            raise ValidationError({"nom": "Un lieu de stockage porte déjà ce nom : choisissez-le dans la liste."})
+        lieu = DepotStock.objects.create(
+            institution=collectivite, environment=env, nom=nom,
+            adresse=str(request.data.get("adresse") or "").strip()[:300])
+        audit_log(request, "CREATION", "DepotStock", objet_id=str(lieu.id),
+                  commentaire=f"Lieu de stockage créé depuis Platexco : {lieu.nom}")
+        return Response(self._json(lieu), status=status.HTTP_201_CREATED)
 
 
 class CollectivitesView(APIView):
@@ -550,9 +586,11 @@ class EntraideCriseView(APIView):
             condition |= Q(institution__commune_code__in=proches)
         annonces = list(Annonce.objects.filter(environment=env, etat=EtatAnnonce.PUBLIEE,
                                                type__in=[TypeAnnonce.PRET, TypeAnnonce.DON])
-                        .filter(condition).select_related("institution").prefetch_related("photos", "creneaux")[:300])
+                        .filter(condition).select_related("institution", "lieu_stockage")
+                        .prefetch_related("photos", "creneaux")[:300])
         connus = visibilite.centres(a.institution.commune_code for a in annonces)
         dist = {a.institution_id: round(visibilite.distance_km(centre, connus[a.institution.commune_code]), 1)
                 for a in annonces if centre and a.institution.commune_code in connus}
-        annonces.sort(key=lambda a: dist.get(a.institution_id, 1e9))
+        # Le materiel declare mobilisable en crise d'abord, puis le plus proche.
+        annonces.sort(key=lambda a: (not a.mobilisable_crise, dist.get(a.institution_id, 1e9)))
         return Response(AnnonceSerializer(annonces, many=True, context={"distances": dist, "positions": connus, "request": request}).data)

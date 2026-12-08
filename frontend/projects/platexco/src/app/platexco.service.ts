@@ -34,6 +34,10 @@ export interface Annonce {
   titre: string; description: string; quantite: string; etoiles: number;
   contrepartie_souhaitee: string;
   disponibilite: 'IMMEDIATE' | 'DELAI' | 'PLANNING'; delai_jours: number | null;
+  /** Mobilisable en cas d'urgence, de crise ou de situation exceptionnelle. */
+  mobilisable_crise: boolean;
+  /** Lieu de stockage, partagé avec les stocks d'Assista-Crise. L'adresse n'est donnée qu'à la collectivité qui publie. */
+  lieu_stockage: string | null; lieu_stockage_nom: string | null; lieu_stockage_adresse: string | null;
   contact_nom: string; contact_fonction: string; contact_telephone: string; contact_email: string | null;
   etat: 'BROUILLON' | 'PUBLIEE' | 'RETIREE';
   cree_le: string; publiee_le: string | null;
@@ -80,11 +84,14 @@ export interface Reseau {
   categories?: { categorie: string; libelle: string; echanges: number }[];
 }
 
+export interface LieuStockage { id: string; nom: string; adresse: string; }
+
 export interface Membre { id: string; nom: string; contact_principal: boolean; referent: boolean; designe: boolean; }
 
 export interface FiltresAnnonces {
   q?: string; type?: string; categorie?: string; nature?: string;
   etoiles_max?: number | null; portee?: Portee; distance_max?: number | null; tri?: string; mes?: '1';
+  mobilisable?: '1' | '';
 }
 
 @Injectable({ providedIn: 'root' })
@@ -105,6 +112,15 @@ export class PlatexcoService {
       if (valeur !== undefined && valeur !== null && valeur !== '') params = params.set(cle, String(valeur));
     }
     return this.http.get<Annonce[]>(`${this.api}/annonces/`, { params });
+  }
+
+  /** Les lieux de stockage de la collectivité, ceux de la gestion des stocks d'Assista-Crise. */
+  lieuxStockage(): Observable<LieuStockage[]> {
+    return this.http.get<LieuStockage[]>(`${this.api}/lieux-stockage/`);
+  }
+
+  creerLieuStockage(nom: string, adresse: string): Observable<LieuStockage> {
+    return this.http.post<LieuStockage>(`${this.api}/lieux-stockage/`, { nom, adresse });
   }
 
   annonce(id: string): Observable<Annonce> {

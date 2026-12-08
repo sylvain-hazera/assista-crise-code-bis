@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, ElementRef, computed, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { EtoilesComponent, PhotoDirective, PictoComponent } from '../commun';
@@ -21,11 +21,20 @@ import { CarteAnnoncesComponent } from './carte-annonces.component';
       </div>
 
       <div class="disposition">
-        <form class="filtres carte" (ngSubmit)="charger()" (change)="charger()">
+        <form class="filtres carte" role="search" (ngSubmit)="charger(true)" (change)="charger()">
           <div class="champ">
             <label for="q">Rechercher</label>
-            <input id="q" name="q" type="search" placeholder="tracteur, barrières, sable…" [(ngModel)]="filtres.q">
+            <div class="recherche">
+              <input id="q" name="q" type="search" placeholder="tracteur, barrières, sable…" [(ngModel)]="filtres.q">
+              <button class="btn btn-primaire" type="submit" aria-label="Rechercher">
+                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"
+                  fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M15.5 15.5 21 21" stroke="currentColor"
+                  stroke-width="2.4" stroke-linecap="round"/></svg>
+              </button>
+            </div>
           </div>
+          <label class="case crise"><input type="checkbox" name="mobilisable" [ngModel]="filtres.mobilisable === '1'"
+                 (ngModelChange)="filtres.mobilisable = $event ? '1' : ''"> Mobilisable en urgence ou en crise</label>
           <fieldset>
             <legend class="etiquette">Type</legend>
             @for (t of types; track t.code) {
@@ -65,7 +74,7 @@ import { CarteAnnoncesComponent } from './carte-annonces.component';
                  (ngModelChange)="filtres.tri = $event ? 'distance' : ''"> Les plus proches d'abord</label>
         </form>
 
-        <section aria-live="polite">
+        <section #resultats class="resultats" aria-live="polite">
           @if (erreur()) { <p class="message erreur">{{ erreur() }}</p> }
           @if (chargement()) {
             <p class="etiquette">Chargement…</p>
@@ -74,6 +83,7 @@ import { CarteAnnoncesComponent } from './carte-annonces.component';
           } @else {
             <div class="barre-resultats">
               <p class="compte etiquette chiffres">{{ annonces().length }} annonce{{ annonces().length > 1 ? 's' : '' }}</p>
+              <button type="button" class="btn-lien actualiser" (click)="charger(true)">Actualiser</button>
               <div class="vues" role="group" aria-label="Affichage">
                 <button type="button" [class.actif]="vue() === 'liste'" [attr.aria-pressed]="vue() === 'liste'" (click)="vue.set('liste')">Liste</button>
                 <button type="button" [class.actif]="vue() === 'carte'" [attr.aria-pressed]="vue() === 'carte'" (click)="vue.set('carte')">Carte</button>
@@ -89,6 +99,7 @@ import { CarteAnnoncesComponent } from './carte-annonces.component';
                     @if (a.photos.length) { <img [pxPhoto]="a.photos[0].url" [alt]="a.titre"> }
                     @else { <px-picto [categorie]="a.categorie" /> }
                     <span class="type" [class]="a.type">{{ a.type_libelle }}</span>
+                    @if (a.mobilisable_crise) { <span class="pastille-crise">Mobilisable en crise</span> }
                   </div>
                   <div class="corps">
                     <h3>{{ a.titre }}</h3>
@@ -116,7 +127,14 @@ import { CarteAnnoncesComponent } from './carte-annonces.component';
     legend { margin-bottom: 4px; }
     .case { display: flex; align-items: center; gap: 8px; font-size: .95rem; cursor: pointer; }
     .barre-resultats { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 10px; }
-    .compte { margin: 0; }
+    .compte { margin: 0; margin-right: auto; }
+    .recherche { display: flex; gap: 6px; }
+    .recherche input { flex: 1; min-width: 0; }
+    .recherche .btn { padding: 0 12px; display: inline-grid; place-items: center; }
+    .case.crise { font-weight: 600; }
+    .resultats { scroll-margin-top: 88px; }
+    .pastille-crise { position: absolute; right: 10px; bottom: 10px; background: var(--anthracite); color: #fff;
+                      font: 600 .75rem/1 var(--corps); padding: 5px 8px; border-radius: 999px; }
     .vues { display: inline-flex; border: 1px solid var(--trait); border-radius: var(--rayon); overflow: hidden; }
     .vues button { background: var(--surface); color: inherit; border: 0; padding: 6px 14px; font: 600 .9rem/1.2 var(--corps); cursor: pointer; }
     .vues button + button { border-left: 1px solid var(--trait); }
@@ -150,7 +168,8 @@ export class AnnoncesComponent {
     { code: 'PRET', libelle: 'Prêt' }, { code: 'ECHANGE', libelle: 'Échange' }, { code: 'DON', libelle: 'Don' },
   ];
   typesCoches = new Set<string>();
-  filtres: FiltresAnnonces = { q: '', categorie: '', etoiles_max: null, portee: 'defaut', distance_max: null, tri: '' };
+  filtres: FiltresAnnonces = { q: '', categorie: '', etoiles_max: null, portee: 'defaut', distance_max: null, tri: '', mobilisable: '' };
+  private readonly resultats = viewChild<ElementRef<HTMLElement>>('resultats');
   private portee = signal<Portee>('defaut');
   readonly libellePortee = computed(() => {
     const moi = this.platexco.moi();
@@ -165,8 +184,17 @@ export class AnnoncesComponent {
     if (coche) this.typesCoches.add(code); else this.typesCoches.delete(code);
   }
 
-  charger(): void {
+  /** Recharge la liste ; `allerAuxResultats` (bouton Rechercher, Actualiser) y ramène l'écran,
+   *  utile sur téléphone où les filtres passent au-dessus. */
+  charger(allerAuxResultats = false): void {
     this.chargement.set(true);
+    if (allerAuxResultats) {
+      const zone = this.resultats()?.nativeElement;
+      const haut = zone?.getBoundingClientRect().top ?? 0;
+      if (zone && (haut < 0 || haut > window.innerHeight * .6)) {
+        zone.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+      }
+    }
     this.portee.set(this.filtres.portee ?? 'defaut');
     this.platexco.annonces({ ...this.filtres, type: [...this.typesCoches].join(',') }).subscribe({
       next: a => { this.annonces.set(a); this.chargement.set(false); this.erreur.set(''); },

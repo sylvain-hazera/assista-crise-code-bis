@@ -3,12 +3,13 @@ import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { concat, concatMap, from, last, of, switchMap, toArray } from 'rxjs';
 import { ChoixEtoilesComponent, PhotoDirective } from '../commun';
-import { Annonce, Creneau, PlatexcoService, TypeAnnonce, messageErreur } from '../platexco.service';
+import { Annonce, Creneau, LieuStockage, PlatexcoService, TypeAnnonce, messageErreur } from '../platexco.service';
 
 interface Brouillon {
   type: TypeAnnonce; nature: 'OBJET' | 'SERVICE'; categorie: string; titre: string; description: string;
   quantite: string; etoiles: number; contrepartie_souhaitee: string;
   disponibilite: 'IMMEDIATE' | 'DELAI' | 'PLANNING'; delai_jours: number | null;
+  mobilisable_crise: boolean; lieu_stockage: string | null;
   contact_nom: string; contact_fonction: string; contact_telephone: string; contact_email: string;
 }
 
@@ -77,6 +78,42 @@ interface Brouillon {
               </div>
             }
           </div>
+          <label class="case-crise">
+            <input type="checkbox" name="mobilisable" [(ngModel)]="b.mobilisable_crise">
+            <span><b>Mobilisable en cas d'urgence, de crise ou de situation exceptionnelle</b>
+              <small>Les collectivités voisines touchées par une crise le trouveront en premier.</small></span>
+          </label>
+        </section>
+
+        <section class="carte groupe">
+          <h2>Lieu de stockage</h2>
+          <p class="aide">Où le matériel est rangé. Ce sont les lieux de vos stocks dans Assista-Crise : un lieu créé ici y apparaît aussi.
+            Les autres collectivités voient son nom, jamais son adresse.</p>
+          @if (!creationLieu()) {
+            <div class="lieu">
+              <div class="champ">
+                <label for="lieu">Lieu</label>
+                <select id="lieu" name="lieu" [(ngModel)]="b.lieu_stockage">
+                  <option [ngValue]="null">Non précisé</option>
+                  @for (l of lieux(); track l.id) { <option [ngValue]="l.id">{{ l.nom }}</option> }
+                </select>
+              </div>
+              <button type="button" class="btn" (click)="creationLieu.set(true)">+ Nouveau lieu</button>
+            </div>
+          } @else {
+            <div class="deux">
+              <div class="champ"><label for="lnom">Nom du lieu</label>
+                <input id="lnom" name="lnom" maxlength="120" [(ngModel)]="nouveauLieu.nom" (keydown.enter)="$event.preventDefault(); creerLieu()" placeholder="Centre technique municipal"></div>
+              <div class="champ"><label for="ladresse">Adresse</label>
+                <input id="ladresse" name="ladresse" maxlength="300" [(ngModel)]="nouveauLieu.adresse" (keydown.enter)="$event.preventDefault(); creerLieu()" placeholder="2 rue des Ateliers"></div>
+            </div>
+            @if (erreurLieu()) { <p class="message erreur" role="alert">{{ erreurLieu() }}</p> }
+            <div class="actions">
+              <button type="button" class="btn btn-primaire" [disabled]="!nouveauLieu.nom.trim() || !platexco.moi()?.peut_agir"
+                      (click)="creerLieu()">Créer le lieu</button>
+              <button type="button" class="btn-lien" (click)="creationLieu.set(false); erreurLieu.set('')">Annuler</button>
+            </div>
+          }
         </section>
 
         <section class="carte groupe">
@@ -169,6 +206,14 @@ interface Brouillon {
     .aide { margin: -6px 0 0; color: var(--texte-doux); }
     .deux { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
     .etroit { max-width: 280px; }
+    .case-crise { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border: 1px solid var(--trait);
+                  border-radius: var(--rayon); cursor: pointer; }
+    .case-crise input { margin-top: 3px; }
+    .case-crise span { display: grid; gap: 2px; }
+    .case-crise small { color: var(--texte-doux); }
+    .case-crise:has(input:checked) { border-color: var(--orange); background: var(--orange-pale); }
+    .lieu { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; }
+    .lieu .champ { flex: 1; min-width: 220px; }
     .segments { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
     .segments button { display: grid; gap: 6px; justify-items: start; text-align: left; padding: 12px;
                        border: 1px solid var(--trait); border-radius: var(--rayon); background: var(--surface);
@@ -205,6 +250,7 @@ export class PublierComponent {
   b: Brouillon = {
     type: 'PRET', nature: 'OBJET', categorie: 'AUTRE', titre: '', description: '', quantite: '', etoiles: 1,
     contrepartie_souhaitee: '', disponibilite: 'IMMEDIATE', delai_jours: null,
+    mobilisable_crise: false, lieu_stockage: null,
     contact_nom: '', contact_fonction: '', contact_telephone: '', contact_email: '',
   };
   readonly creneaux = signal<Creneau[]>([]);
@@ -212,8 +258,13 @@ export class PublierComponent {
   readonly nouvelles = signal<{ nom: string; fichier: File; apercu: string }[]>([]);
   readonly envoi = signal(false);
   readonly erreur = signal('');
+  readonly lieux = signal<LieuStockage[]>([]);
+  readonly creationLieu = signal(false);
+  readonly erreurLieu = signal('');
+  nouveauLieu = { nom: '', adresse: '' };
 
   constructor() {
+    this.platexco.lieuxStockage().subscribe({ next: l => this.lieux.set(l), error: () => this.lieux.set([]) });
     effect(() => {
       const id = this.id();
       if (!id) return;
@@ -228,11 +279,25 @@ export class PublierComponent {
     this.b = {
       type: a.type, nature: a.nature, categorie: a.categorie, titre: a.titre, description: a.description,
       quantite: a.quantite, etoiles: a.etoiles, contrepartie_souhaitee: a.contrepartie_souhaitee,
-      disponibilite: a.disponibilite, delai_jours: a.delai_jours, contact_nom: a.contact_nom,
+      disponibilite: a.disponibilite, delai_jours: a.delai_jours,
+      mobilisable_crise: a.mobilisable_crise, lieu_stockage: a.lieu_stockage, contact_nom: a.contact_nom,
       contact_fonction: a.contact_fonction, contact_telephone: a.contact_telephone, contact_email: a.contact_email ?? '',
     };
     this.creneaux.set(a.creneaux.map(c => ({ debut: c.debut, fin: c.fin })));
     this.photosExistantes.set(a.photos);
+  }
+
+  creerLieu(): void {
+    this.erreurLieu.set('');
+    this.platexco.creerLieuStockage(this.nouveauLieu.nom.trim(), this.nouveauLieu.adresse.trim()).subscribe({
+      next: lieu => {
+        this.lieux.update(l => [...l, lieu].sort((x, y) => x.nom.localeCompare(y.nom)));
+        this.b.lieu_stockage = lieu.id;
+        this.nouveauLieu = { nom: '', adresse: '' };
+        this.creationLieu.set(false);
+      },
+      error: e => this.erreurLieu.set(messageErreur(e, "Le lieu n'a pas été créé.")),
+    });
   }
 
   ajouter(evenement: Event): void {

@@ -1,5 +1,8 @@
 from rest_framework import serializers
 
+from core.models import DepotStock
+from core.permissions import get_active_environment
+
 from .models import Annonce, Creneau, Disponibilite, Echange, EtatEchange, TypeAnnonce
 
 
@@ -31,6 +34,10 @@ class AnnonceSerializer(serializers.ModelSerializer):
     type_libelle = serializers.CharField(source="get_type_display", read_only=True)
     nature_libelle = serializers.CharField(source="get_nature_display", read_only=True)
     categorie_libelle = serializers.CharField(source="get_categorie_display", read_only=True)
+    lieu_stockage = serializers.PrimaryKeyRelatedField(
+        queryset=DepotStock.objects.all(), required=False, allow_null=True)
+    lieu_stockage_nom = serializers.SerializerMethodField()
+    lieu_stockage_adresse = serializers.SerializerMethodField()
 
     class Meta:
         model = Annonce
@@ -38,6 +45,7 @@ class AnnonceSerializer(serializers.ModelSerializer):
             "id", "institution", "type", "type_libelle", "nature", "nature_libelle",
             "categorie", "categorie_libelle", "titre", "description", "quantite", "etoiles",
             "contrepartie_souhaitee", "disponibilite", "delai_jours",
+            "mobilisable_crise", "lieu_stockage", "lieu_stockage_nom", "lieu_stockage_adresse",
             "contact_nom", "contact_fonction", "contact_telephone", "contact_email",
             "etat", "cree_le", "modifie_le", "publiee_le", "photos", "creneaux",
             "distance_km", "position", "est_a_nous",
@@ -59,6 +67,23 @@ class AnnonceSerializer(serializers.ModelSerializer):
     def get_est_a_nous(self, obj):
         regard = self.context.get("collectivite")
         return bool(regard and obj.institution_id == regard.id)
+
+    def get_lieu_stockage_nom(self, obj):
+        return obj.lieu_stockage.nom if obj.lieu_stockage_id else None
+
+    def get_lieu_stockage_adresse(self, obj):
+        """L'adresse (chiffree) ne sort que pour la collectivite qui publie."""
+        if obj.lieu_stockage_id and self.get_est_a_nous(obj):
+            return obj.lieu_stockage.adresse or ""
+        return None
+
+    def validate_lieu_stockage(self, lieu):
+        regard = self.context.get("collectivite")
+        if lieu is not None and (regard is None or lieu.institution_id != regard.id
+                                 or lieu.point_id is not None or not lieu.actif
+                                 or lieu.environment != get_active_environment(self.context["request"])):
+            raise serializers.ValidationError("Ce lieu de stockage n'est pas un lieu de votre collectivité.")
+        return lieu
 
     def validate(self, data):
         type_ = data.get("type", getattr(self.instance, "type", None))

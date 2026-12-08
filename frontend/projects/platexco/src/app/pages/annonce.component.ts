@@ -41,7 +41,13 @@ import { Annonce, Collectivite, PlatexcoService, messageErreur } from '../platex
             <p class="ou">{{ a.institution.nom }}
               @if (!a.est_a_nous && a.distance_km !== null) { <span class="chiffres"> · à {{ a.distance_km }} km</span> }</p>
             <div class="valeur"><px-etoiles [valeur]="a.etoiles" /> <span class="chiffres">{{ a.etoiles }} / 5</span></div>
+            @if (a.mobilisable_crise) {
+              <p class="crise">Mobilisable en cas d'urgence, de crise ou de situation exceptionnelle</p>
+            }
             @if (a.quantite) { <p><b>Quantité :</b> {{ a.quantite }}</p> }
+            @if (a.lieu_stockage_nom) {
+              <p><b>Rangé à :</b> {{ a.lieu_stockage_nom }}@if (a.lieu_stockage_adresse) {<span>, {{ a.lieu_stockage_adresse }}</span>}</p>
+            }
             @if (a.description) { <p class="description">{{ a.description }}</p> }
             @if (a.type === 'ECHANGE' && a.contrepartie_souhaitee) {
               <p class="souhait"><b>En échange, elle aimerait :</b> {{ a.contrepartie_souhaitee }}</p>
@@ -142,6 +148,8 @@ import { Annonce, Collectivite, PlatexcoService, messageErreur } from '../platex
     </div>
   `,
   styles: [`
+    .crise { display: inline-block; margin: 0; padding: 6px 10px; border-radius: var(--rayon); background: var(--anthracite);
+             color: #fff; font-weight: 600; font-size: .9rem; }
     .retour { font-weight: 600; text-decoration: none; }
     .fiche { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 32px; align-items: start; }
     .principale { aspect-ratio: 4 / 3; border-radius: var(--rayon); overflow: hidden; background: var(--surface-2);

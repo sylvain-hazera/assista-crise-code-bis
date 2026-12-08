@@ -12,6 +12,7 @@ function annonce(id: string, collectivite: string, position: [number, number] | 
     contact_nom: '', contact_fonction: '', contact_telephone: '', contact_email: null,
     etat: 'PUBLIEE', cree_le: '', publiee_le: null, photos: [], creneaux: [],
     distance_km: null, position, est_a_nous: chezNous,
+    mobilisable_crise: false, lieu_stockage: null, lieu_stockage_nom: null, lieu_stockage_adresse: null,
   } as Annonce;
 }
 
