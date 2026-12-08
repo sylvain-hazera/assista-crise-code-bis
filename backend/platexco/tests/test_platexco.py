@@ -447,3 +447,60 @@ class TestMobilisableEtLieuStockage:
             "type": "PRET", "titre": "Tracteur", "etoiles": 3, "lieu_stockage": str(lieu.id)}, format="json")
         assert r.status_code == 400
         assert "lieu_stockage" in r.json()
+
+
+class TestContacts:
+    def test_annuaire_de_la_collectivite(self, monde):
+        c = _client(monde["maire_libourne"])
+        r = c.get("/api/platexco/contacts/")
+        assert r.status_code == 200
+        ids = {x["id"] for x in r.json()}
+        assert ids == {str(monde["maire_libourne"].id), str(monde["agent_libourne"].id)}
+
+    def test_choisir_un_contact_recopie_sa_fiche(self, monde):
+        from core.models import ContactInstitution
+        agent = monde["agent_libourne"]
+        agent.first_name, agent.last_name, agent.phone_number = "Jeanne", "Martin", "0557000001"
+        agent.save()
+        ContactInstitution.objects.filter(utilisateur=agent).update(fonction="Chef du centre technique")
+        a = _annonce(_client(monde["maire_libourne"]), titre="Tracteur", contact=str(agent.id),
+                     contact_nom="", contact_telephone="")
+        assert a["contact"] == str(agent.id)
+        assert "Martin" in a["contact_nom"] and "Jeanne" in a["contact_nom"]
+        assert a["contact_fonction"] == "Chef du centre technique"
+        assert a["contact_telephone"].replace(" ", "").endswith("557000001")
+        assert a["contact_email"] == agent.email
+
+    def test_pas_un_contact_d_une_autre_collectivite(self, monde):
+        r = _client(monde["maire_libourne"]).post("/api/platexco/annonces/", {
+            "type": "PRET", "titre": "Tracteur", "etoiles": 3,
+            "contact": str(monde["agent_bordeaux"].id)}, format="json")
+        assert r.status_code == 400 and "contact" in r.json()
+
+    def test_nouveau_contact_cree_dans_assista_crise_et_invite(self, monde, settings, mailoutbox):
+        from core.models import ContactInstitution, User
+        settings.PLATEXCO_EMAIL_HOST_PASSWORD = "mot-de-passe-de-test"
+        c = _client(monde["maire_libourne"])
+        r = c.post("/api/platexco/contacts/", {"prenom": "Paul", "nom": "Durand", "fonction": "Magasinier",
+                                               "telephone": "0557000002", "email": "Paul.Durand@libourne.test"},
+                   format="json")
+        assert r.status_code == 201, r.content
+        u = User.objects.get(pk=r.json()["id"])
+        assert (u.first_name, u.last_name, u.email, u.is_active) == ("Paul", "Durand", "paul.durand@libourne.test", False)
+        lien = ContactInstitution.objects.get(utilisateur=u, institution=monde["libourne"])
+        assert lien.fonction == "Magasinier" and lien.actif
+        mail = mailoutbox[-1]
+        assert mail.to == ["paul.durand@libourne.test"]
+        assert mail.from_email == settings.PLATEXCO_DEFAULT_FROM_EMAIL
+        assert "Platexco" in mail.body and "Assista-Crise" in mail.body
+        assert "/activate-account/" in mail.body or "activ" in mail.body.lower()
+        # Le meme contact, deja dans l'annuaire : rendu tel quel, sans nouvel e-mail.
+        n = len(mailoutbox)
+        r2 = c.post("/api/platexco/contacts/", {"prenom": "Paul", "nom": "Durand", "email": "paul.durand@libourne.test"},
+                    format="json")
+        assert r2.status_code == 200 and len(mailoutbox) == n
+
+    def test_nouveau_contact_exige_prenom_nom_email(self, monde):
+        c = _client(monde["maire_libourne"])
+        assert c.post("/api/platexco/contacts/", {"nom": "Durand", "email": "p@x.test"}, format="json").status_code == 400
+        assert c.post("/api/platexco/contacts/", {"prenom": "Paul", "nom": "Durand"}, format="json").status_code == 400

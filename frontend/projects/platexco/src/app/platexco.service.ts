@@ -13,6 +13,7 @@ export interface Moi {
   message?: string;
   collectivite?: { id: string; nom: string; commune_nom: string | null; departement_code: string | null };
   nom?: string;
+  utilisateur_id?: string;
   peut_agir?: boolean;
   est_referent?: boolean;
   peut_designer?: boolean;
@@ -38,6 +39,8 @@ export interface Annonce {
   mobilisable_crise: boolean;
   /** Lieu de stockage, partagé avec les stocks d'Assista-Crise. L'adresse n'est donnée qu'à la collectivité qui publie. */
   lieu_stockage: string | null; lieu_stockage_nom: string | null; lieu_stockage_adresse: string | null;
+  /** Le contact choisi dans l'annuaire de la collectivité (partagé avec Assista-Crise). */
+  contact: string | null;
   contact_nom: string; contact_fonction: string; contact_telephone: string; contact_email: string | null;
   etat: 'BROUILLON' | 'PUBLIEE' | 'RETIREE';
   cree_le: string; publiee_le: string | null;
@@ -86,6 +89,13 @@ export interface Reseau {
 
 export interface AdresseSuggeree { libelle: string; position: [number, number]; }
 
+export interface ContactAnnuaire {
+  id: string; prenom: string; nom: string; nom_affiche: string; fonction: string; telephone: string; email: string;
+  /** Faux tant que la personne invitée n'a pas activé son compte. */
+  actif: boolean;
+}
+export interface NouveauContact { prenom: string; nom: string; fonction: string; telephone: string; email: string; }
+
 export interface LieuStockage { id: string; nom: string; adresse: string; }
 
 export interface Membre { id: string; nom: string; contact_principal: boolean; referent: boolean; designe: boolean; }
@@ -124,6 +134,16 @@ export class PlatexcoService {
   creerLieuStockage(nom: string, adresse: string, position: [number, number] | null = null): Observable<LieuStockage> {
     return this.http.post<LieuStockage>(`${this.api}/lieux-stockage/`, {
       nom, adresse, longitude: position?.[0] ?? null, latitude: position?.[1] ?? null });
+  }
+
+  /** L'annuaire de la collectivité, celui d'Assista-Crise. */
+  contacts(): Observable<ContactAnnuaire[]> {
+    return this.http.get<ContactAnnuaire[]>(`${this.api}/contacts/`);
+  }
+
+  /** Ajoute la personne à l'annuaire (compte créé dans Assista-Crise) et l'invite par e-mail sur les deux plateformes. */
+  creerContact(c: NouveauContact): Observable<ContactAnnuaire> {
+    return this.http.post<ContactAnnuaire>(`${this.api}/contacts/`, c);
   }
 
   /** Suggestions d'adresses, par le relais d'Assista-Crise (Géoplateforme de l'IGN) : le navigateur

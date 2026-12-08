@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from core.models import DepotStock
+from core.models import ContactInstitution, DepotStock, User
 from core.permissions import get_active_environment
 
 from .models import Annonce, Creneau, Disponibilite, Echange, EtatEchange, TypeAnnonce
@@ -37,6 +37,8 @@ class AnnonceSerializer(serializers.ModelSerializer):
     lieu_stockage = serializers.PrimaryKeyRelatedField(
         queryset=DepotStock.objects.all(), required=False, allow_null=True)
     lieu_stockage_nom = serializers.SerializerMethodField()
+    contact = serializers.PrimaryKeyRelatedField(
+        queryset=User.objects.all(), required=False, allow_null=True)
     lieu_stockage_adresse = serializers.SerializerMethodField()
 
     class Meta:
@@ -46,7 +48,7 @@ class AnnonceSerializer(serializers.ModelSerializer):
             "categorie", "categorie_libelle", "titre", "description", "quantite", "etoiles",
             "contrepartie_souhaitee", "disponibilite", "delai_jours",
             "mobilisable_crise", "lieu_stockage", "lieu_stockage_nom", "lieu_stockage_adresse",
-            "contact_nom", "contact_fonction", "contact_telephone", "contact_email",
+            "contact", "contact_nom", "contact_fonction", "contact_telephone", "contact_email",
             "etat", "cree_le", "modifie_le", "publiee_le", "photos", "creneaux",
             "distance_km", "position", "est_a_nous",
         ]
@@ -76,6 +78,13 @@ class AnnonceSerializer(serializers.ModelSerializer):
         if obj.lieu_stockage_id and self.get_est_a_nous(obj):
             return obj.lieu_stockage.adresse or ""
         return None
+
+    def validate_contact(self, utilisateur):
+        regard = self.context.get("collectivite")
+        if utilisateur is not None and (regard is None or not ContactInstitution.objects.filter(
+                institution=regard, utilisateur=utilisateur, actif=True).exists()):
+            raise serializers.ValidationError("Ce contact ne figure pas dans l'annuaire de votre collectivité.")
+        return utilisateur
 
     def validate_lieu_stockage(self, lieu):
         regard = self.context.get("collectivite")

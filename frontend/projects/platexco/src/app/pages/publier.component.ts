@@ -4,14 +4,13 @@ import { Router, RouterLink } from '@angular/router';
 import { Subject, catchError, concat, concatMap, debounceTime, distinctUntilChanged, from, last, of, switchMap, toArray } from 'rxjs';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ChoixEtoilesComponent, PhotoDirective } from '../commun';
-import { AdresseSuggeree, Annonce, Creneau, LieuStockage, PlatexcoService, TypeAnnonce, messageErreur } from '../platexco.service';
+import { AdresseSuggeree, Annonce, ContactAnnuaire, Creneau, LieuStockage, NouveauContact, PlatexcoService, TypeAnnonce, messageErreur } from '../platexco.service';
 
 interface Brouillon {
   type: TypeAnnonce; nature: 'OBJET' | 'SERVICE'; categorie: string; titre: string; description: string;
   quantite: string; etoiles: number; contrepartie_souhaitee: string;
   disponibilite: 'IMMEDIATE' | 'DELAI' | 'PLANNING'; delai_jours: number | null;
-  mobilisable_crise: boolean; lieu_stockage: string | null;
-  contact_nom: string; contact_fonction: string; contact_telephone: string; contact_email: string;
+  mobilisable_crise: boolean; lieu_stockage: string | null; contact: string | null;
 }
 
 @Component({
@@ -190,16 +189,50 @@ interface Brouillon {
 
         <section class="carte groupe">
           <h2>Contact</h2>
-          <div class="deux">
-            <div class="champ"><label for="cnom">Nom ou service</label>
-              <input id="cnom" name="cnom" [(ngModel)]="b.contact_nom" placeholder="Services techniques"></div>
-            <div class="champ"><label for="cfonction">Fonction</label>
-              <input id="cfonction" name="cfonction" [(ngModel)]="b.contact_fonction" placeholder="Responsable du centre technique"></div>
-            <div class="champ"><label for="ctel">Téléphone</label>
-              <input id="ctel" name="ctel" type="tel" [(ngModel)]="b.contact_telephone"></div>
-            <div class="champ"><label for="cmail">E-mail</label>
-              <input id="cmail" name="cmail" type="email" [(ngModel)]="b.contact_email"></div>
-          </div>
+          <p class="aide">La personne que les autres collectivités appellent. C'est l'annuaire de votre collectivité dans
+            Assista-Crise : une personne ajoutée ici y figure aussi, et reçoit un e-mail pour activer son compte sur les deux plateformes.</p>
+          @if (!creationContact()) {
+            <div class="lieu">
+              <div class="champ">
+                <label for="contact">Contact</label>
+                <select id="contact" name="contact" [(ngModel)]="b.contact">
+                  <option [ngValue]="null">Accueil de la collectivité</option>
+                  @for (c of contacts(); track c.id) {
+                    <option [ngValue]="c.id">{{ c.nom_affiche }}{{ c.fonction ? ' · ' + c.fonction : '' }}{{ c.actif ? '' : ' (invité)' }}</option>
+                  }
+                </select>
+              </div>
+              <button type="button" class="btn" (click)="creationContact.set(true)">+ Nouveau contact</button>
+            </div>
+            @if (contactChoisi(); as c) {
+              <dl class="fiche-contact">
+                @if (c.fonction) { <dt>Fonction</dt><dd>{{ c.fonction }}</dd> }
+                <dt>Téléphone</dt><dd>{{ c.telephone || 'non renseigné' }}</dd>
+                <dt>E-mail</dt><dd>{{ c.email }}</dd>
+              </dl>
+            } @else if (!b.contact && ancienContact()) {
+              <p class="aide">Contact actuel, saisi à la main : {{ ancienContact() }}. Choisissez une personne de l'annuaire pour le remplacer.</p>
+            }
+          } @else {
+            <div class="deux">
+              <div class="champ"><label for="nprenom">Prénom</label>
+                <input id="nprenom" name="nprenom" maxlength="150" autocomplete="off" [(ngModel)]="nouveauContact.prenom"></div>
+              <div class="champ"><label for="nnom">Nom</label>
+                <input id="nnom" name="nnom" maxlength="150" autocomplete="off" [(ngModel)]="nouveauContact.nom"></div>
+              <div class="champ"><label for="nfonction">Fonction</label>
+                <input id="nfonction" name="nfonction" maxlength="255" [(ngModel)]="nouveauContact.fonction" placeholder="Responsable du centre technique"></div>
+              <div class="champ"><label for="ntel">Téléphone</label>
+                <input id="ntel" name="ntel" type="tel" [(ngModel)]="nouveauContact.telephone"></div>
+              <div class="champ"><label for="nmail">E-mail</label>
+                <input id="nmail" name="nmail" type="email" autocomplete="off" [(ngModel)]="nouveauContact.email"></div>
+            </div>
+            @if (erreurContact()) { <p class="message erreur" role="alert">{{ erreurContact() }}</p> }
+            <div class="actions">
+              <button type="button" class="btn btn-primaire" [disabled]="envoiContact() || !platexco.moi()?.peut_agir"
+                      (click)="creerContact()">{{ envoiContact() ? 'Ajout…' : 'Ajouter et inviter' }}</button>
+              <button type="button" class="btn-lien" (click)="creationContact.set(false); erreurContact.set('')">Annuler</button>
+            </div>
+          }
         </section>
 
         @if (erreur()) { <p class="message erreur" role="alert">{{ erreur() }}</p> }
@@ -228,6 +261,9 @@ interface Brouillon {
     .case-crise small { color: var(--texte-doux); }
     .case-crise:has(input:checked) { border-color: var(--orange); background: var(--orange-pale); }
     .adresse { position: relative; }
+    .fiche-contact { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; }
+    .fiche-contact dt { color: var(--texte-doux); }
+    .fiche-contact dd { margin: 0; overflow-wrap: anywhere; }
     .suggestions { position: absolute; z-index: 20; top: 100%; left: 0; right: 0; margin: 4px 0 0; padding: 4px 0;
                    list-style: none; background: var(--surface); border: 1px solid var(--trait); border-radius: var(--rayon);
                    box-shadow: 0 8px 24px rgb(0 0 0 / .12); max-height: 260px; overflow-y: auto; }
@@ -271,8 +307,7 @@ export class PublierComponent {
   b: Brouillon = {
     type: 'PRET', nature: 'OBJET', categorie: 'AUTRE', titre: '', description: '', quantite: '', etoiles: 1,
     contrepartie_souhaitee: '', disponibilite: 'IMMEDIATE', delai_jours: null,
-    mobilisable_crise: false, lieu_stockage: null,
-    contact_nom: '', contact_fonction: '', contact_telephone: '', contact_email: '',
+    mobilisable_crise: false, lieu_stockage: null, contact: null,
   };
   readonly creneaux = signal<Creneau[]>([]);
   readonly photosExistantes = signal<{ id: string; url: string }[]>([]);
@@ -284,6 +319,13 @@ export class PublierComponent {
   readonly erreurLieu = signal('');
   nouveauLieu: { nom: string; adresse: string; position: [number, number] | null } = { nom: '', adresse: '', position: null };
   readonly suggestions = signal<AdresseSuggeree[]>([]);
+  readonly contacts = signal<ContactAnnuaire[]>([]);
+  readonly creationContact = signal(false);
+  readonly erreurContact = signal('');
+  readonly envoiContact = signal(false);
+  /** Le contact d'une annonce d'avant l'annuaire, saisi à la main. */
+  readonly ancienContact = signal('');
+  nouveauContact: NouveauContact = { prenom: '', nom: '', fonction: '', telephone: '', email: '' };
   readonly actif = signal(-1);
   private readonly frappe = new Subject<string>();
 
@@ -294,6 +336,15 @@ export class PublierComponent {
         : this.platexco.rechercherAdresse(q.trim(), this.platexco.moi()?.position ?? null).pipe(catchError(() => of([])))),
       takeUntilDestroyed(),
     ).subscribe(l => { this.suggestions.set(l); this.actif.set(-1); });
+    this.platexco.contacts().subscribe({
+      next: l => {
+        this.contacts.set(l);
+        // Nouvelle annonce : la personne qui publie, par défaut.
+        const moi = this.platexco.moi()?.utilisateur_id;
+        if (!this.id() && !this.b.contact && moi && l.some(c => c.id === moi)) this.b.contact = moi;
+      },
+      error: () => this.contacts.set([]),
+    });
     this.platexco.lieuxStockage().subscribe({ next: l => this.lieux.set(l), error: () => this.lieux.set([]) });
     effect(() => {
       const id = this.id();
@@ -310,11 +361,35 @@ export class PublierComponent {
       type: a.type, nature: a.nature, categorie: a.categorie, titre: a.titre, description: a.description,
       quantite: a.quantite, etoiles: a.etoiles, contrepartie_souhaitee: a.contrepartie_souhaitee,
       disponibilite: a.disponibilite, delai_jours: a.delai_jours,
-      mobilisable_crise: a.mobilisable_crise, lieu_stockage: a.lieu_stockage, contact_nom: a.contact_nom,
-      contact_fonction: a.contact_fonction, contact_telephone: a.contact_telephone, contact_email: a.contact_email ?? '',
+      mobilisable_crise: a.mobilisable_crise, lieu_stockage: a.lieu_stockage, contact: a.contact,
     };
+    this.ancienContact.set(a.contact ? '' : [a.contact_nom, a.contact_telephone, a.contact_email].filter(Boolean).join(' · '));
     this.creneaux.set(a.creneaux.map(c => ({ debut: c.debut, fin: c.fin })));
     this.photosExistantes.set(a.photos);
+  }
+
+  contactChoisi(): ContactAnnuaire | undefined {
+    return this.contacts().find(c => c.id === this.b.contact);
+  }
+
+  creerContact(): void {
+    const n = this.nouveauContact;
+    this.erreurContact.set('');
+    if (!n.prenom.trim() || !n.nom.trim()) { this.erreurContact.set('Le prénom et le nom sont obligatoires.'); return; }
+    if (!n.email.trim()) { this.erreurContact.set('Une adresse e-mail est nécessaire pour inviter la personne.'); return; }
+    this.envoiContact.set(true);
+    this.platexco.creerContact({ prenom: n.prenom.trim(), nom: n.nom.trim(), fonction: n.fonction.trim(),
+                                 telephone: n.telephone.trim(), email: n.email.trim() }).subscribe({
+      next: c => {
+        this.envoiContact.set(false);
+        this.contacts.update(l => [...l.filter(x => x.id !== c.id), c]
+          .sort((x, y) => (x.nom + x.prenom).localeCompare(y.nom + y.prenom)));
+        this.b.contact = c.id;
+        this.nouveauContact = { prenom: '', nom: '', fonction: '', telephone: '', email: '' };
+        this.creationContact.set(false);
+      },
+      error: e => { this.envoiContact.set(false); this.erreurContact.set(messageErreur(e, "Le contact n'a pas été ajouté.")); },
+    });
   }
 
   saisirAdresse(texte: string): void {
@@ -388,7 +463,7 @@ export class PublierComponent {
       return;
     }
     this.envoi.set(true);
-    const donnees = { ...this.b, contact_email: this.b.contact_email || null } as Partial<Annonce>;
+    const donnees = { ...this.b } as Partial<Annonce>;
     const id = this.id();
     const enregistrement = id
       ? this.platexco.modifierAnnonce(id, donnees)

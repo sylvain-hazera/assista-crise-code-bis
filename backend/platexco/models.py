@@ -92,6 +92,12 @@ class Annonce(EnvironmentScopedModel):
         "core.DepotStock", on_delete=models.SET_NULL, null=True, blank=True,
         related_name="platexco_annonces")
 
+    #: Le contact choisi dans l'annuaire de la collectivite (le meme qu'Assista-Crise). Ses nom,
+    #: fonction, telephone et e-mail sont recopies ci-dessous a l'enregistrement.
+    contact = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="platexco_annonces_contact")
+
     # Le contact est un agent : chiffre, comme toute donnee de personne.
     contact_nom = EncryptedTextField(blank=True, default="")
     contact_fonction = EncryptedTextField(blank=True, default="")

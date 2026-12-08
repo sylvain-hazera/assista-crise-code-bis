@@ -16,10 +16,10 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from core.audit import audit_log
-from core.models import Crisis, DepotStock, Institution, User
+from core.models import ContactInstitution, Crisis, DepotStock, Institution, User
 from core.permissions import IsInstitutionalActor, get_active_environment, nom_affichable
 
-from . import compteurs, documents, droits, photos, visibilite
+from . import compteurs, courriels, documents, droits, photos, visibilite
 from .models import (
     Annonce, Categorie, Creneau, Disponibilite, Echange, EtatAnnonce, EtatEchange, Nature,
     PhotoAnnonce, Referent, TypeAnnonce,
@@ -55,6 +55,7 @@ class MoiView(APIView):
                              "commune_nom": collectivite.commune_nom,
                              "departement_code": collectivite.departement_code},
             "nom": nom_affichable(request.user, request),
+            "utilisateur_id": str(request.user.id),
             "peut_agir": droits.peut_agir(request, collectivite),
             "est_referent": droits.est_referent(request.user, collectivite, env),
             "peut_designer": droits.peut_designer(request, collectivite),
@@ -148,7 +149,8 @@ class AnnonceViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         regard = self._collectivite()
         droits.exiger_agir(self.request, regard)
-        annonce = serializer.save(institution=regard, auteur=self.request.user, environment=self._env())
+        annonce = serializer.save(institution=regard, auteur=self.request.user, environment=self._env(),
+                                  **self._copie_contact(serializer))
         if self.request.data.get("publier") in (True, "true", "1"):
             annonce.publier()
             annonce.save()
@@ -157,7 +159,13 @@ class AnnonceViewSet(viewsets.ModelViewSet):
 
     def perform_update(self, serializer):
         self._a_nous(serializer.instance)
-        serializer.save()
+        serializer.save(**self._copie_contact(serializer))
+
+    def _copie_contact(self, serializer):
+        """Recopie nom, fonction, telephone et e-mail du contact choisi dans l'annuaire."""
+        if "contact" not in serializer.validated_data or serializer.validated_data["contact"] is None:
+            return {}
+        return fiche_contact(serializer.validated_data["contact"], self._collectivite(), self.request)
 
     def perform_destroy(self, instance):
         self._a_nous(instance)
@@ -238,6 +246,88 @@ class PhotoView(APIView):
         return reponse
 
 
+def fiche_contact(utilisateur, collectivite, request):
+    """Ce que l'annonce montre du contact : nom et prenom (pseudonymises en zone de
+    demonstration), fonction dans la collectivite, telephone, e-mail."""
+    lien = ContactInstitution.objects.filter(institution=collectivite, utilisateur=utilisateur).first()
+    return {
+        "contact_nom": nom_affichable(utilisateur, request) or "",
+        "contact_fonction": (lien.fonction if lien else "") or "",
+        "contact_telephone": utilisateur.phone_number or "",
+        "contact_email": utilisateur.email or None,
+    }
+
+
+class ContactsView(APIView):
+    """L'annuaire de la collectivite, celui d'Assista-Crise (ContactInstitution) : on y choisit
+    le contact d'une annonce, ou on y ajoute quelqu'un. Une personne ajoutee ici recoit un compte
+    (inactif jusqu'a ce qu'elle l'active) et un e-mail qui l'invite sur les deux plateformes ;
+    meme regle que l'invitation dans l'annuaire d'Assista-Crise
+    (core.views.ContactInstitutionViewSet.inviter) : on n'invite que chez soi, un compte existant
+    n'est jamais recree, un simple utilisateur est promu acteur institutionnel, jamais de
+    retrogradation."""
+    permission_classes = [IsAuthenticated, droits.EstAgentCollectivite]
+
+    @staticmethod
+    def _json(lien, request):
+        u = lien.utilisateur
+        return {"id": str(u.id), "prenom": u.first_name or "", "nom": u.last_name or "",
+                "nom_affiche": nom_affichable(u, request) or u.username,
+                "fonction": lien.fonction or "", "telephone": u.phone_number or "",
+                "email": u.email or "", "actif": bool(u.is_active)}
+
+    def get(self, request):
+        collectivite = droits.collectivite_ou_refus(request)
+        liens = (ContactInstitution.objects.filter(institution=collectivite, actif=True)
+                 .select_related("utilisateur"))
+        vus, contacts = set(), []
+        for lien in liens:
+            if lien.utilisateur_id not in vus:   # doublons tolérés en base
+                vus.add(lien.utilisateur_id)
+                contacts.append(self._json(lien, request))
+        contacts.sort(key=lambda c: (c["nom"].lower(), c["prenom"].lower()))
+        return Response(contacts)
+
+    def post(self, request):
+        from core.crypto_fields import blind_index
+        from core.institution_attachment import _get_or_create_contact_institution
+        from core.models import UserRole
+        collectivite = droits.collectivite_ou_refus(request)
+        droits.exiger_agir(request, collectivite)
+        d = request.data
+        prenom = str(d.get("prenom") or "").strip()[:150]
+        nom = str(d.get("nom") or "").strip()[:150]
+        email = str(d.get("email") or "").strip().lower()[:254]
+        fonction = str(d.get("fonction") or "").strip()[:255]
+        telephone = str(d.get("telephone") or "").strip()[:30]
+        if not prenom or not nom:
+            raise ValidationError({"nom": "Le prénom et le nom sont obligatoires."})
+        if not email or "@" not in email:
+            raise ValidationError({"email": "Une adresse e-mail est nécessaire pour l'inviter."})
+
+        utilisateur = User.objects.filter(email_bidx=blind_index(email)).first()
+        nouveau = utilisateur is None
+        if nouveau:
+            utilisateur = User.objects.create_user(
+                username=email, email=email, password=None, first_name=prenom, last_name=nom,
+                phone_number=telephone or None, type=UserRole.LOCAL_AUTHORITY,
+                institution=collectivite, enabled=False, is_active=False)
+        elif utilisateur.type == UserRole.SIMPLE_USER:
+            utilisateur.type = UserRole.LOCAL_AUTHORITY
+            utilisateur.save(update_fields=["type"])
+        lien, cree = _get_or_create_contact_institution(collectivite, utilisateur, fonction or "Membre")
+        if not lien.actif:
+            lien.actif = True
+            lien.save(update_fields=["actif"])
+        if not nouveau and not cree:
+            # Deja dans l'annuaire : on le rend tel quel, pret a etre choisi.
+            return Response(self._json(lien, request))
+        courriels.inviter_contact(request, utilisateur, collectivite, nouveau)
+        audit_log(request, "ENVOI_EMAIL", "ContactInstitution", objet_id=str(lien.id),
+                  commentaire=f"Invitation depuis Platexco dans l'annuaire de {collectivite.nom}")
+        return Response(self._json(lien, request), status=status.HTTP_201_CREATED)
+
+
 class LieuxStockageView(APIView):
     """Les lieux de stockage de la collectivite, ceux de la gestion des stocks d'Assista-Crise
     (core.DepotStock) : on en choisit un pour une annonce, ou on en cree un, qui apparait alors
@@ -302,16 +392,6 @@ class CollectivitesView(APIView):
         return Response(resultats)
 
 
-def _connexion_platexco():
-    """Connexion SMTP de la boite contact@platexco.fr, ou None si son mot de passe n'est pas
-    depose (les notifications partent alors du compte d'Assista-Crise, comme avant)."""
-    mot_de_passe = getattr(settings, "PLATEXCO_EMAIL_HOST_PASSWORD", "")
-    if not mot_de_passe:
-        return None
-    from django.core.mail import get_connection
-    return get_connection(username=settings.PLATEXCO_EMAIL_HOST_USER, password=mot_de_passe)
-
-
 def _notifier(request, echange, destinataire: Institution, sujet, texte):
     """Previent les referents de l'autre collectivite. Jamais bloquant."""
     try:
@@ -321,19 +401,11 @@ def _notifier(request, echange, destinataire: Institution, sujet, texte):
             return
         lien = f"{getattr(settings, 'PLATEXCO_URL', '').rstrip('/')}/echanges"
         sujet, message = f"[Platexco] {sujet}", f"{texte}\n\n{lien}\n"
-        connexion = _connexion_platexco()
-        if connexion is None:
-            from core.branding import send_branded_mail_env_aware
-            send_branded_mail_env_aware(request, destinataire, sujet, message, adresses)
-            return
-        from core.audit import send_mail_logged
         from core.models import Environment
-        if echange.environment == Environment.DEMO:
+        if echange.environment == Environment.DEMO and courriels._connexion_platexco() is not None:
             # Meme garde-fou que send_mail_env_aware : en DEMO, rien ne part vers des tiers.
             adresses, sujet = [request.user.email], f"[DEMO] {sujet}"
-        send_mail_logged(request, subject=sujet, message=message,
-                         from_email=settings.PLATEXCO_DEFAULT_FROM_EMAIL,
-                         recipient_list=adresses, connection=connexion)
+        courriels.envoyer(request, destinataire, sujet, message, adresses)
     except Exception:  # pragma: no cover - un email perdu ne defait pas l'echange
         logger.exception("Platexco : notification non envoyee")
 
