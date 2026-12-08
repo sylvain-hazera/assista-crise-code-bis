@@ -27,11 +27,18 @@ import { PlatexcoService } from './platexco.service';
             <a routerLink="/recapitulatifs" routerLinkActive="actif">Récapitulatifs</a>
           </nav>
           <div class="qui">
+            @if (platexco.moi()?.demo_possible && !platexco.moi()?.demo_seulement) {
+              <button type="button" class="bascule" [class.active]="enDemo()" [attr.aria-pressed]="enDemo()" (click)="basculerDemo()"
+                      [title]="enDemo() ? 'Revenir aux données réelles' : 'Passer en démonstration (données fictives)'">Démo</button>
+            }
             <a routerLink="/collectivite" class="collectivite">{{ platexco.moi()?.collectivite?.nom }}</a>
             <button type="button" class="btn-lien" (click)="deconnecter()">Se déconnecter</button>
           </div>
         </div>
         <div class="chevrons" aria-hidden="true"></div>
+        @if (enDemo()) {
+          <p class="bandeau-demo" role="status">Démonstration : annonces, collectivités et personnes fictives. Rien n'est visible des vraies collectivités.</p>
+        }
       </header>
     }
     <main><router-outlet /></main>
@@ -59,6 +66,12 @@ import { PlatexcoService } from './platexco.service';
     .pastille { background: var(--orange); color: #1a0d03; border-radius: 999px; min-width: 22px;
                 padding: 0 6px; font: 700 .8rem/22px var(--corps); text-align: center; }
     .qui { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font-size: .88rem; }
+    .bascule { align-self: flex-end; background: none; color: #f3b588; border: 1px solid rgba(255,255,255,.3);
+               border-radius: 999px; padding: 2px 10px; font: 600 .78rem/1.4 var(--corps); cursor: pointer; }
+    .bascule.active { background: var(--orange); border-color: var(--orange); color: #1a0d03; }
+    .bascule:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+    .bandeau-demo { margin: 0; padding: 6px 20px; text-align: center; background: var(--orange); color: #1a0d03;
+                    font: 600 .88rem/1.3 var(--corps); }
     .collectivite { color: #fff; font-weight: 600; text-decoration: none; }
     .qui .btn-lien { color: #f3b588; font-size: .82rem; }
     .menu-mobile { display: none; margin-left: auto; background: none; color: #fff;
@@ -83,6 +96,12 @@ export class RacineComponent {
   private url = signal(this.router.url);
   readonly avecEntete = computed(() => !/^\/(connexion|acces-reserve)/.test(this.url()) && !!this.platexco.moi()?.admis);
   readonly aValider = computed(() => this.platexco.moi()?.a_valider ?? 0);
+  readonly enDemo = computed(() => this.platexco.moi()?.zone === 'DEMO');
+
+  basculerDemo(): void {
+    if (this.enDemo()) { this.auth.setEnvironment('PROD'); return; }
+    if (confirm('Passer en démonstration ? Vous verrez des annonces et des collectivités fictives.')) this.auth.setEnvironment('DEMO');
+  }
 
   constructor() {
     this.router.events.pipe(filter(e => e instanceof NavigationEnd))
@@ -90,6 +109,8 @@ export class RacineComponent {
   }
 
   deconnecter(): void {
+    // La démonstration ne survit pas à la déconnexion : le compte suivant repart en production.
+    localStorage.removeItem('active_environment');
     this.auth.logout();
     this.platexco.moi.set(null);
     this.router.navigate(['/connexion']);

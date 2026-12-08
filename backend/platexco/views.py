@@ -44,13 +44,15 @@ class MoiView(APIView):
     def get(self, request):
         env = get_active_environment(request)
         collectivite = droits.collectivite_de(request)
+        zone = {"zone": env, "demo_seulement": droits.demo_seulement(request.user),
+                "demo_possible": bool(request.user.demo_role)}
         if collectivite is None:
-            return Response({"admis": False, "message": droits.MESSAGE_HORS_COLLECTIVITE})
+            return Response({"admis": False, "message": droits.MESSAGE_HORS_COLLECTIVITE, **zone})
         a_valider = Echange.objects.filter(environment=env, etat=EtatEchange.PROPOSE).filter(
             Q(fournisseur=collectivite, valide_fournisseur_le__isnull=True)
             | Q(beneficiaire=collectivite, valide_beneficiaire_le__isnull=True)).count()
         return Response({
-            "admis": True,
+            "admis": True, **zone,
             "collectivite": {"id": str(collectivite.id), "nom": collectivite.nom,
                              "commune_nom": collectivite.commune_nom,
                              "departement_code": collectivite.departement_code},

@@ -504,3 +504,29 @@ class TestContacts:
         c = _client(monde["maire_libourne"])
         assert c.post("/api/platexco/contacts/", {"nom": "Durand", "email": "p@x.test"}, format="json").status_code == 400
         assert c.post("/api/platexco/contacts/", {"prenom": "Paul", "nom": "Durand"}, format="json").status_code == 400
+
+
+class TestCompteDemo:
+    def _demo(self, monde, create_user):
+        from core.models import UserRole
+        u = _agent(create_user, monde["voisine"])
+        u.type, u.demo_role = UserRole.SIMPLE_USER, UserRole.LOCAL_AUTHORITY
+        u.save()
+        return u
+
+    def test_n_entre_qu_en_demonstration(self, monde, create_user):
+        c = _client(self._demo(monde, create_user))
+        moi = c.get("/api/platexco/moi/").json()
+        assert moi["admis"] is False and moi["demo_seulement"] is True
+        assert c.get("/api/platexco/annonces/").status_code == 403
+        demo = c.get("/api/platexco/moi/", HTTP_X_ENVIRONMENT="DEMO").json()
+        assert demo["admis"] is True and demo["zone"] == "DEMO"
+
+    def test_ses_annonces_restent_invisibles_en_production(self, monde, create_user):
+        c = _client(self._demo(monde, create_user))
+        r = c.post("/api/platexco/annonces/", {"type": "PRET", "titre": "Annonce fictive", "etoiles": 2,
+                                               "publier": True}, format="json", HTTP_X_ENVIRONMENT="DEMO")
+        assert r.status_code == 201, r.content
+        assert "Annonce fictive" not in _titres(_client(monde["maire_libourne"]), portee="france")
+        vu_en_demo = c.get("/api/platexco/annonces/", {"portee": "france"}, HTTP_X_ENVIRONMENT="DEMO").json()
+        assert [a["titre"] for a in vu_en_demo] == ["Annonce fictive"]

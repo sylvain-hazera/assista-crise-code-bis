@@ -11,6 +11,12 @@ export interface Choix { code: string; libelle: string; }
 export interface Moi {
   admis: boolean;
   message?: string;
+  /** Zone des données : PROD, ou DEMO (données fictives). */
+  zone?: 'PROD' | 'DEMO';
+  /** Compte de démonstration : il ne travaille qu'en zone de démonstration. */
+  demo_seulement?: boolean;
+  /** Le compte peut passer en démonstration (un administrateur la lui a ouverte). */
+  demo_possible?: boolean;
   collectivite?: { id: string; nom: string; commune_nom: string | null; departement_code: string | null };
   nom?: string;
   utilisateur_id?: string;

@@ -12,8 +12,9 @@
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import BasePermission
 
-from core.models import ContactInstitution, Institution
+from core.models import ContactInstitution, Environment, Institution, UserRole
 from core.perimetre_admin import est_administrateur, institution_regardee
+from core.permissions import get_active_environment
 
 from .models import Referent
 
@@ -37,8 +38,17 @@ def est_membre(user, institution) -> bool:
         utilisateur=user, institution=institution, actif=True).exists()
 
 
+def demo_seulement(user) -> bool:
+    """Compte de demonstration : aucun droit en production (simple utilisateur), un role en
+    zone de demonstration. Il n'entre sur Platexco qu'en demonstration et n'y voit que les
+    donnees fictives ; les vraies collectivites ne le voient jamais."""
+    return bool(getattr(user, "demo_role", None)) and getattr(user, "type", None) == UserRole.SIMPLE_USER
+
+
 def collectivite_de(request) -> Institution | None:
     """La collectivite au nom de laquelle la requete agit ou regarde, ou None."""
+    if demo_seulement(request.user) and get_active_environment(request) != Environment.DEMO:
+        return None
     institution = institution_regardee(request)
     if not est_collectivite(institution):
         return None

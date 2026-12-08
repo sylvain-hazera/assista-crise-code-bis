@@ -13,7 +13,11 @@ export const gardeCollectivite: CanActivateFn = (_route, state) => {
     return router.createUrlTree(['/connexion'], { queryParams: { retour: state.url } });
   }
   return platexco.chargerMoi().pipe(
-    map(moi => moi.admis ? true : router.createUrlTree(['/acces-reserve'])),
+    map(moi => {
+      // Un compte de démonstration ne travaille qu'en démonstration : on y passe (rechargement).
+      if (moi.demo_seulement && auth.getEnvironment() !== 'DEMO') { auth.setEnvironment('DEMO'); return false; }
+      return moi.admis ? true : router.createUrlTree(['/acces-reserve']);
+    }),
     catchError(() => of(router.createUrlTree(['/connexion'], { queryParams: { retour: state.url } }))),
   );
 };
