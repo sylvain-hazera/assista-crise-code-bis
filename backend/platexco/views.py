@@ -248,6 +248,16 @@ class LieuxStockageView(APIView):
     def _json(lieu):
         return {"id": str(lieu.id), "nom": lieu.nom, "adresse": lieu.adresse or ""}
 
+    @staticmethod
+    def _position(donnees):
+        """La position de l'adresse choisie dans les suggestions, si elle est fournie et plausible."""
+        from django.contrib.gis.geos import Point
+        try:
+            lat, lon = float(donnees.get("latitude")), float(donnees.get("longitude"))
+        except (TypeError, ValueError):
+            return None
+        return Point(lon, lat, srid=4326) if -90 <= lat <= 90 and -180 <= lon <= 180 else None
+
     def get(self, request):
         collectivite = droits.collectivite_ou_refus(request)
         lieux = DepotStock.objects.filter(
@@ -266,7 +276,8 @@ class LieuxStockageView(APIView):
             raise ValidationError({"nom": "Un lieu de stockage porte déjà ce nom : choisissez-le dans la liste."})
         lieu = DepotStock.objects.create(
             institution=collectivite, environment=env, nom=nom,
-            adresse=str(request.data.get("adresse") or "").strip()[:300])
+            adresse=str(request.data.get("adresse") or "").strip()[:300],
+            location=self._position(request.data))
         audit_log(request, "CREATION", "DepotStock", objet_id=str(lieu.id),
                   commentaire=f"Lieu de stockage créé depuis Platexco : {lieu.nom}")
         return Response(self._json(lieu), status=status.HTTP_201_CREATED)

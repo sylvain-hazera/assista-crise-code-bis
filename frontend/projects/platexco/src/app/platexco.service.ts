@@ -1,6 +1,6 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
-import { Observable, tap } from 'rxjs';
+import { Observable, map, tap } from 'rxjs';
 import { environment } from '../../../../src/environments/environment';
 
 export type TypeAnnonce = 'PRET' | 'ECHANGE' | 'DON';
@@ -84,6 +84,8 @@ export interface Reseau {
   categories?: { categorie: string; libelle: string; echanges: number }[];
 }
 
+export interface AdresseSuggeree { libelle: string; position: [number, number]; }
+
 export interface LieuStockage { id: string; nom: string; adresse: string; }
 
 export interface Membre { id: string; nom: string; contact_principal: boolean; referent: boolean; designe: boolean; }
@@ -119,8 +121,19 @@ export class PlatexcoService {
     return this.http.get<LieuStockage[]>(`${this.api}/lieux-stockage/`);
   }
 
-  creerLieuStockage(nom: string, adresse: string): Observable<LieuStockage> {
-    return this.http.post<LieuStockage>(`${this.api}/lieux-stockage/`, { nom, adresse });
+  creerLieuStockage(nom: string, adresse: string, position: [number, number] | null = null): Observable<LieuStockage> {
+    return this.http.post<LieuStockage>(`${this.api}/lieux-stockage/`, {
+      nom, adresse, longitude: position?.[0] ?? null, latitude: position?.[1] ?? null });
+  }
+
+  /** Suggestions d'adresses, par le relais d'Assista-Crise (Géoplateforme de l'IGN) : le navigateur
+   *  ne parle qu'à notre serveur. `pres_de` [lon, lat] classe d'abord les adresses proches. */
+  rechercherAdresse(q: string, presDe: [number, number] | null): Observable<AdresseSuggeree[]> {
+    let params = new HttpParams().set('q', q).set('limit', 6);
+    if (presDe) params = params.set('lon', presDe[0]).set('lat', presDe[1]);
+    return this.http.get<{ features?: { geometry: { coordinates: [number, number] }; properties: { label: string } }[] }>(
+      `${environment.apiUrl}/adresses/recherche/`, { params },
+    ).pipe(map(r => (r.features ?? []).map(f => ({ libelle: f.properties.label, position: f.geometry.coordinates }))));
   }
 
   annonce(id: string): Observable<Annonce> {

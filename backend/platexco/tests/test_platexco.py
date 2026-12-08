@@ -412,11 +412,12 @@ class TestMobilisableEtLieuStockage:
     def test_creer_un_lieu_partage_avec_les_stocks(self, monde):
         from core.models import DepotStock
         c = _client(monde["maire_libourne"])
-        r = c.post("/api/platexco/lieux-stockage/", {"nom": "Centre technique", "adresse": "2 rue des Ateliers"},
-                   format="json")
+        r = c.post("/api/platexco/lieux-stockage/", {"nom": "Centre technique", "adresse": "2 rue des Ateliers",
+                                                     "latitude": 44.91, "longitude": -0.24}, format="json")
         assert r.status_code == 201, r.content
         lieu = DepotStock.objects.get(pk=r.json()["id"])
         assert lieu.institution == monde["libourne"] and lieu.point is None
+        assert (round(lieu.location.y, 2), round(lieu.location.x, 2)) == (44.91, -0.24)
         # Le meme lieu, vu depuis la gestion des stocks d'Assista-Crise.
         assert c.get("/api/stocks/depots/").status_code == 200
         assert [l["nom"] for l in c.get("/api/platexco/lieux-stockage/").json()] == ["Centre technique"]

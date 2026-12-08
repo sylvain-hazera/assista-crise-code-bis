@@ -1,9 +1,10 @@
 import { Component, effect, inject, input, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
-import { concat, concatMap, from, last, of, switchMap, toArray } from 'rxjs';
+import { Subject, catchError, concat, concatMap, debounceTime, distinctUntilChanged, from, last, of, switchMap, toArray } from 'rxjs';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ChoixEtoilesComponent, PhotoDirective } from '../commun';
-import { Annonce, Creneau, LieuStockage, PlatexcoService, TypeAnnonce, messageErreur } from '../platexco.service';
+import { AdresseSuggeree, Annonce, Creneau, LieuStockage, PlatexcoService, TypeAnnonce, messageErreur } from '../platexco.service';
 
 interface Brouillon {
   type: TypeAnnonce; nature: 'OBJET' | 'SERVICE'; categorie: string; titre: string; description: string;
@@ -104,8 +105,22 @@ interface Brouillon {
             <div class="deux">
               <div class="champ"><label for="lnom">Nom du lieu</label>
                 <input id="lnom" name="lnom" maxlength="120" [(ngModel)]="nouveauLieu.nom" (keydown.enter)="$event.preventDefault(); creerLieu()" placeholder="Centre technique municipal"></div>
-              <div class="champ"><label for="ladresse">Adresse</label>
-                <input id="ladresse" name="ladresse" maxlength="300" [(ngModel)]="nouveauLieu.adresse" (keydown.enter)="$event.preventDefault(); creerLieu()" placeholder="2 rue des Ateliers"></div>
+              <div class="champ adresse"><label for="ladresse">Adresse</label>
+                <input id="ladresse" name="ladresse" maxlength="300" autocomplete="off" role="combobox"
+                       aria-autocomplete="list" aria-controls="adresses-suggerees" [attr.aria-expanded]="suggestions().length > 0"
+                       [attr.aria-activedescendant]="actif() >= 0 ? 'adresse-' + actif() : null"
+                       [ngModel]="nouveauLieu.adresse" (ngModelChange)="saisirAdresse($event)"
+                       (keydown)="toucheAdresse($event)" (blur)="fermerSuggestions()"
+                       placeholder="Commencez à taper : 2 rue des Ateliers…">
+                @if (suggestions().length) {
+                  <ul id="adresses-suggerees" class="suggestions" role="listbox">
+                    @for (s of suggestions(); track s.libelle; let i = $index) {
+                      <li [id]="'adresse-' + i" role="option" [attr.aria-selected]="i === actif()" [class.actif]="i === actif()"
+                          (mousedown)="$event.preventDefault(); choisirAdresse(s)">{{ s.libelle }}</li>
+                    }
+                  </ul>
+                }
+              </div>
             </div>
             @if (erreurLieu()) { <p class="message erreur" role="alert">{{ erreurLieu() }}</p> }
             <div class="actions">
@@ -212,6 +227,12 @@ interface Brouillon {
     .case-crise span { display: grid; gap: 2px; }
     .case-crise small { color: var(--texte-doux); }
     .case-crise:has(input:checked) { border-color: var(--orange); background: var(--orange-pale); }
+    .adresse { position: relative; }
+    .suggestions { position: absolute; z-index: 20; top: 100%; left: 0; right: 0; margin: 4px 0 0; padding: 4px 0;
+                   list-style: none; background: var(--surface); border: 1px solid var(--trait); border-radius: var(--rayon);
+                   box-shadow: 0 8px 24px rgb(0 0 0 / .12); max-height: 260px; overflow-y: auto; }
+    .suggestions li { padding: 8px 12px; cursor: pointer; }
+    .suggestions li.actif, .suggestions li:hover { background: var(--orange-pale); }
     .lieu { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; }
     .lieu .champ { flex: 1; min-width: 220px; }
     .segments { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
@@ -261,9 +282,18 @@ export class PublierComponent {
   readonly lieux = signal<LieuStockage[]>([]);
   readonly creationLieu = signal(false);
   readonly erreurLieu = signal('');
-  nouveauLieu = { nom: '', adresse: '' };
+  nouveauLieu: { nom: string; adresse: string; position: [number, number] | null } = { nom: '', adresse: '', position: null };
+  readonly suggestions = signal<AdresseSuggeree[]>([]);
+  readonly actif = signal(-1);
+  private readonly frappe = new Subject<string>();
 
   constructor() {
+    this.frappe.pipe(
+      debounceTime(250), distinctUntilChanged(),
+      switchMap(q => q.trim().length < 3 ? of([])
+        : this.platexco.rechercherAdresse(q.trim(), this.platexco.moi()?.position ?? null).pipe(catchError(() => of([])))),
+      takeUntilDestroyed(),
+    ).subscribe(l => { this.suggestions.set(l); this.actif.set(-1); });
     this.platexco.lieuxStockage().subscribe({ next: l => this.lieux.set(l), error: () => this.lieux.set([]) });
     effect(() => {
       const id = this.id();
@@ -287,13 +317,40 @@ export class PublierComponent {
     this.photosExistantes.set(a.photos);
   }
 
+  saisirAdresse(texte: string): void {
+    this.nouveauLieu.adresse = texte;
+    this.nouveauLieu.position = null;   // la position ne vaut que pour une adresse choisie dans la liste
+    this.frappe.next(texte);
+  }
+
+  choisirAdresse(s: AdresseSuggeree): void {
+    this.nouveauLieu.adresse = s.libelle;
+    this.nouveauLieu.position = s.position;
+    this.fermerSuggestions();
+  }
+
+  fermerSuggestions(): void { this.suggestions.set([]); this.actif.set(-1); }
+
+  toucheAdresse(e: KeyboardEvent): void {
+    const n = this.suggestions().length;
+    if (e.key === 'ArrowDown' && n) { e.preventDefault(); this.actif.set((this.actif() + 1) % n); }
+    else if (e.key === 'ArrowUp' && n) { e.preventDefault(); this.actif.set((this.actif() - 1 + n) % n); }
+    else if (e.key === 'Escape') { this.fermerSuggestions(); }
+    else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (n && this.actif() >= 0) this.choisirAdresse(this.suggestions()[this.actif()]);
+      else this.creerLieu();
+    }
+  }
+
   creerLieu(): void {
     this.erreurLieu.set('');
-    this.platexco.creerLieuStockage(this.nouveauLieu.nom.trim(), this.nouveauLieu.adresse.trim()).subscribe({
+    if (!this.nouveauLieu.nom.trim()) { this.erreurLieu.set('Donnez un nom au lieu.'); return; }
+    this.platexco.creerLieuStockage(this.nouveauLieu.nom.trim(), this.nouveauLieu.adresse.trim(), this.nouveauLieu.position).subscribe({
       next: lieu => {
         this.lieux.update(l => [...l, lieu].sort((x, y) => x.nom.localeCompare(y.nom)));
         this.b.lieu_stockage = lieu.id;
-        this.nouveauLieu = { nom: '', adresse: '' };
+        this.nouveauLieu = { nom: '', adresse: '', position: null };
         this.creationLieu.set(false);
       },
       error: e => this.erreurLieu.set(messageErreur(e, "Le lieu n'a pas été créé.")),
