@@ -98,6 +98,10 @@ def suivre(grilles, heures):
         if noyaux is None or noyaux.empty:
             return []
         masque, noyaux = tobac.segmentation_2D(noyaux, donnees, dxy=PAS_M, threshold=SEUILS_MMH[0], target="maximum")
+        # tobac n'ajoute `ncells` que pour une image où la segmentation a rattaché au moins un
+        # point à un noyau : un noyau repéré sur le champ lissé mais dont aucun point brut
+        # n'atteint le seuil n'a pas de surface (colonne absente ou NaN). Vu le 09/12/2026.
+        noyaux["ncells"] = noyaux["ncells"].fillna(0) if "ncells" in noyaux else 0
         derniere = len(heures) - 1
         if derniere == 0 or noyaux["frame"].nunique() < 2:
             noyaux["cell"] = -1

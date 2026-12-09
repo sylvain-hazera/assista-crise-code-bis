@@ -112,3 +112,23 @@ def test_le_releve_radar_porte_le_suivi(client):
     # Les noyaux sont placés sur la carte, à l'intérieur de la cellule.
     (noyau, *_) = cellule.suivi["noyaux_positions"]
     assert cellule.contour.buffer(0.02).contains(Point(noyau["lon"], noyau["lat"], srid=4326))
+
+
+@avec_tobac
+def test_noyau_sans_surface_segmentee():
+    """09/12/2026 : tobac n'ajoute pas `ncells` quand la segmentation n'a rien rattaché aux noyaux
+    (KeyError: 'ncells' en production) : le noyau reste, avec une surface nulle."""
+    from unittest import mock
+
+    import tobac
+
+    vraie = tobac.segmentation_2D
+
+    def sans_ncells(*args, **kwargs):
+        masque, noyaux = vraie(*args, **kwargs)
+        return masque, noyaux.drop(columns=["ncells"])
+
+    grilles, heures = images(1, lambda g, i: disque(g, 100, 100, 6, 60))
+    with mock.patch.object(tobac, "segmentation_2D", sans_ncells):
+        (noyau, *_) = suivi_tobac.suivre(grilles, heures)
+    assert noyau["surface_km2"] == 0.0
