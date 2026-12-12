@@ -6,7 +6,7 @@ import { PilotageService } from '../pilotage.service';
 import {
   ElevageService, LIBELLE_ETAPE, OrdreEvacuationAnimaux, SyntheseAnimaux, TransfertAnimaux, ecartTransfert, etapeSuivante,
   messageErreurElevage, LIBELLES_ELECTRICITE, LIBELLES_NATURE_LIVRAISON, LIBELLE_ETAPE_LIVRAISON, LivraisonAnimaux,
-  MaintenuSynthese, dureeLisible, etapeLivraisonSuivante, uniteLivraison,
+  MaintenuSynthese, dureeLisible, etapeLivraisonSuivante, uniteLivraison, ESPECES_PAR_DEFAUT,
 } from '../../services/elevage.service';
 import { BadgeAutonomieComponent } from '../../shared/components/common/carte-animaux/badge-autonomie.component';
 
@@ -77,6 +77,20 @@ import { BadgeAutonomieComponent } from '../../shared/components/common/carte-an
             }
           </div>
         }
+      }
+
+      @if (s.accueils.length) {
+        <h2><span class="material-icons" aria-hidden="true">home_work</span> Lieux d'accueil</h2>
+        <ul class="lignes accueils">
+          @for (a of s.accueils; track a.id) {
+            <li [attr.data-accueil]="a.id" [class.indisponible]="a.disponible === false">
+              <strong>{{ a.nom }}</strong>
+              @if (a.disponible === false) { <span class="badge-fraicheur indisponible">indisponible</span> }
+              @else if (a.a_confirmer) { <span class="badge-fraicheur a-confirmer">à reconfirmer</span> }
+              <span class="discret">@for (p of placesLibres(a.places_libres); track p.espece; let d = $last) { {{ libelleEspece(p.espece) }} : {{ p.libres }} libre(s)@if (!d) { · } }</span>
+            </li>
+          }
+        </ul>
       }
 
       @if (s.melanges.length) {
@@ -169,6 +183,10 @@ import { BadgeAutonomieComponent } from '../../shared/components/common/carte-an
       button { border: none; border-radius: 8px; padding: 8px 14px; min-height: 40px; font: inherit; font-weight: 600; cursor: pointer;
         background: var(--brand-primary, #2563eb); color: #fff; &:disabled { opacity: .5; } } }
     .erreur { color: #b91c1c; }
+    .badge-fraicheur { padding: 2px 8px; border-radius: 999px; font-size: .75rem; font-weight: 600;
+      &.a-confirmer { background: #ffedd5; color: #c2410c; border: 1px solid #fdba74; }
+      &.indisponible { background: #e5e7eb; color: #4b5563; } }
+    .accueils li.indisponible { opacity: .7; }
     h2 .material-icons { vertical-align: -4px; color: #b45309; }
     .maintenu { padding: 12px; border-radius: 10px; background: var(--ac-surface, #fff); border: 1px solid var(--ac-border, #e5e7eb);
       display: flex; flex-direction: column; gap: 6px; min-width: 0; p { margin: 0; } }
@@ -186,6 +204,12 @@ export class PilotageAnimauxComponent {
   readonly erreur = signal<string | null>(null);
   readonly occupe = signal<string | null>(null);
   readonly libelleEtape = LIBELLE_ETAPE;
+
+  /** Les places libres d'un lieu, espèce par espèce. */
+  placesLibres(chiffres: Record<string, number>): { espece: string; libres: number }[] {
+    return Object.entries(chiffres).map(([espece, libres]) => ({ espece, libres }));
+  }
+  libelleEspece(code: string): string { return ESPECES_PAR_DEFAUT.find(e => e.code === code)?.libelle ?? code; }
   readonly livraisons = signal<LivraisonAnimaux[]>([]);
   readonly libellesElectricite = LIBELLES_ELECTRICITE;
   readonly libellesNature = LIBELLES_NATURE_LIVRAISON;

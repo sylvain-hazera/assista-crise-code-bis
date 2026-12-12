@@ -3,7 +3,7 @@ import { HttpTestingController } from '@angular/common/http/testing';
 import { environment } from '../../../environments/environment';
 import { fournisseursDeTest } from '../../testing/test-providers';
 import { LigneOrdre, OrdreEvacuationAnimaux, SignalementAnimaux } from '../../services/elevage.service';
-import { accueilDeTest, livraisonDeTest, lotDeTest, maintenuDeTest, transfertDeTest } from '../../testing/elevage-de-test';
+import { accueilDeTest, fraicheurDeTest, livraisonDeTest, lotDeTest, maintenuDeTest, transfertDeTest } from '../../testing/elevage-de-test';
 import { AnimauxElevageComponent, aAppeler } from './animaux-elevage.component';
 
 const api = `${environment.apiUrl}/animaux`;
@@ -102,6 +102,41 @@ describe("Animaux d'élevage — administration (12/12/2026)", () => {
     c.validerAccueil(c.accueilsAValider[0]);
     http.expectOne(`${api}/accueils/a2/valider/`).flush(accueilDeTest({ id: 'a2', nom: 'Chez Bernard' }));
     expect(c.accueilsAValider.length).toBe(0);
+  });
+
+  it('fraîcheur des lieux : badges, filtre « à reconfirmer », confirmation pour le propriétaire, indisponible exclu des allers', () => {
+    const fixture = creer();
+    const c = fixture.componentInstance;
+    c.accueils = [
+      accueilDeTest({ id: 'a1', nom: 'Pré du Bessat', disponible: true, fraicheur: fraicheurDeTest({ jours: 40, a_confirmer: true, a_mettre_a_jour: true }) }),
+      accueilDeTest({ id: 'a3', nom: 'Box Rival', disponible: false, fraicheur: fraicheurDeTest({ jours: 3 }) }),
+      accueilDeTest({ id: 'a4', nom: 'Stabulation Morel', disponible: true, fraicheur: fraicheurDeTest({ jours: 2 }) }),
+    ];
+    c.choisir('accueils');
+    fixture.detectChanges();
+    const texte = fixture.nativeElement.textContent as string;
+    expect(fixture.nativeElement.querySelector('.badge-fraicheur.a-confirmer')?.textContent).toContain('à reconfirmer');
+    expect(fixture.nativeElement.querySelector('.badge-fraicheur.indisponible')?.textContent).toContain('indisponible');
+    expect(texte).toContain('confirmé il y a 40 jours');
+    expect(c.nombreAReconfirmer).toBe(1);
+
+    c.seulementAReconfirmer = true;
+    expect(c.accueilsValidesAffiches.map(a => a.id)).toEqual(['a1']);
+
+    // L'indisponible ne s'offre pas comme destination d'un aller, mais reste possible au retour.
+    c.formTransfert.sens = 'ALLER';
+    expect(c.accueilsPourTransfert.map(a => a.id)).toEqual(['a1', 'a4']);
+    c.formTransfert.sens = 'RETOUR';
+    expect(c.accueilsPourTransfert.map(a => a.id)).toContain('a3');
+
+    // La collectivité confirme pour le propriétaire.
+    c.confirmerAccueil(c.accueils[0]);
+    const confirmation = http.expectOne(`${api}/accueils/a1/confirmer/`);
+    expect(confirmation.request.body).toEqual({});
+    confirmation.flush(accueilDeTest({ id: 'a1', nom: 'Pré du Bessat', disponible: true, fraicheur: fraicheurDeTest({ jours: 0 }) }));
+    expect(c.nombreAReconfirmer).toBe(0);
+    c.confirmerAccueil(c.accueils[2], false);
+    expect(http.expectOne(`${api}/accueils/a4/confirmer/`).request.body).toEqual({ disponible: false });
   });
 
   it('le pilotage de crise : synthèse, à appeler, réponse saisie pour le détenteur, transfert avancé avec écart', () => {

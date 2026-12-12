@@ -7,7 +7,7 @@ import {
   AccueilAnimaux, AutonomieEvacuation, ChoixElevage, ESPECES_PAR_DEFAUT, ElevageService, EspeceElevage, LotAnimaux,
   ReferenceElevage, ReponseOrdre, SaisieLot, TransfertAnimaux, TypeAccueil, ecartTransfert, messageErreurElevage,
   AutonomieMaintien, EtatElectricite, LIBELLES_ELECTRICITE, LivraisonAnimaux, SaisieMaintien, autonomieEvacuation,
-  autonomieMaintien, uniteLivraison,
+  autonomieMaintien, uniteLivraison, depuisJours,
 } from '../../services/elevage.service';
 import { BadgeAutonomieComponent } from '../../shared/components/common/carte-animaux/badge-autonomie.component';
 
@@ -43,6 +43,8 @@ interface FormulaireMonAccueil {
   abri: boolean;
   contact_telephone: string;
   commentaire: string;
+  /** Hors crise, l'accueil reste inscrit par défaut pour les crises suivantes. */
+  reste_inscrit: boolean;
 }
 
 function formulaireVide(): FormulaireMonLot {
@@ -55,7 +57,7 @@ function formulaireVide(): FormulaireMonLot {
 
 function accueilVide(): FormulaireMonAccueil {
   return { nom: '', type_accueil: 'PRE', latitude: null, longitude: null, adresse: '', capacites: {}, eau_sur_place: false,
-           cloture: false, abri: false, contact_telephone: '', commentaire: '' };
+           cloture: false, abri: false, contact_telephone: '', commentaire: '', reste_inscrit: true };
 }
 
 /** Les réponses à un ordre que le détenteur donne lui-même, dans l'ordre où il les lit. */
@@ -308,13 +310,50 @@ export class MesAnimauxComponent implements OnInit {
     this.service.creerAccueil({
       nom: f.nom.trim(), type_accueil: f.type_accueil, latitude: f.latitude, longitude: f.longitude, adresse: f.adresse.trim(),
       capacites, eau_sur_place: f.eau_sur_place, cloture: f.cloture, abri: f.abri,
-      contact_telephone: f.contact_telephone.trim(), commentaire: f.commentaire.trim(),
+      contact_telephone: f.contact_telephone.trim(), commentaire: f.commentaire.trim(), reste_inscrit: f.reste_inscrit,
     }).subscribe({
       next: a => {
         this.enCours = null;
         this.mesAccueils = [...this.mesAccueils, a];
         this.accueilOuvert = false;
         this.info = 'Merci : la mairie va vérifier votre proposition avant de vous confier des animaux.';
+      },
+      error: e => { this.enCours = null; this.erreur = messageErreurElevage(e); },
+    });
+  }
+
+  // ── Fraîcheur de mes lieux d'accueil ──
+
+  /** L'accueil dont on corrige les places, et les places saisies. */
+  accueilAJour: string | null = null;
+  placesAJour: Record<string, number | null> = {};
+
+  depuis(a: AccueilAnimaux): string { return depuisJours(a.fraicheur?.jours); }
+
+  ouvrirPlaces(a: AccueilAnimaux): void {
+    this.accueilAJour = a.id;
+    this.placesAJour = { ...a.capacites };
+  }
+
+  /** « Toujours disponible », « Plus disponible » ou places mises à jour. */
+  confirmerAccueil(a: AccueilAnimaux, geste: 'disponible' | 'places' | 'indisponible'): void {
+    const corps: { disponible?: boolean; capacites?: Record<string, number> } = {};
+    if (geste === 'indisponible') corps.disponible = false;
+    if (geste === 'places') {
+      const capacites: Record<string, number> = {};
+      for (const [espece, n] of Object.entries(this.placesAJour)) if (n != null && n >= 0) capacites[espece] = n;
+      corps.capacites = capacites;
+    }
+    this.erreur = null;
+    this.enCours = 'confirmer-' + a.id;
+    this.service.confirmerAccueil(a.id, corps).subscribe({
+      next: maj => {
+        this.enCours = null;
+        this.mesAccueils = this.mesAccueils.map(x => x.id === maj.id ? maj : x);
+        this.accueilAJour = null;
+        this.info = geste === 'indisponible'
+          ? 'C’est noté : on ne vous enverra plus d’animaux. Vous pourrez vous redéclarer disponible.'
+          : 'Merci : vos places sont à jour.';
       },
       error: e => { this.enCours = null; this.erreur = messageErreurElevage(e); },
     });

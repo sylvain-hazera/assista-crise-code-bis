@@ -3,7 +3,7 @@ import { HttpTestingController } from '@angular/common/http/testing';
 import { fournisseursDeTest } from '../testing/test-providers';
 import { environment } from '../../environments/environment';
 import {
-  ElevageService, autonomieEvacuation, autonomieMaintien, dureeLisible, ecartTransfert, etapeLivraisonSuivante, etapeSuivante,
+  ElevageService, accueilDisponible, autonomieEvacuation, depuisJours, autonomieMaintien, dureeLisible, ecartTransfert, etapeLivraisonSuivante, etapeSuivante,
   formulaireSignalement, messageErreurElevage,
 } from './elevage.service';
 
@@ -138,5 +138,27 @@ describe("ElevageService — animaux d'élevage (12/12/2026)", () => {
     expect(autonomieMaintien({ autonomie_maintien: null })).toBeNull();
     const bloc = { electricite: 'COUPEE' as const, niveau: 'CRITIQUE' as const, heures_min: null, eau_potable_requise: false, carburant: null, eau: null };
     expect(autonomieMaintien({ autonomie_maintien: bloc })).toBe(bloc);
+  });
+
+  it('fraîcheur des lieux d\'accueil : confirmer, mettre à jour, plus disponible', () => {
+    service.confirmerAccueil('a1').subscribe();
+    const simple = http.expectOne(`${api}/accueils/a1/confirmer/`);
+    expect(simple.request.method).toBe('POST');
+    expect(simple.request.body).toEqual({});
+    service.confirmerAccueil('a1', { capacites: { EQUIDES: 4 } }).subscribe();
+    expect(http.expectOne(`${api}/accueils/a1/confirmer/`).request.body).toEqual({ capacites: { EQUIDES: 4 } });
+    service.confirmerAccueil('a1', { disponible: false }).subscribe();
+    expect(http.expectOne(`${api}/accueils/a1/confirmer/`).request.body).toEqual({ disponible: false });
+    service.creerAccueil({ nom: 'Pré', type_accueil: 'PRE', latitude: 45, longitude: 4, capacites: { OVINS: 20 },
+      eau_sur_place: false, cloture: true, abri: false, reste_inscrit: true }).subscribe();
+    expect(http.expectOne(`${api}/accueils/`).request.body.reste_inscrit).toBeTrue();
+
+    expect(depuisJours(0)).toBe("aujourd'hui");
+    expect(depuisJours(1)).toBe('hier');
+    expect(depuisJours(12)).toBe('il y a 12 jours');
+    expect(depuisJours(null)).toBe('jamais');
+    expect(accueilDisponible({ valide: true })).toBeTrue();
+    expect(accueilDisponible({ valide: true, disponible: false })).toBeFalse();
+    expect(accueilDisponible({ valide: false, disponible: true })).toBeFalse();
   });
 });

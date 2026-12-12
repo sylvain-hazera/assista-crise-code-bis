@@ -15008,6 +15008,14 @@ class AccueilAnimaux(EnvironmentScopedModel):
     institution = models.ForeignKey("Institution", on_delete=models.SET_NULL, null=True, blank=True, related_name="accueils_animaux")
     crise = models.ForeignKey("Crisis", on_delete=models.SET_NULL, null=True, blank=True, related_name="accueils_animaux",
                               help_text="Vide : lieu préparé hors crise, disponible pour toute crise.")
+    # Fraîcheur (12/12/2026, décision de Sylvain) : un accueil recensé AVANT la crise, ou dont
+    # le propriétaire reste inscrit pour les crises suivantes, doit dire tous les 15 jours,
+    # pendant la saison des feux, ses places libres — ou au moins qu'il est toujours disponible
+    # (elevage.accueils_a_relancer).
+    reste_inscrit = models.BooleanField(default=False, help_text="Reste inscrit pour les crises suivantes.")
+    disponible = models.BooleanField(default=True)
+    confirme_le = models.DateTimeField(null=True, blank=True, help_text="Dernière mise à jour des places ou de la disponibilité.")
+    relance_le = models.DateTimeField(null=True, blank=True)
     valide_le = models.DateTimeField(null=True, blank=True)
     valide_par = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
     actif = models.BooleanField(default=True)

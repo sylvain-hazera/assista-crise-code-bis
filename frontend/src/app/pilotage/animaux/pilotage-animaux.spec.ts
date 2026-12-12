@@ -89,4 +89,26 @@ describe("Pilotage — animaux d'élevage (12/12/2026)", () => {
     envoi.flush(livraisonDeTest({ statut: 'LIVREE' }));
     http.match(() => true).forEach(r => r.flush([]));
   });
+
+  it('les lieux d\'accueil portent leur badge : à reconfirmer, indisponible', () => {
+    TestBed.inject(PilotageService).choisir('c1');
+    const fixture = TestBed.createComponent(PilotageAnimauxComponent);
+    fixture.detectChanges();
+    const accueil = (id: string, nom: string, champs: { disponible: boolean; a_confirmer: boolean }) =>
+      ({ id, nom, presents: {}, places_libres: { EQUIDES: 4 }, melanges: [], ...champs });
+    http.expectOne(r => r.url === `${api}/synthese/`).flush({
+      par_espece: [], transferts: 0, transferts_en_cours: 0, tetes_transportees: 0, melanges: [], signalements_ouverts: 0,
+      accueils: [accueil('a1', 'Pré du Bessat', { disponible: true, a_confirmer: true }),
+                 accueil('a2', 'Box Rival', { disponible: false, a_confirmer: false }),
+                 accueil('a3', 'Stabulation Morel', { disponible: true, a_confirmer: false })],
+    });
+    http.match(() => true).forEach(r => r.flush([]));
+    fixture.detectChanges();
+
+    const ligne = (id: string) => fixture.nativeElement.querySelector(`[data-accueil="${id}"]`) as HTMLElement;
+    expect(ligne('a1').querySelector('.badge-fraicheur.a-confirmer')?.textContent).toContain('à reconfirmer');
+    expect(ligne('a2').querySelector('.badge-fraicheur.indisponible')?.textContent).toContain('indisponible');
+    expect(ligne('a3').querySelector('.badge-fraicheur')).toBeNull();
+    expect(ligne('a1').textContent).toContain('4 libre(s)');
+  });
 });

@@ -339,6 +339,38 @@ export interface AccueilAnimaux {
   actif: boolean;
   date_creation: string;
   occupation: OccupationAccueil;
+  /** Reste inscrit pour les crises suivantes (relancé comme un accueil recensé hors crise). */
+  reste_inscrit?: boolean;
+  /** Faux : le propriétaire s'est déclaré indisponible ; aucun transfert aller n'y part. */
+  disponible?: boolean;
+  confirme_le?: string | null;
+  fraicheur?: FraicheurAccueil;
+}
+
+/** Depuis quand l'accueil n'a pas été confirmé : relance tous les 15 jours en saison des feux,
+ * une fois par an hors saison. */
+export interface FraicheurAccueil {
+  /** L'accueil est suivi (recensé hors crise, ou resté inscrit). */
+  suivi: boolean;
+  confirme_le: string | null;
+  jours: number | null;
+  periode_j: number;
+  saison_des_feux: boolean;
+  /** Sans nouvelles depuis trop longtemps : à reconfirmer avant d'y envoyer des bêtes. */
+  a_confirmer: boolean;
+  /** Le propriétaire est invité à mettre ses places à jour. */
+  a_mettre_a_jour: boolean;
+}
+
+/** « aujourd'hui », « hier », « il y a 12 jours ». */
+export function depuisJours(jours: number | null | undefined): string {
+  if (jours == null) return 'jamais';
+  return jours <= 0 ? "aujourd'hui" : jours === 1 ? 'hier' : `il y a ${jours} jours`;
+}
+
+/** Un accueil peut recevoir un transfert aller : validé et pas déclaré indisponible. */
+export function accueilDisponible(a: Pick<AccueilAnimaux, 'valide' | 'disponible'>): boolean {
+  return a.valide && a.disponible !== false;
 }
 
 export interface SaisieAccueil {
@@ -356,6 +388,7 @@ export interface SaisieAccueil {
   contact_telephone?: string;
   commentaire?: string;
   crise?: string | null;
+  reste_inscrit?: boolean;
 }
 
 export interface LotResume {
@@ -538,6 +571,8 @@ export interface AccueilSynthese {
   presents: Record<string, number>;
   places_libres: Record<string, number>;
   melanges: string[];
+  disponible?: boolean;
+  a_confirmer?: boolean;
 }
 
 export interface SyntheseAnimaux {
@@ -709,6 +744,11 @@ export class ElevageService {
 
   validerAccueil(id: string): Observable<AccueilAnimaux> {
     return this.http.post<AccueilAnimaux>(`${this.url}/accueils/${id}/valider/`, {});
+  }
+
+  /** « Toujours disponible » (corps vide), places à jour (capacites) ou « plus disponible ». */
+  confirmerAccueil(id: string, confirmation: { disponible?: boolean; capacites?: Record<string, number> } = {}): Observable<AccueilAnimaux> {
+    return this.http.post<AccueilAnimaux>(`${this.url}/accueils/${id}/confirmer/`, confirmation);
   }
 
   // ── Transferts ──

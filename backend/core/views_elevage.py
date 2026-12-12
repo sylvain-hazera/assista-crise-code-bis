@@ -156,8 +156,14 @@ class AccueilAnimauxSerializer(_PositionMixin, serializers.ModelSerializer):
         model = AccueilAnimaux
         fields = ["id", "nom", "type_accueil", "type_libelle", "latitude", "longitude", "adresse", "commune_code",
                   "capacites", "surface_ha", "eau_sur_place", "cloture", "abri", "contact_nom", "contact_telephone",
-                  "commentaire", "crise", "institution", "valide", "valide_le", "actif", "date_creation", "occupation"]
-        read_only_fields = ["commune_code", "institution", "valide_le", "date_creation"]
+                  "commentaire", "crise", "institution", "valide", "valide_le", "actif", "date_creation", "occupation",
+                  "reste_inscrit", "disponible", "confirme_le", "fraicheur"]
+        read_only_fields = ["commune_code", "institution", "valide_le", "date_creation", "confirme_le"]
+
+    fraicheur = serializers.SerializerMethodField()
+
+    def get_fraicheur(self, obj):
+        return elevage.fraicheur(obj)
 
     def get_occupation(self, obj):
         return elevage.occupation(obj)
@@ -539,7 +545,7 @@ class AccueilAnimauxViewSet(_Base):
             environment=self._env(), location=_point(self.request.data), cree_par=self.request.user,
             institution=_institution(self.request) if institutionnel else None,
             # Préparé par la collectivité : validé d'office.
-            valide_le=timezone.now() if institutionnel else None,
+            valide_le=timezone.now() if institutionnel else None, confirme_le=timezone.now(),
             valide_par=self.request.user if institutionnel else None,
         )
         elevage.localiser(accueil)
@@ -567,6 +573,24 @@ class AccueilAnimauxViewSet(_Base):
             raise PermissionDenied("Ce lieu n'est pas dans votre périmètre.")
         accueil.actif = False
         accueil.save(update_fields=["actif"])
+
+    @action(detail=True, methods=["post"])
+    def confirmer(self, request, pk=None):
+        """« Toujours disponible » d'un geste, ou les places libres à jour, ou « plus disponible »."""
+        accueil = self.get_object()
+        if not self._modifiable(accueil):
+            raise PermissionDenied("Ce lieu n'est pas le vôtre.")
+        capacites = None
+        if "capacites" in request.data:
+            s = self.get_serializer(accueil, data={"capacites": request.data["capacites"]}, partial=True)
+            s.is_valid(raise_exception=True)
+            capacites = s.validated_data["capacites"]
+        disponible = request.data.get("disponible", True) not in (False, "false", 0, "0")
+        elevage.confirmer_accueil(accueil, disponible=disponible, capacites=capacites)
+        audit_log(request, "MODIFICATION", "AccueilAnimaux", objet_id=accueil.id,
+                  commentaire="Accueil d'animaux : " + ("disponibilité confirmée" if disponible else "plus disponible")
+                              + (", places mises à jour" if capacites is not None else ""))
+        return Response(self.get_serializer(accueil).data)
 
     @action(detail=True, methods=["post"])
     def valider(self, request, pk=None):
@@ -614,6 +638,8 @@ class TransfertAnimauxViewSet(_Base):
         accueil = serializer.validated_data.get("accueil")
         if accueil is not None and accueil.valide_le is None:
             raise ValidationError({"accueil": "Ce lieu d'accueil n'est pas encore validé par la collectivité."})
+        if accueil is not None and not accueil.disponible and serializer.validated_data.get("sens", "ALLER") == "ALLER":
+            raise ValidationError({"accueil": "Ce lieu d'accueil s'est déclaré indisponible."})
         transfert = serializer.save(environment=self._env(), cree_par=self.request.user,
                                     crise=serializer.validated_data.get("crise") or lot.crise,
                                     par_detenteur=serializer.validated_data.get("par_detenteur", False) or (
@@ -927,7 +953,8 @@ class SyntheseAnimauxView(APIView):
         resume = elevage.synthese(crise, lots)
         accueils = filter_queryset_to_viewer_zone(request, AccueilAnimaux.objects.filter(
             environment=env, actif=True, valide_le__isnull=False)).filter(Q(crise=crise) | Q(crise__isnull=True))
-        resume["accueils"] = [{"id": str(a.id), "nom": a.nom, **elevage.occupation(a)} for a in accueils]
+        resume["accueils"] = [{"id": str(a.id), "nom": a.nom, "disponible": a.disponible,
+                               "a_confirmer": elevage.fraicheur(a)["a_confirmer"], **elevage.occupation(a)} for a in accueils]
         resume["melanges"] = [a for a in resume["accueils"] if a["melanges"]]
         resume["maintenus"] = elevage.maintenus(lots.prefetch_related("livraisons"))
         livraisons = LivraisonAnimaux.objects.filter(crise=crise, environment=env)

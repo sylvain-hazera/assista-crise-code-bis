@@ -3431,6 +3431,18 @@ donc par du gazole, et par de l'eau potable, apportés par des rotations de cami
 - **Synthèse :** la liste `maintenus` donne les élevages du plus pressé au moins pressé. Le point
   de situation compte les rotations et les litres d'eau et de gazole livrés.
 
+**Fraîcheur des lieux d'accueil (décision de Sylvain).**
+- **Qui est concerné :** un accueil recensé hors crise, ou dont le propriétaire « reste inscrit
+  pour les crises suivantes » (`reste_inscrit`).
+- **Ce qu'on demande :** mettre à jour les places libres, ou au moins confirmer qu'il est
+  toujours disponible (`POST /api/animaux/accueils/{id}/confirmer/`).
+- **Fréquence :** tous les 15 jours pendant la saison des feux, une fois par an hors saison. La
+  saison va du 1er juin au 30 septembre par défaut ; on la règle avec `ELEVAGE_SAISON_FEUX`.
+- **Envoi :** par l'appli et par e-mail, avec la commande `relancer_eleveurs` (cron
+  quotidien à 9 h 20). Une seule relance par période.
+- **Sans nouvelles depuis deux périodes :** l'accueil s'affiche « à reconfirmer » à la cellule.
+- **Indisponible :** l'accueil ne reçoit plus de transport aller.
+
 **Radio `⚑ANI`.** Le message suit la forme
 « ⚑ANI mission.auteur.ident DV·EQ 3 48.19000,-3.98000 note ». Le premier code donne le type :
 DV pour des animaux divagants, MO pour des morts, BL pour des blessés, TR pour un troupeau. Le

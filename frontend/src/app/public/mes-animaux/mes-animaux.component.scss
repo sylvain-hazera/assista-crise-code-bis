@@ -85,3 +85,14 @@ h3 { display: flex; align-items: center; gap: .4rem; margin: 0; font-size: 1.05r
   .livraisons { margin: 0; padding-left: 1.1rem; font-size: .88rem; }
 }
 .btn-demande.groupe { background: #b45309; align-self: flex-start; }
+
+// Fraîcheur d'un lieu d'accueil : relance « vos places sont-elles à jour ? »
+.fraicheur {
+  display: flex; flex-direction: column; gap: .5rem; margin: .3rem 0 .6rem; padding: .7rem; border-radius: 8px;
+  background: #fff7ed; border: 1px solid #fdba74;
+  p { display: flex; align-items: center; gap: .35rem; margin: 0; font-size: .9rem; .material-icons { color: #c2410c; font-size: 20px; } }
+  .actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+  .champs { display: flex; flex-wrap: wrap; gap: .5rem;
+    label { display: flex; flex-direction: column; gap: .2rem; font-size: .85rem; }
+    input { width: 7rem; min-height: 40px; padding: .3rem .5rem; border: 1px solid var(--ac-border, #d1d5db); border-radius: 6px; font: inherit; } }
+}

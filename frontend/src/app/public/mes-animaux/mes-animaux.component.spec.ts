@@ -2,7 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { HttpTestingController } from '@angular/common/http/testing';
 import { environment } from '../../../environments/environment';
 import { fournisseursDeTest } from '../../testing/test-providers';
-import { livraisonDeTest, lotDeTest, transfertDeTest } from '../../testing/elevage-de-test';
+import { accueilDeTest, fraicheurDeTest, livraisonDeTest, lotDeTest, transfertDeTest } from '../../testing/elevage-de-test';
 import { MesAnimauxComponent } from './mes-animaux.component';
 
 const api = `${environment.apiUrl}/animaux`;
@@ -14,14 +14,14 @@ const reference = {
 describe("Mes animaux d'élevage — compte (12/12/2026)", () => {
   let http: HttpTestingController;
 
-  function creer(lots = [lotDeTest({ est_a_moi: true })]) {
+  function creer(lots = [lotDeTest({ est_a_moi: true })], accueils: unknown[] = []) {
     TestBed.configureTestingModule({ providers: fournisseursDeTest() });
     http = TestBed.inject(HttpTestingController);
     const fixture = TestBed.createComponent(MesAnimauxComponent);
     fixture.detectChanges();
     http.expectOne(`${api}/lots/reference/`).flush(reference);
     http.expectOne(r => r.url === `${api}/lots/` && r.params.get('miens') === '1').flush(lots);
-    http.expectOne(`${api}/accueils/`).flush([]);
+    http.expectOne(`${api}/accueils/`).flush(accueils);
     fixture.detectChanges();
     return fixture;
   }
@@ -106,6 +106,7 @@ describe("Mes animaux d'élevage — compte (12/12/2026)", () => {
     c.proposerAccueil();
     const envoi = http.expectOne(r => r.method === 'POST' && r.url === `${api}/accueils/`);
     expect(envoi.request.body.capacites).toEqual({ OVINS: 20 });
+    expect(envoi.request.body.reste_inscrit).toBeTrue();
     envoi.flush({ id: 'a5', nom: 'Pré derrière la ferme', type_libelle: 'Pré', valide: false });
     expect(c.info).toContain('vérifier');
   });
@@ -144,5 +145,48 @@ describe("Mes animaux d'élevage — compte (12/12/2026)", () => {
     c.demanderGroupe(c.lots[0]);
     http.expectOne(`${api}/lots/l1/groupe/`).flush({ demande: 'd9', crise: 'c1' });
     expect(c.info).toContain('groupe électrogène');
+  });
+
+  it('mes lieux d\'accueil : saison des feux, toujours disponible, places à jour, plus disponible', () => {
+    const accueil = accueilDeTest({ reste_inscrit: true, disponible: true, capacites: { OVINS: 20 },
+      fraicheur: fraicheurDeTest({ jours: 16, a_mettre_a_jour: true }) });
+    const fixture = creer([], [accueil]);
+    const c = fixture.componentInstance;
+    const texte = fixture.nativeElement.textContent as string;
+    expect(texte).toContain('Saison des feux : vos places sont-elles à jour ?');
+    expect(texte).toContain('mis à jour il y a 16 jours');
+
+    // « Toujours disponible » : confirmation sans capacités.
+    (fixture.nativeElement.querySelector('[data-geste="disponible"]') as HTMLButtonElement).click();
+    const simple = http.expectOne(`${api}/accueils/a1/confirmer/`);
+    expect(simple.request.body).toEqual({});
+    simple.flush({ ...accueil, fraicheur: fraicheurDeTest({ jours: 0 }) });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.fraicheur')).toBeNull();
+    expect(fixture.nativeElement.textContent).toContain("mis à jour aujourd'hui");
+
+    // « Mettre à jour mes places » : le formulaire part des capacités connues.
+    c.ouvrirPlaces(c.mesAccueils[0]);
+    expect(c.placesAJour).toEqual({ OVINS: 20 });
+    c.placesAJour['OVINS'] = 12;
+    c.confirmerAccueil(c.mesAccueils[0], 'places');
+    const places = http.expectOne(`${api}/accueils/a1/confirmer/`);
+    expect(places.request.body).toEqual({ capacites: { OVINS: 12 } });
+    places.flush({ ...accueil, capacites: { OVINS: 12 }, fraicheur: fraicheurDeTest({ jours: 0 }) });
+    expect(c.accueilAJour).toBeNull();
+
+    // « Plus disponible ».
+    c.confirmerAccueil(c.mesAccueils[0], 'indisponible');
+    const non = http.expectOne(`${api}/accueils/a1/confirmer/`);
+    expect(non.request.body).toEqual({ disponible: false });
+    non.flush({ ...accueil, disponible: false, fraicheur: fraicheurDeTest({ jours: 0 }) });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('déclaré plus disponible');
+    expect(fixture.nativeElement.querySelector('[data-geste="indisponible"]')).toBeNull();
+  });
+
+  it('hors saison : vérification annuelle', () => {
+    const fixture = creer([], [accueilDeTest({ fraicheur: fraicheurDeTest({ saison_des_feux: false, periode_j: 365, jours: 400, a_mettre_a_jour: true }) })]);
+    expect(fixture.nativeElement.textContent).toContain('vérification annuelle');
   });
 });

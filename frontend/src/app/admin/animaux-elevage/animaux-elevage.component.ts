@@ -15,6 +15,7 @@ import {
   SyntheseAnimaux, TransfertAnimaux, TypeAccueil, ecartTransfert, etapeSuivante, messageErreurElevage,
   Citerne, EtatElectricite, LIBELLES_ELECTRICITE, LIBELLES_NATURE_LIVRAISON, LIBELLE_ETAPE_LIVRAISON, LivraisonAnimaux,
   MaintenuSynthese, NatureLivraison, autonomieEvacuation, dureeLisible, etapeLivraisonSuivante, uniteLivraison,
+  accueilDisponible, depuisJours,
 } from '../../services/elevage.service';
 import { BadgeAutonomieComponent } from '../../shared/components/common/carte-animaux/badge-autonomie.component';
 
@@ -242,6 +243,12 @@ export class AnimauxElevageComponent implements OnInit {
 
   get accueilsAValider(): AccueilAnimaux[] { return this.accueils.filter(a => !a.valide); }
   get accueilsValides(): AccueilAnimaux[] { return this.accueils.filter(a => a.valide); }
+  /** Filtre « à reconfirmer » du tableau des lieux validés. */
+  seulementAReconfirmer = false;
+  get accueilsValidesAffiches(): AccueilAnimaux[] {
+    return this.seulementAReconfirmer ? this.accueilsValides.filter(a => a.fraicheur?.a_confirmer) : this.accueilsValides;
+  }
+  get nombreAReconfirmer(): number { return this.accueilsValides.filter(a => a.fraicheur?.a_confirmer).length; }
   get ordreCourant(): OrdreEvacuationAnimaux | null {
     return [...this.ordres].sort((a, b) => b.date_emission.localeCompare(a.date_emission))[0] ?? null;
   }
@@ -451,6 +458,21 @@ export class AnimauxElevageComponent implements OnInit {
     });
   }
 
+  /** La collectivité confirme pour le propriétaire (après l'avoir eu au téléphone). */
+  confirmerAccueil(a: AccueilAnimaux, disponible = true): void {
+    this.enCours = 'confirmer-' + a.id;
+    this.service.confirmerAccueil(a.id, disponible ? {} : { disponible: false }).subscribe({
+      next: maj => {
+        this.enCours = null;
+        this.accueils = this.accueils.map(x => x.id === maj.id ? maj : x);
+        this.info = disponible ? `« ${maj.nom} » confirmé disponible.` : `« ${maj.nom} » marqué indisponible.`;
+      },
+      error: e => { this.enCours = null; this.erreur = messageErreurElevage(e); },
+    });
+  }
+
+  depuis(a: AccueilAnimaux): string { return depuisJours(a.fraicheur?.jours); }
+
   /** Les places libres d'un lieu, espèce par espèce. */
   placesLibres(a: AccueilAnimaux): { espece: string; libres: number }[] {
     return this.parEspece(a.occupation?.places_libres ?? {});
@@ -530,10 +552,12 @@ export class AnimauxElevageComponent implements OnInit {
     return this.lotsCrise.find(l => l.id === this.formTransfert.lot) ?? this.lots.find(l => l.id === this.formTransfert.lot) ?? null;
   }
 
-  /** Les lieux validés qui ont encore de la place pour l'espèce du lot choisi (ou tous). */
+  /** Les lieux validés qui ont de la place pour l'espèce du lot choisi (ou tous) ; un lieu
+   * déclaré indisponible ne reçoit aucun aller (le serveur le refuse aussi). */
   get accueilsPourTransfert(): AccueilAnimaux[] {
     const espece = this.lotTransfert?.espece;
-    return this.accueilsValides.filter(a => !espece || (a.capacites?.[espece] ?? 0) > 0);
+    const aller = this.formTransfert.sens === 'ALLER';
+    return this.accueilsValides.filter(a => (!aller || accueilDisponible(a)) && (!espece || (a.capacites?.[espece] ?? 0) > 0));
   }
 
   creerTransfert(): void {

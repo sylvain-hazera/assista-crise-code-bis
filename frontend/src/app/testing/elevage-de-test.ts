@@ -1,4 +1,4 @@
-import { AccueilAnimaux, LivraisonAnimaux, LotAnimaux, MaintenuSynthese, TransfertAnimaux } from '../services/elevage.service';
+import { AccueilAnimaux, FraicheurAccueil, LivraisonAnimaux, LotAnimaux, MaintenuSynthese, TransfertAnimaux } from '../services/elevage.service';
 
 /** Des animaux d'élevage de test (12/12/2026), partagés par les specs de l'administration, du
  * compte, du pilotage et du terrain. */
@@ -23,6 +23,12 @@ export const accueilDeTest = (champs: Partial<AccueilAnimaux> = {}): AccueilAnim
   contact_nom: 'Anne', contact_telephone: '0600000000', commentaire: '', crise: null, institution: 'i1', valide: true,
   valide_le: '2026-12-01T08:00:00Z', actif: true, date_creation: '2026-12-01T08:00:00Z',
   occupation: { presents: {}, places_libres: { EQUIDES: 10 }, melanges: [] }, ...champs,
+});
+
+/** La fraîcheur d'un accueil suivi, en saison des feux (relance tous les 15 jours). */
+export const fraicheurDeTest = (champs: Partial<FraicheurAccueil> = {}): FraicheurAccueil => ({
+  suivi: true, confirme_le: '2026-12-01T08:00:00Z', jours: 11, periode_j: 15, saison_des_feux: true,
+  a_confirmer: false, a_mettre_a_jour: false, ...champs,
 });
 
 export const transfertDeTest = (champs: Partial<TransfertAnimaux> = {}): TransfertAnimaux => ({

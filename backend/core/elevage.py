@@ -739,3 +739,103 @@ def crise_de_la_commune(commune_code, environment):
     crises = list(Crisis.objects.filter(environment=environment, end_date__isnull=True,
                                         zone_communes__contains=[commune_code])[:2])
     return crises[0] if len(crises) == 1 else None
+
+
+# ── Fraîcheur des lieux d'accueil (12/12/2026) ───────────────────────────────────────────
+#
+# Décision de Sylvain : « Pour les personnes qui proposent d'accueillir des animaux dans leur
+# champ ou leur box et qui se recensent avant la crise, ou qui acceptent de rester pour les
+# crises suivantes, il faut leur demander de mettre à jour leur quantité libre tous les 15
+# jours, ou si elles sont a minima toujours disponibles, pendant la saison des feux de forêts. »
+# Hors saison, une fois par an, comme les éleveurs.
+
+PERIODE_SAISON_FEUX_J = 15
+PERIODE_HORS_SAISON_J = 365
+#: Sans nouvelle depuis deux périodes, l'accueil est affiché « à reconfirmer » à la cellule.
+PERIODES_AVANT_DOUTE = 2
+
+
+def saison_des_feux(jour=None) -> bool:
+    """Du 1er juin au 30 septembre par défaut ; réglable (ELEVAGE_SAISON_FEUX = ((m, j), (m, j)))."""
+    from django.conf import settings
+    jour = jour or timezone.localdate()
+    (m1, j1), (m2, j2) = getattr(settings, "ELEVAGE_SAISON_FEUX", ((6, 1), (9, 30)))
+    return (m1, j1) <= (jour.month, jour.day) <= (m2, j2)
+
+
+def periode_accueil_j(jour=None) -> int:
+    return PERIODE_SAISON_FEUX_J if saison_des_feux(jour) else PERIODE_HORS_SAISON_J
+
+
+def accueil_suivi(accueil) -> bool:
+    """Concerné par la relance : recensé hors crise, ou resté inscrit pour les suivantes."""
+    return accueil.actif and (accueil.crise_id is None or accueil.reste_inscrit)
+
+
+def fraicheur(accueil, maintenant=None) -> dict:
+    maintenant = maintenant or timezone.now()
+    reference = accueil.confirme_le or accueil.date_creation
+    jours = (maintenant - reference).days if reference else None
+    periode = periode_accueil_j(timezone.localtime(maintenant).date())
+    return {
+        "suivi": accueil_suivi(accueil), "confirme_le": accueil.confirme_le, "jours": jours,
+        "periode_j": periode, "saison_des_feux": periode == PERIODE_SAISON_FEUX_J,
+        "a_confirmer": bool(accueil_suivi(accueil) and jours is not None and jours > periode * PERIODES_AVANT_DOUTE),
+        "a_mettre_a_jour": bool(accueil_suivi(accueil) and jours is not None and jours >= periode),
+    }
+
+
+def confirmer_accueil(accueil, *, disponible=True, capacites=None, maintenant=None):
+    champs = ["disponible", "confirme_le"]
+    accueil.disponible = bool(disponible)
+    accueil.confirme_le = maintenant or timezone.now()
+    if capacites is not None:
+        accueil.capacites = capacites
+        champs.append("capacites")
+    accueil.save(update_fields=champs)
+    return accueil
+
+
+def accueils_a_relancer(environment, maintenant=None):
+    from datetime import timedelta
+
+    from .models import AccueilAnimaux
+    maintenant = maintenant or timezone.now()
+    periode = timedelta(days=periode_accueil_j(timezone.localtime(maintenant).date()))
+    limite = maintenant - periode
+    return (AccueilAnimaux.objects.filter(environment=environment, actif=True)
+            .filter(Q(crise__isnull=True) | Q(reste_inscrit=True))
+            .filter(Q(confirme_le__lt=limite) | Q(confirme_le__isnull=True, date_creation__lt=limite))
+            .filter(Q(relance_le__isnull=True) | Q(relance_le__lt=limite)))
+
+
+def relancer_accueils(environment, maintenant=None, simuler=False) -> int:
+    from .audit import send_mail_logged
+    from .notifications_application import notifier
+
+    maintenant = maintenant or timezone.now()
+    saison = saison_des_feux(timezone.localtime(maintenant).date())
+    n = 0
+    for accueil in accueils_a_relancer(environment, maintenant).select_related("cree_par"):
+        personne = accueil.cree_par
+        if personne is None:
+            continue   # préparé par la collectivité sans compte nommé : visible « à reconfirmer » chez elle
+        n += 1
+        if simuler:
+            continue
+        places = ", ".join(f"{v} {k.lower()}" for k, v in (accueil.capacites or {}).items()) or "places non précisées"
+        titre = ("Saison des feux : votre accueil d'animaux est-il toujours disponible ?" if saison
+                 else "Votre accueil d'animaux est-il toujours disponible ?")
+        corps = (f"« {accueil.nom} » ({places}). Mettez à jour vos places libres, ou confirmez d'un geste que "
+                 "vous êtes toujours disponible, depuis « Mes animaux d'élevage ». "
+                 + ("Pendant la saison des feux, nous vous le demandons tous les 15 jours : "
+                    "en cas d'évacuation, la commune doit savoir où conduire les animaux." if saison else ""))
+        try:
+            notifier(personne, "INFORMATION", titre, corps, environment=environment)
+            if personne.email:
+                send_mail_logged(None, titre, corps, None, [personne.email], fail_silently=True)
+        except Exception:
+            logger.exception("Relance d'un accueil d'animaux impossible")
+        accueil.relance_le = maintenant
+        accueil.save(update_fields=["relance_le"])
+    return n

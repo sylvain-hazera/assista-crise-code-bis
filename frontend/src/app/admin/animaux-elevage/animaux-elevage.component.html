@@ -232,10 +232,13 @@
     }
 
     <h2>Lieux validés</h2>
+    <div class="filtres">
+      <label><input type="checkbox" [(ngModel)]="seulementAReconfirmer" name="a_reconfirmer"> À reconfirmer seulement ({{ nombreAReconfirmer }})</label>
+    </div>
     <div class="tableau-defilant"><table class="data-table">
-      <thead><tr><th>Lieu</th><th>Type</th><th>Places libres par espèce</th><th>Présents</th><th>Contact</th></tr></thead>
+      <thead><tr><th>Lieu</th><th>Type</th><th>Places libres par espèce</th><th>Présents</th><th>Contact</th><th>Fraîcheur</th></tr></thead>
       <tbody>
-        @for (a of accueilsValides; track a.id) {
+        @for (a of accueilsValidesAffiches; track a.id) {
           <tr [class.melange]="a.occupation.melanges.length">
             <td>{{ a.nom }}
               @if (a.occupation.melanges.length) {
@@ -247,9 +250,19 @@
             <td>@for (c of placesLibres(a); track c.espece) { <span class="puce-chiffre">{{ libelleEspece(c.espece) }} : {{ c.libres }}</span> }</td>
             <td>@for (p of parEspece(a.occupation.presents); track p.espece) { {{ libelleEspece(p.espece) }} : {{ p.libres }} } </td>
             <td>{{ a.contact_nom }} @if (a.contact_telephone) { <a [href]="'tel:' + a.contact_telephone">{{ a.contact_telephone }}</a> }</td>
+            <td class="fraicheur">
+              @if (a.disponible === false) { <span class="badge-fraicheur indisponible">indisponible</span> }
+              @else if (a.fraicheur?.a_confirmer) { <span class="badge-fraicheur a-confirmer">à reconfirmer</span> }
+              @if (a.fraicheur?.suivi) { <span class="meta">confirmé {{ depuis(a) }}</span> }
+              <button type="button" class="btn-lien" [disabled]="enCours === 'confirmer-' + a.id" (click)="confirmerAccueil(a)"
+                      title="Le propriétaire confirme au téléphone : toujours disponible">Toujours disponible</button>
+              @if (a.disponible !== false) {
+                <button type="button" class="btn-lien" [disabled]="enCours === 'confirmer-' + a.id" (click)="confirmerAccueil(a, false)">Plus disponible</button>
+              }
+            </td>
           </tr>
         } @empty {
-          <tr><td colspan="5" class="vide">Aucun lieu d'accueil validé.</td></tr>
+          <tr><td colspan="6" class="vide">{{ seulementAReconfirmer ? "Aucun lieu à reconfirmer." : "Aucun lieu d'accueil validé." }}</td></tr>
         }
       </tbody>
     </table></div>
@@ -509,7 +522,9 @@
               <label>Lieu d'accueil validé
                 <select [(ngModel)]="formTransfert.accueil" name="accueil_transfert">
                   <option value="">— Aucun —</option>
-                  @for (a of accueilsPourTransfert; track a.id) { <option [value]="a.id">{{ a.nom }}</option> }
+                  @for (a of accueilsPourTransfert; track a.id) {
+                    <option [value]="a.id">{{ a.nom }}{{ a.fraicheur?.a_confirmer ? ' (à reconfirmer)' : '' }}</option>
+                  }
                 </select>
               </label>
               <label>Ou destination libre <input type="text" [(ngModel)]="formTransfert.destination_libre" name="destination_libre"></label>

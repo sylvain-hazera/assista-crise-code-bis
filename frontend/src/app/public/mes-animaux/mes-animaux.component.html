@@ -188,7 +188,44 @@
   <section class="accueil">
     <h3><span class="material-icons">home_work</span> Accueillir des animaux d'autres éleveurs</h3>
     @for (a of mesAccueils; track a.id) {
-      <p class="meta">{{ a.nom }} · {{ a.type_libelle }} · {{ a.valide ? 'validé par la mairie' : 'en attente de validation' }}</p>
+      <p class="meta">
+        {{ a.nom }} · {{ a.type_libelle }} · {{ a.valide ? 'validé par la mairie' : 'en attente de validation' }}
+        @if (a.disponible === false) { · <strong>déclaré plus disponible</strong> }
+        @if (a.fraicheur?.suivi) { · mis à jour {{ depuis(a) }} }
+      </p>
+      @if (a.fraicheur?.a_mettre_a_jour || a.disponible === false) {
+        <div class="fraicheur" [attr.data-accueil]="a.id">
+          <p>
+            <span class="material-icons">{{ a.fraicheur?.saison_des_feux ? 'local_fire_department' : 'event_available' }}</span>
+            @if (a.disponible === false) {
+              Vous n'accueillez plus d'animaux ici. Vous pouvez vous redéclarer disponible.
+            } @else if (a.fraicheur?.saison_des_feux) {
+              Saison des feux : vos places sont-elles à jour ?
+            } @else {
+              Vos places sont-elles toujours à jour ? (vérification annuelle)
+            }
+          </p>
+          @if (accueilAJour === a.id) {
+            <div class="champs">
+              @for (e of especes; track e.code) {
+                <label>{{ e.libelle }} <input type="number" min="0" [(ngModel)]="placesAJour[e.code]" [name]="'maj-' + a.id + '-' + e.code"></label>
+              }
+            </div>
+            <div class="actions">
+              <button type="button" class="btn-principal" [disabled]="enCours === 'confirmer-' + a.id" (click)="confirmerAccueil(a, 'places')">Enregistrer mes places</button>
+              <button type="button" class="btn-secondaire" (click)="accueilAJour = null">Annuler</button>
+            </div>
+          } @else {
+            <div class="actions">
+              <button type="button" class="btn-principal" data-geste="disponible" [disabled]="enCours === 'confirmer-' + a.id" (click)="confirmerAccueil(a, 'disponible')">Toujours disponible</button>
+              <button type="button" class="btn-secondaire" data-geste="places" (click)="ouvrirPlaces(a)">Mettre à jour mes places</button>
+              @if (a.disponible !== false) {
+                <button type="button" class="btn-secondaire" data-geste="indisponible" [disabled]="enCours === 'confirmer-' + a.id" (click)="confirmerAccueil(a, 'indisponible')">Plus disponible</button>
+              }
+            </div>
+          }
+        </div>
+      }
     }
     @if (!accueilOuvert) {
       <button type="button" class="btn-secondaire" (click)="ouvrirAccueil()">Proposer un pré, un box, une stabulation</button>
@@ -208,6 +245,7 @@
           <label><input type="checkbox" [(ngModel)]="formAccueil.eau_sur_place" name="eau_accueil"> Eau sur place</label>
           <label><input type="checkbox" [(ngModel)]="formAccueil.cloture" name="cloture_accueil"> Clôturé</label>
           <label><input type="checkbox" [(ngModel)]="formAccueil.abri" name="abri_accueil"> Abri</label>
+          <label><input type="checkbox" [(ngModel)]="formAccueil.reste_inscrit" name="reste_inscrit_accueil"> Je reste inscrit pour les crises suivantes</label>
         </div>
         <p class="aide">Combien de bêtes pouvez-vous accueillir ?</p>
         <div class="champs">
