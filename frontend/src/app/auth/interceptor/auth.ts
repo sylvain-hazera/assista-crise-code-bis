@@ -22,7 +22,18 @@ function withEnvironment(req: HttpRequest<unknown>, authService: AuthService): H
  * pour tout autre, autant ne pas le dire. */
 function withPerimetre(req: HttpRequest<unknown>, authService: AuthService, perimetre: PerimetreService): HttpRequest<unknown> {
   if (authService.getEffectiveRole() !== UserRole.ADMIN) { return req; }
-  return req.clone({ headers: req.headers.set('X-Perimetre', perimetre.choix) });
+  const chemin = typeof window !== 'undefined' ? window.location.pathname : '';
+  return req.clone({ headers: req.headers.set('X-Perimetre', perimetreEnvoye(perimetre.choix, chemin)) });
+}
+
+/** Dans le pilotage (/pilotage, APK pilotage) et sur /terrain, c'est la crise ouverte qui dit
+ * ce qu'on regarde, pas le sélecteur de la barre du haut -- qui n'existe d'ailleurs pas sur ces
+ * écrans (12/12/2026). Un administrateur dont l'institution est en Gironde ouvrait une crise
+ * de la Loire : la tuile « en attente » (non filtrée) disait 213, les listes 0. Ces écrans
+ * filtrent déjà par crise côté client ; on leur envoie donc `TOUT`. Rien ne change pour les
+ * autres rôles : l'en-tête n'est envoyé qu'aux administrateurs. */
+export function perimetreEnvoye(choix: string, chemin: string): string {
+  return /^\/(pilotage|terrain)(\/|$)/.test(chemin) ? PerimetreService.TOUT : choix;
 }
 
 function isAuthEndpoint(url: string): boolean {

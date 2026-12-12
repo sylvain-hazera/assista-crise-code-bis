@@ -1,4 +1,4 @@
-import { adresseDeNotreApi } from './auth';
+import { adresseDeNotreApi, perimetreEnvoye } from './auth';
 
 describe('adresseDeNotreApi', () => {
   const site = 'https://www.assista-crise.fr';
@@ -24,5 +24,19 @@ describe('adresseDeNotreApi', () => {
   it('API absolue (developpement) : lien suivant garde sa forme absolue', () => {
     expect(adresseDeNotreApi('http://localhost:8000/api/institutions/?page=2', 'http://localhost:8000/api', 'http://localhost:4200'))
       .toBe('http://localhost:8000/api/institutions/?page=2');
+  });
+});
+
+describe('perimetreEnvoye (12/12/2026)', () => {
+  it('pilotage et terrain : la crise ouverte decide, on regarde tout', () => {
+    expect(perimetreEnvoye('MIENNE', '/pilotage/situation')).toBe('TOUT');
+    expect(perimetreEnvoye('MIENNE', '/pilotage')).toBe('TOUT');
+    expect(perimetreEnvoye('8d1c2f8e-0000-4000-8000-000000000000', '/terrain/missions')).toBe('TOUT');
+  });
+
+  it('ailleurs : le choix du selecteur est garde', () => {
+    expect(perimetreEnvoye('MIENNE', '/admin/dossiers')).toBe('MIENNE');
+    expect(perimetreEnvoye('MIENNE', '/pilotages-archives')).toBe('MIENNE');
+    expect(perimetreEnvoye('TOUT', '/')).toBe('TOUT');
   });
 });
