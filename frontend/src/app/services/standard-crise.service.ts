@@ -82,4 +82,35 @@ export class StandardCriseService {
   pointDeSituation(crise: string): Observable<PointDeSituation> {
     return this.http.get<PointDeSituation>(`${environment.apiUrl}/point-de-situation/`, { params: { crise } });
   }
+
+  /** Chiffres par commune de la crise, sans fiche ni nom (core/visibilite_communes.py). */
+  syntheseCommunes(crise: string): Observable<SyntheseCommunes> {
+    return this.http.get<SyntheseCommunes>(`${environment.apiUrl}/synthese-communes/`, { params: { crise } });
+  }
+
+  /** Le maire ouvre (ou referme) le détail de ses communes aux autres collectivités de la crise. */
+  ouvrirDetailCommunes(crise: string, ouvrir: boolean): Observable<{ mes_communes_ouvertes: string[] }> {
+    return this.http.post<{ mes_communes_ouvertes: string[] }>(`${environment.apiUrl}/synthese-communes/`, { crise, ouvrir });
+  }
+}
+
+export interface LieuAccueilVoisin { nom: string; capacite: number; accueillis: number; places_libres: number | null; }
+
+export interface CommuneDeLaCrise {
+  code: string;
+  nom: string;
+  detail_visible: boolean;
+  detail_ouvert: boolean;
+  demandes: number;
+  signalements: number;
+  dossiers_en_cours: number;
+  personnes_accueillies: number;
+  lieux_accueil: LieuAccueilVoisin[];
+  equipes: number;
+}
+
+export interface SyntheseCommunes {
+  communes: CommuneDeLaCrise[];
+  mes_communes: string[];
+  mes_communes_ouvertes: string[];
 }

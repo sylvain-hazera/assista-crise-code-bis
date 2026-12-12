@@ -28,6 +28,8 @@ import { DossierPcsService, ManquePcs } from '../../../../services/dossier-pcs.s
           <span class="material-icons chevron">{{ ouvert ? 'expand_less' : 'expand_more' }}</span>
         </button>
         @if (ouvert) {
+          <p class="debut">Pour commencer, le minimum en une heure :
+            <a href="/admin/demarrer-mon-plan" target="_blank" rel="noopener">Démarrer mon plan</a>.</p>
           <ul>
             @for (manque of manques; track manque.partie + manque.message) {
               <li><strong>{{ manque.partie }}</strong> — {{ manque.message }}
@@ -46,6 +48,7 @@ import { DossierPcsService, ManquePcs } from '../../../../services/dossier-pcs.s
     .entete .material-icons { font-size: 1.1rem; }
     .chevron { margin-left: auto; }
     ul { margin: 0; padding: 0 .9rem .7rem 2.2rem; color: var(--ac-text, #1f2937); }
+    .debut { margin: 0; padding: 0 .9rem .5rem 2.2rem; color: var(--ac-text, #1f2937); }
     li { margin-bottom: .3rem; }
     a { margin-left: .3rem; font-size: .82rem; }
   `],

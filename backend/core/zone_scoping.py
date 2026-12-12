@@ -260,6 +260,8 @@ def _calculer_communes_accordees(request) -> list:
         return []
 
     zones = set()
+    from .visibilite_communes import communes_ouvertes_a, est_collectivite
+    collectivite = est_collectivite(institution)
 
     # 1. Les crises en cours où l'institution est acteur VALIDÉ. `end_date__isnull=True` :
     #    une crise close ne doit plus rien ouvrir, l'acceptation ne valant que pour elle.
@@ -272,16 +274,28 @@ def _calculer_communes_accordees(request) -> list:
             actif=True,
             crise__end_date__isnull=True,
         )
-        .values_list("communes", "crise__zone_communes", "crise__zone_departements")
+        .values_list("communes", "crise__zone_communes", "crise__zone_departements", "renfort")
     )
-    for communes, zone_communes, zone_departements in implications:
+    for communes, zone_communes, zone_departements, renfort in implications:
         if communes:
             zones.update(("commune", c) for c in communes if c)
+            continue
+        if collectivite and not renfort:
+            # Décision du 12/12/2026 : une collectivité acceptée d'office sur une crise à
+            # plusieurs communes n'y voit en détail que son propre territoire (sa zone propre,
+            # déjà dans le périmètre) ; de ses voisines, la synthèse chiffrée seulement
+            # (core/visibilite_communes.py), sauf celles dont le maire a ouvert le détail.
+            # La vue de toute la crise reste aux services de l'État (préfecture, SDIS…) et à
+            # qui l'a reçue par un accord.
             continue
         # Liste vide = toute la crise. On prend sa zone telle qu'elle est déclarée, départements
         # compris : une crise déclarée au département ne nomme pas ses communes une par une.
         zones.update(("commune", c) for c in (zone_communes or []) if c)
         zones.update(("departement", d) for d in (zone_departements or []) if d)
+
+    # 1 bis. Les communes dont le maire a ouvert le détail aux collectivités de la crise.
+    if collectivite:
+        zones.update(("commune", c) for c in communes_ouvertes_a(institution, viewer_zone_code(request)))
 
     # 2. Les conventions actives, indépendantes de toute crise.
     zones.update(_zones_par_convention(institution))

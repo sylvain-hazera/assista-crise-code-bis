@@ -666,6 +666,11 @@ class EntraideCriseView(APIView):
         rayon = float(crise.radius or 10) + visibilite.rayon_limitrophe_km()
         centre = (crise.location.y, crise.location.x) if crise.location else None
         condition = Q(institution__departement_code__in=departements) if departements else Q(pk__in=[])
+        # Les communes de la crise elles-memes (12/12/2026) : une crise declaree commune par commune
+        # peut en compter hors du rayon autour de son centre, et leur materiel est le premier a demander.
+        communes_crise = [c for c in (crise.zone_communes or []) if c]
+        if communes_crise:
+            condition |= Q(institution__commune_code__in=communes_crise)
         proches = visibilite.communes_proches(centre, rayon)
         if proches:
             condition |= Q(institution__commune_code__in=proches)

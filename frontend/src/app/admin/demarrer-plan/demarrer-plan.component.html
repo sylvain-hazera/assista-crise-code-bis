@@ -1,0 +1,53 @@
+<section class="page">
+  <h1><span class="material-icons" aria-hidden="true">flag</span> Démarrer mon plan en une heure</h1>
+  <p class="chapeau">
+    Sept étapes pour tenir une première nuit de crise : qui décide, qui répond, qui appeler, quoi faire,
+    où accueillir, comment prévenir, et l'avoir essayé une fois. Chaque étape se coche toute seule quand
+    votre plan la contient.
+  </p>
+
+  @if (erreur) { <p class="erreur" role="alert">{{ erreur }}</p> }
+
+  @if (demarrage; as d) {
+    <div class="avancement" role="status">
+      <div class="jauge" aria-hidden="true"><span [style.width.%]="d.faites / d.etapes.length * 100"></span></div>
+      <p>
+        <strong>{{ d.faites }} étape(s) sur {{ d.etapes.length }}</strong>
+        @if (d.minutes_restantes) { · encore environ {{ d.minutes_restantes }} minutes }
+        @else { · le minimum est en place }
+      </p>
+    </div>
+
+    <ol class="etapes">
+      @for (e of d.etapes; track e.code) {
+        <li [class.fait]="e.fait" [class.prochaine]="e === prochaine">
+          <span class="coche material-icons" aria-hidden="true">{{ e.fait ? 'check_circle' : 'radio_button_unchecked' }}</span>
+          <div class="corps">
+            <div class="tete">
+              <h2>{{ e.titre }}</h2>
+              <span class="duree">{{ e.minutes }} min</span>
+            </div>
+            <p>{{ e.pourquoi }}</p>
+            @if (!e.fait) {
+              <p class="reste">{{ e.reste }}</p>
+              <a class="btn" [class.btn-primary]="e === prochaine" [class.btn-secondary]="e !== prochaine"
+                 [routerLink]="e.route">{{ e === prochaine ? 'Faire maintenant' : 'Ouvrir' }}</a>
+            } @else {
+              <span class="sr-only">Fait.</span>
+            }
+          </div>
+        </li>
+      }
+    </ol>
+
+    @if (!d.minutes_restantes) {
+      <p class="suite">
+        Le minimum est en place. Le plan complet compte encore
+        <strong>{{ d.manques_plan_complet }} point(s)</strong> à compléter : vous les trouverez dans
+        <a routerLink="/admin/plans">Mon plan de sauvegarde</a>, à votre rythme.
+      </p>
+    }
+  } @else if (!erreur) {
+    <p class="chapeau">Lecture de votre plan…</p>
+  }
+</section>

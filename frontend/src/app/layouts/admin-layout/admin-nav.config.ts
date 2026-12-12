@@ -183,6 +183,8 @@ export const NAV_ITEMS: NavItem[] = [
   // ── Préparer ─────────────────────────────────────────────────────────
   // Dans l'ordre du plan communal de sauvegarde (16/11/2026 : « chaque paragraphe du PCS doit
   // avoir son menu ») : le plan et son document d'abord, puis les quatre temps.
+  // Le minimum pour une première nuit de crise, en sept étapes (core/demarrage_pcs.py).
+  { icon: 'rocket_launch', label: 'Démarrer mon plan', route: '/admin/demarrer-mon-plan', groupe: 'preparation', visibilite: 'autorite-locale' },
   { icon: 'policy', label: 'Mon plan de sauvegarde', route: '/admin/plans', groupe: 'preparation' },
   // Vue filtrée sur la commune de l'institution, hors crise.
   { icon: 'location_city', label: 'Vue ma collectivité', route: '/admin/vue-mairie', groupe: 'preparation' },
@@ -289,6 +291,8 @@ export const NAV_ITEMS: NavItem[] = [
   // Tableaux Grafana ; le jeton n'est délivré qu'aux administrateurs (core/grafana.py).
   // Associations existantes qui demandent à rejoindre le réseau : vérifier les doublons, valider (core/adhesion_association.py).
   { icon: 'group_add', label: "Adhésions d'associations", route: '/admin/adhesions-associations', groupe: 'administration', visibilite: 'admin-plateforme' },
+  // Fraîcheur des sources externes relevées par le serveur (core/sante_sources.py).
+  { icon: 'sensors', label: 'Santé des sources', route: '/admin/sante-sources', groupe: 'administration', visibilite: 'admin-plateforme' },
   { icon: 'monitor_heart', label: 'Supervision technique', route: '/admin/monitoring', groupe: 'administration', visibilite: 'admin-plateforme' },
   // Un compte par passerelle radio du site (CompteMqtt).
   { icon: 'vpn_key', label: 'Comptes MQTT', route: '/admin/comptes-mqtt', groupe: 'administration', visibilite: 'admin-plateforme' },

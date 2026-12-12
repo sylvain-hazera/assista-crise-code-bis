@@ -33,7 +33,9 @@ describe('RappelPlanIncompletComponent', () => {
 
     (element.querySelector('.entete') as HTMLButtonElement).click();
     fixture.detectChanges();
-    const lien = element.querySelector('a') as HTMLAnchorElement;
+    // Le parcours guidé d'abord (12/12/2026), puis chaque manque avec son écran.
+    expect((element.querySelector('.debut a') as HTMLAnchorElement).getAttribute('href')).toBe('/admin/demarrer-mon-plan');
+    const lien = element.querySelector('ul a') as HTMLAnchorElement;
     expect(lien.getAttribute('href')).toBe('/admin/zones');
     expect(lien.target).toBe('_blank');
   });

@@ -1,0 +1,63 @@
+<section class="page">
+  <h1><span class="material-icons" aria-hidden="true">sensors</span> Santé des sources</h1>
+  <p class="chapeau">
+    Les données externes relevées par le serveur pour toute la France. Une source <strong>périmée</strong>
+    n'est plus rafraîchie : les écrans affichent encore sa dernière copie. La supervision envoie aussi
+    une alerte après 20 minutes de péremption.
+  </p>
+
+  @if (erreur) { <p class="erreur" role="alert">{{ erreur }}</p> }
+
+  @if (tableau; as t) {
+    <div class="bilan" aria-live="polite">
+      <span class="pastille perimee" [class.vide]="!t.compte.PERIMEE">{{ t.compte.PERIMEE }} périmée(s)</span>
+      <span class="pastille jamais" [class.vide]="!t.compte.JAMAIS">{{ t.compte.JAMAIS }} jamais relevée(s)</span>
+      <span class="pastille echec" [class.vide]="!t.compte.ECHEC_RECENT">{{ t.compte.ECHEC_RECENT }} dernier essai raté</span>
+      <span class="pastille ok">{{ t.compte.OK }} à jour</span>
+      @if (t.cle_meteo_france_jours !== null) {
+        <span class="pastille" [class.perimee]="t.cle_meteo_france_jours < 30">
+          Clé Météo-France : {{ t.cle_meteo_france_jours }} j restants
+        </span>
+      }
+      <span class="maj">Lu à {{ t.genere_le | date:'HH:mm:ss' }}</span>
+    </div>
+
+    <div class="defile">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Source</th>
+            <th scope="col">État</th>
+            <th scope="col" class="nombre">Dernier relevé</th>
+            <th scope="col" class="nombre">Périmée après</th>
+            <th scope="col" class="nombre">Lignes</th>
+            <th scope="col">Dernière erreur</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (s of t.sources; track s.code) {
+            <tr [class]="'etat-' + s.etat">
+              <td>
+                <div class="libelle">{{ s.libelle }}</div>
+                <div class="fournisseur">{{ s.fournisseur }}@if (s.en_continu) { · écoute continue }</div>
+              </td>
+              <td><span class="etat">{{ libellesEtat[s.etat] }}</span></td>
+              <td class="nombre" [title]="s.dernier_succes ? (s.dernier_succes | date:'dd/MM/yyyy HH:mm:ss') : ''">
+                {{ s.age_s === null ? 'jamais' : 'il y a ' + duree(s.age_s) }}
+              </td>
+              <td class="nombre">{{ duree(s.perime_apres_s) }}</td>
+              <td class="nombre">{{ s.lignes }}</td>
+              <td class="motif">{{ s.erreur || '' }}</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+    <p class="aide">
+      Relancer une source à la main : <code>manage.py relever_sources_ouvertes --source CODE --forcer</code>
+      (les sources en écoute continue ont leur propre service).
+    </p>
+  } @else if (!erreur) {
+    <p class="aide">Chargement…</p>
+  }
+</section>

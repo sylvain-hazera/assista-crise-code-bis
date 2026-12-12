@@ -5,6 +5,9 @@ from .views_menu import CompteursMenuView
 from .releve_groupee import ReleveGroupeeView
 from .views_pwa import ClePushView, IconePwaView, ManifestePwaView
 from .grafana import GrafanaTokenView
+from .sante_sources import SanteSourcesView
+from .visibilite_communes import SyntheseCommunesView
+from .demarrage_pcs import DemarragePCSView
 from .views_connexion import (
     ConnexionCodeView, ConnexionDebutView, ConnexionEnvoyerCodeView,
     SecondFacteurCodesSecoursView, SecondFacteurConfirmerView, SecondFacteurEnvoyerCodeView,
@@ -618,6 +621,7 @@ urlpatterns = [
     path('reset-password/<str:uidb64>/<str:token>/', PasswordResetConfirmView.as_view(), name='reset_password_confirm'),
     path('stats/dashboard/', DashboardStatsView.as_view(), name='dashboard_stats'),
     path('monitoring/grafana-token/', GrafanaTokenView.as_view(), name='grafana_token'),
+    path('sante-sources/', SanteSourcesView.as_view(), name='sante_sources'),
     path('mesh-local/detecter/', MeshLocalDetecterView.as_view(), name='mesh_local_detecter'),
     # Fédération carte-live-meshtastic : relais d'infrastructure publiés pour les cartes des
     # départements voisins. AllowAny par nature du format, désactivée par défaut.
@@ -675,6 +679,8 @@ urlpatterns = [
     path('rapports/recevoir/<str:jeton>/', RecevoirRapportView.as_view(), name='rapport_recevoir'),
     path('formulaires-terrain-types/', TypesQuestionView.as_view(), name='formulaires_terrain_types'),
     path('point-de-situation/', PointDeSituationView.as_view(), name='point_de_situation'),
+    path('synthese-communes/', SyntheseCommunesView.as_view(), name='synthese_communes'),
+    path('demarrage-pcs/', DemarragePCSView.as_view(), name='demarrage_pcs'),
     path('mon-engagement/', EngagementPersonnelView.as_view(), name='mon_engagement'),
     path('mon-releve/', MonReleveView.as_view(), name='mon_releve'),
     path('releves-equipe/', RelevesEquipeView.as_view(), name='releves_equipe'),

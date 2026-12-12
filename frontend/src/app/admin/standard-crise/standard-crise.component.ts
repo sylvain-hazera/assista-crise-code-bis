@@ -5,7 +5,7 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 
 import { CrisisService } from '../../services/crisis.service';
 import {
-  AppelStandard, NatureAppel, PointDeSituation, StandardCriseService, SuiteAppel, SyntheseAppels, FicheLiee } from '../../services/standard-crise.service';
+  AppelStandard, NatureAppel, PointDeSituation, StandardCriseService, SuiteAppel, SyntheseAppels, SyntheseCommunes, FicheLiee } from '../../services/standard-crise.service';
 import { Crisis } from '../../shared/models/crisis.model';
 import { PilotageService } from '../../pilotage/pilotage.service';
 
@@ -34,6 +34,8 @@ export class StandardCriseComponent implements OnInit {
   appels: AppelStandard[] = [];
   synthese: SyntheseAppels | null = null;
   situation: PointDeSituation | null = null;
+  /** Les communes de la crise : détail chez soi, synthèse chez les voisines (12/12/2026). */
+  communes: SyntheseCommunes | null = null;
   erreur = '';
   message = '';
   envoi = false;
@@ -111,6 +113,8 @@ export class StandardCriseComponent implements OnInit {
         next: (point) => this.situation = point,
         error: () => this.erreur = "Le point de situation n'a pas pu être établi.",
       });
+      this.communes = null;
+      this.service.syntheseCommunes(this.criseId).subscribe({ next: (c) => this.communes = c, error: () => {} });
       return;
     }
     this.service.appels(this.criseId).subscribe({
@@ -118,6 +122,24 @@ export class StandardCriseComponent implements OnInit {
       error: (err) => this.erreur = err?.error?.detail || "Les appels n'ont pas pu être chargés.",
     });
     this.service.synthese(this.criseId).subscribe({ next: (s) => this.synthese = s, error: () => {} });
+  }
+
+  get detailOuvert(): boolean {
+    return !!this.communes?.mes_communes_ouvertes.length;
+  }
+
+  basculerOuverture(): void {
+    if (!this.criseId || !this.communes) return;
+    const ouvrir = !this.detailOuvert;
+    this.service.ouvrirDetailCommunes(this.criseId, ouvrir).subscribe({
+      next: () => {
+        this.message = ouvrir
+          ? 'Le détail de votre commune est ouvert aux autres collectivités de la crise.'
+          : 'Le détail de votre commune est refermé : les autres collectivités ne voient plus que les chiffres.';
+        this.charger();
+      },
+      error: (err) => this.erreur = err?.error?.detail || "Le réglage n'a pas pu être enregistré.",
+    });
   }
 
   enregistrer(): void {

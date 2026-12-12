@@ -2348,6 +2348,16 @@ Trois partis pris, qui font tout l'intérêt de la chose :
 c'est un vocabulaire éditorial pesé, pas un référentiel que chacun enrichit. Les référents d'une
 crise affichent ce que chacun peut apporter (`peut_apporter`).
 
+#### Les battements ne remplissent plus la main courante (12/12/2026)
+
+Les ponts radio relèvent leur file de tâches (`*-prendre`) et rapportent télémétrie, contacts et
+statistiques (`*-rapporter-*`, `*-synchroniser-contacts`), un relais navigateur se signale
+(`relais_serie`), par POST toutes les quelques secondes : ~40 000 lignes par jour, 95 % de la
+main courante. `AuditTraceMiddleware` n'en écrit plus qu'**une ligne par heure**, par compte et
+par adresse (« battement, une ligne par heure »). Gardent leur ligne : un échec, une tâche
+réellement prise (liste non vide), la fermeture d'un relais. Réglage
+`AUDIT_BATTEMENT_REGROUPEMENT_S` (0 : comme avant).
+
 #### La main courante ne se trompe plus de crise
 
 `tracabilite.perimetre_de` prenait l'`id` de toute réponse d'une action de `CrisisViewSet` pour
@@ -2449,6 +2459,22 @@ Brevo et Mobimel ne sont jamais proposés ensemble : une institution a **un** fo
 la fois, et proposer l'autre ferait cocher un canal qui n'enverrait rien. `envoyer_campagne`
 route ensuite par canal et rend un décompte `par_canal` ; une personne qu'aucun canal retenu ne
 peut joindre est comptée en échec, visible dans le suivi.
+
+#### Visibilité entre collectivités d'une même crise (12/12/2026)
+
+Décision de Sylvain, qui remplace le comportement d'origine (« toute mairie acteur voit toute la
+crise ») — `core/visibilite_communes.py` :
+
+- une collectivité territoriale (mairie, EPCI, département, région) acceptée d'office voit en
+  détail **son propre territoire** seulement ;
+- des communes voisines, une **synthèse chiffrée** (`GET /api/synthese-communes/?crise=`) :
+  demandes, signalements, dossiers en cours, personnes accueillies, lieux d'accueil et places
+  libres, nombre d'équipes — jamais une fiche ni un nom. Affichée dans « Point de situation » ;
+- le **maire peut ouvrir** le détail de sa commune aux autres collectivités de la crise
+  (`POST /api/synthese-communes/ {crise, ouvrir}`, `Crisis.communes_detail_ouvert`, tracé en
+  main courante) ; on n'ouvre que chez soi (`communes_delegables`) ;
+- la **vue de toute la crise** reste aux services de l'État (préfecture, SDIS…) et aux accords
+  donnés en bloc (renfort ou association acceptés par le département).
 
 ### 5.12 Sites sensibles et open data (`core/opendata/`)
 
@@ -3325,6 +3351,15 @@ Outils partagés (`shared/utils/`) : `pollWhileVisible` (rafraîchissement péri
 quand l'onglet est en arrière-plan, sans requêtes qui se chevauchent : à utiliser plutôt qu'un
 `setInterval`), `crisis-zone-secteurs.util.ts` (zone de crise composée de communes et
 départements), `contact-obfusque.util.ts` (coordonnées masquées aux robots).
+
+### 5.14 Démarrer mon plan en une heure (12/12/2026)
+
+`core/demarrage_pcs.py`, `GET /api/demarrage-pcs/`, page « Démarrer mon plan » (menu Préparer,
+autorités locales). Sept étapes, lues sur l'état réel du plan (`document_pcs.rassembler`) : qui
+décide (maire et coordinateur), qui répond la nuit (astreinte couvrante et transmise), qui
+appeler (annuaire), quoi faire (3 fiches réflexes adaptées), où accueillir (un lieu avec
+capacité), comment prévenir (un moyen d'alerte), l'avoir essayé (un exercice). Rien ne se coche
+à la main. Le bandeau « plan incomplet » y renvoie.
 
 ### 6.1 Rôles, zone DEMO et gardes
 
@@ -4304,6 +4339,14 @@ elles-mêmes. Les satellites ne reçoivent pas encore cette copie.
 (`core/opendata/dae.py`, source `GEODAE`) : le fichier national Géo'DAE (~80 Mo) est lu en
 tâche de fond comme FINESS, et chaque appareil actif, validé et en fonctionnement est proposé
 comme **ressource** à vérifier par la collectivité.
+
+#### Santé des sources (12/12/2026)
+
+Page « Santé des sources » (menu Administration, administrateur de la plateforme),
+`GET /api/sante-sources/` (`core/sante_sources.py`) : pour chaque source de `SOURCES`, dernier
+relevé réussi, âge, délai de péremption, lignes, dernière erreur ; les périmées d'abord, et les
+jours restants de la clé Météo-France. L'alerte `SourceOuvertePerimee` (Prometheus) reste
+l'avertissement ; la page sert à voir l'ensemble d'un coup d'œil.
 
 ### 7.3 Satellites (Raspberry Pi sur site)
 

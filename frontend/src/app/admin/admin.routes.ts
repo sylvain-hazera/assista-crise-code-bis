@@ -50,6 +50,8 @@ export const ADMIN_ROUTES: Routes = [
   { path: 'manifestations-commune', loadComponent: () => import('./manifestations-commune/manifestations-commune.component').then(m => m.ManifestationsCommuneComponent), canActivate: [institutionalEffectiveGuard, autoriteLocaleGuard] },
   { path: 'zones', loadComponent: () => import('./zones/zones.component').then(m => m.ZonesComponent), canActivate: [institutionalEffectiveGuard, autoriteLocaleGuard] },
   { path: 'simulation-inondation', loadComponent: () => import('./simulation-inondation/simulation-inondation.component').then(m => m.SimulationInondationComponent), canActivate: [institutionalEffectiveGuard, autoriteLocaleGuard] },
+  // Parcours guidé d'une mairie qui démarre (core/demarrage_pcs.py, 12/12/2026).
+  { path: 'demarrer-mon-plan', loadComponent: () => import('./demarrer-plan/demarrer-plan.component').then(m => m.DemarrerPlanComponent), canActivate: [institutionalEffectiveGuard, autoriteLocaleGuard] },
   { path: 'plans', loadComponent: () => import('./plans/plans.component').then(m => m.PlansComponent), canActivate: [institutionalEffectiveGuard] },
   // Un écran par paragraphe du plan communal de sauvegarde : risques (1.1) et annuaire de crise
   // (2.4 / 4.1) se saisissaient au fond de la fiche Institution, sans entrée de menu.
@@ -151,6 +153,8 @@ export const ADMIN_ROUTES: Routes = [
   { path: 'validations-comptes', loadComponent: () => import('./account-validations/account-validations.component').then(m => m.AccountValidationsComponent), canActivate: [accountValidationGuard] },
   // Associations existantes qui demandent à rejoindre le réseau (26/11/2026).
   { path: 'adhesions-associations', loadComponent: () => import('./adhesions-associations/adhesions-associations.component').then(m => m.AdhesionsAssociationsComponent), canActivate: [adminPlateformeGuard] },
+  // Fraîcheur des sources externes (core/sante_sources.py, 12/12/2026).
+  { path: 'sante-sources', loadComponent: () => import('./sante-sources/sante-sources.component').then(m => m.SanteSourcesComponent), canActivate: [adminPlateformeGuard] },
   { path: 'monitoring', loadComponent: () => import('./monitoring/monitoring.component').then(m => m.MonitoringComponent), canActivate: [adminPlateformeGuard] },
   // Comptes du broker MQTT et supervision technique : le serveur exige le rôle PROD réel ADMIN
   // (plus strict que sysAdminGuard, qui accepte les quatre rôles institutionnels). Le menu et

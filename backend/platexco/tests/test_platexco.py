@@ -392,6 +392,22 @@ class TestCrise:
         assert set(titres) == {"Groupe electrogene", "Pompe de relevage"}
         assert titres[0] == "Pompe de relevage"   # la plus proche d'abord
 
+    def test_le_materiel_des_voisines_reste_visible_malgre_la_synthese(self, monde):
+        """Decision du 12/12/2026 : une mairie ne voit plus le detail des communes voisines d'une
+        crise (core/visibilite_communes.py), MAIS le materiel qu'elles mettent a disposition sur
+        Platexco, avec le contact a appeler, reste visible : c'est fait pour etre demande."""
+        from core.models import ImplicationInstitution, StatutImplication, TypeImplication
+        _annonce(_client(monde["maire_bordeaux"]), titre="Groupe electrogene", contact_telephone="05 56 10 20 30")
+        crise = Crisis.objects.create(name="Crue de la Dordogne", type="INONDATION", location="POINT (-0.243 44.915)",
+                                      zone_communes=["33243", "33063"])
+        ImplicationInstitution.objects.create(crise=crise, institution=monde["libourne"], actif=True,
+                                              type_implication=TypeImplication.ACTEUR, statut=StatutImplication.VALIDEE)
+        r = _client(monde["maire_libourne"]).get("/api/platexco/entraide-crise/", {"crise": str(crise.id)})
+        assert r.status_code == 200, r.content
+        annonce = next(a for a in r.json() if a["titre"] == "Groupe electrogene")
+        assert annonce["contact_telephone"] == "05 56 10 20 30"
+        assert annonce["institution"]["nom"] == "Mairie de Bordeaux"
+
     def test_un_echange_de_crise(self, monde):
         a = _annonce(_client(monde["maire_bordeaux"]), titre="Groupe electrogene")
         crise = Crisis.objects.create(name="Crue a Libourne", type="INONDATION", location="POINT (-0.243 44.915)")

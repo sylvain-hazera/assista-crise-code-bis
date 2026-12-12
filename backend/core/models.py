@@ -365,6 +365,13 @@ class Crisis(EnvironmentScopedModel):
         default=list, blank=True,
         help_text="Codes commune INSEE ajoutés à la zone de crise (ex: ['38185']).",
     )
+    # Communes dont le maire a ouvert le détail aux autres collectivités de la crise (décision
+    # du 12/12/2026, voir core/visibilite_communes.py). Par défaut chacune ne voit que la
+    # synthèse chiffrée de ses voisines.
+    communes_detail_ouvert = models.JSONField(
+        default=list, blank=True,
+        help_text="Codes commune dont le détail est ouvert aux autres collectivités de la crise.",
+    )
     zone_secteurs = gis_models.MultiPolygonField(
         srid=4326, null=True, blank=True,
         help_text="Union des contours de zone_departements/zone_communes, bufferisés de `radius` km.",

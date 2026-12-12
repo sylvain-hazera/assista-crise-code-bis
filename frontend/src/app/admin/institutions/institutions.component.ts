@@ -1238,8 +1238,21 @@ export class InstitutionsComponent implements OnInit {
     if (!q) return [];
     return this.users.filter(u =>
       `${u.first_name} ${u.last_name}`.toLowerCase().includes(q)
-      || u.username.toLowerCase().includes(q)
+      || (u.username || '').toLowerCase().includes(q)
+      || (u.email || '').toLowerCase().includes(q)
     );
+  }
+
+  /** Les comptes ne sont plus chargés avec la page (13/11/2026, voir loadAll) : la recherche
+   * du formulaire filtrait donc une liste vide. On les demande à l'ouverture du formulaire ;
+   * le serveur ne rend que les comptes visibles par l'appelant. */
+  ouvrirFormulaireContact(): void {
+    this.showContactForm = true;
+    if (this.users.length) return;
+    this.userService.getAll().subscribe({
+      next: users => this.users = users,
+      error: err => this.showError('Impossible de charger les comptes.', err),
+    });
   }
 
   selectContactUser(user: User): void {

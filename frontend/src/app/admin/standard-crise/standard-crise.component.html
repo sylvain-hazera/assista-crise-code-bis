@@ -140,6 +140,42 @@
       </div>
       <pre class="texte">{{ s.texte }}</pre>
 
+      @if (communes && communes.communes.length > 1) {
+        <h2>Communes de la crise</h2>
+        <p class="note">Vous voyez le détail de vos communes. Des communes voisines, seulement les chiffres, sans fiche
+          ni nom, sauf si leur maire a ouvert leur détail. Les services de l'État voient toute la crise.
+          Le matériel que les collectivités voisines mettent à disposition, avec qui appeler, est dans
+          <a routerLink="/admin/materiel-voisins">Matériel des voisins</a>.</p>
+        <table class="liste communes">
+            <thead><tr><th>Commune</th><th class="n">Demandes</th><th class="n">Signalements</th><th class="n">Dossiers en cours</th>
+              <th class="n">Personnes accueillies</th><th>Lieux d'accueil (places libres)</th><th class="n">Équipes</th><th>Détail</th></tr></thead>
+            <tbody>
+              @for (c of communes.communes; track c.code) {
+                <tr>
+                  <td>{{ c.nom }}</td>
+                  <td class="n">{{ c.demandes }}</td>
+                  <td class="n">{{ c.signalements }}</td>
+                  <td class="n">{{ c.dossiers_en_cours }}</td>
+                  <td class="n">{{ c.personnes_accueillies }}</td>
+                  <td>@for (l of c.lieux_accueil; track l.nom; let dernier = $last) {{{ l.nom }}{{ l.places_libres !== null ? ' (' + l.places_libres + ')' : '' }}{{ dernier ? '' : ' · ' }}} @empty {—}</td>
+                  <td class="n">{{ c.equipes }}</td>
+                  <td>{{ c.detail_visible ? 'visible' : (c.detail_ouvert ? 'ouvert' : 'chiffres seuls') }}</td>
+                </tr>
+              }
+            </tbody>
+        </table>
+        @if (communes.mes_communes.length) {
+          <div class="actions">
+            <button type="button" class="btn-secondary" (click)="basculerOuverture()">
+              <span class="material-icons">{{ detailOuvert ? 'lock' : 'lock_open' }}</span>
+              {{ detailOuvert ? 'Refermer le détail de ma commune' : 'Ouvrir le détail de ma commune aux autres collectivités' }}
+            </button>
+          </div>
+          <p class="note">Ouvrir, c'est votre accord : les autres collectivités de la crise verront vos demandes,
+            signalements et dossiers, noms compris, jusqu'à la fin de la crise ou jusqu'à ce que vous refermiez.</p>
+        }
+      }
+
       @if (s.releve_engagements?.length) {
         <h2>Relevé des engagements</h2>
         <p class="note">D'après ce que chacun a déclaré : « je pars », « je rentre ». Sans retour déclaré, aucune durée

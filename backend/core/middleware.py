@@ -1,6 +1,7 @@
 import hashlib
 import json
 import logging
+import re
 import uuid
 
 logger = logging.getLogger(__name__)
@@ -83,8 +84,59 @@ class AuditTraceMiddleware:
     # (0 : une ligne par consultation, comme avant).
     DEDOUBLONNAGE_PAR_DEFAUT_S = 900
 
+    # Battements (12/12/2026) : les ponts radio relèvent leur file de tâches et rapportent
+    # télémétrie, contacts et statistiques, un relais ouvert dans un navigateur se signale, tout
+    # cela par POST, toutes les quelques secondes. Ces « créations » faisaient 95 % de la main
+    # courante (~40 000 lignes par jour) sans rien apprendre à personne. Un battement réussi
+    # n'écrit plus qu'une ligne par heure, par compte et par adresse ; ce qui porte une
+    # information garde sa ligne : un échec, une tâche réellement prise (liste non vide), la
+    # fermeture d'un relais (session nulle) ; l'ouverture est journalisée par la vue elle-même.
+    # Réglage AUDIT_BATTEMENT_REGROUPEMENT_S (0 : une ligne par battement, comme avant).
+    REGROUPEMENT_BATTEMENTS_PAR_DEFAUT_S = 3600
+    BATTEMENTS = re.compile(r"(-prendre|-rapporter-[\w-]+|-synchroniser-contacts|^relais_serie)$")
+
     def __init__(self, get_response):
         self.get_response = get_response
+
+    @classmethod
+    def _est_battement(cls, request, response, action_name):
+        """Vrai pour un battement réussi sans information propre (voir BATTEMENTS)."""
+        if request.method != "POST" or response.status_code >= 400 \
+                or not cls.BATTEMENTS.search(action_name or ""):
+            return False
+        data = getattr(response, 'data', None)
+        if action_name.endswith("-prendre") and data:
+            return False  # une tâche a vraiment été prise : c'est une action
+        if action_name == "relais_serie" and not (isinstance(data, dict) and data.get("session")):
+            return False  # fermeture : à noter
+        return True
+
+    @classmethod
+    def _delai_battements(cls):
+        from django.conf import settings
+        return getattr(settings, 'AUDIT_BATTEMENT_REGROUPEMENT_S', cls.REGROUPEMENT_BATTEMENTS_PAR_DEFAUT_S)
+
+    @classmethod
+    def _battement_deja_note(cls, request):
+        """Vrai si ce battement a déjà sa ligne depuis moins d'une heure (et pose le repère
+        sinon). Jamais d'exception : en cas de doute, on écrit la ligne."""
+        try:
+            delai = cls._delai_battements()
+            user = getattr(request, 'user', None)
+            if not delai or user is None or not user.is_authenticated:
+                return False
+            from .cache_partage import cache as cache_partage
+            from .permissions import get_active_environment
+            cle = "audit-battement:" + hashlib.sha256("|".join([
+                str(user.pk), get_active_environment(request) or "", request.path,
+            ]).encode()).hexdigest()
+            cache = cache_partage()
+            if cache.get(cle):
+                return True
+            cache.set(cle, 1, delai)
+        except Exception:
+            logger.exception("Regroupement des battements indisponible (%s %s)", request.method, request.path)
+        return False
 
     @classmethod
     def _deja_notee(cls, request, response, trace, action_code):
@@ -273,7 +325,12 @@ class AuditTraceMiddleware:
                      "SUPPRESSION": "Suppression", "EXPORT": "Export"}[action_code]
             if self._deja_notee(request, response, trace, action_code):
                 return
+            battement = self._est_battement(request, response, action_name)
+            if battement and self._battement_deja_note(request):
+                return
             commentaire = f"{verbe} ({action_name})" if action_name else verbe
+            if battement and self._delai_battements():
+                commentaire += " — battement, une ligne par heure"
             if request.META.get("assista.releve_groupee"):
                 commentaire += " — relève groupée"
 
