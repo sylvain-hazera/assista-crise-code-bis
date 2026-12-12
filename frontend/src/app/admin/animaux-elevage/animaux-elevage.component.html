@@ -180,7 +180,9 @@
             </select>
           </label>
           <label>Adresse <input type="text" [(ngModel)]="formAccueil.adresse" name="adresse"></label>
-          <label>Surface (ha) <input type="number" min="0" step="0.1" [(ngModel)]="formAccueil.surface_ha" name="surface"></label>
+          @if (avecPre(formAccueil.type_accueil)) {
+            <label>Surface du pré (ha) <input type="number" min="0" step="0.1" [(ngModel)]="formAccueil.surface_ha" name="surface"></label>
+          }
           <label>Contact <input type="text" [(ngModel)]="formAccueil.contact_nom" name="contact_nom"></label>
           <label>Téléphone <input type="tel" [(ngModel)]="formAccueil.contact_telephone" name="contact_tel"></label>
         </div>
@@ -189,12 +191,17 @@
           <label class="case"><input type="checkbox" [(ngModel)]="formAccueil.cloture" name="cloture"> Clôturé</label>
           <label class="case"><input type="checkbox" [(ngModel)]="formAccueil.abri" name="abri"> Abri</label>
         </div>
-        <p class="aide">Places par espèce (têtes) :</p>
-        <div class="grille-champs capacites">
-          @for (e of especes; track e.code) {
-            <label>{{ e.libelle }} <input type="number" min="0" [(ngModel)]="formAccueil.capacites[e.code]" [name]="'cap_' + e.code"></label>
-          }
-        </div>
+        @if (avecPre(formAccueil.type_accueil) && estimation(formAccueil.surface_ha); as est) {
+          <p class="aide" data-estimation>Pré : {{ est }} (une espèce à la fois, refuge de quelques semaines, foin apporté).</p>
+        }
+        @if (avecBatiment(formAccueil.type_accueil)) {
+          <p class="aide">Places dans les bâtiments, par espèce (têtes) :</p>
+          <div class="grille-champs capacites">
+            @for (e of especes; track e.code) {
+              <label>{{ e.libelle }} <input type="number" min="0" [(ngModel)]="formAccueil.capacites[e.code]" [name]="'cap_' + e.code"></label>
+            }
+          </div>
+        }
         <label class="large">Commentaire <textarea rows="2" [(ngModel)]="formAccueil.commentaire" name="commentaire_accueil"></textarea></label>
         <app-point-picker [latitude]="formAccueil.latitude" [longitude]="formAccueil.longitude" [zoom]="13"
                           (positionChange)="placerAccueil($event)"></app-point-picker>
@@ -219,6 +226,7 @@
               · <a [href]="lienCarte(a.latitude, a.longitude)" target="_blank" rel="noopener">voir l'emplacement</a>
             </p>
             <p class="meta">
+              @if (a.surface_ha && avecPre(a.type_accueil)) { pré de {{ a.surface_ha }} ha ({{ estimation(a.surface_ha) }}) · }
               @for (c of placesLibres(a); track c.espece) { {{ libelleEspece(c.espece) }} : {{ c.libres }} · }
               @if (a.eau_sur_place) { eau · } @if (a.cloture) { clôturé · } @if (a.abri) { abri }
             </p>
@@ -246,8 +254,9 @@
                   <span class="material-icons">coronavirus</span> mélange sanitaire</span>
               }
             </td>
-            <td>{{ a.type_libelle }}</td>
-            <td>@for (c of placesLibres(a); track c.espece) { <span class="puce-chiffre">{{ libelleEspece(c.espece) }} : {{ c.libres }}</span> }</td>
+            <td>{{ a.type_libelle }}@if (a.surface_ha && avecPre(a.type_accueil)) { · {{ a.surface_ha }} ha}</td>
+            <td>@if (a.occupation.surface_libre_ha != null) { <span class="puce-chiffre">pré libre : {{ a.occupation.surface_libre_ha }} ha</span> }
+              @for (c of placesLibres(a); track c.espece) { <span class="puce-chiffre">{{ libelleEspece(c.espece) }} : {{ c.libres }}</span> }</td>
             <td>@for (p of parEspece(a.occupation.presents); track p.espece) { {{ libelleEspece(p.espece) }} : {{ p.libres }} } </td>
             <td>{{ a.contact_nom }} @if (a.contact_telephone) { <a [href]="'tel:' + a.contact_telephone">{{ a.contact_telephone }}</a> }</td>
             <td class="fraicheur">

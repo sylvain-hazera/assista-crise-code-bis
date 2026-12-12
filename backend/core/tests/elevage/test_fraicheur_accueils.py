@@ -25,7 +25,7 @@ def geo():
 
 def _accueil(personne, confirme_il_y_a_j, maintenant, **kw):
     a = AccueilAnimaux.objects.create(nom="Pré du Moulin", location=Point(-3.98, 48.19, srid=4326),
-                                      capacites={"EQUIDES": 6}, cree_par=personne, valide_le=maintenant,
+                                      type_accueil="BOX", capacites={"EQUIDES": 6}, cree_par=personne, valide_le=maintenant,
                                       confirme_le=maintenant - datetime.timedelta(days=confirme_il_y_a_j), **kw)
     return a
 

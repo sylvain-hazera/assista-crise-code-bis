@@ -15,7 +15,7 @@ import {
   SyntheseAnimaux, TransfertAnimaux, TypeAccueil, ecartTransfert, etapeSuivante, messageErreurElevage,
   Citerne, EtatElectricite, LIBELLES_ELECTRICITE, LIBELLES_NATURE_LIVRAISON, LIBELLE_ETAPE_LIVRAISON, LivraisonAnimaux,
   MaintenuSynthese, NatureLivraison, autonomieEvacuation, dureeLisible, etapeLivraisonSuivante, uniteLivraison,
-  accueilDisponible, depuisJours,
+  accueilDisponible, depuisJours, TYPES_AVEC_PRE, TYPES_AVEC_BATIMENT, estimationPre,
 } from '../../services/elevage.service';
 import { BadgeAutonomieComponent } from '../../shared/components/common/carte-animaux/badge-autonomie.component';
 
@@ -435,13 +435,22 @@ export class AnimauxElevageComponent implements OnInit {
     if (!f.nom.trim()) { this.erreur = 'Donnez un nom au lieu d\'accueil.'; return; }
     if (f.latitude == null || f.longitude == null) { this.erreur = 'Placez le lieu sur la carte.'; return; }
     const capacites: Record<string, number> = {};
-    for (const [espece, n] of Object.entries(f.capacites)) if (n && n > 0) capacites[espece] = n;
-    if (!Object.keys(capacites).length) { this.erreur = 'Indiquez combien de têtes il peut recevoir, pour au moins une espèce.'; return; }
+    if (this.avecBatiment(f.type_accueil)) {
+      for (const [espece, n] of Object.entries(f.capacites)) if (n && n > 0) capacites[espece] = n;
+    }
+    const surface = this.avecPre(f.type_accueil) && f.surface_ha && f.surface_ha > 0 ? f.surface_ha : null;
+    if (f.type_accueil === 'PRE' && !surface) { this.erreur = 'Indiquez la surface du pré, en hectares.'; return; }
+    if (f.type_accueil === 'MIXTE' && !surface && !Object.keys(capacites).length) {
+      this.erreur = 'Indiquez la surface du pré, ou les places dans les bâtiments.'; return;
+    }
+    if (!this.avecPre(f.type_accueil) && !Object.keys(capacites).length) {
+      this.erreur = 'Indiquez combien de têtes il peut recevoir, pour au moins une espèce.'; return;
+    }
     this.erreur = null;
     this.enCours = 'accueil';
     this.service.creerAccueil({
       nom: f.nom.trim(), type_accueil: f.type_accueil, latitude: f.latitude, longitude: f.longitude, adresse: f.adresse.trim(),
-      capacites, surface_ha: f.surface_ha, eau_sur_place: f.eau_sur_place, cloture: f.cloture, abri: f.abri,
+      capacites, surface_ha: surface, eau_sur_place: f.eau_sur_place, cloture: f.cloture, abri: f.abri,
       contact_nom: f.contact_nom.trim(), contact_telephone: f.contact_telephone.trim(), commentaire: f.commentaire.trim(),
       crise: this.onglet === 'crise' ? this.criseId : null,
     }).subscribe({
@@ -472,6 +481,12 @@ export class AnimauxElevageComponent implements OnInit {
   }
 
   depuis(a: AccueilAnimaux): string { return depuisJours(a.fraicheur?.jours); }
+
+  avecPre(type: string): boolean { return TYPES_AVEC_PRE.includes(type); }
+  avecBatiment(type: string): boolean { return TYPES_AVEC_BATIMENT.includes(type); }
+  estimation(surface: number | string | null | undefined): string {
+    return estimationPre(Number(surface) || 0, c => this.libelleEspece(c));
+  }
 
   /** Les places libres d'un lieu, espèce par espèce. */
   placesLibres(a: AccueilAnimaux): { espece: string; libres: number }[] {
@@ -557,7 +572,7 @@ export class AnimauxElevageComponent implements OnInit {
   get accueilsPourTransfert(): AccueilAnimaux[] {
     const espece = this.lotTransfert?.espece;
     const aller = this.formTransfert.sens === 'ALLER';
-    return this.accueilsValides.filter(a => (!aller || accueilDisponible(a)) && (!espece || (a.capacites?.[espece] ?? 0) > 0));
+    return this.accueilsValides.filter(a => (!aller || accueilDisponible(a)) && (!espece || (a.occupation?.places_libres?.[espece] ?? a.capacites?.[espece] ?? 0) > 0));
   }
 
   creerTransfert(): void {

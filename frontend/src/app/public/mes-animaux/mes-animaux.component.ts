@@ -7,7 +7,7 @@ import {
   AccueilAnimaux, AutonomieEvacuation, ChoixElevage, ESPECES_PAR_DEFAUT, ElevageService, EspeceElevage, LotAnimaux,
   ReferenceElevage, ReponseOrdre, SaisieLot, TransfertAnimaux, TypeAccueil, ecartTransfert, messageErreurElevage,
   AutonomieMaintien, EtatElectricite, LIBELLES_ELECTRICITE, LivraisonAnimaux, SaisieMaintien, autonomieEvacuation,
-  autonomieMaintien, uniteLivraison, depuisJours,
+  autonomieMaintien, uniteLivraison, depuisJours, TYPES_AVEC_PRE, TYPES_AVEC_BATIMENT, estimationPre,
 } from '../../services/elevage.service';
 import { BadgeAutonomieComponent } from '../../shared/components/common/carte-animaux/badge-autonomie.component';
 
@@ -38,6 +38,8 @@ interface FormulaireMonAccueil {
   longitude: number | null;
   adresse: string;
   capacites: Record<string, number | null>;
+  /** Pré : la surface en hectares, ce que le propriétaire connaît (pas un nombre de bêtes). */
+  surface_ha: number | null;
   eau_sur_place: boolean;
   cloture: boolean;
   abri: boolean;
@@ -56,7 +58,7 @@ function formulaireVide(): FormulaireMonLot {
 }
 
 function accueilVide(): FormulaireMonAccueil {
-  return { nom: '', type_accueil: 'PRE', latitude: null, longitude: null, adresse: '', capacites: {}, eau_sur_place: false,
+  return { nom: '', type_accueil: 'PRE', latitude: null, longitude: null, adresse: '', capacites: {}, surface_ha: null, eau_sur_place: false,
            cloture: false, abri: false, contact_telephone: '', commentaire: '', reste_inscrit: true };
 }
 
@@ -303,13 +305,22 @@ export class MesAnimauxComponent implements OnInit {
     if (!f.nom.trim()) { this.erreur = 'Donnez un nom au lieu (ex. « Pré derrière la ferme »).'; return; }
     if (f.latitude == null || f.longitude == null) { this.erreur = 'Placez le lieu sur la carte.'; return; }
     const capacites: Record<string, number> = {};
-    for (const [espece, n] of Object.entries(f.capacites)) if (n && n > 0) capacites[espece] = n;
-    if (!Object.keys(capacites).length) { this.erreur = 'Dites combien de bêtes vous pouvez accueillir.'; return; }
+    if (this.avecBatiment(f.type_accueil)) {
+      for (const [espece, n] of Object.entries(f.capacites)) if (n && n > 0) capacites[espece] = n;
+    }
+    const surface = this.avecPre(f.type_accueil) && f.surface_ha && f.surface_ha > 0 ? f.surface_ha : null;
+    if (f.type_accueil === 'PRE' && !surface) { this.erreur = 'Indiquez la surface du pré, en hectares.'; return; }
+    if (f.type_accueil === 'MIXTE' && !surface && !Object.keys(capacites).length) {
+      this.erreur = 'Indiquez la surface du pré, ou combien de bêtes vos bâtiments peuvent recevoir.'; return;
+    }
+    if (!this.avecPre(f.type_accueil) && !Object.keys(capacites).length) {
+      this.erreur = 'Dites combien de bêtes vos bâtiments peuvent recevoir.'; return;
+    }
     this.erreur = null;
     this.enCours = 'accueil';
     this.service.creerAccueil({
       nom: f.nom.trim(), type_accueil: f.type_accueil, latitude: f.latitude, longitude: f.longitude, adresse: f.adresse.trim(),
-      capacites, eau_sur_place: f.eau_sur_place, cloture: f.cloture, abri: f.abri,
+      capacites, surface_ha: surface, eau_sur_place: f.eau_sur_place, cloture: f.cloture, abri: f.abri,
       contact_telephone: f.contact_telephone.trim(), commentaire: f.commentaire.trim(), reste_inscrit: f.reste_inscrit,
     }).subscribe({
       next: a => {
@@ -327,22 +338,37 @@ export class MesAnimauxComponent implements OnInit {
   /** L'accueil dont on corrige les places, et les places saisies. */
   accueilAJour: string | null = null;
   placesAJour: Record<string, number | null> = {};
+  surfaceAJour: number | null = null;
+
+  avecPre(type: string): boolean { return TYPES_AVEC_PRE.includes(type); }
+  avecBatiment(type: string): boolean { return TYPES_AVEC_BATIMENT.includes(type); }
+  /** « environ 4 équidés, ou 20 ovins… » : ce que la commune pourra y mettre. */
+  estimation(surface: number | string | null | undefined): string {
+    return estimationPre(Number(surface) || 0, c => this.libelleEspece(c));
+  }
 
   depuis(a: AccueilAnimaux): string { return depuisJours(a.fraicheur?.jours); }
 
   ouvrirPlaces(a: AccueilAnimaux): void {
     this.accueilAJour = a.id;
     this.placesAJour = { ...a.capacites };
+    this.surfaceAJour = a.surface_ha != null ? Number(a.surface_ha) : null;
   }
 
   /** « Toujours disponible », « Plus disponible » ou places mises à jour. */
   confirmerAccueil(a: AccueilAnimaux, geste: 'disponible' | 'places' | 'indisponible'): void {
-    const corps: { disponible?: boolean; capacites?: Record<string, number> } = {};
+    const corps: { disponible?: boolean; capacites?: Record<string, number>; surface_ha?: number } = {};
     if (geste === 'indisponible') corps.disponible = false;
     if (geste === 'places') {
       const capacites: Record<string, number> = {};
-      for (const [espece, n] of Object.entries(this.placesAJour)) if (n != null && n >= 0) capacites[espece] = n;
-      corps.capacites = capacites;
+      if (this.avecBatiment(a.type_accueil)) {
+        for (const [espece, n] of Object.entries(this.placesAJour)) if (n != null && n >= 0) capacites[espece] = n;
+        corps.capacites = capacites;
+      }
+      if (this.avecPre(a.type_accueil)) {
+        if (!this.surfaceAJour || this.surfaceAJour <= 0) { this.erreur = 'Indiquez la surface libre, en hectares.'; return; }
+        corps.surface_ha = this.surfaceAJour;
+      }
     }
     this.erreur = null;
     this.enCours = 'confirmer-' + a.id;

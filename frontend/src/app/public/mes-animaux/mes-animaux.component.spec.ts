@@ -98,17 +98,54 @@ describe("Mes animaux d'élevage — compte (12/12/2026)", () => {
     expect(fixture.nativeElement.textContent).toContain('il manque 1 tête(s)');
   });
 
-  it("propose un lieu d'accueil, en attente de validation", () => {
+  it("propose un pré par sa surface, avec l'estimation des bêtes", () => {
     const fixture = creer();
     const c = fixture.componentInstance;
     c.ouvrirAccueil();
-    c.formAccueil = { ...c.formAccueil, nom: 'Pré derrière la ferme', latitude: 45.2, longitude: 4.3, capacites: { OVINS: 20, BOVINS: 0 } };
+    c.formAccueil = { ...c.formAccueil, nom: 'Pré derrière la ferme', latitude: 45.2, longitude: 4.3, type_accueil: 'PRE',
+                      capacites: { OVINS: 20 } };
+    c.proposerAccueil();
+    expect(c.erreur).toContain('surface');
+    http.expectNone(`${api}/accueils/`);
+    c.formAccueil.surface_ha = 2;
+    fixture.detectChanges();
+    expect((fixture.nativeElement.querySelector('[data-estimation]') as HTMLElement).textContent)
+      .toContain('environ 4');
     c.proposerAccueil();
     const envoi = http.expectOne(r => r.method === 'POST' && r.url === `${api}/accueils/`);
-    expect(envoi.request.body.capacites).toEqual({ OVINS: 20 });
+    expect(envoi.request.body.surface_ha).toBe(2);
+    expect(envoi.request.body.capacites).toEqual({});   // un pré ne se compte pas en têtes
     expect(envoi.request.body.reste_inscrit).toBeTrue();
     envoi.flush({ id: 'a5', nom: 'Pré derrière la ferme', type_libelle: 'Pré', valide: false });
     expect(c.info).toContain('vérifier');
+  });
+
+  it('propose des box par leurs places en têtes', () => {
+    const fixture = creer();
+    const c = fixture.componentInstance;
+    c.ouvrirAccueil();
+    c.formAccueil = { ...c.formAccueil, nom: 'Écuries', latitude: 45.2, longitude: 4.3, type_accueil: 'BOX',
+                      surface_ha: 3, capacites: { EQUIDES: 6, BOVINS: 0 } };
+    c.proposerAccueil();
+    const envoi = http.expectOne(r => r.method === 'POST' && r.url === `${api}/accueils/`);
+    expect(envoi.request.body.capacites).toEqual({ EQUIDES: 6 });
+    expect(envoi.request.body.surface_ha).toBeNull();
+    envoi.flush({ id: 'a6', nom: 'Écuries', type_libelle: 'Box', valide: false });
+  });
+
+  it('un pré à jour : la surface disponible, pas des têtes', () => {
+    const accueil = accueilDeTest({ reste_inscrit: true, disponible: true, type_accueil: 'PRE', surface_ha: 3,
+      fraicheur: fraicheurDeTest({ jours: 16, a_mettre_a_jour: true }) });
+    const fixture = creer([], [accueil]);
+    const c = fixture.componentInstance;
+    expect(fixture.nativeElement.textContent).toContain('la surface disponible est-elle à jour ?');
+    c.ouvrirPlaces(c.mesAccueils[0]);
+    expect(c.surfaceAJour).toBe(3);
+    c.surfaceAJour = 1.5;
+    c.confirmerAccueil(c.mesAccueils[0], 'places');
+    const maj = http.expectOne(`${api}/accueils/a1/confirmer/`);
+    expect(maj.request.body).toEqual({ surface_ha: 1.5 });
+    maj.flush({ ...accueil, surface_ha: 1.5, fraicheur: fraicheurDeTest({ jours: 0 }) });
   });
 
   it('maintien sur place : autonomie affichée, relevé des cuves, électricité, groupe, livraisons attendues', () => {
@@ -148,7 +185,7 @@ describe("Mes animaux d'élevage — compte (12/12/2026)", () => {
   });
 
   it('mes lieux d\'accueil : saison des feux, toujours disponible, places à jour, plus disponible', () => {
-    const accueil = accueilDeTest({ reste_inscrit: true, disponible: true, capacites: { OVINS: 20 },
+    const accueil = accueilDeTest({ reste_inscrit: true, disponible: true, type_accueil: 'BOX', capacites: { OVINS: 20 },
       fraicheur: fraicheurDeTest({ jours: 16, a_mettre_a_jour: true }) });
     const fixture = creer([], [accueil]);
     const c = fixture.componentInstance;

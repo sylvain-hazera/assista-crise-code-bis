@@ -186,7 +186,7 @@ class TestCircuitComplet:
 
         # 3. Un champ validé par la mairie ; deux voyages (4 puis 2).
         r = mairie.post("/api/animaux/accueils/", {"nom": "Pré communal", "latitude": 48.2, "longitude": -3.99,
-                                                   "capacites": {"EQUIDES": 10}}, format="json")
+                                                   "type_accueil": "PRE", "surface_ha": 5}, format="json")
         assert r.status_code == 201 and r.data["valide"], r.data
         accueil = r.data["id"]
         r = mairie.post("/api/animaux/transferts/", {"lot": str(lot.id), "tetes_prevues": 4, "accueil": accueil,
@@ -207,7 +207,10 @@ class TestCircuitComplet:
         lot.refresh_from_db()
         assert lot.etat == "EVACUE"
         assert elevage.effectifs(lot)["accueillis"] == 5
-        assert elevage.occupation(AccueilAnimaux.objects.get())["places_libres"] == {"EQUIDES": 5}
+        occ = elevage.occupation(AccueilAnimaux.objects.get())
+        # 5 ha = 10 chevaux ; 5 arrivés occupent 2,5 ha : il reste 5 chevaux, ou 25 brebis.
+        assert occ["surface_libre_ha"] == 2.5
+        assert occ["places_libres"]["EQUIDES"] == 5 and occ["places_libres"]["OVINS"] == 25
 
         # 4. Le retour.
         r = mairie.post("/api/animaux/transferts/", {"lot": str(lot.id), "tetes_prevues": 5, "accueil": accueil,
@@ -235,7 +238,7 @@ class TestCircuitComplet:
     def test_pas_de_transfert_vers_un_accueil_non_valide(self, maire, detenteur):
         lot = _lot(detenteur=detenteur)
         r = _client(detenteur).post("/api/animaux/accueils/", {"nom": "Mon pré", "latitude": 48.2, "longitude": -3.99,
-                                                               "capacites": {"OVINS": 20}}, format="json")
+                                                               "surface_ha": 2}, format="json")
         assert r.status_code == 201 and not r.data["valide"]
         r = _client(maire).post("/api/animaux/transferts/", {"lot": str(lot.id), "tetes_prevues": 2,
                                                              "accueil": r.data["id"]}, format="json")
@@ -271,7 +274,7 @@ class TestRavitaillementEtSanitaire:
 
     def test_alerte_de_melange_de_deux_elevages(self):
         accueil = AccueilAnimaux.objects.create(nom="Foirail", location=Point(*CHAMP_A, srid=4326),
-                                                capacites={"BOVINS": 50}, valide_le="2026-12-12T10:00Z")
+                                                type_accueil="STABULATION", capacites={"BOVINS": 50}, valide_le="2026-12-12T10:00Z")
         for _ in range(2):
             t = TransfertAnimaux.objects.create(lot=_lot(espece="BOVINS", nombre_tetes=5), tetes_prevues=5,
                                                 accueil=accueil)

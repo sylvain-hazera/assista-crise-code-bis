@@ -313,6 +313,27 @@ export interface OccupationAccueil {
   presents: Record<string, number>;
   places_libres: Record<string, number>;
   melanges: string[];
+  /** Pré : hectares encore libres (null pour des box ou une stabulation). */
+  surface_libre_ha?: number | null;
+  /** Pré : têtes que la surface totale peut recevoir, une seule espèce à la fois. */
+  estimation_pre?: Record<string, number>;
+}
+
+/** Un pré se décrit par sa surface ; des box ou une stabulation par des places en têtes. */
+export const TYPES_AVEC_PRE: readonly string[] = ['PRE', 'MIXTE'];
+export const TYPES_AVEC_BATIMENT: readonly string[] = ['BOX', 'STABULATION', 'MIXTE'];
+
+/** Mêmes densités que le serveur (elevage.DENSITE_PRE_PAR_HA) : refuge de quelques semaines, foin apporté. */
+export const DENSITE_PRE_PAR_HA: Record<string, number> = { EQUIDES: 2, BOVINS: 2, OVINS: 10, CAPRINS: 10, CAMELIDES: 5 };
+
+/** « environ 4 équidés, ou 4 bovins, ou 20 ovins… » pour une surface en hectares. */
+export function estimationPre(surfaceHa: number | null | undefined, libelle: (code: string) => string): string {
+  const s = Number(surfaceHa) || 0;
+  const morceaux = Object.entries(DENSITE_PRE_PAR_HA)
+    .map(([code, d]) => [code, Math.floor(s * d)] as const)
+    .filter(([, n]) => n > 0)
+    .map(([code, n]) => `${n} ${libelle(code).toLowerCase()}`);
+  return morceaux.length ? 'environ ' + morceaux.join(', ou ') : '';
 }
 
 export interface AccueilAnimaux {
@@ -569,6 +590,7 @@ export interface AccueilSynthese {
   id: string;
   nom: string;
   presents: Record<string, number>;
+  surface_libre_ha?: number | null;
   places_libres: Record<string, number>;
   melanges: string[];
   disponible?: boolean;
@@ -747,7 +769,7 @@ export class ElevageService {
   }
 
   /** « Toujours disponible » (corps vide), places à jour (capacites) ou « plus disponible ». */
-  confirmerAccueil(id: string, confirmation: { disponible?: boolean; capacites?: Record<string, number> } = {}): Observable<AccueilAnimaux> {
+  confirmerAccueil(id: string, confirmation: { disponible?: boolean; capacites?: Record<string, number>; surface_ha?: number } = {}): Observable<AccueilAnimaux> {
     return this.http.post<AccueilAnimaux>(`${this.url}/accueils/${id}/confirmer/`, confirmation);
   }
 

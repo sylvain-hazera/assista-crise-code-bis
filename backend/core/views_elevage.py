@@ -171,6 +171,31 @@ class AccueilAnimauxSerializer(_PositionMixin, serializers.ModelSerializer):
     def get_valide(self, obj):
         return obj.valide_le is not None
 
+    def validate_surface_ha(self, valeur):
+        if valeur is not None and (valeur <= 0 or valeur > 10000):
+            raise ValidationError("Surface en hectares, entre 0 et 10 000.")
+        return valeur
+
+    def validate(self, donnees):
+        """Un pré se décrit par sa surface ; des box ou une stabulation par des places en têtes."""
+        donnees = super().validate(donnees)
+        inst = self.instance
+        type_ = donnees.get("type_accueil", inst.type_accueil if inst else "PRE")
+        surface = donnees.get("surface_ha", inst.surface_ha if inst else None)
+        capacites = donnees.get("capacites", inst.capacites if inst else {}) or {}
+        if self.partial and not ({"type_accueil", "surface_ha", "capacites"} & set(donnees)):
+            return donnees
+        if type_ == "PRE":
+            if not surface:
+                raise ValidationError({"surface_ha": "Indiquez la surface du pré, en hectares."})
+            donnees["capacites"] = {}
+        elif type_ == "MIXTE":
+            if not surface and not capacites:
+                raise ValidationError({"surface_ha": "Indiquez la surface du pré, ou les places dans les bâtiments."})
+        elif not capacites:
+            raise ValidationError({"capacites": "Indiquez combien de bêtes vos bâtiments peuvent recevoir."})
+        return donnees
+
     def validate_capacites(self, valeur):
         if not isinstance(valeur, dict):
             raise ValidationError("Capacités : {espèce: têtes}.")
@@ -580,16 +605,18 @@ class AccueilAnimauxViewSet(_Base):
         accueil = self.get_object()
         if not self._modifiable(accueil):
             raise PermissionDenied("Ce lieu n'est pas le vôtre.")
-        capacites = None
-        if "capacites" in request.data:
-            s = self.get_serializer(accueil, data={"capacites": request.data["capacites"]}, partial=True)
+        capacites = surface = None
+        champs = {k: request.data[k] for k in ("capacites", "surface_ha") if k in request.data}
+        if champs:
+            s = self.get_serializer(accueil, data=champs, partial=True)
             s.is_valid(raise_exception=True)
-            capacites = s.validated_data["capacites"]
+            capacites = s.validated_data.get("capacites") if "capacites" in champs else None
+            surface = s.validated_data.get("surface_ha")
         disponible = request.data.get("disponible", True) not in (False, "false", 0, "0")
-        elevage.confirmer_accueil(accueil, disponible=disponible, capacites=capacites)
+        elevage.confirmer_accueil(accueil, disponible=disponible, capacites=capacites, surface_ha=surface)
         audit_log(request, "MODIFICATION", "AccueilAnimaux", objet_id=accueil.id,
                   commentaire="Accueil d'animaux : " + ("disponibilité confirmée" if disponible else "plus disponible")
-                              + (", places mises à jour" if capacites is not None else ""))
+                              + (", places mises à jour" if capacites is not None or surface is not None else ""))
         return Response(self.get_serializer(accueil).data)
 
     @action(detail=True, methods=["post"])

@@ -3431,6 +3431,20 @@ donc par du gazole, et par de l'eau potable, apportés par des rotations de cami
 - **Synthèse :** la liste `maintenus` donne les élevages du plus pressé au moins pressé. Le point
   de situation compte les rotations et les litres d'eau et de gazole livrés.
 
+**Un pré se décrit par sa surface (décision de Sylvain, 12/12/2026).**
+- **Saisie :** un pré se déclare en hectares, parce que c'est ce que le propriétaire connaît. Des
+  box ou une stabulation se déclarent en têtes par espèce. Un lieu mixte se déclare avec les deux.
+- **Estimation :** `elevage.DENSITE_PRE_PAR_HA` sert de référence pour un refuge de quelques
+  semaines, avec du foin apporté : 2 équidés ou 2 bovins par hectare, 10 ovins ou 10 caprins,
+  5 camélidés. Les porcs, les volailles, les lapins et les ruches ne vont pas dans un pré
+  ordinaire.
+- **Surface partagée :** 2 ha font environ 4 chevaux *ou* 20 brebis, pas les deux à la fois.
+  `occupation()` déduit la surface occupée par les présents, et place d'abord les animaux en
+  bâtiment, puis le surplus au pré. Elle renvoie `surface_libre_ha` et les places libres par
+  espèce.
+- **Mise à jour périodique :** le propriétaire d'un pré met à jour sa surface disponible
+  (`surface_ha` dans `confirmer`).
+
 **Fraîcheur des lieux d'accueil (décision de Sylvain).**
 - **Qui est concerné :** un accueil recensé hors crise, ou dont le propriétaire « reste inscrit
   pour les crises suivantes » (`reste_inscrit`).

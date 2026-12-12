@@ -147,9 +147,30 @@ def recalculer_etat(lot, sauver=True):
 
 # ── Lieux d'accueil ───────────────────────────────────────────────────────────────────────
 
+# Un pré se décrit par sa SURFACE, pas par un nombre de têtes : c'est ce que le propriétaire
+# connaît, et la surface se PARTAGE entre espèces (2 ha, c'est environ 4 chevaux OU 20 brebis,
+# pas les deux). Densités prudentes pour un refuge de quelques jours à quelques semaines, avec
+# du foin apporté : à ajuster par la commune ou le vétérinaire. Les espèces absentes (porcs,
+# volailles, lapins, ruches) ne vont pas dans un pré ordinaire : il leur faut un bâtiment ou
+# une clôture adaptée, donc des places comptées en têtes.
+DENSITE_PRE_PAR_HA = {"EQUIDES": 2, "BOVINS": 2, "OVINS": 10, "CAPRINS": 10, "CAMELIDES": 5}
+TYPES_AVEC_PRE = {"PRE", "MIXTE"}
+TYPES_AVEC_BATIMENT = {"BOX", "STABULATION", "MIXTE"}
+
+
+def estimation_pre(surface_ha) -> dict:
+    """Têtes qu'un pré de cette surface peut recevoir, espèce par espèce (une seule espèce à la fois)."""
+    try:
+        surface = float(surface_ha or 0)
+    except (TypeError, ValueError):
+        return {}
+    return {e: int(surface * d) for e, d in DENSITE_PRE_PAR_HA.items() if int(surface * d) > 0}
+
+
 def occupation(accueil) -> dict:
-    """Têtes présentes par espèce, places libres, et l'alerte de mélange sanitaire : deux
-    élevages d'une même espèce dans un même lieu (à signaler à la DDPP)."""
+    """Têtes présentes par espèce, places libres, surface de pré encore libre, et l'alerte de
+    mélange sanitaire : deux élevages d'une même espèce dans un même lieu (à signaler à la DDPP).
+    Les animaux vont d'abord dans les bâtiments (places en têtes), le surplus au pré."""
     from .models import SensTransfert, StatutTransfert
 
     presents, detenteurs = {}, {}
@@ -163,14 +184,32 @@ def occupation(accueil) -> dict:
         if presents.get(t.lot.espece, 0) > 0:
             detenteurs.setdefault(t.lot.espece, set()).add(t.lot.detenteur_id or t.lot.id)
     presents = {k: v for k, v in presents.items() if v > 0}
-    libres = {}
-    for espece, capacite in (accueil.capacites or {}).items():
-        try:
-            libres[espece] = max(int(capacite) - presents.get(espece, 0), 0)
-        except (TypeError, ValueError):
-            continue
+
+    batiment = {}
+    if accueil.type_accueil in TYPES_AVEC_BATIMENT:
+        for espece, capacite in (accueil.capacites or {}).items():
+            try:
+                batiment[espece] = max(int(capacite), 0)
+            except (TypeError, ValueError):
+                continue
+    libres = {e: max(c - presents.get(e, 0), 0) for e, c in batiment.items()}
+
+    surface = float(accueil.surface_ha or 0) if accueil.type_accueil in TYPES_AVEC_PRE else 0.0
+    surface_libre = None
+    if surface > 0:
+        occupee = 0.0
+        for espece, n in presents.items():
+            au_pre = max(n - batiment.get(espece, 0), 0)
+            if au_pre and espece in DENSITE_PRE_PAR_HA:
+                occupee += au_pre / DENSITE_PRE_PAR_HA[espece]
+        surface_libre = round(max(surface - occupee, 0.0), 2)
+        for espece, n in estimation_pre(surface_libre).items():
+            libres[espece] = libres.get(espece, 0) + n
+        for espece in DENSITE_PRE_PAR_HA:
+            libres.setdefault(espece, 0)
     melanges = sorted(e for e, d in detenteurs.items() if len(d) > 1)
-    return {"presents": presents, "places_libres": libres, "melanges": melanges}
+    return {"presents": presents, "places_libres": libres, "melanges": melanges,
+            "surface_libre_ha": surface_libre, "estimation_pre": estimation_pre(surface)}
 
 
 # ── Demandes rattachées à un lot ─────────────────────────────────────────────────────────
@@ -785,15 +824,27 @@ def fraicheur(accueil, maintenant=None) -> dict:
     }
 
 
-def confirmer_accueil(accueil, *, disponible=True, capacites=None, maintenant=None):
+def confirmer_accueil(accueil, *, disponible=True, capacites=None, surface_ha=None, maintenant=None):
     champs = ["disponible", "confirme_le"]
     accueil.disponible = bool(disponible)
     accueil.confirme_le = maintenant or timezone.now()
     if capacites is not None:
         accueil.capacites = capacites
         champs.append("capacites")
+    if surface_ha is not None:
+        accueil.surface_ha = surface_ha
+        champs.append("surface_ha")
     accueil.save(update_fields=champs)
     return accueil
+
+
+def description_places(accueil) -> str:
+    morceaux = []
+    if accueil.type_accueil in TYPES_AVEC_PRE and accueil.surface_ha:
+        morceaux.append(f"pré de {accueil.surface_ha:g} ha")
+    if accueil.type_accueil in TYPES_AVEC_BATIMENT:
+        morceaux += [f"{v} {k.lower()}" for k, v in (accueil.capacites or {}).items()]
+    return ", ".join(morceaux) or "places non précisées"
 
 
 def accueils_a_relancer(environment, maintenant=None):
@@ -823,10 +874,10 @@ def relancer_accueils(environment, maintenant=None, simuler=False) -> int:
         n += 1
         if simuler:
             continue
-        places = ", ".join(f"{v} {k.lower()}" for k, v in (accueil.capacites or {}).items()) or "places non précisées"
+        places = description_places(accueil)
         titre = ("Saison des feux : votre accueil d'animaux est-il toujours disponible ?" if saison
                  else "Votre accueil d'animaux est-il toujours disponible ?")
-        corps = (f"« {accueil.nom} » ({places}). Mettez à jour vos places libres, ou confirmez d'un geste que "
+        corps = (f"« {accueil.nom} » ({places}). Mettez à jour la surface ou les places libres, ou confirmez d'un geste que "
                  "vous êtes toujours disponible, depuis « Mes animaux d'élevage ». "
                  + ("Pendant la saison des feux, nous vous le demandons tous les 15 jours : "
                     "en cas d'évacuation, la commune doit savoir où conduire les animaux." if saison else ""))

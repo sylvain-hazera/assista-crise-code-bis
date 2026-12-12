@@ -87,6 +87,7 @@ import { BadgeAutonomieComponent } from '../../shared/components/common/carte-an
               <strong>{{ a.nom }}</strong>
               @if (a.disponible === false) { <span class="badge-fraicheur indisponible">indisponible</span> }
               @else if (a.a_confirmer) { <span class="badge-fraicheur a-confirmer">à reconfirmer</span> }
+              @if (a.surface_libre_ha != null) { <span class="discret">pré libre {{ a.surface_libre_ha }} ha ·</span> }
               <span class="discret">@for (p of placesLibres(a.places_libres); track p.espece; let d = $last) { {{ libelleEspece(p.espece) }} : {{ p.libres }} libre(s)@if (!d) { · } }</span>
             </li>
           }

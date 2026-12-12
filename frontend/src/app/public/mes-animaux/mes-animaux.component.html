@@ -189,7 +189,7 @@
     <h3><span class="material-icons">home_work</span> Accueillir des animaux d'autres éleveurs</h3>
     @for (a of mesAccueils; track a.id) {
       <p class="meta">
-        {{ a.nom }} · {{ a.type_libelle }} · {{ a.valide ? 'validé par la mairie' : 'en attente de validation' }}
+        {{ a.nom }} · {{ a.type_libelle }}@if (avecPre(a.type_accueil) && a.surface_ha) { ({{ a.surface_ha }} ha)} · {{ a.valide ? 'validé par la mairie' : 'en attente de validation' }}
         @if (a.disponible === false) { · <strong>déclaré plus disponible</strong> }
         @if (a.fraicheur?.suivi) { · mis à jour {{ depuis(a) }} }
       </p>
@@ -200,17 +200,25 @@
             @if (a.disponible === false) {
               Vous n'accueillez plus d'animaux ici. Vous pouvez vous redéclarer disponible.
             } @else if (a.fraicheur?.saison_des_feux) {
-              Saison des feux : vos places sont-elles à jour ?
+              Saison des feux : {{ avecPre(a.type_accueil) ? 'la surface disponible est-elle' : 'vos places sont-elles' }} à jour ?
             } @else {
-              Vos places sont-elles toujours à jour ? (vérification annuelle)
+              {{ avecPre(a.type_accueil) ? 'La surface disponible est-elle' : 'Vos places sont-elles' }} toujours à jour ? (vérification annuelle)
             }
           </p>
           @if (accueilAJour === a.id) {
-            <div class="champs">
-              @for (e of especes; track e.code) {
-                <label>{{ e.libelle }} <input type="number" min="0" [(ngModel)]="placesAJour[e.code]" [name]="'maj-' + a.id + '-' + e.code"></label>
-              }
-            </div>
+            @if (avecPre(a.type_accueil)) {
+              <div class="champs">
+                <label>Surface de pré disponible (ha) <input type="number" min="0" step="0.1" [(ngModel)]="surfaceAJour" [name]="'maj-surface-' + a.id"></label>
+              </div>
+              @if (estimation(surfaceAJour); as est) { <p class="aide" data-estimation>Soit {{ est }}.</p> }
+            }
+            @if (avecBatiment(a.type_accueil)) {
+              <div class="champs">
+                @for (e of especes; track e.code) {
+                  <label>{{ e.libelle }} <input type="number" min="0" [(ngModel)]="placesAJour[e.code]" [name]="'maj-' + a.id + '-' + e.code"></label>
+                }
+              </div>
+            }
             <div class="actions">
               <button type="button" class="btn-principal" [disabled]="enCours === 'confirmer-' + a.id" (click)="confirmerAccueil(a, 'places')">Enregistrer mes places</button>
               <button type="button" class="btn-secondaire" (click)="accueilAJour = null">Annuler</button>
@@ -218,7 +226,7 @@
           } @else {
             <div class="actions">
               <button type="button" class="btn-principal" data-geste="disponible" [disabled]="enCours === 'confirmer-' + a.id" (click)="confirmerAccueil(a, 'disponible')">Toujours disponible</button>
-              <button type="button" class="btn-secondaire" data-geste="places" (click)="ouvrirPlaces(a)">Mettre à jour mes places</button>
+              <button type="button" class="btn-secondaire" data-geste="places" (click)="ouvrirPlaces(a)">{{ avecPre(a.type_accueil) ? 'Mettre à jour la surface' : 'Mettre à jour mes places' }}</button>
               @if (a.disponible !== false) {
                 <button type="button" class="btn-secondaire" data-geste="indisponible" [disabled]="enCours === 'confirmer-' + a.id" (click)="confirmerAccueil(a, 'indisponible')">Plus disponible</button>
               }
@@ -247,12 +255,25 @@
           <label><input type="checkbox" [(ngModel)]="formAccueil.abri" name="abri_accueil"> Abri</label>
           <label><input type="checkbox" [(ngModel)]="formAccueil.reste_inscrit" name="reste_inscrit_accueil"> Je reste inscrit pour les crises suivantes</label>
         </div>
-        <p class="aide">Combien de bêtes pouvez-vous accueillir ?</p>
-        <div class="champs">
-          @for (e of especes; track e.code) {
-            <label>{{ e.libelle }} <input type="number" min="0" [(ngModel)]="formAccueil.capacites[e.code]" [name]="'cap-' + e.code"></label>
+        @if (avecPre(formAccueil.type_accueil)) {
+          <p class="aide">Quelle surface de pré pouvez-vous prêter ?</p>
+          <div class="champs">
+            <label>Surface (ha) <input type="number" min="0" step="0.1" [(ngModel)]="formAccueil.surface_ha" name="surface_accueil" placeholder="ex. 1,5"></label>
+          </div>
+          @if (estimation(formAccueil.surface_ha); as est) {
+            <p class="aide" data-estimation>Pour quelques semaines, foin apporté : {{ est }}. La mairie ajustera selon l'herbe et les clôtures.</p>
+          } @else {
+            <p class="aide">1 hectare = 10 000 m², à peu près un terrain de football et demi.</p>
           }
-        </div>
+        }
+        @if (avecBatiment(formAccueil.type_accueil)) {
+          <p class="aide">Combien de bêtes vos bâtiments peuvent-ils recevoir ?</p>
+          <div class="champs">
+            @for (e of especes; track e.code) {
+              <label>{{ e.libelle }} <input type="number" min="0" [(ngModel)]="formAccueil.capacites[e.code]" [name]="'cap-' + e.code"></label>
+            }
+          </div>
+        }
         <label class="large">Commentaire <textarea rows="2" [(ngModel)]="formAccueil.commentaire" name="commentaire_accueil"></textarea></label>
         <app-point-picker [latitude]="formAccueil.latitude" [longitude]="formAccueil.longitude" [zoom]="13" (positionChange)="placerAccueil($event)"></app-point-picker>
         <div class="actions">
