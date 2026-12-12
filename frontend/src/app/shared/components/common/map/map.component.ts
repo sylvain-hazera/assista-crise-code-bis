@@ -1976,13 +1976,20 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
   /** MapLibre ne rejoue pas 'load' pour un listener ajouté après coup : les données arrivant par
    * API après l'initialisation, on vérifie isStyleLoaded(). */
   private runWhenMapReady(cb: () => void): void {
-    if (!this.map) return;
-    if (this.map.isStyleLoaded()) {
+    // 12/12/2026 : `isStyleLoaded()` repasse à faux tant qu'une source GeoJSON charge encore
+    // (points opérationnels, nœuds…). Des données arrivées à ce moment-là attendaient un
+    // 'load' déjà passé : demandes, offres et signalements n'apparaissaient jamais (vu en
+    // pilotage sur la démo de la vallée du Gier). Une fois 'load' passé, on peut toujours
+    // ajouter sources et calques ; avant la création de la carte, on garde le rappel.
+    if (!this.map) { this.rappelsCarte.push(cb); return; }
+    if (this.carteChargee || this.map.isStyleLoaded()) {
       cb();
     } else {
-      this.map.once('load', cb);
+      this.rappelsCarte.push(cb);
     }
   }
+  private carteChargee = false;
+  private rappelsCarte: (() => void)[] = [];
 
   private loadUserLocation(): void {
     // Verify if there's a stored location in the GeolocationService and center the map on it if available
@@ -2977,6 +2984,7 @@ private addHoverEffect() { // Show convex hull around clusters on hover
     }), 'top-right');
 
     this.map.on('load', () => {
+      this.carteChargee = true;
       if (this.map) this.carteMaplibre.emit(this.map);
       // If crises, requests, or offers were already loaded before the map was ready, add them to the map now
       if (this.crises.length > 0) {
@@ -3020,11 +3028,14 @@ private addHoverEffect() { // Show convex hull around clusters on hover
         });
       }
       if (this.requests.length > 0) {
-        this.requestGeoJSON = this.jsonToGeoJSON(this.requests);
+        this.requestGeoJSON = this.jsonToGeoJSON(this.requests, !this.isInstitutional);
       }
       if (this.offers.length > 0) {
-        this.proposalGeoJSON = this.jsonToGeoJSON(this.offers);
+        this.proposalGeoJSON = this.jsonToGeoJSON(this.offers, !this.isInstitutional);
       }
+      // Ce qui attendait la carte (voir runWhenMapReady).
+      const rappels = this.rappelsCarte.splice(0);
+      for (const cb of rappels) cb();
     });
   } 
 

@@ -475,4 +475,29 @@ describe('MapComponent', () => {
       expect(c.layerVisibility.offers).toBeTrue();
     });
   });
+  describe('donnees arrivees pendant le chargement d un calque (12/12/2026)', () => {
+    it('apres le premier chargement, ajoute tout de suite meme si une source charge encore', () => {
+      const c = component as any;
+      const precedente = c.map;
+      c.map = { isStyleLoaded: () => false };
+      c.carteChargee = true;
+      const appele = jasmine.createSpy('cb');
+      c.runWhenMapReady(appele);
+      expect(appele).toHaveBeenCalled();
+      c.map = precedente;
+    });
+
+    it('avant le premier chargement, garde le rappel pour plus tard', () => {
+      const c = component as any;
+      const precedente = c.map;
+      c.map = { isStyleLoaded: () => false };
+      c.carteChargee = false;
+      c.rappelsCarte = [];
+      const appele = jasmine.createSpy('cb');
+      c.runWhenMapReady(appele);
+      expect(appele).not.toHaveBeenCalled();
+      expect(c.rappelsCarte.length).toBe(1);
+      c.map = precedente;
+    });
+  });
 });
