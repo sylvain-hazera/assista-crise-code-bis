@@ -148,6 +148,7 @@ class MainActivity : ComponentActivity() {
                 BackHandler(enabled = ecran == Ecran.DEPOT) { modele.fermerDepot() }
                 BackHandler(enabled = ecran == Ecran.DOSSIER) { modele.fermerDossier() }
                 BackHandler(enabled = ecran == Ecran.DEGATS) { modele.aller(Ecran.MISSIONS) }
+                BackHandler(enabled = ecran == Ecran.ANIMAUX) { modele.aller(Ecran.MISSIONS) }
                 BackHandler(enabled = ecran in setOf(Ecran.SCANNER, Ecran.VERDICT, Ecran.MOBILISATIONS)) { modele.fermerScanner() }
                 BackHandler(enabled = ecran in setOf(Ecran.NOTIFICATIONS, Ecran.FICHE, Ecran.INTERVENTIONS, Ecran.MON_COMPTE, Ecran.PREPARER_RADIO, Ecran.MANIFESTATIONS, Ecran.RELEVE)) { modele.aller(Ecran.COMPTE) }
                 BackHandler(enabled = ecran == Ecran.NOTIFICATION) { modele.ouvrirNotifications() }
@@ -232,6 +233,7 @@ class MainActivity : ComponentActivity() {
                             ecran == Ecran.MESSAGERIE -> EcranMessagerie(modele)
                             ecran == Ecran.CARTE -> EcranCarte(modele)
                             ecran == Ecran.DEGATS -> EcranDegats(modele)
+                            ecran == Ecran.ANIMAUX -> fr.assistacrise.mobile.ui.EcranAnimaux(modele)
                             ecran == Ecran.AIDE -> EcranAide(modele)
                             ecran == Ecran.DEPOT -> EcranDepot(modele, compte!!)
                             ecran == Ecran.NOTIFICATIONS -> EcranNotifications(modele)

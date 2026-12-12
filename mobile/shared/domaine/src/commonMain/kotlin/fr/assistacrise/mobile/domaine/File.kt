@@ -34,6 +34,9 @@ data class ActionEnAttente(
     /** Déjà parti par la radio, faute de réseau. Le serveur ne l'a pas encore : l'action
      * reste en file pour lui être remise, en lui disant de ne pas le rediffuser. */
     val radio: String? = null,
+    /** Le serveur a accusé réception par radio (« ✓ A-ident », 12/12/2026), mais l'action reste
+     * en file pour ce que la radio n'a pas porté (la photo d'un signalement d'animaux). */
+    val accuseRadio: Boolean = false,
 ) {
     /** Le protocole (`MESHCORE`, `MESHTASTIC`) par lequel l'action est déjà partie, s'il y en a un. */
     val parRadio: Boolean get() = radio != null
@@ -80,7 +83,42 @@ data class ActionEnAttente(
         /** Circuit feu (24/11/2026) : l'état d'un point d'eau déclaré par le binôme. `cible` est
          * l'activation, `charge` `{"etat": "ACTIF", "observe_le": "…"}`. */
         const val GENRE_ETAT_POINT_EAU = "ETAT_POINT_EAU"
+
+        /** Un signalement d'animaux d'élevage (12/12/2026) : `cible` est son identifiant (tiré
+         * ici), `charge` le `SignalementAnimaux` en JSON ; sa photo attend chiffrée à part. */
+        const val GENRE_SIGNALEMENT_ANIMAUX = "SIGNALEMENT_ANIMAUX"
+
+        /** Une étape d'un transfert d'animaux (chargé, en route, arrivé) : `cible` est le
+         * transfert, `charge` un `AvancementTransfert` en JSON. */
+        const val GENRE_AVANCEMENT_TRANSFERT = "AVANCEMENT_TRANSFERT"
+
+        /** Une étape d'une livraison de noria (en route, livrée) : `cible` est la livraison,
+         * `charge` un `AvancementLivraison` en JSON. */
+        const val GENRE_AVANCEMENT_LIVRAISON = "AVANCEMENT_LIVRAISON"
     }
+}
+
+/**
+ * Le code unique d'un envoi étiqueté ⚑ (message de terrain, signalement d'animaux) : les six
+ * hex que porte l'étiquette radio et que le serveur rend dans son accusé « ✓ A-ident ». Il
+ * repart tel quel par les données (`identifiant_client`) : le serveur dédoublonne. Null pour
+ * les autres actions.
+ */
+fun identifiantRadio(action: ActionEnAttente): String? {
+    if (action.genre != ActionEnAttente.GENRE_MESSAGE_TERRAIN && action.genre != ActionEnAttente.GENRE_SIGNALEMENT_ANIMAUX) return null
+    val objet = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(action.charge) as? kotlinx.serialization.json.JsonObject }
+        .getOrNull() ?: return null
+    return (objet["identifiant_client"] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content?.ifBlank { null }
+}
+
+/** Après l'accusé radio du serveur, l'action reste-t-elle en file ? Oui pour un signalement
+ * d'animaux avec photo : la radio n'a pas porté la photo, les données l'apporteront. */
+fun resteApresAccuseRadio(action: ActionEnAttente): Boolean {
+    if (action.genre != ActionEnAttente.GENRE_SIGNALEMENT_ANIMAUX) return false
+    val objet = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(action.charge) as? kotlinx.serialization.json.JsonObject }
+        .getOrNull() ?: return false
+    val photo = objet["_photo"] as? kotlinx.serialization.json.JsonPrimitive ?: return false
+    return photo.isString && photo.content.isNotBlank()
 }
 
 /** Superpose aux missions du serveur les changements de statut encore en file. */

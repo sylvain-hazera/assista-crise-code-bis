@@ -18,6 +18,11 @@ class CoreConfig(AppConfig):
         from .models import Institution
 
         post_save.connect(notifications_admin.institution_creee, sender=Institution, dispatch_uid="notif_admin_institution_creee")
+        # Animaux d'élevage : un point « Accueil d'animaux » posé sur la carte des plans devient
+        # un lieu d'accueil validé (core/elevage.py).
+        from . import elevage
+        from .models import PointOperationnel
+        post_save.connect(elevage.point_accueil_enregistre, sender=PointOperationnel, dispatch_uid="elevage_point_accueil")
         from .models import (
             AlerteMeshSOS, CanalMeshCore, CanalMeshtastic, DeclarationSecurite, Dossier,
             DossierCommentaire, DossierHistorique, MessageCanalMeshCore, MessageCanalMeshtastic,

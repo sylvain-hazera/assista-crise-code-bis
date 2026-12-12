@@ -5,6 +5,7 @@ import { environment } from '../../environments/environment';
 import { CoffreChiffre } from '../services/coffre-chiffre';
 import type { Constat } from './degats/degats';
 import { depuisBase64, versBase64 } from './photo/photo-scellee';
+import { SaisieSignalement, corpsAvancementLivraison, formulaireSignalement } from '../services/elevage.service';
 
 /** Une photo prise ici : ses octets attendent dans un coffre à part, la file ne porte que leur
  * clé et l'empreinte calculée à la prise, comparée à celle du serveur au retour. */
@@ -18,7 +19,15 @@ export type ActionTerrain =
   | { genre: 'position'; latitude: number; longitude: number; faite_le: string }
   | { genre: 'constat'; constat: Constat; libelle: string; faite_le: string }
   | ({ genre: 'photo_constat'; constat: string } & PhotoEnFile)
-  | ({ genre: 'photo_dossier'; dossier: string } & PhotoEnFile);
+  | ({ genre: 'photo_dossier'; dossier: string } & PhotoEnFile)
+  // Animaux d'élevage (12/12/2026) : un troupeau, des animaux divagants, morts ou blessés, avec
+  // sa photo (clé du coffre des photos, facultative) ; et l'étape d'un transfert, têtes comptées.
+  | { genre: 'signalement_animaux'; signalement: SaisieSignalement; photo: string | null; libelle: string; faite_le: string }
+  | { genre: 'transfert_animaux'; transfert: string; statut: 'CHARGE' | 'EN_ROUTE' | 'ARRIVE'; tetes: number | null;
+      personne: string; libelle: string; faite_le: string }
+  // Une rotation de noria (eau, gazole, fourrage…) : départ, puis livrée avec la quantité et « reçu par ».
+  | { genre: 'livraison_animaux'; livraison: string; statut: 'EN_ROUTE' | 'LIVREE'; quantite: number | null;
+      personne: string; libelle: string; faite_le: string };
 
 export interface CopieHorsLigne<T> { valeur: T; enregistree_le: string; }
 
@@ -156,6 +165,23 @@ export class HorsLigneService {
       case 'constat':
         await firstValueFrom(this.http.post(`${api}/habitations/constat/`, action.constat));
         return null;
+      case 'signalement_animaux': {
+        const octets = action.photo ? await this.lirePhoto(action.photo) : null;
+        const photo = octets ? new Blob([octets], { type: 'image/jpeg' }) : null;
+        await firstValueFrom(this.http.post(`${api}/animaux/signalements/`, formulaireSignalement(action.signalement, photo)));
+        return action.photo && !octets ? 'Signalement envoyé, mais sa photo n\'est plus sur ce téléphone.' : null;
+      }
+      case 'transfert_animaux': {
+        const corps: Record<string, unknown> = { statut: action.statut };
+        if (action.tetes != null) corps['tetes'] = action.tetes;
+        if (action.personne) corps['personne'] = action.personne;
+        await firstValueFrom(this.http.post(`${api}/animaux/transferts/${action.transfert}/avancer/`, corps));
+        return null;
+      }
+      case 'livraison_animaux':
+        await firstValueFrom(this.http.post(`${api}/animaux/livraisons/${action.livraison}/avancer/`,
+          corpsAvancementLivraison({ statut: action.statut, quantite: action.quantite, personne: action.personne })));
+        return null;
       case 'photo_constat':
       case 'photo_dossier': {
         const octets = await this.lirePhoto(action.cle);
@@ -177,6 +203,7 @@ export class HorsLigneService {
   private async retirer(identifiant: string, action: ActionTerrain): Promise<void> {
     await this.file.retirer(identifiant);
     if (action.genre === 'photo_constat' || action.genre === 'photo_dossier') await this.photos.retirer(action.cle);
+    if (action.genre === 'signalement_animaux' && action.photo) await this.photos.retirer(action.photo);
   }
 
   private signaler(action: ActionTerrain, motif: string): void {

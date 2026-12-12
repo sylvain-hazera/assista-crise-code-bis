@@ -141,6 +141,36 @@ def construire(crise, institution, environment, nommer=None) -> dict:
                 institution=institution, crise=crise, environment=environment).count()),
         ],
     }
+    # Animaux d'élevage (12/12/2026) : par espèce, sur les lots de la commune (ou de la crise).
+    from . import elevage
+    from .models import LotAnimaux
+    lots = LotAnimaux.objects.filter(environment=environment, actif=True).filter(
+        Q(crise=crise) | Q(commune_code__in=[c for c in (crise.zone_communes or []) if c]))
+    if commune:
+        lots = lots.filter(commune_code=commune)
+    animaux = elevage.synthese(crise, lots)
+    if animaux["par_espece"]:
+        chiffres["animaux"] = []
+        for ligne in animaux["par_espece"]:
+            nom = ligne["libelle"].split(" (")[0]
+            detail = (f"{ligne['tetes']} têtes : {ligne['sur_place']} sur place, {ligne['en_route']} en route, "
+                      f"{ligne['accueillis']} accueillies, {ligne['revenus']} revenues"
+                      + (f", {ligne['morts']} mortes" if ligne["morts"] else "")
+                      + (f", {ligne['perdus']} perdues" if ligne["perdus"] else ""))
+            chiffres["animaux"].append((nom, detail))
+        chiffres["animaux"].append(("Voyages de transport d'animaux", animaux["transferts"]))
+    from .models import LivraisonAnimaux
+    maintenus = elevage.maintenus(lots.prefetch_related("livraisons"))
+    livrees = LivraisonAnimaux.objects.filter(crise=crise, environment=environment, statut="LIVREE", lot__in=lots)
+    if maintenus or livrees.exists():
+        chiffres.setdefault("animaux", [])
+        chiffres["animaux"] += [
+            ("Élevages maintenus sur place", len(maintenus)),
+            ("dont sous 12 h d'autonomie", sum(1 for m in maintenus if m["niveau"] in ("BAS", "CRITIQUE"))),
+            ("Rotations de citernes livrées", livrees.count()),
+            ("Eau livrée (litres)", round(sum(l.quantite_livree or 0 for l in livrees if l.nature == "EAU"))),
+            ("Gazole livré (litres)", round(sum(l.quantite_livree or 0 for l in livrees if l.nature == "GAZOLE"))),
+        ]
     appels = standard_crise.synthese(institution, environment, crise)
     chiffres["standard"] = [("Appels reçus au standard", appels["total"]), ("Appels à traiter", appels["a_traiter"])]
     if logement:
@@ -165,7 +195,7 @@ def construire(crise, institution, environment, nommer=None) -> dict:
 
 TITRES = {
     "population": "Population", "demandes": "Demandes et dossiers", "moyens": "Moyens engagés",
-    "standard": "Standard de crise", "relogement": "Relogement",
+    "standard": "Standard de crise", "relogement": "Relogement", "animaux": "Animaux d'élevage",
 }
 
 

@@ -93,6 +93,9 @@ class MessagerieRadio(private val app: Application) {
         val maintenant = System.currentTimeMillis()
         val pr = pilote.protocole
         for (m in messages) {
+            // « ✓ A-c0ffee » (12/12/2026) : le serveur a reçu mon envoi étiqueté ⚑ ; il sort de la
+            // file. Sur tout canal, écouté ou non, et jamais affiché comme un message.
+            RadioCrise.lireAccuseServeur(m.texte)?.let { ident -> portee.launch { app.synchro.accuseDuServeur(ident) }; continue }
             // Canal écouté sans emplacement (#ac-crises, canal de la crise) : le poste de
             // pilotage s'en occupe (CrisesPilotage), pas la messagerie (03/12/2026).
             if (m.canalEcoute != null) continue
@@ -186,6 +189,7 @@ class MessagerieRadio(private val app: Application) {
                 ?: m.auteur.ifBlank { m.de ?: "" }
             val texte = coupe?.let { m.texte.substring(it + 2) } ?: m.texte
             RadioCrise.lireAccuse(m.texte)?.let { (nom, ref) -> noterAccuse(k, ref, nom ?: auteur.ifBlank { "?" }); continue }
+            if (RadioCrise.lireAccuseServeur(m.texte) != null) continue
             if (pr == Protocole.MESHCORE && ReactionsRadio.lire(texte) != null) continue
             if (fr.assistacrise.mobile.domaine.dejaDansLaConversation(_conversations.value[k].orEmpty(), auteur, texte, m.recuLeMs)) continue
             ajouter(k, Message(false, auteur, texte, m.recuLeMs, parInternet = true, nomRadio = auteur.ifBlank { null }),

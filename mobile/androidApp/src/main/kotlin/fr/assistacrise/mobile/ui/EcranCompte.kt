@@ -203,6 +203,7 @@ private fun LigneAction(action: ActionEnAttente, surEcart: () -> Unit) {
             Text(action.libelle, style = MaterialTheme.typography.bodyLarge)
             Text(
                 if (refusee) "Refusé : ${action.erreur ?: "sans motif"}"
+                else if (action.accuseRadio) "Reçu par le serveur (radio) · la photo partira avec le réseau"
                 else "Déclaré à ${heure(action.creeLe)}" + if (action.tentatives > 0) " · ${action.tentatives} essai(s)" else "",
                 style = MaterialTheme.typography.bodySmall,
                 color = if (refusee) Refus else Attente,

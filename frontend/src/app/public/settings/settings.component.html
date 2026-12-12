@@ -71,6 +71,13 @@
             <span class="material-icons">verified_user</span>
             <span class="tab-text">Je suis en sécurité</span>
           </button>
+          <!-- Animaux d'élevage (12/12/2026) : déclarer ses troupeaux, demander eau et
+               nourriture, répondre à un ordre d'évacuation. -->
+          <button class="tab-button" [class.active]="activeTab === 'animaux'"
+                  (click)="setActiveTab('animaux')">
+            <span class="material-icons">pets</span>
+            <span class="tab-text">Mes animaux d'élevage</span>
+          </button>
           <button class="tab-button" [class.active]="activeTab === 'information'"
                   (click)="setActiveTab('information')">
             <span class="material-icons">report</span>
@@ -447,6 +454,14 @@
         <div class="tab-panel">
           <h2 class="titre-panneau">Mes documents</h2>
           <app-mes-justificatifs></app-mes-justificatifs>
+        </div>
+      }
+
+      <!-- ══ MES ANIMAUX D'ÉLEVAGE (12/12/2026) ══════════════════════════════════════ -->
+      @if (activeTab === 'animaux') {
+        <div class="tab-panel">
+          <h2 class="titre-panneau">Mes animaux d'élevage</h2>
+          <app-mes-animaux></app-mes-animaux>
         </div>
       }
 

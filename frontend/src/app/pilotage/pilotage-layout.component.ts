@@ -288,6 +288,8 @@ export class PilotageLayoutComponent implements OnInit, OnDestroy {
     { lien: 'centres', libelle: 'Centres', icone: 'night_shelter' },
     // Circuit réflexe feu → points d'eau → binômes → CODIS (24/11/2026).
     { lien: 'eau', libelle: 'Eau', icone: 'fire_hydrant_alt' },
+    // Animaux d'élevage (12/12/2026) : par espèce, réponses à l'ordre, transferts en cours.
+    { lien: 'animaux', libelle: 'Animaux', icone: 'pets' },
     { lien: 'decisions', libelle: 'Décisions', icone: 'gavel' },
     { lien: 'carte', libelle: 'Carte', icone: 'map' },
     { lien: 'dossiers', libelle: 'Dossiers', icone: 'folder_open' },

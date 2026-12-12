@@ -1,0 +1,227 @@
+<div class="mes-animaux">
+  <p class="intro">
+    Déclarez vos animaux d'élevage (chevaux, bovins, moutons, volailles, ruches…) : en cas d'inondation ou
+    d'incendie, la mairie sait où ils sont, combien il en faut déplacer et si vous avez besoin d'aide.
+  </p>
+
+  @if (erreur) { <p class="erreur" role="alert"><span class="material-icons">error</span> {{ erreur }}</p> }
+  @if (info) { <p class="info" role="status"><span class="material-icons">check_circle</span> {{ info }}</p> }
+
+  @if (!formulaireOuvert) {
+    <button type="button" class="btn-principal" (click)="declarer()">
+      <span class="material-icons">add</span> Déclarer des animaux
+    </button>
+  } @else {
+    <section class="formulaire" aria-label="Mes animaux">
+      <h3>{{ lotEnEdition ? 'Modifier' : 'Déclarer des animaux' }}</h3>
+      <div class="champs">
+        <label>Espèce
+          <select [(ngModel)]="form.espece" name="espece">
+            <option value="" disabled>— Choisir —</option>
+            @for (e of especes; track e.code) { <option [value]="e.code">{{ e.libelle }}</option> }
+          </select>
+        </label>
+        <label>Nombre de têtes <input type="number" min="1" [(ngModel)]="form.nombre_tetes" name="tetes"></label>
+        <label>Nom (facultatif) <input type="text" [(ngModel)]="form.nom" name="nom" placeholder="Ex. les juments"></label>
+        <label>Lieu-dit <input type="text" [(ngModel)]="form.lieu_dit" name="lieu_dit"></label>
+        <label>Pouvez-vous les déplacer ?
+          <select [(ngModel)]="form.autonomie" name="autonomie">
+            @for (a of autonomies; track a.code) { <option [value]="a.code">{{ a.libelle }}</option> }
+          </select>
+        </label>
+        <label>Vos moyens <input type="text" [(ngModel)]="form.moyens_propres" name="moyens" placeholder="Van 2 places, bétaillère, tracteur…"></label>
+        <label>Où les emmèneriez-vous ? <input type="text" [(ngModel)]="form.destination_prevue" name="destination"></label>
+        <label>Téléphone joignable <input type="tel" [(ngModel)]="form.detenteur_telephone" name="telephone"></label>
+        <label>Second contact <input type="text" [(ngModel)]="form.second_contact" name="second_contact" placeholder="Voisin, famille…"></label>
+        <label>Identifiants (SIRE, EDE…) <input type="text" [(ngModel)]="form.identifiants" name="identifiants"></label>
+        <label>Eau (litres par jour) <input type="number" min="0" [(ngModel)]="form.eau_litres_jour" name="eau"></label>
+        <label>Nourriture (kg par jour) <input type="number" min="0" [(ngModel)]="form.nourriture_kg_jour" name="nourriture"></label>
+      </div>
+      @if (besoinsEstimes(); as b) {
+        <p class="aide">Sans réponse, on comptera environ {{ b.eau }} L d'eau et {{ b.nourriture }} kg de nourriture par jour.</p>
+      }
+      <label class="large">Précisions <textarea rows="2" [(ngModel)]="form.precisions" name="precisions"
+        placeholder="Animaux difficiles à charger, jeunes, femelles pleines…"></textarea></label>
+      <p class="aide">Touchez la carte à l'endroit du champ ou du bâtiment.</p>
+      <app-point-picker [latitude]="form.latitude" [longitude]="form.longitude" [zoom]="13" (positionChange)="placer($event)"></app-point-picker>
+      <div class="actions">
+        <button type="button" class="btn-principal" [disabled]="enCours === 'formulaire'" (click)="enregistrer()">Enregistrer</button>
+        <button type="button" class="btn-secondaire" (click)="formulaireOuvert = false">Annuler</button>
+      </div>
+    </section>
+  }
+
+  @if (chargement) {
+    <p class="vide">Chargement…</p>
+  } @else {
+    @for (lot of lots; track lot.id) {
+      <article class="lot" [attr.data-etat]="lot.etat">
+        <header>
+          <span class="material-icons">pets</span>
+          <strong>{{ lot.nom || lot.espece_libelle }}</strong>
+          <span>{{ lot.nombre_tetes }} tête(s) · {{ lot.espece_libelle }}</span>
+          <span class="etat">{{ lot.etat_libelle }}</span>
+        </header>
+
+        <!-- L'ordre de la mairie, en premier : c'est lui qui presse. -->
+        @if (lot.ordre_en_cours; as o) {
+          <div class="ordre" [attr.data-niveau]="o.niveau">
+            <p class="titre-ordre"><span class="material-icons">campaign</span>
+              Ordre de la mairie : <strong>{{ o.niveau_libelle }}</strong> <small>({{ o.date | date:'short' }})</small></p>
+            @if (o.message) { <p>{{ o.message }}</p> }
+            @if (o.reponse) {
+              <p class="reponse-donnee">Votre réponse : <strong>{{ libelleReponse(o.reponse) }}</strong>
+                @if (o.demande) { — une demande d'aide est ouverte. }</p>
+            }
+            @if (o.niveau !== 'RETOUR') {
+              <div class="choix-reponse" role="group" aria-label="Votre réponse">
+                @for (r of reponsesDetenteur; track r.code) {
+                  <button type="button" [class.choisi]="reponseChoisie[lot.id] === r.code" (click)="choisirReponse(lot, r.code)">
+                    <span class="material-icons">{{ r.icone }}</span> {{ r.libelle }}
+                  </button>
+                }
+              </div>
+              @if (reponseChoisie[lot.id]; as choisie) {
+                @if (choisie === 'AUTONOME') {
+                  <label class="large">Vers où ? <input type="text" [(ngModel)]="destinations[lot.id]" [name]="'dest-' + lot.id"></label>
+                }
+                <button type="button" class="btn-principal" [disabled]="enCours === 'ordre-' + lot.id" (click)="repondre(lot)">Envoyer ma réponse</button>
+              }
+            }
+          </div>
+        }
+
+        <p class="suivi">
+          Sur place : <strong>{{ lot.effectifs.sur_place }}</strong>
+          @if (lot.effectifs.en_route) { · en route : {{ lot.effectifs.en_route }} }
+          @if (lot.effectifs.accueillis) { · accueillies : {{ lot.effectifs.accueillis }} }
+          @if (lot.effectifs.revenus) { · revenues : {{ lot.effectifs.revenus }} }
+          @if (lot.effectifs.morts) { · mortes : {{ lot.effectifs.morts }} }
+          @if (lot.effectifs.perdus) { · perdues : {{ lot.effectifs.perdus }} }
+        </p>
+        <p class="meta">Besoins : {{ lot.besoins.eau_litres_jour }} L d'eau, {{ lot.besoins.nourriture_kg_jour }} kg de nourriture par jour
+          @if (lot.lieu_dit) { · {{ lot.lieu_dit }} } · {{ lot.autonomie_libelle }}</p>
+
+        <!-- Maintien sur place (12/12/2026) : électricité, cuves, groupe, livraisons attendues. -->
+        <div class="maintien">
+          <h4><span class="material-icons">bolt</span> Maintien sur place</h4>
+          <label class="ligne">Électricité
+            <select [ngModel]="lot.electricite ?? 'INCONNU'" (ngModelChange)="changerElectricite(lot, $event)" [name]="'elec-' + lot.id"
+                    [disabled]="enCours === 'maintien-' + lot.id">
+              @for (e of electricites; track e) { <option [value]="e">{{ libellesElectricite[e] }}</option> }
+            </select>
+          </label>
+          @if (maintien(lot); as a) {
+            <p class="autonomie">Autonomie : <app-badge-autonomie [niveau]="a.niveau" [carburant]="a.carburant" [eau]="a.eau"></app-badge-autonomie></p>
+            @if (a.carburant?.a_completer_l || a.eau?.a_completer_l) {
+              <p class="meta">Pour remplir : @if (a.carburant?.a_completer_l) { {{ a.carburant?.a_completer_l }} L de gazole }
+                @if (a.eau?.a_completer_l) { · {{ a.eau?.a_completer_l }} L d'eau }</p>
+            }
+          }
+          <div class="releve">
+            <label>Gazole en cuve (L) <input type="number" min="0" [(ngModel)]="releve(lot).carburant_stock_l" [name]="'gazole-' + lot.id"></label>
+            <label>Eau en cuve (L) <input type="number" min="0" [(ngModel)]="releve(lot).eau_stock_l" [name]="'eau-' + lot.id"></label>
+            <button type="button" class="btn-secondaire" [disabled]="enCours === 'maintien-' + lot.id" (click)="enregistrerReleve(lot)">Enregistrer le relevé</button>
+          </div>
+          @if (lot.carburant_releve_le || lot.eau_releve_le) {
+            <p class="meta">Dernier relevé : {{ (lot.carburant_releve_le || lot.eau_releve_le) | date:'short' }}</p>
+          }
+          <button type="button" class="btn-demande groupe" [disabled]="enCours === 'groupe-' + lot.id" (click)="demanderGroupe(lot)">
+            <span class="material-icons">electrical_services</span> Demander un groupe électrogène
+          </button>
+          @if (livraisonsVers(lot).length) {
+            <ul class="livraisons">
+              @for (l of livraisonsVers(lot); track l.id) {
+                <li><strong>{{ l.nature_libelle }}</strong>@if (l.quantite) { · {{ l.quantite }} {{ unite(l.nature) }} }
+                  · {{ l.statut === 'EN_ROUTE' ? 'en route vers chez vous' : 'prévue' }}@if (l.prevue_pour) { pour {{ l.prevue_pour | date:'short' }} }
+                  @if (l.equipe_nom || l.conducteur) { · {{ l.equipe_nom || l.conducteur }} }</li>
+              }
+            </ul>
+          }
+        </div>
+
+        <label class="large">Un mot pour la mairie (facultatif)
+          <input type="text" [(ngModel)]="notes[lot.id]" [name]="'note-' + lot.id" placeholder="Ex. abreuvoir hors service, deux juments pleines">
+        </label>
+        <div class="demandes">
+          <button type="button" class="btn-demande eau" [disabled]="enCours === 'ravitaillement-' + lot.id" (click)="demander(lot, 'ravitaillement')">
+            <span class="material-icons">water_drop</span> Demander eau et nourriture
+          </button>
+          <button type="button" class="btn-demande evacuer" [disabled]="enCours === 'aide-' + lot.id" (click)="demander(lot, 'aide')">
+            <span class="material-icons">local_shipping</span> Demander de l'aide pour évacuer
+          </button>
+          <button type="button" class="btn-demande veto" [disabled]="enCours === 'soins-' + lot.id" (click)="demander(lot, 'soins')">
+            <span class="material-icons">medical_services</span> Demander un vétérinaire
+          </button>
+        </div>
+
+        <div class="actions secondaires">
+          <button type="button" class="btn-secondaire" (click)="suivre(lot)">{{ transferts[lot.id] ? 'Masquer les transferts' : 'Suivre mes animaux' }}</button>
+          <button type="button" class="btn-secondaire" (click)="modifier(lot)">Modifier</button>
+          <button type="button" class="btn-secondaire" [disabled]="enCours === lot.id" (click)="confirmer(lot)">Les effectifs sont à jour</button>
+          <button type="button" class="btn-secondaire danger" [disabled]="enCours === lot.id" (click)="retirer(lot)">Retirer</button>
+        </div>
+
+        @if (transferts[lot.id]; as liste) {
+          <ul class="transferts">
+            @for (t of liste; track t.id) {
+              <li>
+                <strong>{{ t.statut_libelle }}</strong> · {{ t.sens_libelle }} · {{ t.tetes_prevues }} tête(s)
+                → {{ t.accueil_nom || t.destination_libre || 'chez vous' }}
+                @if (t.tetes_chargees != null) { · {{ t.tetes_chargees }} chargée(s) }
+                @if (t.tetes_arrivees != null) { · {{ t.tetes_arrivees }} arrivée(s) }
+                @if (t.statut === 'ARRIVE' && ecart(t) > 0) { <span class="alerte">· il manque {{ ecart(t) }} tête(s)</span> }
+                @if (t.equipe_nom || t.conducteur) { · {{ t.equipe_nom || t.conducteur }} }
+              </li>
+            } @empty {
+              <li class="vide">Aucun transfert pour ces animaux.</li>
+            }
+          </ul>
+        }
+      </article>
+    } @empty {
+      @if (!formulaireOuvert) { <p class="vide">Vous n'avez déclaré aucun animal d'élevage.</p> }
+    }
+  }
+
+  <!-- Proposer un lieu d'accueil : validé par la mairie avant de servir. -->
+  <section class="accueil">
+    <h3><span class="material-icons">home_work</span> Accueillir des animaux d'autres éleveurs</h3>
+    @for (a of mesAccueils; track a.id) {
+      <p class="meta">{{ a.nom }} · {{ a.type_libelle }} · {{ a.valide ? 'validé par la mairie' : 'en attente de validation' }}</p>
+    }
+    @if (!accueilOuvert) {
+      <button type="button" class="btn-secondaire" (click)="ouvrirAccueil()">Proposer un pré, un box, une stabulation</button>
+    } @else {
+      <div class="formulaire">
+        <div class="champs">
+          <label>Nom du lieu <input type="text" [(ngModel)]="formAccueil.nom" name="nom_accueil"></label>
+          <label>Type
+            <select [(ngModel)]="formAccueil.type_accueil" name="type_accueil">
+              @for (t of typesAccueil; track t.code) { <option [value]="t.code">{{ t.libelle }}</option> }
+            </select>
+          </label>
+          <label>Adresse <input type="text" [(ngModel)]="formAccueil.adresse" name="adresse_accueil"></label>
+          <label>Téléphone <input type="tel" [(ngModel)]="formAccueil.contact_telephone" name="tel_accueil"></label>
+        </div>
+        <div class="cases">
+          <label><input type="checkbox" [(ngModel)]="formAccueil.eau_sur_place" name="eau_accueil"> Eau sur place</label>
+          <label><input type="checkbox" [(ngModel)]="formAccueil.cloture" name="cloture_accueil"> Clôturé</label>
+          <label><input type="checkbox" [(ngModel)]="formAccueil.abri" name="abri_accueil"> Abri</label>
+        </div>
+        <p class="aide">Combien de bêtes pouvez-vous accueillir ?</p>
+        <div class="champs">
+          @for (e of especes; track e.code) {
+            <label>{{ e.libelle }} <input type="number" min="0" [(ngModel)]="formAccueil.capacites[e.code]" [name]="'cap-' + e.code"></label>
+          }
+        </div>
+        <label class="large">Commentaire <textarea rows="2" [(ngModel)]="formAccueil.commentaire" name="commentaire_accueil"></textarea></label>
+        <app-point-picker [latitude]="formAccueil.latitude" [longitude]="formAccueil.longitude" [zoom]="13" (positionChange)="placerAccueil($event)"></app-point-picker>
+        <div class="actions">
+          <button type="button" class="btn-principal" [disabled]="enCours === 'accueil'" (click)="proposerAccueil()">Proposer</button>
+          <button type="button" class="btn-secondaire" (click)="accueilOuvert = false">Annuler</button>
+        </div>
+      </div>
+    }
+  </section>
+</div>

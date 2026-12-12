@@ -17,6 +17,9 @@ export const TERRAIN_ROUTES: Routes = [
   { path: 'alertes', loadComponent: () => import('./alertes/terrain-alertes.component').then(m => m.TerrainAlertesComponent) },
   { path: 'dossiers', loadComponent: () => import('./dossiers/terrain-dossiers.component').then(m => m.TerrainDossiersComponent) },
   { path: 'qr', loadComponent: () => import('./qr/terrain-qr.component').then(m => m.TerrainQrComponent) },
+  // Animaux d'élevage (12/12/2026) : signaler un troupeau, des animaux divagants, morts ou
+  // blessés ; faire avancer les transferts confiés à mes équipes.
+  { path: 'animaux', loadComponent: () => import('./animaux/terrain-animaux.component').then(m => m.TerrainAnimauxComponent) },
   { path: 'degats', canActivate: [degatsGuard], loadComponent: () => import('./degats/terrain-degats.component').then(m => m.TerrainDegatsComponent) },
   // Manifestations d'association (26/11/2026) : la page du site, faite pour le téléphone aussi.
   { path: 'manifestations', loadComponent: () => import('../pages/manifestations/manifestations.component').then(m => m.ManifestationsComponent) },

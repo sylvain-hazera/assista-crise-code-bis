@@ -22,4 +22,12 @@ describe('ProposeHelpFormComponent', () => {
   it('should create', () => {
     expect(component).toBeTruthy();
   });
+
+  it("transport d'animaux d'élevage : têtes par voyage et attelage fourni (12/12/2026)", () => {
+    if (!component.offerRows.length) component.addOffer();
+    const ligne = component.rowGroup(component.offerRows.at(0));
+    ligne.patchValue({ type: component.TYPE_TRANSPORT, transportType: 'ANIMAUX' });
+    expect(ligne.get('capaciteTetes')?.value).toBeNull();
+    expect(ligne.get('attelageFourni')?.value).toBeFalse();
+  });
 });

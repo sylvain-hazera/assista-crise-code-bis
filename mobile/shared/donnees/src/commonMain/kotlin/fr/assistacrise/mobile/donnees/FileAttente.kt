@@ -2,6 +2,8 @@ package fr.assistacrise.mobile.donnees
 
 import fr.assistacrise.mobile.domaine.ActionEnAttente
 import fr.assistacrise.mobile.domaine.EtatAction
+import fr.assistacrise.mobile.domaine.identifiantRadio
+import fr.assistacrise.mobile.domaine.resteApresAccuseRadio
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -65,6 +67,28 @@ class FileAttente(
      */
     suspend fun noterParRadio(id: String, protocole: String) {
         enregistrer(_actions.value.map { if (it.id == id) it.copy(radio = protocole) else it })
+    }
+
+    /**
+     * Le serveur a accusé par radio l'envoi de code [ident] (« ✓ A-ident », 12/12/2026) : il
+     * sort de la file, sauf un signalement d'animaux avec photo, qui reste (marqué accusé)
+     * pour que les données apportent la photo — le serveur dédoublonne par le même code.
+     *
+     * @return les actions touchées, telles qu'elles étaient.
+     */
+    suspend fun accuseDuServeur(ident: String): List<ActionEnAttente> = verrou.withLock {
+        val visees = _actions.value.filter { it.etat == EtatAction.EN_ATTENTE && identifiantRadio(it) == ident }
+        if (visees.isEmpty()) return@withLock emptyList()
+        val retirees = visees.filterNot { resteApresAccuseRadio(it) }.map { it.id }.toSet()
+        val gardees = visees.map { it.id }.toSet() - retirees
+        enregistrer(_actions.value.mapNotNull { a ->
+            when (a.id) {
+                in retirees -> null
+                in gardees -> a.copy(accuseRadio = true)
+                else -> a
+            }
+        })
+        visees
     }
 
     suspend fun retirer(id: String) = verrou.withLock {

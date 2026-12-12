@@ -1,0 +1,626 @@
+<div class="elevage-page">
+  <header class="page-header">
+    <div class="header-left">
+      <h1><span class="material-icons">pets</span> Animaux d'élevage</h1>
+      <p class="subtitle">
+        Les troupeaux du territoire, leurs besoins en eau et en nourriture, les lieux d'accueil ; en crise,
+        l'ordre d'évacuation, les réponses des détenteurs, les transferts et les animaux signalés.
+      </p>
+    </div>
+  </header>
+
+  <nav class="onglets" role="tablist">
+    <button type="button" role="tab" [class.actif]="onglet === 'registre'" (click)="choisir('registre')">Registre</button>
+    <button type="button" role="tab" [class.actif]="onglet === 'accueils'" (click)="choisir('accueils')">
+      Lieux d'accueil
+      @if (accueilsAValider.length) { <span class="pastille">{{ accueilsAValider.length }}</span> }
+    </button>
+    <button type="button" role="tab" [class.actif]="onglet === 'crise'" (click)="choisir('crise')">Pilotage de crise</button>
+  </nav>
+
+  @if (erreur) {
+    <p class="erreur" role="alert"><span class="material-icons">error</span> {{ erreur }}</p>
+  }
+  @if (info) {
+    <p class="info" role="status"><span class="material-icons">check_circle</span> {{ info }}</p>
+  }
+
+  <!-- ══ REGISTRE ══════════════════════════════════════════════════════════════════════ -->
+  @if (onglet === 'registre') {
+    <div class="filtres">
+      <select [(ngModel)]="filtreEspece" (ngModelChange)="chargerLots()" aria-label="Espèce">
+        <option value="">Toutes les espèces</option>
+        @for (e of especes; track e.code) { <option [value]="e.code">{{ e.libelle }}</option> }
+      </select>
+      <select [(ngModel)]="filtreEtat" (ngModelChange)="chargerLots()" aria-label="État">
+        <option value="">Tous les états</option>
+        @for (e of etats; track e.code) { <option [value]="e.code">{{ e.libelle }}</option> }
+      </select>
+      <label class="case">
+        <input type="checkbox" [(ngModel)]="filtreAVerifier" (ngModelChange)="chargerLots()"> À vérifier (plus d'un an)
+      </label>
+      <button type="button" class="btn-primary" (click)="nouveauLot()">
+        <span class="material-icons">add</span> Déclarer un lot pour un éleveur
+      </button>
+    </div>
+
+    @if (formulaireLotOuvert) {
+      <section class="formulaire" aria-label="Lot d'animaux">
+        <h2>{{ lotEnEdition ? 'Modifier le lot' : 'Nouveau lot, déclaré pour un éleveur' }}</h2>
+        <div class="grille-champs">
+          <label>Espèce
+            <select [(ngModel)]="formLot.espece" name="espece">
+              <option value="" disabled>— Choisir —</option>
+              @for (e of especes; track e.code) { <option [value]="e.code">{{ e.libelle }}</option> }
+            </select>
+          </label>
+          <label>Nombre de têtes <input type="number" min="1" [(ngModel)]="formLot.nombre_tetes" name="tetes"></label>
+          <label>Nom du lot <input type="text" [(ngModel)]="formLot.nom" name="nom" placeholder="Ex. juments du haut"></label>
+          <label>Lieu-dit <input type="text" [(ngModel)]="formLot.lieu_dit" name="lieu_dit"></label>
+          <label>Détenteur <input type="text" [(ngModel)]="formLot.detenteur_nom" name="detenteur_nom"></label>
+          <label>Téléphone <input type="tel" [(ngModel)]="formLot.detenteur_telephone" name="detenteur_telephone"></label>
+          <label>E-mail <input type="email" [(ngModel)]="formLot.detenteur_email" name="detenteur_email"></label>
+          <label>Second contact <input type="text" [(ngModel)]="formLot.second_contact" name="second_contact"></label>
+          <label>Autonomie pour évacuer
+            <select [(ngModel)]="formLot.autonomie" name="autonomie">
+              @for (a of autonomies; track a.code) { <option [value]="a.code">{{ a.libelle }}</option> }
+            </select>
+          </label>
+          <label>Moyens propres <input type="text" [(ngModel)]="formLot.moyens_propres" name="moyens" placeholder="Van 2 places, bétaillère…"></label>
+          <label>Destination prévue <input type="text" [(ngModel)]="formLot.destination_prevue" name="destination"></label>
+          <label>Identifiants (SIRE, EDE…) <input type="text" [(ngModel)]="formLot.identifiants" name="identifiants"></label>
+          <label>Eau (L/jour) <input type="number" min="0" [(ngModel)]="formLot.eau_litres_jour" name="eau" placeholder="Estimée si vide"></label>
+          <label>Nourriture (kg/jour) <input type="number" min="0" [(ngModel)]="formLot.nourriture_kg_jour" name="nourriture" placeholder="Estimée si vide"></label>
+        </div>
+        <label class="large">Précisions <textarea rows="2" [(ngModel)]="formLot.precisions" name="precisions"></textarea></label>
+        <p class="aide">Placez le champ ou le bâtiment où se trouvent les animaux.</p>
+        <app-point-picker [latitude]="formLot.latitude" [longitude]="formLot.longitude" [zoom]="13"
+                          (positionChange)="placerLot($event)"></app-point-picker>
+        <div class="actions">
+          <button type="button" class="btn-primary" [disabled]="enCours === 'lot'" (click)="enregistrerLot()">Enregistrer</button>
+          <button type="button" class="btn-secondary" (click)="annulerLot()">Annuler</button>
+        </div>
+      </section>
+    }
+
+    <app-carte-animaux [lots]="lots" [accueils]="accueilsValides" (choisi)="surChoixCarte($event)"></app-carte-animaux>
+
+    @if (chargementLots) {
+      <p class="vide">Chargement…</p>
+    } @else {
+      <div class="liste">
+        @for (lot of lots; track lot.id) {
+          <article class="lot" [id]="'lot-' + lot.id" [class.choisi]="lotChoisi === lot.id" [attr.data-etat]="lot.etat">
+            <div class="ligne-titre">
+              <span class="material-icons">pets</span>
+              <strong>{{ lot.nom || lot.espece_libelle }}</strong>
+              <span>{{ lot.nombre_tetes }} tête(s) · {{ lot.espece_libelle }}</span>
+              <span class="etat">{{ lot.etat_libelle }}</span>
+            </div>
+            <p class="meta">
+              {{ lot.detenteur_nom || 'Détenteur inconnu' }}
+              @if (lot.detenteur_telephone) { · <a [href]="'tel:' + lot.detenteur_telephone">{{ lot.detenteur_telephone }}</a> }
+              @if (lot.lieu_dit) { · {{ lot.lieu_dit }} }
+              · commune {{ lot.commune_code || '?' }} · {{ lot.autonomie_libelle }}
+            </p>
+            <p class="meta">
+              Besoins : {{ lot.besoins.eau_litres_jour }} L d'eau et {{ lot.besoins.nourriture_kg_jour }} kg de nourriture par jour
+              @if (lot.besoins.estime) { (estimés) }
+              @if (lot.effectifs.perdus || lot.effectifs.morts) { · <span class="alerte">{{ lot.effectifs.perdus }} perdue(s), {{ lot.effectifs.morts }} morte(s)</span> }
+            </p>
+            @if (aVerifier(lot)) {
+              <p class="meta a-verifier">Effectifs à faire confirmer
+                @if (lot.date_verification) { (vérifiés le {{ lot.date_verification | date:'shortDate' }}) } @else { (jamais vérifiés) }
+              </p>
+            }
+            <div class="actions">
+              <button type="button" class="btn-secondary" (click)="modifierLot(lot)">Modifier</button>
+              <button type="button" class="btn-secondary" [disabled]="enCours === lot.id" (click)="confirmerLot(lot)">Confirmer les effectifs</button>
+              <button type="button" class="btn-secondary danger" [disabled]="enCours === lot.id" (click)="retirerLot(lot)">Retirer</button>
+              <button type="button" class="btn-secondary" (click)="ouvrirMaintien(lot)">
+                <span class="material-icons">bolt</span> Maintien sur place
+              </button>
+            </div>
+            <!-- Maintien sur place (12/12/2026) : électricité, groupe, cuves, eau potable. -->
+            @if (lot.electricite && lot.electricite !== 'INCONNU' || lot.groupe_puissance_kva || lot.carburant_capacite_l || lot.eau_capacite_l) {
+              <p class="meta">
+                <span class="material-icons petit">bolt</span> {{ libellesElectricite[lot.electricite ?? 'INCONNU'] }}
+                @if (lot.groupe_puissance_kva) { · groupe {{ lot.groupe_puissance_kva }} kVA }
+                @if (lot.groupe_conso_l_h) { · {{ lot.groupe_conso_l_h }} L/h }
+                @if (lot.carburant_capacite_l) { · cuve gazole {{ lot.carburant_capacite_l }} L }
+                @if (lot.eau_capacite_l) { · cuve eau {{ lot.eau_capacite_l }} L }
+                @if (lot.eau_potable_requise) { · <strong>eau potable requise</strong> }
+              </p>
+            }
+            @if (maintienOuvert === lot.id) {
+              <div class="formulaire maintien">
+                <div class="grille-champs">
+                  <label>Électricité
+                    <select [(ngModel)]="formMaintien.electricite" [name]="'elec-' + lot.id">
+                      @for (e of electricites; track e) { <option [value]="e">{{ libellesElectricite[e] }}</option> }
+                    </select>
+                  </label>
+                  <label>Groupe (kVA) <input type="number" min="0" [(ngModel)]="formMaintien.groupe_puissance_kva" [name]="'kva-' + lot.id"></label>
+                  <label>Consommation du groupe (L/h) <input type="number" min="0" step="0.1" [(ngModel)]="formMaintien.groupe_conso_l_h" [name]="'lh-' + lot.id"></label>
+                  <label>Cuve de gazole (L) <input type="number" min="0" [(ngModel)]="formMaintien.carburant_capacite_l" [name]="'cg-' + lot.id"></label>
+                  <label>Cuve d'eau (L) <input type="number" min="0" [(ngModel)]="formMaintien.eau_capacite_l" [name]="'ce-' + lot.id"></label>
+                </div>
+                <label class="case"><input type="checkbox" [(ngModel)]="formMaintien.eau_potable_requise" [name]="'potable-' + lot.id">
+                  Eau potable requise (porcs, volailles : pas d'eau de rivière)</label>
+                <div class="actions">
+                  <button type="button" class="btn-primary" [disabled]="enCours === 'maintien-' + lot.id" (click)="enregistrerMaintien(lot)">Enregistrer</button>
+                  <button type="button" class="btn-secondary" (click)="maintienOuvert = null">Annuler</button>
+                </div>
+              </div>
+            }
+          </article>
+        } @empty {
+          <p class="vide">Aucun lot d'animaux déclaré avec ces critères.</p>
+        }
+      </div>
+    }
+  }
+
+  <!-- ══ LIEUX D'ACCUEIL ════════════════════════════════════════════════════════════════ -->
+  @if (onglet === 'accueils') {
+    <div class="filtres">
+      <button type="button" class="btn-primary" (click)="nouvelAccueil()">
+        <span class="material-icons">add</span> Préparer un lieu d'accueil
+      </button>
+    </div>
+
+    @if (formulaireAccueilOuvert) {
+      <section class="formulaire" aria-label="Lieu d'accueil">
+        <h2>Nouveau lieu d'accueil (validé d'office)</h2>
+        <div class="grille-champs">
+          <label>Nom <input type="text" [(ngModel)]="formAccueil.nom" name="nom_accueil"></label>
+          <label>Type
+            <select [(ngModel)]="formAccueil.type_accueil" name="type_accueil">
+              @for (t of typesAccueil; track t.code) { <option [value]="t.code">{{ t.libelle }}</option> }
+            </select>
+          </label>
+          <label>Adresse <input type="text" [(ngModel)]="formAccueil.adresse" name="adresse"></label>
+          <label>Surface (ha) <input type="number" min="0" step="0.1" [(ngModel)]="formAccueil.surface_ha" name="surface"></label>
+          <label>Contact <input type="text" [(ngModel)]="formAccueil.contact_nom" name="contact_nom"></label>
+          <label>Téléphone <input type="tel" [(ngModel)]="formAccueil.contact_telephone" name="contact_tel"></label>
+        </div>
+        <div class="cases">
+          <label class="case"><input type="checkbox" [(ngModel)]="formAccueil.eau_sur_place" name="eau_sur_place"> Eau sur place</label>
+          <label class="case"><input type="checkbox" [(ngModel)]="formAccueil.cloture" name="cloture"> Clôturé</label>
+          <label class="case"><input type="checkbox" [(ngModel)]="formAccueil.abri" name="abri"> Abri</label>
+        </div>
+        <p class="aide">Places par espèce (têtes) :</p>
+        <div class="grille-champs capacites">
+          @for (e of especes; track e.code) {
+            <label>{{ e.libelle }} <input type="number" min="0" [(ngModel)]="formAccueil.capacites[e.code]" [name]="'cap_' + e.code"></label>
+          }
+        </div>
+        <label class="large">Commentaire <textarea rows="2" [(ngModel)]="formAccueil.commentaire" name="commentaire_accueil"></textarea></label>
+        <app-point-picker [latitude]="formAccueil.latitude" [longitude]="formAccueil.longitude" [zoom]="13"
+                          (positionChange)="placerAccueil($event)"></app-point-picker>
+        <div class="actions">
+          <button type="button" class="btn-primary" [disabled]="enCours === 'accueil'" (click)="enregistrerAccueil()">Enregistrer</button>
+          <button type="button" class="btn-secondary" (click)="formulaireAccueilOuvert = false">Annuler</button>
+        </div>
+      </section>
+    }
+
+    @if (accueilsAValider.length) {
+      <h2>Proposés par des particuliers, à valider</h2>
+      <div class="liste">
+        @for (a of accueilsAValider; track a.id) {
+          <article class="lot a-valider">
+            <div class="ligne-titre"><strong>{{ a.nom }}</strong> <span>{{ a.type_libelle }}</span>
+              <span class="etat">À valider</span></div>
+            <p class="meta">
+              {{ a.adresse || ('commune ' + (a.commune_code || '?')) }}
+              @if (a.contact_nom) { · {{ a.contact_nom }} }
+              @if (a.contact_telephone) { · <a [href]="'tel:' + a.contact_telephone">{{ a.contact_telephone }}</a> }
+              · <a [href]="lienCarte(a.latitude, a.longitude)" target="_blank" rel="noopener">voir l'emplacement</a>
+            </p>
+            <p class="meta">
+              @for (c of placesLibres(a); track c.espece) { {{ libelleEspece(c.espece) }} : {{ c.libres }} · }
+              @if (a.eau_sur_place) { eau · } @if (a.cloture) { clôturé · } @if (a.abri) { abri }
+            </p>
+            @if (a.commentaire) { <p class="commentaire">{{ a.commentaire }}</p> }
+            <div class="actions">
+              <button type="button" class="btn-primary" [disabled]="enCours === a.id" (click)="validerAccueil(a)">Valider</button>
+            </div>
+          </article>
+        }
+      </div>
+    }
+
+    <h2>Lieux validés</h2>
+    <div class="tableau-defilant"><table class="data-table">
+      <thead><tr><th>Lieu</th><th>Type</th><th>Places libres par espèce</th><th>Présents</th><th>Contact</th></tr></thead>
+      <tbody>
+        @for (a of accueilsValides; track a.id) {
+          <tr [class.melange]="a.occupation.melanges.length">
+            <td>{{ a.nom }}
+              @if (a.occupation.melanges.length) {
+                <span class="alerte" title="Deux élevages d'une même espèce dans le même lieu : à signaler à la DDPP">
+                  <span class="material-icons">coronavirus</span> mélange sanitaire</span>
+              }
+            </td>
+            <td>{{ a.type_libelle }}</td>
+            <td>@for (c of placesLibres(a); track c.espece) { <span class="puce-chiffre">{{ libelleEspece(c.espece) }} : {{ c.libres }}</span> }</td>
+            <td>@for (p of parEspece(a.occupation.presents); track p.espece) { {{ libelleEspece(p.espece) }} : {{ p.libres }} } </td>
+            <td>{{ a.contact_nom }} @if (a.contact_telephone) { <a [href]="'tel:' + a.contact_telephone">{{ a.contact_telephone }}</a> }</td>
+          </tr>
+        } @empty {
+          <tr><td colspan="5" class="vide">Aucun lieu d'accueil validé.</td></tr>
+        }
+      </tbody>
+    </table></div>
+  }
+
+  <!-- ══ PILOTAGE DE CRISE ═════════════════════════════════════════════════════════════ -->
+  @if (onglet === 'crise') {
+    <div class="filtres">
+      <label>Crise
+        <select [ngModel]="criseId" (ngModelChange)="choisirCrise($event)" aria-label="Crise">
+          @for (c of crises; track c.id) { <option [ngValue]="c.id">{{ c.name }}</option> }
+        </select>
+      </label>
+      <button type="button" class="btn-secondary" (click)="chargerCrise()"><span class="material-icons">refresh</span> Actualiser</button>
+    </div>
+
+    @if (!criseId) {
+      <p class="vide">Aucune crise en cours.</p>
+    } @else {
+      <!-- Maintenus sur place (12/12/2026) : le plus urgent, donc en tête, du plus pressé au moins pressé. -->
+      <section class="bloc maintenus">
+        <h2><span class="material-icons">bolt</span> Maintenus sur place</h2>
+        @if (synthese?.livraisons; as b) {
+          <p class="meta">Norias : {{ b.rotations }} rotation(s) livrée(s), {{ b.en_cours }} en cours ·
+            {{ b.eau_livree_l }} L d'eau et {{ b.gazole_livre_l }} L de gazole livrés</p>
+        }
+        @if (maintenus.length) {
+          <div class="tableau-defilant"><table class="data-table">
+            <thead><tr><th>Élevage</th><th>Électricité</th><th>Autonomie</th><th>Gazole</th><th>Eau</th><th>Détenteur</th><th>Livraisons en cours</th><th></th></tr></thead>
+            <tbody>
+              @for (m of maintenus; track m.lot) {
+                <tr [attr.data-niveau]="m.niveau">
+                  <td>{{ m.nom || m.espece_libelle }}<br><small>{{ m.nombre_tetes }} tête(s)@if (m.lieu_dit) { · {{ m.lieu_dit }} }</small>
+                    @if (m.eau_potable_requise) { <br><strong class="potable">eau potable requise</strong> }</td>
+                  <td>{{ libellesElectricite[m.electricite] }}</td>
+                  <td><app-badge-autonomie [niveau]="m.niveau" [detail]="false"></app-badge-autonomie><br><small>{{ duree(m.heures_min) }}</small></td>
+                  <td>@if (m.carburant; as c) { {{ duree(c.heures) }}@if (c.epuise_vers) { <br><small>épuisé vers {{ c.epuise_vers | date:'HH:mm' }}</small> }
+                        <br><small>{{ c.stock_l }} L · {{ c.conso_l_h }} L/h</small> } @else { — }</td>
+                  <td>@if (m.eau; as e) { {{ duree(e.heures) }}@if (e.epuise_vers) { <br><small>épuisée vers {{ e.epuise_vers | date:'HH:mm' }}</small> }
+                        <br><small>{{ e.stock_l }} L</small> } @else { — }</td>
+                  <td>{{ m.detenteur_nom || '—' }}
+                    @if (m.detenteur_telephone) { <br><a class="telephone" [href]="'tel:' + m.detenteur_telephone">{{ m.detenteur_telephone }}</a> }</td>
+                  <td>
+                    @for (l of m.livraisons_en_cours; track l.id) {
+                      <div><small>{{ libellesNature[l.nature] }}@if (l.quantite) { {{ l.quantite }} {{ unite(l.nature) }} } ·
+                        {{ l.statut === 'EN_ROUTE' ? 'en route' : 'prévue' }}@if (l.prevue_pour) { {{ l.prevue_pour | date:'HH:mm' }} }</small></div>
+                    } @empty { — }
+                  </td>
+                  <td class="gestes-maintien">
+                    <button type="button" class="btn-secondary" (click)="ouvrirReleve(m.lot)">Relever les cuves</button>
+                    <button type="button" class="btn-secondary" [disabled]="enCours === 'groupe-' + m.lot" (click)="demanderGroupe(m.lot)">Demander un groupe</button>
+                    <button type="button" class="btn-primary" (click)="ouvrirLivraison(m)">Prévoir une rotation</button>
+                  </td>
+                </tr>
+                @if (releveOuvert === m.lot) {
+                  <tr class="saisie-ligne"><td colspan="8">
+                    <div class="actions">
+                      <label>Gazole en cuve (L) <input type="number" min="0" class="court" [(ngModel)]="releve.carburant_stock_l"></label>
+                      <label>Eau en cuve (L) <input type="number" min="0" class="court" [(ngModel)]="releve.eau_stock_l"></label>
+                      <button type="button" class="btn-primary" [disabled]="enCours === 'releve-' + m.lot" (click)="releverCuves(m.lot)">Enregistrer le relevé</button>
+                    </div>
+                  </td></tr>
+                }
+              }
+            </tbody>
+          </table></div>
+        } @else {
+          <p class="vide">Aucun élevage maintenu sur place (sur groupe, courant coupé ou mis à l'abri).</p>
+        }
+
+        @if (formulaireLivraisonOuvert) {
+          <div class="formulaire">
+            <h3>Prévoir une rotation</h3>
+            <div class="grille-champs">
+              <label>Élevage
+                <select [(ngModel)]="formLivraison.lot" name="lot_livraison">
+                  @for (m of maintenus; track m.lot) { <option [value]="m.lot">{{ m.nom || m.espece_libelle }} · {{ m.detenteur_nom }}</option> }
+                </select>
+              </label>
+              <label>Nature
+                <select [(ngModel)]="formLivraison.nature" (ngModelChange)="chargerCiternes()" name="nature_livraison">
+                  @for (n of natures; track n) { <option [value]="n">{{ libellesNature[n] }}</option> }
+                </select>
+              </label>
+              <label>Quantité ({{ unite(formLivraison.nature) || 'nombre' }})
+                <input type="number" min="0" [(ngModel)]="formLivraison.quantite" name="quantite_livraison"></label>
+              <label>Prévue pour <input type="datetime-local" [(ngModel)]="formLivraison.prevue_pour" name="prevue_pour"></label>
+              <label>Citerne proposée
+                <select [ngModel]="formLivraison.offre" (ngModelChange)="choisirCiterne($event)" name="citerne">
+                  <option value="">— Aucune —</option>
+                  @for (c of citernes; track c.id) { <option [value]="c.id">{{ c.titre }}@if (c.quantite) { ({{ c.quantite }}) } · {{ c.commune_code }}</option> }
+                </select>
+              </label>
+              <label>Équipe
+                <select [(ngModel)]="formLivraison.equipe" name="equipe_livraison">
+                  <option value="">— Aucune —</option>
+                  @for (e of equipes; track e.id) { <option [value]="e.id">{{ nomEquipe(e) }}</option> }
+                </select>
+              </label>
+              <label>Conducteur <input type="text" [(ngModel)]="formLivraison.conducteur" name="conducteur_livraison"></label>
+              <label>Véhicule <input type="text" [(ngModel)]="formLivraison.vehicule" name="vehicule_livraison" placeholder="Camion-citerne 10 m³…"></label>
+              <label>Provenance (remplissage) <input type="text" [(ngModel)]="formLivraison.provenance" name="provenance"></label>
+            </div>
+            <label class="large">Commentaire <textarea rows="2" [(ngModel)]="formLivraison.commentaire" name="commentaire_livraison"></textarea></label>
+            <div class="actions">
+              <button type="button" class="btn-primary" [disabled]="enCours === 'livraison'" (click)="creerLivraison()">Prévoir</button>
+              <button type="button" class="btn-secondary" (click)="formulaireLivraisonOuvert = false">Annuler</button>
+            </div>
+          </div>
+        }
+
+        @if (livraisonsEnCours.length) {
+          <h3>Rotations en cours</h3>
+          <div class="liste">
+            @for (l of livraisonsEnCours; track l.id) {
+              <article class="transfert" [attr.data-statut]="l.statut === 'EN_ROUTE' ? 'EN_ROUTE' : 'PREVU'">
+                <div class="ligne-titre">
+                  <strong>{{ l.nature_libelle }}@if (l.quantite) { · {{ l.quantite }} {{ unite(l.nature) }} }</strong>
+                  <span>→ {{ l.lot_resume.nom || l.lot_resume.espece_libelle }} ({{ l.lot_resume.detenteur_nom }})</span>
+                  <span class="etat">{{ l.statut_libelle }}</span>
+                </div>
+                <p class="meta">{{ l.equipe_nom || l.conducteur || 'Chauffeur à désigner' }}@if (l.vehicule) { · {{ l.vehicule }} }
+                  @if (l.provenance) { · depuis {{ l.provenance }} }@if (l.prevue_pour) { · prévue {{ l.prevue_pour | date:'short' }} }</p>
+                @if (etapeLivraison(l); as etape) {
+                  <div class="actions">
+                    @if (etape === 'LIVREE') {
+                      <label>Quantité livrée <input type="number" min="0" class="court" [(ngModel)]="saisieLivraison(l).quantite"></label>
+                      <input type="text" [(ngModel)]="saisieLivraison(l).personne" placeholder="Reçu par" aria-label="Reçu par">
+                    }
+                    <button type="button" class="btn-primary" [disabled]="enCours === l.id" (click)="avancerLivraison(l, etape)">{{ libelleEtapeLivraison[etape] }}</button>
+                    @if (l.statut === 'PREVUE') {
+                      <button type="button" class="btn-secondary" [disabled]="enCours === l.id" (click)="avancerLivraison(l, 'ANNULEE')">Annuler</button>
+                    }
+                  </div>
+                }
+              </article>
+            }
+          </div>
+        }
+      </section>
+
+      <!-- Synthèse par espèce -->
+      @if (synthese; as s) {
+        <section class="bloc">
+          <h2>Où sont les animaux</h2>
+          <p class="meta">{{ s.transferts }} transfert(s), dont {{ s.transferts_en_cours }} en cours ·
+            {{ s.tetes_transportees }} tête(s) transportée(s) · {{ s.signalements_ouverts }} signalement(s) ouvert(s)</p>
+          <div class="tableau-defilant"><table class="data-table">
+            <thead><tr><th>Espèce</th><th>Lots</th><th>Têtes</th><th>Sur place</th><th>À évacuer</th><th>En route</th>
+              <th>Accueillies</th><th>Revenues</th><th>Mortes</th><th>Perdues</th></tr></thead>
+            <tbody>
+              @for (l of s.par_espece; track l.espece) {
+                <tr>
+                  <td>{{ l.libelle }}</td><td>{{ l.lots }}</td><td>{{ l.tetes }}</td><td>{{ l.sur_place }}</td>
+                  <td [class.alerte]="l.a_evacuer">{{ l.a_evacuer }}</td><td>{{ l.en_route }}</td><td>{{ l.accueillis }}</td>
+                  <td>{{ l.revenus }}</td><td>{{ l.morts }}</td><td [class.alerte]="l.perdus">{{ l.perdus }}</td>
+                </tr>
+              } @empty {
+                <tr><td colspan="10" class="vide">Aucun lot dans les communes de la crise.</td></tr>
+              }
+            </tbody>
+          </table></div>
+          @if (s.melanges.length) {
+            <div class="alerte-bloc" role="alert">
+              <span class="material-icons">coronavirus</span>
+              <div>
+                <strong>Mélange sanitaire</strong> : deux élevages d'une même espèce dans un même lieu (à signaler à la DDPP).
+                <ul>
+                  @for (m of s.melanges; track m.id) {
+                    <li>{{ m.nom }} : @for (e of m.melanges; track e; let d = $last) { {{ libelleEspece(e) }}@if (!d) { , } }</li>
+                  }
+                </ul>
+              </div>
+            </div>
+          }
+        </section>
+      }
+
+      <!-- Ordre d'évacuation -->
+      <section class="bloc">
+        <h2>Ordre d'évacuation</h2>
+        <div class="actions">
+          <select [(ngModel)]="niveauOrdre" aria-label="Niveau de l'ordre">
+            @for (n of niveaux; track n.code) { <option [value]="n.code">{{ n.libelle }}</option> }
+          </select>
+          <input type="text" [(ngModel)]="messageOrdre" placeholder="Message aux détenteurs (facultatif)" aria-label="Message">
+          <button type="button" class="btn-primary" [disabled]="enCours === 'ordre'" (click)="emettreOrdre()">Émettre l'ordre</button>
+        </div>
+        <p class="aide">Sans autre précision, l'ordre vise tous les lots des communes de la crise ; chaque détenteur est prévenu (application, e-mail).</p>
+
+        @if (ordreCourant; as o) {
+          <h3>Dernier ordre : {{ o.niveau_libelle }} — {{ o.date_emission | date:'short' }}</h3>
+          @if (o.message) { <p class="commentaire">{{ o.message }}</p> }
+          <p class="bilan">
+            <span>{{ o.bilan.lots }} lot(s)</span><span>{{ o.bilan.prevenus }} prévenu(s)</span>
+            <span class="alerte">{{ o.bilan.a_appeler }} à appeler</span><span>{{ o.bilan.sans_reponse }} sans réponse</span>
+            <span>{{ o.bilan.besoin_aide }} besoin d'aide</span><span>{{ o.bilan.autonomes }} autonome(s)</span>
+          </p>
+          <div class="tableau-defilant"><table class="data-table reponses">
+            <thead><tr><th>Lot</th><th>Détenteur</th><th>Prévenu</th><th>Réponse</th><th>Saisir pour lui</th></tr></thead>
+            <tbody>
+              @for (l of o.lignes; track l.id) {
+                <tr [class.a-appeler]="!l.prevenu_le && !l.reponse">
+                  <td>{{ l.espece_libelle }} · {{ l.nombre_tetes }} tête(s) @if (l.lieu_dit) { <br><small>{{ l.lieu_dit }}</small> }</td>
+                  <td>{{ l.detenteur_nom || '—' }}
+                    @if (l.detenteur_telephone) { <br><a class="telephone" [href]="'tel:' + l.detenteur_telephone">{{ l.detenteur_telephone }}</a> }
+                    @if (!l.prevenu_le && !l.reponse) { <br><strong class="alerte">À appeler</strong> }
+                  </td>
+                  <td>{{ l.prevenu_le ? (l.prevenu_le | date:'short') : 'non' }}</td>
+                  <td>{{ l.reponse_libelle || '—' }}
+                    @if (l.destination) { <br><small>vers {{ l.destination }}</small> }
+                    @if (l.demande) { <br><small>demande ouverte</small> }
+                  </td>
+                  <td class="saisie">
+                    <select [(ngModel)]="saisieReponse(l).reponse" [attr.aria-label]="'Réponse pour ' + (l.detenteur_nom || 'le détenteur')">
+                      <option value="">—</option>
+                      @for (r of reponses; track r.code) { <option [value]="r.code">{{ r.libelle }}</option> }
+                    </select>
+                    @if (saisieReponse(l).reponse === 'AUTONOME') {
+                      <input type="text" [(ngModel)]="saisieReponse(l).destination" placeholder="Vers…" aria-label="Destination">
+                    }
+                    <button type="button" class="btn-secondary" [disabled]="enCours === l.id" (click)="enregistrerReponse(l)">Enregistrer</button>
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table></div>
+        } @else {
+          <p class="vide">Aucun ordre émis pour cette crise.</p>
+        }
+      </section>
+
+      <!-- Transferts -->
+      <section class="bloc">
+        <h2>Transferts</h2>
+        <div class="actions">
+          <button type="button" class="btn-primary" (click)="ouvrirTransfert()"><span class="material-icons">local_shipping</span> Prévoir un voyage</button>
+        </div>
+        @if (formulaireTransfertOuvert) {
+          <div class="formulaire">
+            <div class="grille-champs">
+              <label>Lot
+                <select [(ngModel)]="formTransfert.lot" name="lot_transfert">
+                  <option value="" disabled>— Choisir —</option>
+                  @for (l of lotsCrise; track l.id) {
+                    <option [value]="l.id">{{ l.nom || l.espece_libelle }} · {{ l.nombre_tetes }} tête(s) · {{ l.detenteur_nom }}</option>
+                  }
+                </select>
+              </label>
+              <label>Têtes <input type="number" min="1" [(ngModel)]="formTransfert.tetes_prevues" name="tetes_transfert"></label>
+              <label>Sens
+                <select [(ngModel)]="formTransfert.sens" name="sens">
+                  <option value="ALLER">Aller (évacuation)</option>
+                  <option value="RETOUR">Retour chez le détenteur</option>
+                </select>
+              </label>
+              <label>Lieu d'accueil validé
+                <select [(ngModel)]="formTransfert.accueil" name="accueil_transfert">
+                  <option value="">— Aucun —</option>
+                  @for (a of accueilsPourTransfert; track a.id) { <option [value]="a.id">{{ a.nom }}</option> }
+                </select>
+              </label>
+              <label>Ou destination libre <input type="text" [(ngModel)]="formTransfert.destination_libre" name="destination_libre"></label>
+              <label>Équipe
+                <select [(ngModel)]="formTransfert.equipe" name="equipe_transfert">
+                  <option value="">— Aucune —</option>
+                  @for (e of equipes; track e.id) { <option [value]="e.id">{{ nomEquipe(e) }}</option> }
+                </select>
+              </label>
+              <label>Conducteur <input type="text" [(ngModel)]="formTransfert.conducteur" name="conducteur"></label>
+              <label>Véhicule <input type="text" [(ngModel)]="formTransfert.vehicule" name="vehicule" placeholder="Bétaillère, van…"></label>
+              <label>Identifiants <input type="text" [(ngModel)]="formTransfert.identifiants" name="identifiants_transfert"></label>
+            </div>
+            <div class="actions">
+              <button type="button" class="btn-primary" [disabled]="enCours === 'transfert'" (click)="creerTransfert()">Prévoir</button>
+              <button type="button" class="btn-secondary" (click)="formulaireTransfertOuvert = false">Annuler</button>
+            </div>
+          </div>
+        }
+
+        @if (transfertsAvecEcart.length) {
+          <div class="alerte-bloc" role="alert">
+            <span class="material-icons">report</span>
+            <div><strong>Écarts au déchargement</strong>
+              <ul>
+                @for (t of transfertsAvecEcart; track t.id) {
+                  <li>{{ t.lot_resume.nom || t.lot_resume.espece_libelle }} : {{ t.tetes_chargees }} chargée(s), {{ t.tetes_arrivees }} arrivée(s)
+                    — <strong>{{ ecart(t) > 0 ? 'manque ' + ecart(t) : 'excédent ' + (-ecart(t)) }}</strong></li>
+                }
+              </ul>
+            </div>
+          </div>
+        }
+
+        <div class="liste">
+          @for (t of transfertsEnCours; track t.id) {
+            <article class="transfert" [attr.data-statut]="t.statut">
+              <div class="ligne-titre">
+                <strong>{{ t.lot_resume.nom || t.lot_resume.espece_libelle }}</strong>
+                <span>{{ t.tetes_prevues }} tête(s) · {{ t.sens_libelle }} → {{ t.accueil_nom || t.destination_libre || 'chez le détenteur' }}</span>
+                <span class="etat">{{ t.statut_libelle }}</span>
+              </div>
+              <p class="meta">
+                {{ t.equipe_nom || t.conducteur || 'Transport à désigner' }} @if (t.vehicule) { · {{ t.vehicule }} }
+                @if (t.tetes_chargees != null) { · {{ t.tetes_chargees }} chargée(s)@if (t.remis_par) { , remises par {{ t.remis_par }} } }
+                · détenteur {{ t.lot_resume.detenteur_nom }}
+                @if (t.lot_resume.detenteur_telephone) { <a [href]="'tel:' + t.lot_resume.detenteur_telephone">{{ t.lot_resume.detenteur_telephone }}</a> }
+              </p>
+              @if (suivante(t); as etape) {
+                <div class="actions">
+                  @if (etape === 'CHARGE' || etape === 'ARRIVE') {
+                    <label>Têtes {{ etape === 'CHARGE' ? 'chargées' : 'arrivées' }}
+                      <input type="number" min="0" class="court" [(ngModel)]="saisieAvancement(t).tetes"></label>
+                    <input type="text" [(ngModel)]="saisieAvancement(t).personne"
+                           [placeholder]="etape === 'CHARGE' ? 'Remis par' : 'Reçu par'"
+                           [attr.aria-label]="etape === 'CHARGE' ? 'Remis par' : 'Reçu par'">
+                  }
+                  <button type="button" class="btn-primary" [disabled]="enCours === t.id" (click)="avancer(t, etape)">{{ libelleEtape[etape] }}</button>
+                  @if (t.statut === 'PREVU') {
+                    <button type="button" class="btn-secondary" [disabled]="enCours === t.id" (click)="avancer(t, 'ANNULE')">Annuler</button>
+                  }
+                </div>
+              }
+            </article>
+          } @empty {
+            <p class="vide">Aucun transfert en cours.</p>
+          }
+        </div>
+      </section>
+
+      <!-- Signalements -->
+      <section class="bloc">
+        <h2>Animaux signalés</h2>
+        <div class="liste">
+          @for (s of signalements; track s.id) {
+            <article class="lot" [attr.data-statut]="s.statut">
+              <div class="ligne-titre">
+                <strong>{{ s.type_libelle }}</strong> <span>{{ s.nombre }} · {{ s.espece_libelle }}</span>
+                <span class="etat">{{ s.statut_libelle }}</span>
+              </div>
+              <p class="meta">{{ s.date_signalement | date:'short' }} · commune {{ s.commune_code || '?' }}
+                · <a [href]="lienCarte(s.latitude, s.longitude)" target="_blank" rel="noopener">voir l'emplacement</a>
+                @if (s.a_une_photo) { · photo jointe }</p>
+              @if (s.commentaire) { <p class="commentaire">{{ s.commentaire }}</p> }
+              <div class="actions">
+                @if (!s.lot) {
+                  <button type="button" class="btn-secondary" (click)="voirCandidats(s)">Lots proches</button>
+                }
+                @if (!s.demande) {
+                  <button type="button" class="btn-secondary" [disabled]="enCours === s.id" (click)="traiter(s, { prendre_en_charge: true })">Prendre en charge</button>
+                }
+                <button type="button" class="btn-secondary" [disabled]="enCours === s.id" (click)="traiter(s, { clore: true })">Clore</button>
+              </div>
+              @if (candidats[s.id]; as liste) {
+                <ul class="candidats">
+                  @for (c of liste; track c.id) {
+                    <li>{{ c.nom || c.espece_libelle }} · {{ c.nombre_tetes }} tête(s) · {{ c.detenteur_nom }}
+                      @if (c.effectifs.perdus) { ({{ c.effectifs.perdus }} perdue(s)) }
+                      <button type="button" class="btn-secondary" [disabled]="enCours === s.id" (click)="traiter(s, { lot: c.id })">Rapprocher</button>
+                    </li>
+                  } @empty {
+                    <li class="vide">Aucun lot de la même espèce à proximité.</li>
+                  }
+                </ul>
+              }
+            </article>
+          } @empty {
+            <p class="vide">Aucun signalement ouvert.</p>
+          }
+        </div>
+      </section>
+    }
+  }
+</div>

@@ -27,6 +27,18 @@ object RadioCrise {
     fun lireAccuse(texte: String): Pair<String?, String>? =
         FORMAT_ACCUSE.matchEntire(texte)?.let { m -> m.groupValues[1].trim().ifEmpty { null } to m.groupValues[2].lowercase() }
 
+    // ── Accusé du serveur (12/12/2026) ──────────────────────────────────────────────────────
+    // Le serveur qui enregistre une étiquette ⚑ entendue sur un canal y répond « ✓ A-ident »
+    // (éventuellement « Assista: ✓ A-ident ») : le téléphone retire l'envoi de sa file.
+    // Pendant de messages_terrain.FORMAT_ACCUSE_SERVEUR.
+
+    private val FORMAT_ACCUSE_SERVEUR = Regex("""(?:^|\s)✓\s*A-([0-9a-f]{6})\s*$""")
+
+    fun texteAccuseServeur(ident: String): String = "✓ A-$ident"
+
+    /** L'identifiant accusé par le serveur, ou null si le texte n'est pas un accusé du serveur. */
+    fun lireAccuseServeur(texte: String): String? = FORMAT_ACCUSE_SERVEUR.find(texte)?.groupValues?.get(1)
+
     // ── Annonces de crise sur #ac-crises ────────────────────────────────────────────────────
 
     const val CANAL_ANNONCES = "#ac-crises"

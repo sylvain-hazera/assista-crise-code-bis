@@ -1,0 +1,741 @@
+"""Animaux d'élevage : le circuit complet d'un troupeau (12/12/2026).
+
+Déclaré dans son champ (par le détenteur, la mairie ou un intervenant), ravitaillé, prévenu par
+un ordre d'évacuation, évacué en un ou plusieurs voyages vers un lieu d'accueil, compté à chaque
+étape, rendu. Décisions de Sylvain : registre PERMANENT (relancé chaque année), toutes les
+espèces d'élevage, trois déclarants possibles.
+
+Ce module ne crée aucun chemin parallèle quand l'existant suffit :
+- une demande de ravitaillement ou d'aide est une `Request` classée « quoi + pour qui »
+  (NOUR/EVAC/SOIN + ANIMAUX + catégorie), rattachée au lot, et suit le pipeline normal
+  (dossier, équipe compétente — « Nourrissage d'animaux », « Évacuation d'équidés »…) ;
+- l'espèce se replie sur `CategorieAnimaux` (CATEGORIE_PAR_ESPECE) pour que le routage existant
+  s'applique tel quel ;
+- la visibilité est celle de toute donnée localisée (`zone_scoping`) : la mairie voit ses lots,
+  les services de l'État voient toute la crise.
+
+Les effectifs ne sont jamais saisis deux fois : sur place, en route, accueillis, revenus se
+DÉDUISENT des transferts (`effectifs`).
+"""
+import logging
+import uuid
+
+from django.contrib.gis.geos import Point
+from django.db import transaction
+from django.db.models import Q
+from django.utils import timezone
+
+logger = logging.getLogger(__name__)
+
+#: Besoins indicatifs par tête et par jour : eau (litres), fourrage ou aliment (kg). Ordres de
+#: grandeur d'élevage, pour pré-remplir une demande ; le détenteur corrige.
+BESOINS_PAR_TETE = {
+    "EQUIDES": (50, 10), "BOVINS": (80, 15), "OVINS": (8, 2), "CAPRINS": (8, 2),
+    "PORCINS": (15, 3), "VOLAILLES": (0.3, 0.12), "LAPINS": (0.5, 0.15), "CAMELIDES": (10, 2),
+    "APICULTURE": (0, 0), "AUTRES": (10, 2),
+}
+
+#: Codes famille du classement (core/classement.py) utilisés par le circuit.
+FAMILLE_RAVITAILLEMENT = "NOUR"
+FAMILLE_EVACUATION = "EVAC"
+FAMILLE_SOINS = "SOIN"
+FAMILLE_AUTRE = "AUTRE"
+
+
+# ── Localisation ──────────────────────────────────────────────────────────────────────────
+
+def localiser(obj):
+    """Pose commune/EPCI/département/région d'après `location` (une seule fois, à l'écriture),
+    comme pour les demandes : la visibilité filtre sur ces colonnes."""
+    from .geo_lookup import commune_code_from_point, commune_secteur_codes
+    if obj.location is None:
+        return
+    try:
+        code = commune_code_from_point(obj.location)
+    except Exception:
+        logger.exception("Commune introuvable pour %s", obj.__class__.__name__)
+        code = None
+    if not code:
+        return
+    secteur = commune_secteur_codes(code) or {}
+    obj.commune_code = code
+    obj.epci_code = secteur.get("epci_code")
+    obj.departement_code = secteur.get("departement_code")
+    obj.region_code = secteur.get("region_code")
+
+
+# ── Besoins et effectifs ──────────────────────────────────────────────────────────────────
+
+def besoins(lot) -> dict:
+    """Eau (L/jour) et nourriture (kg/jour) pour les têtes encore à la charge de quelqu'un ici :
+    la valeur du détenteur si elle existe, sinon l'ordre de grandeur de l'espèce."""
+    eau_t, nourr_t = BESOINS_PAR_TETE.get(lot.espece, BESOINS_PAR_TETE["AUTRES"])
+    tetes = effectifs(lot)["sur_place"]
+    return {
+        "tetes": tetes,
+        "eau_litres_jour": lot.eau_litres_jour if lot.eau_litres_jour is not None else round(eau_t * tetes),
+        "nourriture_kg_jour": lot.nourriture_kg_jour if lot.nourriture_kg_jour is not None else round(nourr_t * tetes),
+        "estime": lot.eau_litres_jour is None or lot.nourriture_kg_jour is None,
+    }
+
+
+def effectifs(lot, transferts=None) -> dict:
+    """Où sont les têtes, d'après les transferts. `transferts` : liste déjà chargée (évite une
+    requête par lot dans les listes)."""
+    from .models import SensTransfert, StatutTransfert
+
+    if transferts is None:
+        transferts = list(lot.transferts.exclude(statut=StatutTransfert.ANNULE))
+    else:
+        transferts = [t for t in transferts if t.statut != StatutTransfert.ANNULE]
+    partis = en_route = arrives = revenus_route = revenus = ecart = 0
+    for t in transferts:
+        charge = t.tetes_chargees if t.tetes_chargees is not None else 0
+        if t.sens == SensTransfert.ALLER:
+            if t.statut in (StatutTransfert.CHARGE, StatutTransfert.EN_ROUTE):
+                partis += charge
+                en_route += charge
+            elif t.statut == StatutTransfert.ARRIVE:
+                partis += charge
+                arrives += t.tetes_arrivees or 0
+                ecart += t.ecart
+        else:
+            if t.statut in (StatutTransfert.CHARGE, StatutTransfert.EN_ROUTE):
+                arrives -= charge
+                revenus_route += charge
+            elif t.statut == StatutTransfert.ARRIVE:
+                arrives -= charge
+                revenus += t.tetes_arrivees or 0
+                ecart += t.ecart
+    sur_place = max(lot.nombre_tetes - partis + revenus - lot.tetes_mortes - lot.tetes_perdues, 0)
+    return {
+        "total": lot.nombre_tetes,
+        "sur_place": sur_place,
+        "en_route": en_route + revenus_route,
+        "accueillis": max(arrives, 0),
+        "revenus": revenus,
+        "morts": lot.tetes_mortes,
+        "perdus": lot.tetes_perdues,
+        "ecart": ecart,
+    }
+
+
+def recalculer_etat(lot, sauver=True):
+    """L'état suit les transferts : rien ne se coche à la main, sauf « mis à l'abri »."""
+    from .models import EtatLotAnimaux
+
+    e = effectifs(lot)
+    if lot.etat in (EtatLotAnimaux.EN_PLACE, EtatLotAnimaux.MIS_A_L_ABRI) and e["en_route"] == 0 \
+            and e["accueillis"] == 0:
+        return lot.etat
+    if e["en_route"]:
+        etat = EtatLotAnimaux.EN_COURS
+    elif e["accueillis"] and e["sur_place"]:
+        etat = EtatLotAnimaux.EN_COURS
+    elif e["accueillis"]:
+        etat = EtatLotAnimaux.EVACUE
+    elif e["revenus"]:
+        etat = EtatLotAnimaux.RETOURNE
+    else:
+        etat = lot.etat
+    if etat != lot.etat:
+        lot.etat = etat
+        if sauver:
+            lot.save(update_fields=["etat", "date_maj"])
+    return etat
+
+
+# ── Lieux d'accueil ───────────────────────────────────────────────────────────────────────
+
+def occupation(accueil) -> dict:
+    """Têtes présentes par espèce, places libres, et l'alerte de mélange sanitaire : deux
+    élevages d'une même espèce dans un même lieu (à signaler à la DDPP)."""
+    from .models import SensTransfert, StatutTransfert
+
+    presents, detenteurs = {}, {}
+    for t in accueil.transferts.exclude(statut=StatutTransfert.ANNULE).select_related("lot"):
+        espece = t.lot.espece
+        if t.sens == SensTransfert.ALLER and t.statut == StatutTransfert.ARRIVE:
+            presents[espece] = presents.get(espece, 0) + (t.tetes_arrivees or 0)
+        elif t.sens == SensTransfert.RETOUR and t.statut != StatutTransfert.PREVU:
+            presents[espece] = presents.get(espece, 0) - (t.tetes_chargees or 0)
+    for t in accueil.transferts.filter(sens=SensTransfert.ALLER, statut=StatutTransfert.ARRIVE).select_related("lot"):
+        if presents.get(t.lot.espece, 0) > 0:
+            detenteurs.setdefault(t.lot.espece, set()).add(t.lot.detenteur_id or t.lot.id)
+    presents = {k: v for k, v in presents.items() if v > 0}
+    libres = {}
+    for espece, capacite in (accueil.capacites or {}).items():
+        try:
+            libres[espece] = max(int(capacite) - presents.get(espece, 0), 0)
+        except (TypeError, ValueError):
+            continue
+    melanges = sorted(e for e, d in detenteurs.items() if len(d) > 1)
+    return {"presents": presents, "places_libres": libres, "melanges": melanges}
+
+
+# ── Demandes rattachées à un lot ─────────────────────────────────────────────────────────
+
+def creer_demande(lot, famille, auteur=None, note="", crise=None, quantite_texte="", pour_les_animaux=True, titre=None):
+    """Une demande classée (famille + ANIMAUX + catégorie) rattachée au lot, puis son dossier
+    routé vers l'équipe compétente — exactement le chemin d'une demande de terrain
+    (messages_terrain.demande_du_besoin)."""
+    from .classement import choisir, competences_pour_demande
+    from .models import Dossier, Request, RequestType
+    from .views import populate_dossier_participants_and_notify, resolve_besoin_for_request
+
+    crise = crise or lot.crise
+    type_ = (RequestType.objects.filter(code=famille, parent__isnull=True, actif=True).first()
+             or RequestType.objects.filter(code=FAMILLE_AUTRE, parent__isnull=True).first())
+    if type_ is None:
+        raise ValueError("Aucun type de demande n'est disponible.")
+    libelles = {FAMILLE_RAVITAILLEMENT: "Eau et nourriture", FAMILLE_EVACUATION: "Aide à l'évacuation",
+                FAMILLE_SOINS: "Soins vétérinaires"}
+    titre = titre or f"{libelles.get(famille, 'Aide')} : {lot.get_espece_display().split(' (')[0].lower()}, {lot.nombre_tetes} têtes"
+    description = "\n".join(x for x in [quantite_texte, note] if x)
+    demande = Request.objects.create(
+        title=titre[:150], description=description or None,
+        first_name_request=lot.detenteur_nom or (auteur.first_name if auteur else "") or "Détenteur",
+        last_name_request="", email_request=lot.detenteur_email or "", phone_request=lot.detenteur_telephone or "",
+        request_type=type_, crisis=crise, author=lot.detenteur or auteur, location=lot.location,
+        commune_code=lot.commune_code, epci_code=lot.epci_code, departement_code=lot.departement_code,
+        region_code=lot.region_code,
+        beneficiaire="ANIMAUX" if pour_les_animaux else None,
+        categorie_animaux=lot.categorie_animaux if pour_les_animaux else None,
+        nombre_animaux=lot.nombre_tetes if pour_les_animaux else None,
+        lot_animaux=lot, environment=lot.environment,
+    )
+    if crise is not None:
+        competence, equipe = choisir(crise, competences_pour_demande(demande), demande)
+        dossier = Dossier.objects.create(
+            numero=f"DOS-{uuid.uuid4().hex[:8].upper()}", crise=crise, competence=competence,
+            besoin=resolve_besoin_for_request(demande), equipe=equipe, demande=demande,
+            titre=demande.title, description=description or "",
+            statut=Dossier.Statut.EN_ATTENTE_AFFECTATION, environment=lot.environment,
+        )
+        populate_dossier_participants_and_notify(dossier, equipe=equipe)
+    return demande
+
+
+def demander_ravitaillement(lot, auteur=None, note="", crise=None):
+    b = besoins(lot)
+    texte = (f"Pour {b['tetes']} têtes : environ {b['eau_litres_jour']} L d'eau et "
+             f"{b['nourriture_kg_jour']} kg de fourrage ou d'aliment par jour"
+             + (" (estimation)" if b["estime"] else "") + ".")
+    return creer_demande(lot, FAMILLE_RAVITAILLEMENT, auteur, note, crise, texte)
+
+
+# ── Ordres d'évacuation ──────────────────────────────────────────────────────────────────
+
+def lots_vises(environment, zone=None, perimetre=None, lots=None, communes=None):
+    from .models import LotAnimaux
+
+    qs = LotAnimaux.objects.filter(environment=environment, actif=True)
+    if lots:
+        return list(qs.filter(id__in=lots))
+    if perimetre is not None:
+        return list(qs.filter(location__within=perimetre))
+    if zone is not None:
+        if zone.zone_precise is not None:
+            return list(qs.filter(location__within=zone.zone_precise))
+        return list(qs.filter(commune_code__in=[c for c in (zone.communes or []) if c]))
+    if communes:
+        return list(qs.filter(commune_code__in=communes))
+    return []
+
+
+def _prevenir(lot, ordre):
+    """Prévient le détenteur par l'application s'il en a une, sinon par e-mail. Rend les canaux
+    utilisés (vide : personne à prévenir, la mairie appelle — le téléphone est sur la fiche)."""
+    from .audit import send_mail_logged
+    from .models import NiveauOrdreAnimaux
+    from .notifications_application import notifier
+
+    titre = {
+        NiveauOrdreAnimaux.PREPARER: "Animaux : préparez-vous à évacuer",
+        NiveauOrdreAnimaux.EVACUER: "Animaux : évacuation demandée",
+        NiveauOrdreAnimaux.RETOUR: "Animaux : retour autorisé",
+    }[ordre.niveau]
+    corps = (f"{lot.get_espece_display()}, {lot.nombre_tetes} têtes"
+             + (f" ({lot.lieu_dit})" if lot.lieu_dit else "") + ". "
+             + (ordre.message or "")
+             + " Répondez depuis « Mes animaux d'élevage » : j'évacue moi-même, ou j'ai besoin d'aide.")
+    canaux = []
+    if lot.detenteur_id:
+        try:
+            if notifier(lot.detenteur, "INFORMATION", titre, corps, urgent=ordre.niveau == NiveauOrdreAnimaux.EVACUER,
+                        institution=ordre.institution, environment=ordre.environment) is not None:
+                canaux.append("APPLICATION")
+        except Exception:
+            logger.exception("Notification d'ordre animaux impossible")
+    email = lot.detenteur_email or (lot.detenteur.email if lot.detenteur_id else "")
+    if email:
+        try:
+            send_mail_logged(None, titre, corps, None, [email], fail_silently=True)
+            canaux.append("EMAIL")
+        except Exception:
+            logger.exception("E-mail d'ordre animaux impossible")
+    return canaux
+
+
+def emettre_ordre(crise, niveau, *, auteur=None, institution=None, zone=None, perimetre=None,
+                  lots=None, message=""):
+    """Crée l'ordre, une ligne par lot visé, bascule l'état et prévient chaque détenteur."""
+    from .models import (
+        EtatLotAnimaux, LotOrdreAnimaux, NiveauOrdreAnimaux, OrdreEvacuationAnimaux,
+    )
+
+    communes = None if (zone or perimetre or lots) else [c for c in (crise.zone_communes or []) if c]
+    vises = lots_vises(crise.environment, zone=zone, perimetre=perimetre, lots=lots, communes=communes)
+    with transaction.atomic():
+        ordre = OrdreEvacuationAnimaux.objects.create(
+            crise=crise, niveau=niveau, zone=zone, perimetre=perimetre, message=message or "",
+            institution=institution, emis_par=auteur, environment=crise.environment,
+        )
+        for lot in vises:
+            LotOrdreAnimaux.objects.create(ordre=ordre, lot=lot, environment=crise.environment)
+            champs = ["crise", "date_maj"]
+            lot.crise = crise
+            if niveau == NiveauOrdreAnimaux.EVACUER and lot.etat == EtatLotAnimaux.EN_PLACE:
+                lot.etat = (EtatLotAnimaux.MIS_A_L_ABRI if lot.autonomie == "NON_EVACUABLE"
+                            else EtatLotAnimaux.A_EVACUER)
+                champs.append("etat")
+            lot.save(update_fields=champs)
+    maintenant = timezone.now()
+    for ligne in ordre.lignes.select_related("lot", "lot__detenteur"):
+        ligne.canaux = _prevenir(ligne.lot, ordre)
+        ligne.prevenu_le = maintenant if ligne.canaux else None
+        ligne.save(update_fields=["canaux", "prevenu_le"])
+    return ordre
+
+
+def repondre(ligne, reponse, *, auteur=None, destination="", commentaire=""):
+    """La réponse du détenteur (ou de la mairie qui l'a eu au téléphone). « Besoin d'aide »
+    ouvre une demande d'évacuation rattachée au lot, routée vers l'équipe compétente."""
+    from .models import EtatLotAnimaux, ReponseOrdreAnimaux
+
+    ligne.reponse = reponse
+    ligne.reponse_le = timezone.now()
+    ligne.destination = destination or ""
+    ligne.commentaire = commentaire or ""
+    lot = ligne.lot
+    if reponse == ReponseOrdreAnimaux.BESOIN_AIDE and ligne.demande_id is None:
+        ligne.demande = creer_demande(lot, FAMILLE_EVACUATION, auteur, commentaire, ligne.ordre.crise)
+    elif reponse == ReponseOrdreAnimaux.NON_EVACUABLE:
+        lot.etat = EtatLotAnimaux.MIS_A_L_ABRI
+        lot.save(update_fields=["etat", "date_maj"])
+    elif reponse == ReponseOrdreAnimaux.AUTONOME and destination:
+        lot.destination_prevue = destination
+        lot.save(update_fields=["destination_prevue", "date_maj"])
+    ligne.save()
+    return ligne
+
+
+# ── Transferts ───────────────────────────────────────────────────────────────────────────
+
+class TransfertRefuse(Exception):
+    pass
+
+
+def avancer_transfert(transfert, statut, *, tetes=None, personne="", auteur=None):
+    """PRÉVU → CHARGÉ (têtes chargées, « remis par ») → EN ROUTE → ARRIVÉ (têtes arrivées,
+    « reçu par »). À l'arrivée d'un aller, l'entrée s'écrit au registre du point d'accueil
+    quand il y en a un ; l'écart chargé/arrivé se voit sur la fiche."""
+    from .models import StatutTransfert
+
+    ordre = [StatutTransfert.PREVU, StatutTransfert.CHARGE, StatutTransfert.EN_ROUTE, StatutTransfert.ARRIVE]
+    if statut == StatutTransfert.ANNULE:
+        if transfert.statut not in (StatutTransfert.PREVU,):
+            raise TransfertRefuse("Un transfert déjà chargé ne s'annule pas : déclarez son arrivée.")
+        transfert.statut = statut
+        transfert.save(update_fields=["statut"])
+        return transfert
+    if transfert.statut not in ordre or statut not in ordre \
+            or ordre.index(statut) <= ordre.index(transfert.statut):
+        raise TransfertRefuse("Étape impossible depuis l'état actuel du transfert.")
+    maintenant = timezone.now()
+    if statut == StatutTransfert.CHARGE or (statut == StatutTransfert.EN_ROUTE and transfert.tetes_chargees is None):
+        transfert.tetes_chargees = tetes if tetes is not None else transfert.tetes_prevues
+        transfert.charge_le = maintenant
+        transfert.remis_par = personne or transfert.remis_par
+    if statut == StatutTransfert.ARRIVE:
+        if transfert.tetes_chargees is None:
+            transfert.tetes_chargees = transfert.tetes_prevues
+            transfert.charge_le = transfert.charge_le or maintenant
+        transfert.tetes_arrivees = tetes if tetes is not None else transfert.tetes_chargees
+        transfert.arrive_le = maintenant
+        transfert.recu_par = personne or transfert.recu_par
+    if transfert.tetes_chargees is not None and transfert.tetes_chargees > transfert.lot.nombre_tetes:
+        raise TransfertRefuse("Plus de têtes chargées que le lot n'en compte.")
+    transfert.statut = statut
+    transfert.save()
+    recalculer_etat(transfert.lot)
+    return transfert
+
+
+# ── Signalements (divagants, morts, blessés) ─────────────────────────────────────────────
+
+def rapprocher(signalement, rayon_m=5000):
+    """Les lots de la même espèce, à moins de 5 km, qui ont des têtes perdues ou sont en cours
+    d'évacuation : candidats pour rendre des animaux échappés à leur détenteur."""
+    from django.contrib.gis.measure import D
+
+    from .models import LotAnimaux
+    return list(
+        LotAnimaux.objects.filter(
+            environment=signalement.environment, actif=True, espece=signalement.espece,
+            location__distance_lte=(signalement.location, D(m=rayon_m)),
+        ).order_by("-tetes_perdues")[:10]
+    )
+
+
+# ── Synthèse (point de situation, indemnisation) ─────────────────────────────────────────
+
+def synthese(crise, lots_qs=None) -> dict:
+    """Chiffres par espèce sur une crise : à évacuer, en route, accueillis, revenus, perdus,
+    morts ; et le relevé des transports pour l'indemnisation."""
+    from .models import LotAnimaux, TransfertAnimaux
+
+    lots = list((lots_qs if lots_qs is not None else LotAnimaux.objects.filter(crise=crise, environment=crise.environment))
+                .prefetch_related("transferts"))
+    par_espece = {}
+    for lot in lots:
+        e = effectifs(lot, list(lot.transferts.all()))
+        ligne = par_espece.setdefault(lot.espece, {"espece": lot.espece, "libelle": lot.get_espece_display(),
+                                                   "lots": 0, "tetes": 0, "sur_place": 0, "en_route": 0,
+                                                   "accueillis": 0, "revenus": 0, "morts": 0, "perdus": 0,
+                                                   "a_evacuer": 0})
+        ligne["lots"] += 1
+        for cle in ("sur_place", "en_route", "accueillis", "revenus", "morts", "perdus"):
+            ligne[cle] += e[cle]
+        ligne["tetes"] += lot.nombre_tetes
+        if lot.etat == "A_EVACUER":
+            ligne["a_evacuer"] += e["sur_place"]
+    transferts = TransfertAnimaux.objects.filter(crise=crise, environment=crise.environment).exclude(statut="ANNULE")
+    return {
+        "par_espece": sorted(par_espece.values(), key=lambda l: l["libelle"]),
+        "transferts": transferts.count(),
+        "transferts_en_cours": transferts.filter(statut__in=["CHARGE", "EN_ROUTE"]).count(),
+        "tetes_transportees": sum(t.tetes_chargees or 0 for t in transferts),
+    }
+
+
+def point_depuis(lat, lon):
+    return Point(float(lon), float(lat), srid=4326)
+
+
+# ── RGPD ─────────────────────────────────────────────────────────────────────────────────
+
+#: Un lot retiré du registre est conservé un an (une crise peut le faire revenir), puis effacé.
+CONSERVATION_LOT_INACTIF_JOURS = 365
+
+
+def purger_crise(crise) -> dict:
+    """Avec les données d'habitants d'une crise close (cleanup_crises) : les voyages, ordres et
+    signalements partent ; les lots RESTENT au registre (il est permanent) mais sont détachés de
+    la crise et remis « en place ». Rend les chiffres, seuls conservés."""
+    from .models import LotAnimaux, OrdreEvacuationAnimaux, SignalementAnimaux, TransfertAnimaux
+
+    chiffres = {
+        "transferts": TransfertAnimaux.objects.filter(crise=crise).count(),
+        "tetes_transportees": sum(t or 0 for t in TransfertAnimaux.objects.filter(crise=crise)
+                                  .exclude(statut="ANNULE").values_list("tetes_chargees", flat=True)),
+        "ordres": OrdreEvacuationAnimaux.objects.filter(crise=crise).count(),
+        "signalements": SignalementAnimaux.objects.filter(crise=crise).count(),
+    }
+    TransfertAnimaux.objects.filter(crise=crise).delete()
+    from .models import LivraisonAnimaux
+    chiffres["livraisons"] = LivraisonAnimaux.objects.filter(crise=crise).count()
+    LivraisonAnimaux.objects.filter(crise=crise).delete()
+    OrdreEvacuationAnimaux.objects.filter(crise=crise).delete()
+    for s in SignalementAnimaux.objects.filter(crise=crise):
+        if s.photo:
+            s.photo.delete(save=False)
+        s.delete()
+    LotAnimaux.objects.filter(crise=crise).update(crise=None, etat="EN_PLACE", tetes_perdues=0,
+                                                  mise_a_l_abri="")
+    return chiffres
+
+
+def purger_lots_inactifs(maintenant=None) -> int:
+    from datetime import timedelta
+
+    from .models import LotAnimaux
+    limite = (maintenant or timezone.now()) - timedelta(days=CONSERVATION_LOT_INACTIF_JOURS)
+    n, _ = LotAnimaux.objects.filter(actif=False, desactive_le__lt=limite).delete()
+    return n
+
+
+def lots_a_relancer(environment, aujourd_hui=None):
+    """Relance annuelle : les lots actifs non confirmés depuis un an, dont le détenteur a un
+    compte ou une adresse."""
+    from .models import LotAnimaux
+    aujourd_hui = aujourd_hui or timezone.localdate()
+    il_y_a_un_an = aujourd_hui.replace(year=aujourd_hui.year - 1)
+    return LotAnimaux.objects.filter(environment=environment, actif=True).filter(
+        Q(date_verification__isnull=True) | Q(date_verification__lt=il_y_a_un_an))
+
+
+# ── Préparation : les élevages des installations classées ────────────────────────────────
+
+#: Espèce ICPE (libellé d'opendata/icpe.ESPECES) → espèce du registre. Chiens, poissons et
+#: animaux non domestiques ne sont pas de l'élevage à évacuer : on les laisse.
+ESPECE_ICPE = {
+    "volailles": "VOLAILLES", "porcs": "PORCINS", "bovins": "BOVINS", "veaux": "BOVINS",
+    "lapins": "LAPINS", "équidés": "EQUIDES", "ovins": "OVINS", "caprins": "CAPRINS",
+}
+
+
+def importer_elevages_icpe(environment, communes, institution=None, auteur=None) -> int:
+    """Chaque élevage des installations classées (SiteSensible ELEVAGE) des communes données
+    devient un lot « à confirmer » par espèce, avec l'effectif AUTORISÉ — un ordre de grandeur,
+    que l'exploitant corrige. Idempotent : un site déjà relié à un lot n'est pas réimporté."""
+    from .models import CategorieSiteSensible, DeclarantLot, LotAnimaux, SiteSensible
+
+    deja = set(LotAnimaux.objects.filter(site_sensible__isnull=False, environment=environment)
+               .values_list("site_sensible_id", flat=True))
+    sites = SiteSensible.objects.filter(environment=environment, categorie=CategorieSiteSensible.ELEVAGE,
+                                        commune_code__in=communes, location__isnull=False).exclude(id__in=deja)
+    crees = 0
+    for site in sites:
+        attributs = site.attributs or {}
+        par_espece = {}
+        for ligne in attributs.get("cheptel") or []:
+            espece = ESPECE_ICPE.get(ligne.get("espece") or "")
+            quantite = ligne.get("quantite")
+            if espece and isinstance(quantite, (int, float)) and quantite > 0:
+                par_espece[espece] = par_espece.get(espece, 0) + int(quantite)
+        for libelle in attributs.get("especes") or []:
+            espece = ESPECE_ICPE.get(libelle)
+            if espece and espece not in par_espece:
+                par_espece[espece] = 0
+        for espece, tetes in par_espece.items():
+            lot = LotAnimaux(
+                espece=espece, nombre_tetes=tetes or 1, nom=site.nom, location=site.location,
+                commune_code=site.commune_code, detenteur_nom=site.nom, detenteur_telephone=site.telephone or "",
+                lieu_dit=site.adresse or "", autonomie="NON_EVACUABLE" if espece in ("VOLAILLES", "PORCINS", "LAPINS") else "INCONNUE",
+                precisions="Importé des installations classées : effectif autorisé, à confirmer avec l'exploitant.",
+                declare_par=DeclarantLot.IMPORT, institution=institution, site_sensible=site, cree_par=auteur,
+                environment=environment, date_verification=None,
+            )
+            localiser(lot)
+            lot.commune_code = lot.commune_code or site.commune_code
+            lot.save()
+            crees += 1
+    return crees
+
+
+def relancer(environment, aujourd_hui=None, simuler=False) -> int:
+    """Relance annuelle : une fois par an et par lot au plus."""
+    from .audit import send_mail_logged
+    from .notifications_application import notifier
+
+    aujourd_hui = aujourd_hui or timezone.localdate()
+    il_y_a_un_an = aujourd_hui.replace(year=aujourd_hui.year - 1)
+    lots = lots_a_relancer(environment, aujourd_hui).filter(Q(relance_le__isnull=True) | Q(relance_le__lt=il_y_a_un_an))
+    n = 0
+    for lot in lots.select_related("detenteur"):
+        email = lot.detenteur_email or (lot.detenteur.email if lot.detenteur_id else "")
+        if not lot.detenteur_id and not email:
+            continue
+        n += 1
+        if simuler:
+            continue
+        titre = "Vos animaux d'élevage : confirmez le registre"
+        corps = (f"{lot.get_espece_display()}, {lot.nombre_tetes} têtes" + (f" ({lot.lieu_dit})" if lot.lieu_dit else "")
+                 + ". Une fois par an, confirmez l'effectif, le lieu et vos moyens d'évacuation depuis "
+                   "« Mes animaux d'élevage » : en cas de crise, la commune sait qui aider et comment.")
+        try:
+            if lot.detenteur_id:
+                notifier(lot.detenteur, "INFORMATION", titre, corps, environment=environment)
+            if email:
+                send_mail_logged(None, titre, corps, None, [email], fail_silently=True)
+        except Exception:
+            logger.exception("Relance annuelle impossible pour un lot d'animaux")
+        lot.relance_le = aujourd_hui
+        lot.save(update_fields=["relance_le"])
+    return n
+
+
+def point_accueil_enregistre(sender, instance, created=False, raw=False, **kwargs):
+    """Un point opérationnel de type ACCUEIL_ANIMAUX a son lieu d'accueil (capacités à
+    préciser dans « Animaux d'élevage ») : un seul objet à tenir, pas deux listes parallèles."""
+    from .models import AccueilAnimaux
+
+    if raw or instance.location is None or not instance.type_id:
+        return
+    try:
+        if instance.type.code != "ACCUEIL_ANIMAUX":
+            return
+    except Exception:
+        return
+    accueil = AccueilAnimaux.objects.filter(point=instance).first()
+    if accueil is None:
+        accueil = AccueilAnimaux(point=instance, valide_le=timezone.now(), environment=instance.environment,
+                                 cree_par=instance.responsable if instance.responsable_id else None)
+    accueil.nom = instance.nom
+    accueil.location = instance.location
+    accueil.adresse = instance.adresse or ""
+    accueil.crise = instance.crise
+    accueil.actif = instance.actif
+    localiser(accueil)
+    accueil.save()
+
+
+
+# ── Maintien sur place : électricité, gazole, eau, norias (12/12/2026) ───────────────────
+#
+# Retour de terrain (Châteauneuf-du-Faou, tempête) : un élevage porcin qu'on ne déplace pas
+# tient par un groupe électrogène — donc du gazole — et de l'eau potable, apportés par des
+# norias de camions-citernes. La cellule doit voir, élevage par élevage, combien d'heures il
+# reste avant la panne sèche ou la cuve vide, et quelle rotation est en route.
+
+#: Sous ce nombre d'heures d'autonomie, l'élevage passe « à ravitailler » ; sous la moitié,
+#: « critique ». Une rotation de citerne (remplir, rouler, vider) prend facilement 4 à 6 h.
+SEUIL_AUTONOMIE_H = 12
+
+
+def _stock(stock, releve_le, conso_h, livre, capacite, maintenant):
+    if stock is None or releve_le is None or not conso_h:
+        return None
+    ecoule_h = max((maintenant - releve_le).total_seconds() / 3600, 0)
+    reste = stock + livre - conso_h * ecoule_h
+    if capacite:
+        reste = min(reste, capacite)
+    reste = max(reste, 0.0)
+    heures = reste / conso_h
+    return {
+        "stock_l": round(reste), "conso_l_h": round(conso_h, 1), "heures": round(heures, 1),
+        "epuise_vers": None,
+        "a_completer_l": round(capacite - reste) if capacite else None,
+        "niveau": "CRITIQUE" if heures < SEUIL_AUTONOMIE_H / 2 else ("BAS" if heures < SEUIL_AUTONOMIE_H else "OK"),
+    }
+
+
+def autonomie(lot, maintenant=None, livraisons=None) -> dict:
+    """Heures restantes en gazole (si l'élevage tourne sur groupe) et en eau, d'après le dernier
+    relevé, la consommation et les livraisons arrivées depuis."""
+    from datetime import timedelta
+
+    from .models import EtatElectricite, StatutLivraison
+
+    maintenant = maintenant or timezone.now()
+    if livraisons is None:
+        livraisons = list(lot.livraisons.filter(statut=StatutLivraison.LIVREE))
+    else:
+        livraisons = [l for l in livraisons if l.statut == StatutLivraison.LIVREE]
+
+    def livre(nature, depuis):
+        return sum((l.quantite_livree if l.quantite_livree is not None else (l.quantite or 0))
+                   for l in livraisons if l.nature == nature and depuis and l.livree_le and l.livree_le > depuis)
+
+    carburant = None
+    if lot.electricite == EtatElectricite.GROUPE:
+        carburant = _stock(lot.carburant_stock_l, lot.carburant_releve_le, lot.groupe_conso_l_h,
+                           livre("GAZOLE", lot.carburant_releve_le), lot.carburant_capacite_l, maintenant)
+    eau_h = besoins(lot)["eau_litres_jour"] / 24 if besoins(lot)["eau_litres_jour"] else None
+    eau = _stock(lot.eau_stock_l, lot.eau_releve_le, eau_h, livre("EAU", lot.eau_releve_le),
+                 lot.eau_capacite_l, maintenant)
+    for bloc in (carburant, eau):
+        if bloc is not None:
+            bloc["epuise_vers"] = maintenant + timedelta(hours=bloc["heures"])
+    niveaux = [b["niveau"] for b in (carburant, eau) if b]
+    if lot.electricite == EtatElectricite.COUPEE:
+        niveaux.append("CRITIQUE")
+    niveau = "CRITIQUE" if "CRITIQUE" in niveaux else ("BAS" if "BAS" in niveaux else ("OK" if niveaux else "INCONNU"))
+    heures = [b["heures"] for b in (carburant, eau) if b]
+    return {"electricite": lot.electricite, "carburant": carburant, "eau": eau, "niveau": niveau,
+            "heures_min": min(heures) if heures else None, "eau_potable_requise": lot.eau_potable_requise}
+
+
+def est_maintenu_sur_place(lot) -> bool:
+    from .models import EtatElectricite, EtatLotAnimaux
+    return lot.etat == EtatLotAnimaux.MIS_A_L_ABRI or lot.electricite in (EtatElectricite.GROUPE, EtatElectricite.COUPEE)
+
+
+def releve(lot, *, carburant_l=None, eau_l=None, maintenant=None):
+    """Un relevé des cuves : il remet le calcul à zéro (le relevé fait foi sur l'estimation)."""
+    maintenant = maintenant or timezone.now()
+    champs = ["date_maj"]
+    if carburant_l is not None:
+        lot.carburant_stock_l, lot.carburant_releve_le = float(carburant_l), maintenant
+        champs += ["carburant_stock_l", "carburant_releve_le"]
+    if eau_l is not None:
+        lot.eau_stock_l, lot.eau_releve_le = float(eau_l), maintenant
+        champs += ["eau_stock_l", "eau_releve_le"]
+    lot.save(update_fields=champs)
+
+
+class LivraisonRefusee(Exception):
+    pass
+
+
+def avancer_livraison(livraison, statut, *, quantite=None, personne=""):
+    from .models import EtatElectricite, NatureLivraison, StatutLivraison
+
+    ordre = [StatutLivraison.PREVUE, StatutLivraison.EN_ROUTE, StatutLivraison.LIVREE]
+    if statut == StatutLivraison.ANNULEE:
+        if livraison.statut == StatutLivraison.LIVREE:
+            raise LivraisonRefusee("Une livraison faite ne s'annule pas.")
+    elif livraison.statut not in ordre or statut not in ordre or ordre.index(statut) <= ordre.index(livraison.statut):
+        raise LivraisonRefusee("Étape impossible depuis l'état actuel de la livraison.")
+    maintenant = timezone.now()
+    if statut == StatutLivraison.EN_ROUTE:
+        livraison.parti_le = maintenant
+    if statut == StatutLivraison.LIVREE:
+        livraison.parti_le = livraison.parti_le or maintenant
+        livraison.livree_le = maintenant
+        livraison.quantite_livree = quantite if quantite is not None else livraison.quantite
+        livraison.recu_par = personne or livraison.recu_par
+        if livraison.nature == NatureLivraison.GROUPE:
+            lot = livraison.lot
+            lot.electricite = EtatElectricite.GROUPE
+            lot.save(update_fields=["electricite", "date_maj"])
+    livraison.statut = statut
+    livraison.save()
+    return livraison
+
+
+def demander_groupe(lot, auteur=None, note="", crise=None):
+    """Un groupe électrogène pour l'élevage : une demande « Matériel », pas « pour des
+    animaux » — c'est du matériel qu'on cherche, et l'équipe matériel qui l'instruit."""
+    puissance = f" de {lot.groupe_puissance_kva} kVA" if lot.groupe_puissance_kva else ""
+    titre = f"Groupe électrogène{puissance} pour un élevage ({lot.get_espece_display().split(' (')[0].lower()}, {lot.nombre_tetes} têtes)"
+    texte = ("Élevage maintenu sur place : ventilation, abreuvement" + (", traite" if lot.espece == "BOVINS" else "")
+             + ". Prévoir le gazole" + (f" (environ {lot.groupe_conso_l_h:g} L/h)" if lot.groupe_conso_l_h else "") + ".")
+    return creer_demande(lot, "MAT", auteur, note, crise, texte, pour_les_animaux=False, titre=titre[:150])
+
+
+def maintenus(lots, maintenant=None) -> list:
+    """Les élevages tenus sur place, du plus pressé au moins pressé, avec leur autonomie et la
+    prochaine livraison en cours."""
+    from .models import StatutLivraison
+
+    maintenant = maintenant or timezone.now()
+    lignes = []
+    for lot in lots:
+        if not est_maintenu_sur_place(lot):
+            continue
+        livraisons = list(lot.livraisons.all())
+        a = autonomie(lot, maintenant, livraisons)
+        en_cours = [l for l in livraisons if l.statut in (StatutLivraison.PREVUE, StatutLivraison.EN_ROUTE)]
+        lignes.append({
+            "lot": str(lot.id), "espece_libelle": lot.get_espece_display(), "nombre_tetes": lot.nombre_tetes,
+            "nom": lot.nom, "lieu_dit": lot.lieu_dit, "detenteur_nom": lot.detenteur_nom,
+            "detenteur_telephone": lot.detenteur_telephone, "latitude": lot.location.y, "longitude": lot.location.x,
+            **a,
+            "livraisons_en_cours": [{"id": str(l.id), "nature": l.nature, "quantite": l.quantite, "statut": l.statut,
+                                     "prevue_pour": l.prevue_pour} for l in en_cours],
+        })
+    rang = {"CRITIQUE": 0, "BAS": 1, "INCONNU": 2, "OK": 3}
+    return sorted(lignes, key=lambda l: (rang[l["niveau"]], l["heures_min"] if l["heures_min"] is not None else 1e9))
+
+
+
+def crise_de_la_commune(commune_code, environment):
+    """La crise en cours qui couvre cette commune, s'il n'y en a qu'une."""
+    from .models import Crisis
+    if not commune_code:
+        return None
+    crises = list(Crisis.objects.filter(environment=environment, end_date__isnull=True,
+                                        zone_communes__contains=[commune_code])[:2])
+    return crises[0] if len(crises) == 1 else None

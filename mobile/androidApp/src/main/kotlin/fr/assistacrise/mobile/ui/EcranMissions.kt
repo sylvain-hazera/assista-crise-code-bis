@@ -112,6 +112,12 @@ fun EcranMissions(modele: ModeleApplication, compte: Compte) {
                 Text("Évaluer les dégâts")
             }
         }
+        // Animaux d'élevage (12/12/2026) : signaler ce qu'on voit, faire avancer les transferts de l'équipe.
+        OutlinedButton(onClick = modele::ouvrirAnimaux, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)) {
+            Icon(IconeAnimaux, contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Animaux d'élevage")
+        }
 
         // Ce qui attend d'être envoyé est toujours sous les yeux, pas dans un sous-menu.
         if (enAttente > 0 || refusees > 0) {

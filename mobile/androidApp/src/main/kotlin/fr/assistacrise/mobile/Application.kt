@@ -200,8 +200,10 @@ class Application : android.app.Application() {
     }
     val points by lazy { fr.assistacrise.mobile.donnees.DepotPoints(api, magasin) }
     val pointsEau by lazy { fr.assistacrise.mobile.donnees.DepotPointsEau(api, magasin, file) { UUID.randomUUID().toString() } }
+    /** Animaux d'élevage (12/12/2026) : signalements et transferts de mon équipe. */
+    val animaux by lazy { fr.assistacrise.mobile.donnees.DepotAnimaux(api, magasin, file, { session.compte.value?.id }) { UUID.randomUUID().toString() } }
     val cartes by lazy { CartesHorsLigne(this) }
-    val synchro by lazy { Synchronisation(api, file, depot, equipes, dossiers, radio, degats, terrain, "Android ${android.os.Build.MODEL}", pointsEau) }
+    val synchro by lazy { Synchronisation(api, file, depot, equipes, dossiers, radio, degats, terrain, "Android ${android.os.Build.MODEL}", pointsEau, animaux) }
     val lien by lazy { IndicateurLien() }
     val reseau by lazy { ObservateurReseau(this) }
     val notifications by lazy { DepotNotifications(api, magasin) { UUID.randomUUID().toString() } }
@@ -284,6 +286,7 @@ class Application : android.app.Application() {
         terrain.restaurer()
         points.restaurer()
         pointsEau.restaurer()
+        animaux.restaurer()
         carteTerrain.restaurer()
         messagerieRadio.restaurer()
         if (Poste.pilotage) {

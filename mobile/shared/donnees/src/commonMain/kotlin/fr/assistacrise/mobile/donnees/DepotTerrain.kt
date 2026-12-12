@@ -72,13 +72,19 @@ class DepotTerrain(
         val maj = _journal.value.map { e ->
             val a = actions[e.action]
             when {
-                e.etat == RECU || e.etat == REFUSE -> e
+                e.etat == RECU || e.etat == REFUSE || e.etat == RECU_RADIO -> e
                 a == null -> e.copy(etat = RECU)
                 a.etat == EtatAction.REFUSEE -> e.copy(etat = REFUSE, erreur = a.erreur)
                 a.parRadio -> e.copy(etat = RADIO, protocole = a.radio)
                 else -> e
             }
         }
+        if (maj != _journal.value) garder(maj)
+    }
+
+    /** Le serveur a accusé ces actions par radio (« ✓ A-ident ») : reçues, sans attendre le réseau. */
+    suspend fun noterAccuseRadio(actions: Set<String>) {
+        val maj = _journal.value.map { if (it.action in actions && it.etat != RECU && it.etat != REFUSE) it.copy(etat = RECU_RADIO) else it }
         if (maj != _journal.value) garder(maj)
     }
 
@@ -93,6 +99,8 @@ class DepotTerrain(
         const val EN_FILE = "EN_FILE"
         const val RADIO = "RADIO"
         const val RECU = "RECU"
+        /** Reçu par le serveur, accusé sur la radio (12/12/2026). */
+        const val RECU_RADIO = "RECU_RADIO"
         const val REFUSE = "REFUSE"
         private const val FICHIER = "terrain"
         private const val MAX = 30

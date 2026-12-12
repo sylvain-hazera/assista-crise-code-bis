@@ -1,0 +1,136 @@
+<div class="titre">
+  <h1><span class="material-icons" aria-hidden="true">pets</span> Animaux d'élevage</h1>
+</div>
+
+<nav class="volets" role="tablist">
+  <button type="button" role="tab" [class.actif]="volet() === 'signaler'" (click)="choisirVolet('signaler')">Signaler</button>
+  <button type="button" role="tab" [class.actif]="volet() === 'transferts'" (click)="choisirVolet('transferts')">Mes transferts</button>
+</nav>
+
+@if (message()) { <p class="info" role="status">{{ message() }}</p> }
+@if (erreur()) { <p class="erreur" role="alert">{{ erreur() }}</p> }
+
+@if (volet() === 'signaler') {
+  @if (positionRefusee()) {
+    <p class="erreur" role="alert">
+      La position du téléphone n'est pas autorisée : placez le lieu sur la carte, ou autorisez-la dans les réglages
+      (sur iPhone : Réglages &gt; Confidentialité &gt; Service de localisation).
+    </p>
+  }
+  <section class="bloc">
+    <h2>Quoi ?</h2>
+    <div class="types">
+      @for (t of types; track t.code) {
+        <button type="button" class="type" [class.choisi]="type === t.code" (click)="type = t.code">
+          <span class="material-icons" aria-hidden="true">{{ t.icone }}</span> {{ t.libelle }}
+        </button>
+      }
+    </div>
+    <label class="champ">Espèce
+      <select [(ngModel)]="espece">
+        <option value="" disabled>— Choisir —</option>
+        @for (e of especes(); track e.code) { <option [value]="e.code">{{ e.libelle }}</option> }
+      </select>
+    </label>
+    <label class="champ">Combien ? <input type="number" min="1" inputmode="numeric" [(ngModel)]="nombre"></label>
+    @if (crises().length > 1) {
+      <label class="champ">Crise
+        <select [(ngModel)]="crise">
+          <option [ngValue]="null">— Aucune —</option>
+          @for (c of crises(); track c.id) { <option [ngValue]="c.id">{{ c.nom }}</option> }
+        </select>
+      </label>
+    }
+    <label class="champ">Commentaire
+      <textarea rows="3" maxlength="1000" [(ngModel)]="commentaire" placeholder="Sur la route, près du pont ; marques, couleur…"></textarea>
+    </label>
+  </section>
+
+  <section class="bloc">
+    <h2>Où ?</h2>
+    @if (endroit(); as e) {
+      <p class="discret">{{ lieu ? 'Position choisie sur la carte' : 'Position du téléphone' }} :
+        {{ e.latitude.toFixed(5) }}, {{ e.longitude.toFixed(5) }}</p>
+    } @else {
+      <p class="discret">Localisation en cours…</p>
+    }
+    <button type="button" class="secondaire" (click)="ajuster = !ajuster">{{ ajuster ? 'Masquer la carte' : 'Ajuster sur la carte' }}</button>
+    @if (ajuster) {
+      <app-point-picker [latitude]="endroit()?.latitude ?? null" [longitude]="endroit()?.longitude ?? null" [zoom]="15"
+                        (positionChange)="deplacer($event)"></app-point-picker>
+    }
+  </section>
+
+  <label class="secondaire photo">
+    <input type="file" accept="image/*" capture="environment" (change)="choisirPhoto($event)">
+    <span class="material-icons" aria-hidden="true">photo_camera</span>
+    {{ photo ? 'Photo prise (la reprendre)' : 'Prendre une photo' }}
+  </label>
+  <button type="button" class="principal grand" [disabled]="!peutSignaler()" (click)="signaler()">
+    {{ envoi() ? 'Envoi…' : 'Envoyer le signalement' }}
+  </button>
+}
+
+@if (volet() === 'transferts') {
+  @if (transfertsHorsLigne(); as le) {
+    <p class="hors">Sans réseau : liste enregistrée le {{ le | date:'d MMM à HH:mm' }}.</p>
+  }
+  <button type="button" class="secondaire" (click)="chargerTransferts()"><span class="material-icons" aria-hidden="true">refresh</span> Actualiser</button>
+  @for (t of transferts(); track t.id) {
+    <article class="bloc transfert" [attr.data-statut]="t.statut">
+      <h2>{{ t.lot_resume.nom || t.lot_resume.espece_libelle }} <small>· {{ t.statut_libelle }}</small></h2>
+      <p>{{ t.tetes_prevues }} tête(s) · {{ t.sens_libelle }} → <strong>{{ t.accueil_nom || t.destination_libre || 'chez le détenteur' }}</strong></p>
+      <p class="discret">
+        Chez {{ t.lot_resume.detenteur_nom || 'détenteur inconnu' }}@if (t.lot_resume.lieu_dit) { , {{ t.lot_resume.lieu_dit }} }
+        @if (t.lot_resume.detenteur_telephone) { · <a [href]="'tel:' + t.lot_resume.detenteur_telephone">{{ t.lot_resume.detenteur_telephone }}</a> }
+        · <a [href]="'https://www.openstreetmap.org/?mlat=' + t.lot_resume.latitude + '&mlon=' + t.lot_resume.longitude + '#map=16/' + t.lot_resume.latitude + '/' + t.lot_resume.longitude"
+             target="_blank" rel="noopener">y aller</a>
+      </p>
+      @if (t.tetes_chargees != null) { <p class="discret">{{ t.tetes_chargees }} chargée(s)@if (t.remis_par) { , remises par {{ t.remis_par }} }</p> }
+      @if (t.statut === 'ARRIVE' && ecart(t) > 0) { <p class="erreur">Il manque {{ ecart(t) }} tête(s) par rapport au chargement.</p> }
+      @if (suivante(t); as etape) {
+        @if (etape === 'CHARGE' || etape === 'ARRIVE') {
+          <label class="champ">Têtes {{ etape === 'CHARGE' ? 'chargées' : 'arrivées' }} (comptées)
+            <input type="number" min="0" inputmode="numeric" [ngModel]="valeurTetes(t)" (ngModelChange)="tetes[t.id] = $event"></label>
+          <label class="champ">{{ etape === 'CHARGE' ? 'Remis par' : 'Reçu par' }}
+            <input type="text" [(ngModel)]="personnes[t.id]" autocomplete="name"></label>
+        }
+        <button type="button" class="principal grand" [disabled]="occupe() === t.id" (click)="avancer(t, etape)">
+          {{ libelleEtape[etape] }}
+        </button>
+      }
+    </article>
+  } @empty {
+    <p class="discret">Aucun transfert confié à vos équipes.</p>
+  }
+
+  <!-- Mes livraisons (12/12/2026) : les rotations de noria de mon équipe — eau, gazole, fourrage. -->
+  <h2 class="sous-titre"><span class="material-icons" aria-hidden="true">local_shipping</span> Mes livraisons</h2>
+  @for (l of livraisons(); track l.id) {
+    <article class="bloc transfert" [attr.data-statut]="l.statut === 'EN_ROUTE' ? 'EN_ROUTE' : 'PREVU'">
+      <h2>{{ l.nature_libelle }}@if (l.quantite) { · {{ l.quantite }} {{ unite(l.nature) }} } <small>· {{ l.statut_libelle }}</small></h2>
+      <p>→ <strong>{{ l.lot_resume.nom || l.lot_resume.espece_libelle }}</strong>, chez {{ l.lot_resume.detenteur_nom || 'détenteur inconnu' }}
+        @if (l.lot_resume.lieu_dit) { , {{ l.lot_resume.lieu_dit }} }</p>
+      @if (l.lot_resume.eau_potable_requise && l.nature === 'EAU') { <p class="erreur">Eau potable requise.</p> }
+      <p class="discret">
+        @if (l.provenance) { Remplissage : {{ l.provenance }} · }
+        @if (l.prevue_pour) { prévue {{ l.prevue_pour | date:'d MMM à HH:mm' }} · }
+        @if (l.lot_resume.detenteur_telephone) { <a [href]="'tel:' + l.lot_resume.detenteur_telephone">{{ l.lot_resume.detenteur_telephone }}</a> · }
+        <a [href]="'https://www.openstreetmap.org/?mlat=' + l.lot_resume.latitude + '&mlon=' + l.lot_resume.longitude + '#map=16/' + l.lot_resume.latitude + '/' + l.lot_resume.longitude"
+           target="_blank" rel="noopener">y aller</a>
+      </p>
+      @if (etapeLivraison(l); as etape) {
+        @if (etape === 'LIVREE') {
+          <label class="champ">Quantité livrée ({{ unite(l.nature) || 'nombre' }})
+            <input type="number" min="0" inputmode="decimal" [ngModel]="quantites[l.id] ?? l.quantite" (ngModelChange)="quantites[l.id] = $event"></label>
+          <label class="champ">Reçu par <input type="text" [(ngModel)]="recusPar[l.id]" autocomplete="name"></label>
+        }
+        <button type="button" class="principal grand" [disabled]="occupe() === l.id" (click)="avancerLivraison(l, etape)">
+          {{ libelleEtapeLivraison[etape] }}
+        </button>
+      }
+    </article>
+  } @empty {
+    <p class="discret">Aucune livraison confiée à vos équipes.</p>
+  }
+}

@@ -76,6 +76,8 @@ enum class Ecran {
     NOTIFICATIONS, NOTIFICATION, DISPONIBILITES, FICHE, INTERVENTIONS, DOSSIER,
     SCANNER, VERDICT, MOBILISATIONS, MON_COMPTE, DEGATS, RADIO_AVANCEE, RADIO_CONVERSATION, PREPARER_RADIO,
     MANIFESTATIONS, VEILLE, RELEVE,
+    /** Animaux d'élevage (12/12/2026) : signaler, et mes transferts. */
+    ANIMAUX,
 }
 
 /** Les périodes proposées par « Mon relevé » dans l'application (28/11/2026). */
@@ -623,6 +625,7 @@ class ModeleApplication(private val app: Application) : ViewModel() {
                 app.equipes.toutEffacer()
                 app.terrain.toutEffacer()
                 app.points.toutEffacer(); app.pointsEau.toutEffacer(); app.carteTerrain.toutEffacer()
+                app.animaux.toutEffacer(app.file.actions.value)
                 app.citoyen.toutEffacer()
                 app.alertes.toutRetirer()
                 app.veille.toutEffacer()
@@ -697,6 +700,7 @@ class ModeleApplication(private val app: Application) : ViewModel() {
             app.suivi.toutEffacer()
             app.terrain.toutEffacer()
             app.points.toutEffacer(); app.pointsEau.toutEffacer(); app.carteTerrain.toutEffacer()
+            app.animaux.toutEffacer(app.file.actions.value)
             app.messagerieRadio.toutEffacer()
             app.itineraire.oublier()
             app.citoyen.toutEffacer()
@@ -2148,6 +2152,94 @@ class ModeleApplication(private val app: Application) : ViewModel() {
     }
 
     fun effacerSecteurDegats() { viewModelScope.launch { app.degats.effacerSecteur() } }
+
+    // ── Animaux d'élevage (12/12/2026) ──────────────────────────────────────────────────────
+
+    val referenceAnimaux = app.animaux.reference
+    /** Les voyages à l'écran, avec par-dessus les étapes encore en file. */
+    val transfertsAnimaux: StateFlow<List<fr.assistacrise.mobile.domaine.TransfertAffiche>> =
+        combine(app.animaux.transferts, app.file.actions) { _, _ -> app.animaux.transfertsAffiches() }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    /** Les rotations de noria à l'écran (12/12/2026 soir), étapes en file comprises. */
+    val livraisonsAnimaux: StateFlow<List<fr.assistacrise.mobile.domaine.LivraisonAffichee>> =
+        combine(app.animaux.livraisons, app.file.actions) { _, _ -> app.animaux.livraisonsAffichees() }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    var transfertsEnCours by mutableStateOf(false); private set
+    /** Le serveur n'a pas répondu : la liste est celle gardée sur le téléphone. */
+    var transfertsHorsLigne by mutableStateOf(false); private set
+
+    fun ouvrirAnimaux() {
+        aller(Ecran.ANIMAUX)
+        viewModelScope.launch { app.animaux.chargerReference() }
+        rafraichirTransferts()
+    }
+
+    fun rafraichirTransferts() {
+        transfertsEnCours = true
+        viewModelScope.launch {
+            when (val r = app.animaux.rafraichirTransferts()) {
+                is Reponse.Ok -> transfertsHorsLigne = false
+                is Reponse.Refus -> { transfertsHorsLigne = false; message = r.message }
+                is Reponse.Injoignable -> transfertsHorsLigne = true
+            }
+            // Un serveur sans les livraisons (404) n'est pas une erreur à montrer.
+            (app.animaux.rafraichirLivraisons() as? Reponse.Refus)?.takeIf { it.code != 404 }?.let { message = it.message }
+            transfertsEnCours = false
+        }
+    }
+
+    /**
+     * Un signalement d'animaux : en file avec sa photo. Comme pour un dépôt, la position n'est
+     * pas inscrite dans l'image : elle voyage dans le formulaire, où le serveur la protège.
+     */
+    fun signalerAnimaux(signalement: fr.assistacrise.mobile.domaine.SignalementAnimaux, libelle: String,
+                        photo: java.io.File?, apres: () -> Unit) {
+        photoEnCours = true
+        viewModelScope.launch {
+            val octets = photo?.let { prise ->
+                (Photographe.preparer(prise, null, "", BuildConfig.VERSION_NAME)?.first)
+                    .also { if (it == null) message = "La photo n'a pas pu être lue : elle n'est pas jointe." }
+            }
+            // L'équipe dont le canal radio portera le signalement si les données manquent.
+            app.animaux.signaler(signalement.copy(equipe = signalement.equipe ?: equipes.value.firstOrNull()?.id), octets, libelle)
+            photoEnCours = false
+            verrouSynchro.withLock { app.synchro.envoyerLaFile(force = true) }
+            val enFile = file.value.firstOrNull { it.genre == ActionEnAttente.GENRE_SIGNALEMENT_ANIMAUX && it.cible == signalement.id }
+            message = when {
+                enFile == null -> "Signalement envoyé à la cellule de crise."
+                enFile.parRadio -> "Pas de réseau : signalement parti par la radio de l'équipe" +
+                    (if (octets != null) ", sans la photo" else "") + ". Il repartira par les données dès que possible, sans doublon."
+                else -> "Signalement gardé sur ce téléphone : il partira dès que le réseau reviendra."
+            }
+            apres()
+        }
+    }
+
+    /** Une étape d'une rotation de noria (en route, livrée) : en file, puis au serveur. */
+    fun avancerLivraison(livraison: fr.assistacrise.mobile.domaine.LivraisonAnimaux,
+                         statut: fr.assistacrise.mobile.domaine.StatutLivraison, quantite: Double?, personne: String) {
+        viewModelScope.launch {
+            val nature = livraison.natureLibelle.ifBlank { null } ?: livraison.nature
+            app.animaux.avancerLivraison(livraison.id, statut, quantite, personne, "Livraison ($nature) : ${statut.libelle.lowercase()}")
+            verrouSynchro.withLock { app.synchro.envoyerLaFile(force = true) }
+            if (file.value.any { it.genre == ActionEnAttente.GENRE_AVANCEMENT_LIVRAISON && it.cible == livraison.id && it.etat == EtatAction.EN_ATTENTE }) {
+                message = "Étape gardée sur ce téléphone : elle partira dès que le réseau reviendra."
+            }
+        }
+    }
+
+    /** Une étape d'un voyage (chargé, en route, arrivé) : en file, puis au serveur. */
+    fun avancerTransfert(transfert: fr.assistacrise.mobile.domaine.TransfertAnimaux,
+                         statut: fr.assistacrise.mobile.domaine.StatutTransfert, tetes: Int?, personne: String) {
+        viewModelScope.launch {
+            val lot = transfert.lotResume?.especeLibelle?.ifBlank { null } ?: "animaux"
+            app.animaux.avancer(transfert.id, statut, tetes, personne, "Transfert ($lot) : ${statut.libelle.lowercase()}")
+            verrouSynchro.withLock { app.synchro.envoyerLaFile(force = true) }
+            if (file.value.any { it.genre == ActionEnAttente.GENRE_AVANCEMENT_TRANSFERT && it.cible == transfert.id && it.etat == EtatAction.EN_ATTENTE }) {
+                message = "Étape gardée sur ce téléphone : elle partira dès que le réseau reviendra."
+            }
+        }
+    }
 
     /**
      * Un constat fini : il part en file avec ses photos (chacune réduite, datée, située, scellée,

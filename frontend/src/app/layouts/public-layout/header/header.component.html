@@ -56,6 +56,9 @@
           <a class="quick-link quick-link-dossier" routerLink="/settings" [queryParams]="{tab: 'dossier'}" (click)="closeAllMenus()" title="Mon dossier">
             <span class="material-icons">folder_shared</span>
           </a>
+          <a class="quick-link quick-link-animaux" routerLink="/settings" [queryParams]="{tab: 'animaux'}" (click)="closeAllMenus()" title="Mes animaux d'élevage">
+            <span class="material-icons">pets</span>
+          </a>
           @if (myTeamId) {
             <a class="quick-link quick-link-team" [routerLink]="['/mon-equipe', myTeamId]" (click)="closeAllMenus()" title="Mon équipe">
               <span class="material-icons">groups</span>
@@ -234,6 +237,10 @@
       <a class="mobile-quick-link quick-link-dossier" routerLink="/settings" [queryParams]="{tab: 'dossier'}" (click)="closeAllMenus()">
         <span class="material-icons">folder_shared</span>
         Mon dossier
+      </a>
+      <a class="mobile-quick-link quick-link-animaux" routerLink="/settings" [queryParams]="{tab: 'animaux'}" (click)="closeAllMenus()">
+        <span class="material-icons">pets</span>
+        Mes animaux d'élevage
       </a>
       @if (myTeamId) {
         <!-- « Mes équipes » au pluriel et sans identifiant : on appartient souvent à

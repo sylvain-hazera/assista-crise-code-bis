@@ -5,6 +5,7 @@ from django.db import transaction
 import csv
 from pathlib import Path
 
+from core import elevage
 from core.models import Crisis, Request, Offer, Information
 
 class Command(BaseCommand):
@@ -36,6 +37,7 @@ class Command(BaseCommand):
 
     def export_crise_to_csv(self, crise, demandes, offres, informations):
         """Exporte un résumé (jamais les coordonnées des personnes) de la crise supprimée."""
+        self.stdout.write(f"Lots d'animaux retirés depuis plus d'un an effacés : {elevage.purger_lots_inactifs()}")
         csv_path = self.get_archive_path()
         file_exists = csv_path.exists()
 
@@ -118,6 +120,10 @@ class Command(BaseCommand):
 
                 del_i, _ = informations.delete()
                 total_infos += del_i
+
+                # Animaux d'élevage : voyages, ordres et signalements ; le registre des lots reste.
+                animaux = elevage.purger_crise(crise)
+                self.stdout.write(f"   animaux d'élevage : {animaux}")
 
                 crise.donnees_habitants_purgees_le = timezone.now()
                 crise.save(update_fields=["donnees_habitants_purgees_le"])

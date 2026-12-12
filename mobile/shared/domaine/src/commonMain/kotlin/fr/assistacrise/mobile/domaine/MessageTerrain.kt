@@ -33,6 +33,9 @@ enum class TypeMessageTerrain(
     /** Un besoin relevé sur place (27/11/2026) : « EVAC·A·EQ 45.50000,4.60000 3 chevaux ». Le PC
      * en fait une demande, rapprochée de l'équipe la plus spécialisée. Voir [Classement.besoin]. */
     BESOIN("BES", "Besoin relevé sur le terrain", demandeTexte = true, texteObligatoire = true, questionTexte = "Quelques mots (facultatif)"),
+    /** Des animaux d'élevage vus sur place (12/12/2026) : « DV·EQ 3 48.19000,-3.98000 note ». Le
+     * serveur en fait un signalement d'animaux. Voir [MessageAnimaux]. */
+    ANIMAUX("ANI", "Animaux d'élevage signalés", demandeTexte = true, texteObligatoire = true, questionTexte = "Quelques mots (facultatif)"),
 }
 
 /** Ce qui part au serveur (et, faute de réseau, sur le canal radio de l'équipe). */

@@ -186,8 +186,18 @@ from .views_cellule import (  # noqa: E402
     ActionCelluleViewSet, ChronologieViewSet, DecisionCelluleViewSet, PointSituationViewSet, ReleveCelluleViewSet, RetexViewSet,
 )
 
+from .views_elevage import (
+    AccueilAnimauxViewSet, LivraisonAnimauxViewSet, LotAnimauxViewSet, OrdreAnimauxViewSet, ReponseOrdreView,
+    SignalementAnimauxViewSet, SyntheseAnimauxView, TransfertAnimauxViewSet,
+)
 router = DefaultRouter()
 # Cellule de crise dans le pilotage : décisions, actions, relève (23/11/2026).
+router.register(r'animaux/lots', LotAnimauxViewSet, basename='animaux-lot')
+router.register(r'animaux/accueils', AccueilAnimauxViewSet, basename='animaux-accueil')
+router.register(r'animaux/transferts', TransfertAnimauxViewSet, basename='animaux-transfert')
+router.register(r'animaux/livraisons', LivraisonAnimauxViewSet, basename='animaux-livraison')
+router.register(r'animaux/signalements', SignalementAnimauxViewSet, basename='animaux-signalement')
+router.register(r'animaux/ordres', OrdreAnimauxViewSet, basename='animaux-ordre')
 router.register(r'cellule/decisions', DecisionCelluleViewSet, basename='cellule-decision')
 router.register(r'cellule/actions', ActionCelluleViewSet, basename='cellule-action')
 router.register(r'cellule/releves', ReleveCelluleViewSet, basename='cellule-releve')
@@ -678,6 +688,8 @@ urlpatterns = [
     path('dossier-pcs/georisques/rapport/', RapportGeorisquesView.as_view(), name='dossier_pcs_georisques_rapport'),
     path('rapports/recevoir/<str:jeton>/', RecevoirRapportView.as_view(), name='rapport_recevoir'),
     path('formulaires-terrain-types/', TypesQuestionView.as_view(), name='formulaires_terrain_types'),
+    path('animaux/reponse-ordre/', ReponseOrdreView.as_view(), name='animaux-reponse-ordre'),
+    path('animaux/synthese/', SyntheseAnimauxView.as_view(), name='animaux-synthese'),
     path('point-de-situation/', PointDeSituationView.as_view(), name='point_de_situation'),
     path('synthese-communes/', SyntheseCommunesView.as_view(), name='synthese_communes'),
     path('demarrage-pcs/', DemarragePCSView.as_view(), name='demarrage_pcs'),

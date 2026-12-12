@@ -3361,6 +3361,89 @@ appeler (annuaire), quoi faire (3 fiches réflexes adaptées), où accueillir (u
 capacité), comment prévenir (un moyen d'alerte), l'avoir essayé (un exercice). Rien ne se coche
 à la main. Le bandeau « plan incomplet » y renvoie.
 
+### 5.15 Animaux d'élevage, du champ au retour (12/12/2026)
+
+Le circuit complet d'un troupeau, partout sous l'icône `pets` et le libellé « Animaux d'élevage ».
+Règles dans `core/elevage.py`, API dans `core/views_elevage.py` (`/api/animaux/...`), tests dans
+`core/tests/elevage/`.
+
+**Décisions de Sylvain.** Déclarent : le détenteur, la mairie pour lui, un intervenant sur le
+terrain. Le registre est **permanent** (aussi hors crise), avec une relance annuelle. Toutes les
+espèces d'élevage sont prises en compte.
+
+**Les objets.**
+
+| Objet | Rôle |
+|---|---|
+| `LotAnimaux` | Un troupeau, à un endroit, chez un détenteur : espèce, têtes, parcelle, autonomie d'évacuation, besoins en eau et nourriture. Coordonnées et identifiants chiffrés, jamais de SQL dessus. |
+| `AccueilAnimaux` | Un pré, des box ou une stabulation, avec la capacité **par espèce**. Proposé par un particulier (non validé) ou préparé par la collectivité (validé d'office, ou créé par un point opérationnel de type `ACCUEIL_ANIMAUX`). Seul un accueil validé reçoit des transferts. |
+| `OrdreEvacuationAnimaux` + `LotOrdreAnimaux` | Un ordre PRÉPARER / ÉVACUER / RETOUR sur une crise. Il vise une zone, un polygone, des lots désignés ou, par défaut, les communes de la crise. Chaque lot visé a sa ligne : prévenu quand, par quel canal, réponse. |
+| `TransfertAnimaux` | Un voyage d'une partie d'un lot, ALLER ou RETOUR : PRÉVU → CHARGÉ (têtes, « remis par ») → EN ROUTE → ARRIVÉ (têtes, « reçu par »). L'écart chargé/arrivé se voit. Un voyage chargé ne s'annule pas. |
+| `SignalementAnimaux` | Animaux en liberté, morts, blessés, ou troupeau inconnu, vus sur le terrain ; rapprochés des lots de la même espèce à moins de 5 km. |
+
+**Rien n'est saisi deux fois.** Les têtes sur place, en route, accueillies et revenues se
+déduisent des transferts (`elevage.effectifs`). L'état du lot suit (`recalculer_etat`), sauf
+« mis à l'abri », qui se déclare.
+
+**Ce qui passe par l'existant.**
+- Les demandes d'eau et de nourriture, d'aide à l'évacuation et de soins sont des `Request`
+  classées « quoi + pour qui » (NOUR / EVAC / SOIN + ANIMAUX + catégorie). Elles sont rattachées
+  au lot (`Request.lot_animaux`) et routées comme toute demande, vers l'équipe la plus
+  spécialisée.
+- L'espèce se replie sur `CategorieAnimaux` (`CATEGORIE_PAR_ESPECE`).
+- La demande de ravitaillement est préremplie avec les besoins du lot. Sans valeur du
+  détenteur, elle prend un ordre de grandeur par tête (`BESOINS_PAR_TETE`).
+- « J'ai besoin d'aide » en réponse à un ordre ouvre la demande d'évacuation.
+
+**Visibilité.** C'est celle de toute donnée localisée (`zone_scoping`). Le citoyen ne voit que
+ses lots, la mairie ceux de son périmètre, et les services de l'État toute la crise.
+
+**Points ajoutés au besoin exprimé.**
+- **Animaux divagants :** signalés et rapprochés des lots.
+- **Morts :** comptés, et une demande d'enlèvement peut être ouverte. L'annuaire PCS gagne
+  les catégories DDPP, vétérinaire, GDS et équarrissage.
+- **Mélange sanitaire :** une alerte quand deux élevages d'une même espèce partagent un accueil
+  (`occupation().melanges`).
+- **Remise signée :** au chargement et à l'arrivée.
+- **Non évacuables :** suivi de la mise à l'abri sur place (électricité, ventilation, eau,
+  traite).
+- **Import des élevages classés :** les élevages ICPE deviennent des lots « à confirmer », avec
+  l'effectif autorisé (`importer_elevages_icpe`).
+- **Point de situation :** une rubrique « Animaux d'élevage » et le décompte des voyages pour
+  l'indemnisation.
+
+**Maintien sur place et norias.** Ce point vient d'un retour de terrain à Châteauneuf-du-Faou,
+pendant la tempête. Un élevage porcin qu'on ne déplace pas tient par un groupe électrogène,
+donc par du gazole, et par de l'eau potable, apportés par des rotations de camions-citernes.
+- **Sur le lot :** on renseigne l'état de l'électricité, la puissance et la consommation du
+  groupe, les capacités et le stock relevé des cuves de gazole et d'eau, et si l'eau potable est
+  obligatoire.
+- **Autonomie (`elevage.autonomie`) :** le calcul part du dernier relevé, retire la
+  consommation (pour l'eau, les besoins de l'espèce pour les têtes sur place) et ajoute les
+  livraisons arrivées depuis. Il donne les heures restantes et l'heure où la cuve sera vide.
+  - « BAS » : sous 12 h (`SEUIL_AUTONOMIE_H`), car une rotation de citerne prend 4 à 6 h.
+  - « CRITIQUE » : sous 6 h, ou courant coupé sans groupe.
+- **Rotations (`LivraisonAnimaux`) :** une par camion, pour de l'eau, du gazole, du fourrage, de
+  l'aliment ou la pose d'un groupe. On note la quantité, la provenance, l'équipe ou la citerne
+  proposée (offres « Cuve » eau ou carburant), et le statut prévue → en route → livrée (quantité
+  livrée, « reçu par »). La livraison d'un groupe bascule l'élevage sur groupe.
+- **Demande de groupe :** c'est une demande « Matériel », instruite par l'équipe matériel.
+- **Synthèse :** la liste `maintenus` donne les élevages du plus pressé au moins pressé. Le point
+  de situation compte les rotations et les litres d'eau et de gazole livrés.
+
+**Radio `⚑ANI`.** Le message suit la forme
+« ⚑ANI mission.auteur.ident DV·EQ 3 48.19000,-3.98000 note ». Le premier code donne le type :
+DV pour des animaux divagants, MO pour des morts, BL pour des blessés, TR pour un troupeau. Le
+second donne l'espèce, sur deux lettres. Le message devient un signalement
+(`messages_terrain.signalement_animaux`).
+
+**RGPD.**
+- À la purge d'une crise close (`cleanup_crises`), ses voyages, ordres et signalements partent.
+  Les lots restent au registre, détachés de la crise et remis « en place ».
+- Un lot retiré du registre est effacé au bout d'un an.
+- La relance annuelle (`manage.py relancer_eleveurs`, `scripts/114/relancer-eleveurs.sh`, une
+  fois par jour) touche chaque détenteur au plus une fois par an.
+
 ### 6.1 Rôles, zone DEMO et gardes
 
 `AuthService` garde la session (JWT d'accès + refresh, utilisateur) dans `localStorage`. Le

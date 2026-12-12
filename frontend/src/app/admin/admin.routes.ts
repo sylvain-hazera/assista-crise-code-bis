@@ -73,6 +73,8 @@ export const ADMIN_ROUTES: Routes = [
   { path: 'pcs-astreinte', loadComponent: () => import('./pcs-liste/pcs-liste.component').then(m => m.PcsListeComponent), canActivate: [institutionalEffectiveGuard], data: { paragraphe: 'astreinte' } },
   { path: 'pcs-fiches', loadComponent: () => import('./pcs-fiches/pcs-fiches.component').then(m => m.PcsFichesComponent), canActivate: [institutionalEffectiveGuard] },
   { path: 'points-eau', loadComponent: () => import('./points-eau/points-eau.component').then(m => m.PointsEauComponent), canActivate: [institutionalEffectiveGuard] },
+  // Animaux d'élevage (12/12/2026) : registre, lieux d'accueil, pilotage de crise.
+  { path: 'animaux-elevage', loadComponent: () => import('./animaux-elevage/animaux-elevage.component').then(m => m.AnimauxElevageComponent), canActivate: [institutionalEffectiveGuard] },
   { path: 'sites-sensibles', loadComponent: () => import('./sites-sensibles/sites-sensibles.component').then(m => m.SitesSensiblesComponent), canActivate: [institutionalEffectiveGuard] },
   { path: 'competences', loadComponent: () => import('./competences/competences.component').then(m => m.CompetencesComponent), canActivate: [institutionalEffectiveGuard] },
   // Gestion des membres d'une association agréée de sécurité civile : annuaire, recrutement,

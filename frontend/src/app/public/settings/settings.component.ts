@@ -38,12 +38,13 @@ import {
 import { TelephonePipe } from '../../shared/pipes/telephone.pipe';
 
 import { AbonnementAlertesComponent } from '../../shared/components/common/abonnement-alertes/abonnement-alertes.component';
+import { MesAnimauxComponent } from '../mes-animaux/mes-animaux.component';
 
 @Component({
   selector: 'app-settings',
   standalone: true,
   imports: [TelephonePipe, CommonModule, ReactiveFormsModule, FormsModule, RouterLink, AbonnementAlertesComponent,
-            MesJustificatifsComponent],
+            MesJustificatifsComponent, MesAnimauxComponent],
   templateUrl: './settings.component.html',
   styleUrls: ['./settings.component.scss']
 })
@@ -94,7 +95,7 @@ export class SettingsComponent implements OnInit {
   // sont ses missions ; un bénéficiaire, où en est sa démarche. Ni l'un ni l'autre n'ouvre cette
   // page pour relire son adresse email.
   activeTab: 'apercu' | 'profile' | 'password' | 'offer' | 'request' | 'crisis' | 'declaration'
-    | 'information' | 'dossier' | 'radio' | 'missions' | 'equipes' | 'justificatifs' = 'apercu';
+    | 'information' | 'dossier' | 'radio' | 'missions' | 'equipes' | 'justificatifs' | 'animaux' = 'apercu';
 
   allCrisis:  Crisis[]   = [];  filteredCrisis:  Crisis[]   = [];  isLoadingCrisis  = false;
   allOffers:  Offer[]   = [];  filteredOffers:  Offer[]   = [];  isLoadingOffers  = false;
@@ -198,7 +199,7 @@ export class SettingsComponent implements OnInit {
     // l'instance et ne relance pas ngOnInit.
     const validTabs: (typeof this.activeTab)[] = ['apercu', 'profile', 'password', 'offer',
       'request', 'crisis', 'declaration', 'information', 'dossier', 'radio', 'missions',
-      'equipes', 'justificatifs'];
+      'equipes', 'justificatifs', 'animaux'];
     this.route.queryParamMap.subscribe(params => {
       const requestedTab = params.get('tab');
       if (requestedTab && (validTabs as string[]).includes(requestedTab)) {
@@ -690,7 +691,7 @@ export class SettingsComponent implements OnInit {
   groupeOuvert: 'aide' | 'benevole' | 'compte' = 'aide';
 
   private groupeDe(tab: typeof this.activeTab): 'aide' | 'benevole' | 'compte' | null {
-    if (['request', 'dossier', 'declaration', 'information', 'crisis'].includes(tab)) {
+    if (['request', 'dossier', 'declaration', 'information', 'crisis', 'animaux'].includes(tab)) {
       return 'aide';
     }
     if (['offer', 'radio', 'missions', 'equipes'].includes(tab)) { return 'benevole'; }

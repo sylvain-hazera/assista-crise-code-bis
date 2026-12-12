@@ -266,4 +266,9 @@ export class HomeComponent implements OnInit {
     this.router.navigate([route]);
   }
 
+  /** L'onglet « Mes animaux » du compte (sans compte, la garde mène d'abord à la connexion). */
+  ouvrirMesAnimaux(): void {
+    this.router.navigate(['/settings'], { queryParams: { tab: 'animaux' } });
+  }
+
 }

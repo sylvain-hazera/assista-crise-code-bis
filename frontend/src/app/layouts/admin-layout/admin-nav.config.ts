@@ -195,6 +195,9 @@ export const NAV_ITEMS: NavItem[] = [
   { icon: 'domain', label: 'Sites sensibles', route: '/admin/sites-sensibles', groupe: 'preparation', sousGroupe: 'prep-connaitre' },
   // Points d'eau incendie (24/11/2026) : signalements terrain validés par la commune, base SDIS, OSM.
   { icon: 'fire_hydrant_alt', label: "Points d'eau incendie", route: '/admin/points-eau', groupe: 'preparation', sousGroupe: 'prep-connaitre' },
+  // Troupeaux déclarés, lieux d'accueil ; en crise, ordres d'évacuation et transferts (onglet
+  // « Pilotage de crise » de la même page : une seule entrée, les icônes du menu sont uniques).
+  { icon: 'pets', label: "Animaux d'élevage", route: '/admin/animaux-elevage', groupe: 'preparation', sousGroupe: 'prep-connaitre' },
   { icon: 'accessible', label: 'Personnes vulnérables', route: '/admin/personnes-vulnerables', groupe: 'preparation', sousGroupe: 'prep-connaitre', visibilite: 'registre-vulnerables' },
   // Ce que les associations organisent sur la commune, et ce qu'elle leur partage (core/partage_manifestation.py).
   { icon: 'festival', label: 'Manifestations sur ma commune', route: '/admin/manifestations-commune', groupe: 'preparation', sousGroupe: 'prep-organiser', visibilite: 'autorite-locale' },

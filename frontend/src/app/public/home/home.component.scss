@@ -557,6 +557,13 @@
 // la couleur d'un lien au milieu des boutons.
 a.btn.btn-appli { text-decoration: none; justify-content: center; box-sizing: border-box; }
 
+// Animaux d'élevage (12/12/2026) : même gabarit que les boutons QR, teinte verte des champs.
+.btn.btn-animaux {
+  display: inline-flex; align-items: center; gap: .4rem;
+  background: #15803d; color: #fff; border: 1px solid #166534;
+  .material-icons { font-size: 1.2rem; }
+}
+
 .qr-fond {
   position: fixed; inset: 0; z-index: 1200;
   display: flex; align-items: center; justify-content: center; padding: 1rem;

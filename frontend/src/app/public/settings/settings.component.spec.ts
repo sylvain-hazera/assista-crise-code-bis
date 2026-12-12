@@ -263,6 +263,14 @@ describe('SettingsComponent', () => {
       expect(component.groupeOuvert).toBe('compte');
     });
 
+    it("« Mes animaux d'élevage » est dans « J'ai besoin d'aide » (12/12/2026)", () => {
+      component.setActiveTab('radio');
+      component.setActiveTab('animaux');
+      expect(component.groupeOuvert).toBe('aide');
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('app-mes-animaux')).not.toBeNull();
+    });
+
     it('ne change rien pour la vue d\'ensemble, qui n\'appartient à aucun groupe', () => {
       component.setActiveTab('radio');
       component.setActiveTab('apercu');

@@ -27,6 +27,7 @@ class Synchronisation(
     /** Le nom de l'appareil, pour « entendu par » (un modèle de téléphone, rien de personnel). */
     private val appareil: String = "téléphone",
     private val pointsEau: DepotPointsEau? = null,
+    private val animaux: DepotAnimaux? = null,
 ) {
     /**
      * Envoie ce qui attend, puis relit ce qui a changé — pour que l'affichage repose sur ce
@@ -104,6 +105,27 @@ class Synchronisation(
                         else -> r
                     }
                 }
+                // Animaux d'élevage (12/12/2026) : le dépôt sait traduire, et garde la file sur un 404.
+                ActionEnAttente.GENRE_SIGNALEMENT_ANIMAUX -> when (val r = animaux?.envoyerSignalement(action)
+                    ?: Reponse.Refus(400, "Action inconnue de cette version de l'application.")) {
+                    is Reponse.Injoignable -> {
+                        // Pas de réseau : l'étiquette ⚑ANI part une fois sur le canal radio de
+                        // l'équipe, avec le même code ; l'action reste en file jusqu'à l'accusé
+                        // du serveur (radio) ou l'envoi par les données (12/12/2026).
+                        val equipe = animaux?.equipeDe(action)?.let { id -> equipes.equipes.value.firstOrNull { it.id == id } }
+                            ?: equipes.equipes.value.firstOrNull()
+                        val radioTexte = animaux?.etiquetteRadio(action)
+                        if (!action.parRadio && equipe != null && radioTexte != null) {
+                            radio?.envoyerAEquipe(equipe, radioTexte)?.let { protocole -> file.noterParRadio(action.id, protocole) }
+                        }
+                        r
+                    }
+                    else -> r
+                }
+                ActionEnAttente.GENRE_AVANCEMENT_TRANSFERT ->
+                    animaux?.envoyerAvancement(action) ?: Reponse.Refus(400, "Action inconnue de cette version de l'application.")
+                ActionEnAttente.GENRE_AVANCEMENT_LIVRAISON ->
+                    animaux?.envoyerAvancementLivraison(action) ?: Reponse.Refus(400, "Action inconnue de cette version de l'application.")
                 else -> Reponse.Refus(400, "Action inconnue de cette version de l'application.")
             }
         }
@@ -112,6 +134,18 @@ class Synchronisation(
         // Tout ce qui a été saisi dans le secteur embarqué est parti : il s'efface (décision du 20/11/2026).
         degats?.apresSynchronisation()
         return accusees
+    }
+
+    /**
+     * Le serveur a accusé par radio l'envoi de code [ident] (« ✓ A-ident ») : la file le retire
+     * (ou le garde pour la photo d'un signalement d'animaux), le journal le dit reçu.
+     *
+     * @return le nombre d'actions touchées.
+     */
+    suspend fun accuseDuServeur(ident: String): Int {
+        val touchees = file.accuseDuServeur(ident)
+        if (touchees.isNotEmpty()) terrain?.noterAccuseRadio(touchees.map { it.id }.toSet())
+        return touchees.size
     }
 
     private suspend fun envoyerPhotoSignalementPei(action: ActionEnAttente): Reponse<Unit> {

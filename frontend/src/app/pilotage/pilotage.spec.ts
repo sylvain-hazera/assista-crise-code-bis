@@ -147,9 +147,9 @@ describe('Poste de pilotage', () => {
     fixture.detectChanges();
     http.expectOne(`${api}/crises/`).flush([]);
     const onglets = Array.from(fixture.nativeElement.querySelectorAll('.rail a .libelle')).map((a: any) => a.textContent.trim());
-    expect(onglets).toEqual(['Situation', 'Cellule', 'Terrain', 'Centres', 'Eau', 'Décisions', 'Carte', 'Dossiers', 'Standard', 'Alertes']);
+    expect(onglets).toEqual(['Situation', 'Cellule', 'Terrain', 'Centres', 'Eau', 'Animaux', 'Décisions', 'Carte', 'Dossiers', 'Standard', 'Alertes']);
     expect(fixture.nativeElement.querySelector('a.administration')).not.toBeNull();
-    expect(PILOTAGE_ROUTES.map(r => r.path)).toEqual(['', 'situation', 'cellule', 'carte', 'dossiers', 'point', 'decisions', 'centres', 'centres/:id', 'eau', 'terrain', 'alertes']);
+    expect(PILOTAGE_ROUTES.map(r => r.path)).toEqual(['', 'situation', 'cellule', 'carte', 'dossiers', 'point', 'decisions', 'centres', 'centres/:id', 'eau', 'animaux', 'terrain', 'alertes']);
     fixture.destroy();
   });
 
@@ -338,7 +338,7 @@ describe('Poste de pilotage', () => {
     expect(layout.secondaireActif()).toBeFalse();
     layout.plusOuvert = true;
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelectorAll('.menu-plus a').length).toBe(6);
+    expect(fixture.nativeElement.querySelectorAll('.menu-plus a').length).toBe(7);
     fixture.nativeElement.querySelector('.voile-plus').click();
     expect(layout.plusOuvert).toBeFalse();
     fixture.destroy();

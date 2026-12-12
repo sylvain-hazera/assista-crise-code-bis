@@ -23161,6 +23161,10 @@ class MessageCanalMeshCoreViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelV
             from .crises_radio import declaration_entendue
             declaration_entendue(message, institution_passerelle=getattr(self.request.user, "institution", None))
             terrain = depuis_radio(message.contenu, "MESHCORE")
+            # Accusé du serveur « ✓ A-ident » sur le même canal (12/12/2026) : l'envoyeur sait
+            # que c'est arrivé, sinon il renverra par les données (dédoublonné par ce code).
+            from .messages_terrain import accuser_par_radio
+            accuser_par_radio(message, terrain, MessageCanalMeshCore)
             # Rangé dans la messagerie interne (23/11/2026) : équipe, cellule ou pot commun.
             ranger_message_canal(message, "MESHCORE", terrain=terrain,
                                  recu_par=[getattr(self.request.user, "username", "") or "passerelle"])
@@ -24156,6 +24160,10 @@ class MessageCanalMeshtasticViewSet(EnvironmentScopedViewSetMixin, viewsets.Mode
             from .crises_radio import declaration_entendue
             declaration_entendue(message, institution_passerelle=getattr(self.request.user, "institution", None))
             terrain = depuis_radio(message.contenu, "MESHTASTIC")
+            # Accusé du serveur « ✓ A-ident » sur le même canal (12/12/2026) : l'envoyeur sait
+            # que c'est arrivé, sinon il renverra par les données (dédoublonné par ce code).
+            from .messages_terrain import accuser_par_radio
+            accuser_par_radio(message, terrain, MessageCanalMeshtastic)
             # Rangé dans la messagerie interne (23/11/2026) : équipe, cellule ou pot commun.
             ranger_message_canal(message, "MESHTASTIC", terrain=terrain,
                                  recu_par=[getattr(self.request.user, "username", "") or "passerelle"])

@@ -65,6 +65,8 @@ export interface Offer {
   confirmation_reglementaire?: boolean;
   immatriculation?: string | null;
   nombre_places_assises?: number | null;  // Transport de personnes : places disponibles en plus du conducteur
+  capacite_tetes?: number | null;   // Transport d'animaux d'élevage : têtes par voyage
+  attelage_fourni?: boolean | null;  // Transport d'animaux d'élevage : le véhicule tracteur vient avec
   mission?: string | null;
   mission_titre?: string | null;
   materiel_catalogue?: string | null;

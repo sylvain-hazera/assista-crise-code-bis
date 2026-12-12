@@ -11,7 +11,7 @@ import { SonnetteService } from '../services/sonnette.service';
 
 /**
  * L'espace terrain, pensé pour le téléphone (DOSSIER-PWA-INTERVENANTS.md, lot 2) : un en-tête
- * court et cinq onglets en bas, à portée de pouce, qui évitent l'encoche et la barre d'accueil
+ * court et six onglets en bas, à portée de pouce, qui évitent l'encoche et la barre d'accueil
  * de l'iPhone. C'est la page où s'ouvre l'application « Terrain » installée.
  */
 @Component({
@@ -113,7 +113,7 @@ import { SonnetteService } from '../services/sonnette.service';
     .contenu { flex: 1; padding: 12px 12px calc(76px + env(safe-area-inset-bottom, 0px)); }
     .onglets {
       position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
-      display: grid; grid-template-columns: repeat(5, 1fr);
+      display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
       padding-bottom: env(safe-area-inset-bottom, 0px);
       background: var(--ac-surface, #fff); border-top: 1px solid var(--ac-border, #e5e7eb);
     }
@@ -140,6 +140,8 @@ export class TerrainLayoutComponent implements OnInit {
     { lien: 'equipes', libelle: 'Équipes', icone: 'groups' },
     { lien: 'carte', libelle: 'Carte', icone: 'map' },
     { lien: 'alertes', libelle: 'Alertes', icone: 'notifications' },
+    // Animaux d'élevage (12/12/2026) : signaler, et les transferts de mes équipes.
+    { lien: 'animaux', libelle: 'Animaux', icone: 'pets' },
     { lien: 'moi', libelle: 'Moi', icone: 'person' },
   ];
 

@@ -258,6 +258,18 @@
                                 <div class="error-message">Cochez au moins une catégorie d'animaux, ou précisez-les ici.</div>
                             }
                         </div>
+                        <!-- Animaux d'élevage (12/12/2026) : combien de têtes par voyage, et si le
+                             véhicule tracteur vient avec le van ou la bétaillère. -->
+                        <div class="form-group">
+                            <label class="form-label" for="capaciteTetes">Têtes par voyage <span class="field-hint-inline">(facultatif)</span></label>
+                            <input type="number" id="capaciteTetes" min="1" formControlName="capaciteTetes" class="form-input"
+                              placeholder="Ex. 2 chevaux, 12 brebis">
+                        </div>
+                        <div class="form-group">
+                            <label class="checkbox-label">
+                                <input type="checkbox" formControlName="attelageFourni" class="form-checkbox"> Je viens avec le véhicule tracteur (attelage fourni)
+                            </label>
+                        </div>
                     }
 
                     @if (rg.get('transportType')?.value === 'PERSONNES') {

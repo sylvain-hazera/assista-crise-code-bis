@@ -15,6 +15,7 @@ export const PILOTAGE_ROUTES: Routes = [
   { path: 'centres', loadComponent: () => import('./centres/pilotage-centres.component').then(m => m.PilotageCentresComponent) },
   { path: 'centres/:id', loadComponent: () => import('./centres/pilotage-centre.component').then(m => m.PilotageCentreComponent) },
   { path: 'eau', loadComponent: () => import('./eau/pilotage-eau.component').then(m => m.PilotageEauComponent) },
+  { path: 'animaux', loadComponent: () => import('./animaux/pilotage-animaux.component').then(m => m.PilotageAnimauxComponent) },
   { path: 'terrain', loadComponent: () => import('./terrain/pilotage-terrain.component').then(m => m.PilotageTerrainComponent) },
   { path: 'alertes', loadComponent: () => import('./alertes/pilotage-alertes.component').then(m => m.PilotageAlertesComponent) },
 ];

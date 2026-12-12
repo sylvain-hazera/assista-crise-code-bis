@@ -32,6 +32,7 @@ CODES = {
     "ARR": "ARRIVE", "SIT": "SITUATION", "FIN": "TERMINEE", "SUIV": "EN_ROUTE_SUIVANTE",
     "DISPO": "DISPONIBLE", "INDISPO": "INDISPONIBLE", "RENF": "RENFORT", "DANG": "DANGER",
     "PAUSE": "PAUSE", "PS": "PREMIERS_SECOURS", "BES": "BESOIN",
+    "ANI": "ANIMAUX",
 }
 CODE_DU_TYPE = {v: k for k, v in CODES.items()}
 PRIORITAIRES = {"DANGER", "PREMIERS_SECOURS"}
@@ -123,6 +124,11 @@ def _effets(message, request):
             demande_du_besoin(message)
         except Exception:
             logger.exception("Besoin de terrain %s non transformé en demande.", message.id)
+    if message.type == "ANIMAUX":
+        try:
+            signalement_animaux(message)
+        except Exception:
+            logger.exception("Signalement d'animaux %s non enregistré.", message.id)
 
 
 # --- Besoin relevé sur le terrain (27/11/2026) ---------------------------------------------
@@ -276,6 +282,17 @@ def alerter(message, request=None):
                  environment=message.environment)
 
 
+def auteur_hors_mission(auteur6):
+    from django.db.models import Q
+
+    from .models import User
+    if not re.fullmatch(r"[0-9a-f]{6}", auteur6 or ""):
+        return None
+    membres = User.objects.filter(Q(teams__isnull=False) | Q(led_teams__isnull=False)).distinct()
+    trouves = [u for u in membres.only("id") if u.id.hex.startswith(auteur6)]
+    return User.objects.get(pk=trouves[0].pk) if len(trouves) == 1 else None
+
+
 def depuis_radio(texte, canal):
     """Un message radio entré par un pont : s'il porte une étiquette, il devient un message de
     terrain (une fois). Ne lève jamais : le message radio lui-même est déjà enregistré."""
@@ -295,9 +312,12 @@ def depuis_radio(texte, canal):
         if mission is not None:
             for equipe in mission.equipes.all():
                 candidats += list(equipe.members.all()) + [u for u in (equipe.leader, equipe.regulateur) if u]
+            auteur = next((u for u in candidats if str(u.id).replace("-", "").startswith(lu["auteur6"])), None)
         else:
-            return None   # sans mission, on ne devine pas qui parle
-        auteur = next((u for u in candidats if str(u.id).replace("-", "").startswith(lu["auteur6"])), None)
+            # Hors mission (12/12/2026 : un intervenant signale des animaux en chemin) : l'auteur
+            # est cherché parmi les membres d'équipe, et seulement s'il est seul à porter ce début
+            # d'identifiant — on ne devine pas.
+            auteur = auteur_hors_mission(lu["auteur6"])
         if auteur is None:
             return None
         dossier = None
@@ -308,4 +328,127 @@ def depuis_radio(texte, canal):
         return message
     except Exception:
         logger.exception("Étiquette de terrain reçue par radio non traitée.")
+        return None
+
+
+# --- Animaux d'élevage signalés par radio (12/12/2026) ------------------------------------
+#
+# « ⚑ANI 3f2a9c.9c1e0b.a1b2c3 DV·EQ 3 48.19000,-3.98000 route de Pleyben » : quoi (DV animaux
+# en liberté, MO morts, BL blessés, TR troupeau dans un champ), quelle espèce, combien, où, et
+# quelques mots. Devient un signalement d'animaux (core/elevage.py), rapproché ensuite des lots.
+
+CODE_SIGNALEMENT_ANIMAUX = {"DIVAGANT": "DV", "MORT": "MO", "BLESSE": "BL", "TROUPEAU": "TR"}
+CODE_ESPECE = {"EQUIDES": "EQ", "BOVINS": "BO", "OVINS": "OV", "CAPRINS": "CA", "PORCINS": "PO",
+               "VOLAILLES": "VO", "LAPINS": "LA", "CAMELIDES": "CM", "APICULTURE": "AP", "AUTRES": "AU"}
+
+_ANIMAUX = re.compile(r"^\s*([A-Z]{2})[·.]([A-Z]{2})(?:\s+(\d{1,6}))?(?:\s+(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+))?(?:\s+(.*))?$", re.S)
+
+
+def ecrire_animaux(type_signalement, espece, nombre=None, latitude=None, longitude=None, note=""):
+    """Le corps d'un message ANI (le pendant de l'application : domaine/MessageTerrain.kt)."""
+    morceaux = [f"{CODE_SIGNALEMENT_ANIMAUX[type_signalement]}·{CODE_ESPECE[espece]}"]
+    if nombre:
+        morceaux.append(str(int(nombre)))
+    if latitude is not None and longitude is not None:
+        morceaux.append(f"{latitude:.5f},{longitude:.5f}")
+    if note:
+        morceaux.append(note.strip()[:30].rstrip())
+    return " ".join(morceaux)
+
+
+def lire_animaux(texte):
+    """{type_signalement, espece, nombre, latitude, longitude, note} ou None."""
+    texte = texte or ""
+    if " : " in texte:
+        texte = texte.split(" : ", 1)[1]
+    m = _ANIMAUX.match(texte)
+    if not m:
+        return None
+    types = {v: k for k, v in CODE_SIGNALEMENT_ANIMAUX.items()}
+    especes = {v: k for k, v in CODE_ESPECE.items()}
+    if m.group(1) not in types or m.group(2) not in especes:
+        return None
+    lat = float(m.group(4)) if m.group(4) else None
+    lon = float(m.group(5)) if m.group(5) else None
+    if lat is not None and not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        lat = lon = None
+    return {"type_signalement": types[m.group(1)], "espece": especes[m.group(2)],
+            "nombre": int(m.group(3)) if m.group(3) else 1, "latitude": lat, "longitude": lon,
+            "note": (m.group(6) or "").strip()}
+
+
+def signalement_animaux(message):
+    """Le message ANI devient un signalement d'animaux de la crise. Sans position (ni dans le
+    texte ni sur le message), rien : un signalement d'animaux se cherche sur la carte."""
+    from django.contrib.gis.geos import Point
+
+    from . import elevage
+    from .models import SignalementAnimaux
+
+    lu = lire_animaux(message.texte)
+    if lu is None:
+        return None
+    lat, lon = lu["latitude"], lu["longitude"]
+    if lat is None and message.latitude:
+        lat, lon = float(message.latitude), float(message.longitude)
+    if lat is None:
+        return None
+    existant = SignalementAnimaux.objects.filter(
+        signale_par=message.auteur, identifiant_client=message.identifiant_client).first() \
+        if message.identifiant_client else None
+    if existant is not None:
+        return existant   # déjà arrivé par les données : le code unique fait foi
+    s = SignalementAnimaux(
+        type_signalement=lu["type_signalement"], espece=lu["espece"], nombre=lu["nombre"],
+        location=Point(lon, lat, srid=4326), commentaire=lu["note"], crise=message.crise,
+        signale_par=message.auteur, environment=message.environment,
+        identifiant_client=message.identifiant_client or "",
+    )
+    elevage.localiser(s)
+    s.crise = s.crise or elevage.crise_de_la_commune(s.commune_code, s.environment)
+    s.save()
+    return s
+
+
+
+# --- Accusé du serveur sur la radio (12/12/2026, décision de Sylvain) ----------------------
+#
+# « Les signalements faits par radio doivent contenir un code d'identification unique. S'ils
+# reçoivent l'accusé réception du serveur c'est ok ; s'ils ne le reçoivent pas, ils le
+# remettent en 4G dès que possible, et le serveur se charge de la dédup par ce code unique. »
+#
+# Le code, c'est l'identifiant client de l'étiquette (« ⚑ANI mission.auteur.IDENT … ») ; il
+# repart tel quel par les données. Le serveur répond sur le même canal « ✓ A-IDENT » : le
+# téléphone qui l'entend retire l'envoi de sa file. Rien entendu : la file renvoie en 4G et
+# `enregistrer` (message de terrain) ou `signalement_animaux` rendent l'existant.
+
+FORMAT_ACCUSE_SERVEUR = re.compile(r"(?:^|\s)✓\s*A-([0-9a-f]{6})\s*$")
+#: Le même message entendu par plusieurs passerelles ou relais : un seul accusé par minute.
+ACCUSE_DELAI_S = 60
+
+
+def texte_accuse_serveur(ident):
+    return f"✓ A-{ident}"
+
+
+def lire_accuse_serveur(texte):
+    m = FORMAT_ACCUSE_SERVEUR.search(texte or "")
+    return m.group(1) if m else None
+
+
+def accuser_par_radio(message_canal, terrain, modele):
+    """Répond « ✓ A-ident » sur le canal où l'étiquette a été entendue. Ne lève jamais."""
+    ident = getattr(terrain, "identifiant_client", "") or ""
+    canal = getattr(message_canal, "canal", None)
+    if terrain is None or canal is None or not re.fullmatch(r"[0-9a-f]{6}", ident):
+        return None
+    try:
+        from .cache_partage import cache as cache_partage
+        from .models import DirectionMessageMesh
+        if not cache_partage().add(f"accuse-terrain:{modele.__name__}:{canal.pk}:{ident}", 1, ACCUSE_DELAI_S):
+            return None
+        return modele.objects.create(canal=canal, direction=DirectionMessageMesh.SORTANT,
+                                     contenu=texte_accuse_serveur(ident), environment=message_canal.environment)
+    except Exception:
+        logger.exception("Accusé radio du message de terrain non émis.")
         return None

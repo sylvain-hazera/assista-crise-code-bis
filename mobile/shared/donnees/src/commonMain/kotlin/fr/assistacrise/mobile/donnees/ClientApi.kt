@@ -784,6 +784,54 @@ class ClientApi(
     suspend fun mesSignalementsPei(): Reponse<List<fr.assistacrise.mobile.domaine.SuiviSignalementPei>> =
         liste("points-eau/signalements/", fr.assistacrise.mobile.domaine.SuiviSignalementPei.serializer())
 
+    // --- Animaux d'élevage (12/12/2026) ---------------------------------------------------
+
+    /** Les listes de choix (espèces, types de signalement…), pour les formulaires. */
+    suspend fun referenceAnimaux(): Reponse<fr.assistacrise.mobile.domaine.ReferenceAnimaux> =
+        authentifie(HttpMethod.Get, "animaux/lots/reference/").transformer {
+            json.decodeFromJsonElement(fr.assistacrise.mobile.domaine.ReferenceAnimaux.serializer(), it)
+        }
+
+    /** Les voyages en cours que je peux voir : ceux de mes équipes, de mes offres, de mon périmètre. */
+    suspend fun transfertsAnimauxEnCours(): Reponse<List<fr.assistacrise.mobile.domaine.TransfertAnimaux>> =
+        liste("animaux/transferts/?en_cours=1", fr.assistacrise.mobile.domaine.TransfertAnimaux.serializer())
+
+    /** Une étape d'un voyage (chargé, en route, arrivé) ; rend le transfert à jour. */
+    suspend fun avancerTransfert(id: String, charge: String): Reponse<fr.assistacrise.mobile.domaine.TransfertAnimaux> {
+        val objet = runCatching { json.parseToJsonElement(charge).jsonObject }.getOrNull() ?: return Reponse.Refus(400, "Étape illisible.")
+        return authentifie(HttpMethod.Post, "animaux/transferts/$id/avancer/", objet).transformer {
+            json.decodeFromJsonElement(fr.assistacrise.mobile.domaine.TransfertAnimaux.serializer(), it)
+        }
+    }
+
+    /** Les rotations de noria en cours que je peux voir (mon équipe, ma citerne, mon périmètre). */
+    suspend fun livraisonsAnimauxEnCours(): Reponse<List<fr.assistacrise.mobile.domaine.LivraisonAnimaux>> =
+        liste("animaux/livraisons/?en_cours=1", fr.assistacrise.mobile.domaine.LivraisonAnimaux.serializer())
+
+    /** Une étape d'une rotation (en route, livrée) ; rend la livraison à jour. */
+    suspend fun avancerLivraison(id: String, charge: String): Reponse<fr.assistacrise.mobile.domaine.LivraisonAnimaux> {
+        val objet = runCatching { json.parseToJsonElement(charge).jsonObject }.getOrNull() ?: return Reponse.Refus(400, "Étape illisible.")
+        return authentifie(HttpMethod.Post, "animaux/livraisons/$id/avancer/", objet).transformer {
+            json.decodeFromJsonElement(fr.assistacrise.mobile.domaine.LivraisonAnimaux.serializer(), it)
+        }
+    }
+
+    /** Un signalement d'animaux : formulaire, avec la photo s'il y en a une. */
+    suspend fun envoyerSignalementAnimaux(champs: Map<String, String>, photo: ByteArray?): Reponse<Unit> =
+        authentifie(HttpMethod.Post, "animaux/signalements/", formulaire = formData {
+            champs.forEach { (cle, valeur) -> append(cle, valeur) }
+            if (photo != null) append("photo", photo, Headers.build {
+                append(HttpHeaders.ContentType, "image/jpeg")
+                append(HttpHeaders.ContentDisposition, "filename=\"photo.jpg\"")
+            })
+        }).sansValeur()
+
+    /** Un troupeau trouvé sur le terrain, déclaré au registre (`declare_par` TERRAIN). */
+    suspend fun declarerLotAnimaux(lot: fr.assistacrise.mobile.domaine.NouveauLotAnimaux): Reponse<Unit> {
+        val corps = Json { encodeDefaults = true }.encodeToJsonElement(fr.assistacrise.mobile.domaine.NouveauLotAnimaux.serializer(), lot).jsonObject
+        return authentifie(HttpMethod.Post, "animaux/lots/", corps).sansValeur()
+    }
+
     // --- Notifications ------------------------------------------------------------------
 
     /** Le téléphone se présente : c'est ce qui le rend joignable par une campagne. Rend vrai si

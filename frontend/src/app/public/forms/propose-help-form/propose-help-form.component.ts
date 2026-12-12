@@ -620,6 +620,10 @@ export class ProposeHelpFormComponent implements OnInit {
       if (v.type === TYPE_TRANSPORT && v.transportType === 'ANIMAUX' && v.transportAnimauxPrecision) {
         formData.append('transport_animaux_precision', v.transportAnimauxPrecision);
       }
+      if (v.type === TYPE_TRANSPORT && v.transportType === 'ANIMAUX') {
+        if (v.capaciteTetes != null && v.capaciteTetes > 0) formData.append('capacite_tetes', String(v.capaciteTetes));
+        formData.append('attelage_fourni', String(!!v.attelageFourni));
+      }
       if (v.type === TYPE_TRANSPORT && v.transportType === 'PERSONNES' && v.nombrePlacesAssises != null) {
         formData.append('nombre_places_assises', String(v.nombrePlacesAssises));
       }
@@ -819,6 +823,8 @@ export class ProposeHelpFormComponent implements OnInit {
       beneficiaire: [''],
       categoriesAnimaux: [[] as string[]],
       nombrePlacesAssises: [null as number | null],
+      capaciteTetes: [null as number | null],
+      attelageFourni: [false],
       materielType: [''],
       cuveContenu: [''],
       materielCatalogue: [null],

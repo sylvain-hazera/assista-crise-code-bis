@@ -103,6 +103,8 @@ class CrisesPilotage(private val app: Application) {
                 RadioCrise.lireAnnonce(m.texte)?.let { a -> _entendues.value = _entendues.value + (a.code to Entendue(a, maintenant)) }
                 RadioCrise.lireEtat(m.texte)?.let { e -> _etats.value = _etats.value + (e.code to (e to maintenant)) }
             } else if (canalDuPoste != null && fr.assistacrise.mobile.lien.cleCanal(canal) == fr.assistacrise.mobile.lien.cleCanal(canalDuPoste)) {
+                // L'accusé du serveur (« ✓ A-ident », 12/12/2026) n'est pas un message du fil.
+                if (RadioCrise.lireAccuseServeur(m.texte) != null) continue
                 _fil.value = (_fil.value + (maintenant to m.texte)).takeLast(200)
             }
         }

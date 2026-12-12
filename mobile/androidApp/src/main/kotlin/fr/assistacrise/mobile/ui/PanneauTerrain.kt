@@ -63,7 +63,7 @@ fun PanneauTerrain(modele: ModeleApplication, dossier: Dossier) {
             Text("Signalez où vous en êtes sur ce dossier, au poste de commandement.", style = MaterialTheme.typography.bodySmall)
             Spacer(Modifier.height(8.dp))
             // Le besoin relevé a sa propre fenêtre (famille, pour qui, animaux), plus bas.
-            TypeMessageTerrain.entries.filter { it != TypeMessageTerrain.BESOIN }.chunked(2).forEach { ligne ->
+            TypeMessageTerrain.entries.filter { it != TypeMessageTerrain.BESOIN && it != TypeMessageTerrain.ANIMAUX }.chunked(2).forEach { ligne ->
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
                     ligne.forEach { type ->
                         val geste = {
@@ -192,6 +192,7 @@ private fun heure(millis: Long) = SimpleDateFormat("HH:mm", Locale.FRANCE).forma
 
 private fun etat(e: DepotTerrain.Envoye) = when (e.etat) {
     DepotTerrain.RECU -> "reçu par le poste de commandement"
+    DepotTerrain.RECU_RADIO -> "reçu par le serveur (radio)"
     DepotTerrain.RADIO -> "parti par radio ${e.protocole.orEmpty().split(",").joinToString(" et ") { if (it == "MESHCORE") "MeshCore" else "Meshtastic" }}, en attente du réseau"
     DepotTerrain.REFUSE -> "refusé : ${e.erreur ?: "voir la file"}"
     else -> "en attente d'envoi"

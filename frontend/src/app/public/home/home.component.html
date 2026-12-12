@@ -20,6 +20,12 @@
           Déclarer une crise
         </button>
       }
+      <!-- Éleveurs et détenteurs (12/12/2026) : déclarer ses troupeaux, demander eau et
+           nourriture, répondre à un ordre d'évacuation. Mène à l'onglet du compte. -->
+      <button type="button" class="btn btn-animaux" (click)="ouvrirMesAnimaux()">
+        <span class="material-icons" aria-hidden="true">pets</span>
+        Mes animaux d'élevage
+      </button>
       <!-- Lisible sans compte : celui qui contrôle une attestation n'est pas forcément des
            nôtres. Le verdict ne donne alors ni le nom ni le lieu. -->
       <button type="button" class="btn btn-qr" (click)="scannerOuvert = true">
