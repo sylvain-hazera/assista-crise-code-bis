@@ -743,6 +743,19 @@
           <app-noeuds-equipe [equipe]="selectedTeam"></app-noeuds-equipe>
         }
 
+        <!-- ── CANAUX PHONIE (13/12/2026) : talkies PMR446 et CB, réglés dans le plan de l'institution ── -->
+        <div class="detail-section phonie-equipe">
+          <div class="section-header">
+            <h3><span class="material-icons">record_voice_over</span> Talkies et CB</h3>
+          </div>
+          <p class="page-hint">
+            @if (selectedTeam.phonie?.libelle) { <strong>{{ selectedTeam.phonie?.libelle }}</strong> }
+            @else { Aucun canal de talkie ni de CB. }
+            · <a routerLink="/admin/plan-phonie">Plan de canaux phonie</a>
+          </p>
+          @for (a of selectedTeam.phonie?.avertissements ?? []; track a) { <p class="page-hint">⚠ {{ a }}</p> }
+        </div>
+
         <!-- ── MESSAGERIE D'ÉQUIPE (Matrix + MeshCore + Meshtastic) ──
              Envoi sur Matrix et sur MeshCore/Meshtastic pour les membres équipés ; les réponses de
              tous les canaux arrivent ici (TeamViewSet.messagerie_unifiee). -->

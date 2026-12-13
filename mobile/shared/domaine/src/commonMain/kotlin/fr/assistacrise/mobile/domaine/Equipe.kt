@@ -20,6 +20,8 @@ data class Equipe(
     @SerialName("canal_crise") val canalCrise: CanalCrise? = null,
     /** L'indicatif permanent de l'équipe (25/11/2026) : « @ALPHA » sur le canal de crise. */
     val indicatif: String = "",
+    /** Plan de canaux phonie (13/12/2026) : talkie PMR446 et CB, à régler sur les postes. */
+    val phonie: PhonieEquipe? = null,
     @SerialName("leader") val chef: String? = null,
     /** La mission en cours de l'équipe : un dossier qu'on lui confie en fait partie. */
     @SerialName("mission_active") val missionActive: String? = null,
@@ -30,6 +32,10 @@ data class Equipe(
     /** Le chef et le régulateur font avancer les dossiers de l'équipe ; les autres les lisent. */
     fun estDirigeePar(idCompte: String?): Boolean = idCompte != null && (idCompte == chef || idCompte == regulateur)
 }
+
+/** Le réglage phonie d'une équipe, résumé par le serveur (« PMR446 canal 5 code 12 · CB canal 22 FM »). */
+@Serializable
+data class PhonieEquipe(val libelle: String = "")
 
 /**
  * Un message de la messagerie d'équipe. Le serveur fusionne déjà les trois voies (salon

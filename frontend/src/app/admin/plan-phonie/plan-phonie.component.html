@@ -1,0 +1,133 @@
+<div class="phonie-page">
+  <header class="page-header">
+    <div>
+      <h1><span class="material-icons">record_voice_over</span> Canaux phonie (talkies et CB)</h1>
+      <p class="subtitle">
+        Le canal de talkie PMR446 et de CB de la cellule et de chaque équipe. Assista-Crise ne transmet
+        rien en phonie : il attribue les canaux, signale les conflits et imprime la fiche à garder avec les postes.
+      </p>
+    </div>
+    @if (plan && plan.institutions.length > 1) {
+      <label class="choix-institution">Institution
+        <select name="institution" [(ngModel)]="institution" (ngModelChange)="changerInstitution()">
+          @for (i of plan.institutions; track i.id) { <option [value]="i.id">{{ i.nom }}</option> }
+        </select>
+      </label>
+    }
+  </header>
+
+  @if (chargement) {
+    <p class="discret">Chargement du plan…</p>
+  } @else if (plan) {
+    <div class="imprime-seul entete-imprime">
+      <h1>Plan de canaux phonie : {{ plan.institution.nom }}</h1>
+      <p>Établi le {{ maintenant | date:'dd/MM/yyyy à HH:mm' }} sur Assista-Crise</p>
+    </div>
+
+    <div class="barre">
+      @if (plan.peut_modifier) {
+        <button class="btn-primary" type="button" (click)="proposer()" [disabled]="occupe"
+                title="Donne un canal à la cellule et aux équipes qui n'en ont pas ; ne touche pas aux réglages existants">
+          <span class="material-icons">auto_fix_high</span> Proposer les canaux manquants
+        </button>
+      }
+      <button class="btn-secondary" type="button" (click)="imprimer()">
+        <span class="material-icons">print</span> Imprimer la fiche
+      </button>
+      @if (sansCanal) { <span class="discret">{{ sansCanal }} sans canal</span> }
+    </div>
+
+    @if (message) { <p class="message" role="status">{{ message }}</p> }
+    @if (erreur) { <p class="erreur" role="alert">{{ erreur }}</p> }
+
+    @if (plan.conflits.length) {
+      <section class="conflits" aria-label="Conflits du plan">
+        @for (c of plan.conflits; track c.texte) {
+          <p [class]="'conflit ' + c.gravite"><span class="material-icons">{{ c.gravite === 'erreur' ? 'error' : 'warning' }}</span>{{ c.texte }}</p>
+        }
+      </section>
+    }
+
+    <div class="table-defile">
+      <table class="plan">
+        <thead>
+          <tr>
+            <th scope="col">Unité</th>
+            <th scope="col">Talkie PMR446 : canal</th>
+            <th scope="col">Code (si canal partagé)</th>
+            <th scope="col">CB : canal</th>
+            <th scope="col">Modulation</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (l of lignes; track l.id ?? 'cellule') {
+            <tr [class.cellule]="l.id === null">
+              <th scope="row">
+                {{ l.nom }}
+                @if (l.indicatif) { <span class="indicatif">&#64;{{ l.indicatif }}</span> }
+                @for (a of l.unite.avertissements; track a) { <span class="avertissement">{{ a }}</span> }
+              </th>
+              <td>
+                <select class="ecran-seul" [name]="'pmr-' + (l.id ?? 'c')" [(ngModel)]="l.pmr" (ngModelChange)="enregistrer(l)"
+                        [disabled]="!l.peutModifier || occupe" [attr.aria-label]="'Canal PMR446 de ' + l.nom">
+                  <option [ngValue]="null">Aucun</option>
+                  @for (c of plan.tables.pmr446; track c.canal) {
+                    <option [ngValue]="c.canal">{{ c.canal }} · {{ c.frequence_mhz.toFixed(5) }} MHz</option>
+                  }
+                </select>
+                <span class="imprime-seul">@if (l.pmr) { <strong>{{ l.pmr }}</strong> ({{ frequencePmr(l.pmr) }}) } @else { — }</span>
+              </td>
+              <td>
+                <select class="ecran-seul" [name]="'code-' + (l.id ?? 'c')" [(ngModel)]="l.code" (ngModelChange)="enregistrer(l)"
+                        [disabled]="!l.peutModifier || occupe || l.pmr === null" [attr.aria-label]="'Code CTCSS de ' + l.nom">
+                  <option [ngValue]="0">Sans code</option>
+                  @for (t of plan.tables.ctcss; track t.code) { <option [ngValue]="t.code">{{ t.code }} · {{ t.hz.toFixed(1) }} Hz</option> }
+                </select>
+                <span class="imprime-seul">@if (l.pmr) { @if (l.code) { <strong>{{ l.code }}</strong> ({{ l.unite.pmr446?.tonalite_hz }} Hz) } @else { sans code } } @else { — }</span>
+              </td>
+              <td>
+                <select class="ecran-seul" [name]="'cb-' + (l.id ?? 'c')" [(ngModel)]="l.cb" (ngModelChange)="enregistrer(l)"
+                        [disabled]="!l.peutModifier || occupe" [attr.aria-label]="'Canal CB de ' + l.nom">
+                  <option [ngValue]="null">Aucun</option>
+                  @for (c of plan.tables.cb; track c.canal) {
+                    <option [ngValue]="c.canal">{{ c.canal }} · {{ c.frequence_mhz.toFixed(3) }} MHz{{ c.reserve ? ' (' + c.reserve + ')' : '' }}</option>
+                  }
+                </select>
+                <span class="imprime-seul">@if (l.cb) { <strong>{{ l.cb }}</strong> ({{ l.unite.cb?.frequence_mhz?.toFixed(3) }} MHz) } @else { — }</span>
+              </td>
+              <td>
+                <select class="ecran-seul" [name]="'mod-' + (l.id ?? 'c')" [(ngModel)]="l.modulation" (ngModelChange)="enregistrer(l)"
+                        [disabled]="!l.peutModifier || occupe || l.cb === null" [attr.aria-label]="'Modulation CB de ' + l.nom">
+                  @for (m of plan.tables.modulations; track m.code) { <option [value]="m.code">{{ m.libelle }}</option> }
+                </select>
+                <span class="imprime-seul">{{ l.cb ? l.modulation : '—' }}</span>
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+    @if (!plan.equipes.length) {
+      <p class="discret">Aucune équipe : créez-les dans <a routerLink="/admin/equipes">Équipes</a>, puis revenez proposer leurs canaux.</p>
+    }
+
+    <section class="rappels">
+      <h2>À savoir</h2>
+      <ul>
+        <li><strong>Talkies PMR446</strong> : sans licence, portée de quelques centaines de mètres à 2-3 km selon le relief.
+          On n'utilise que les <strong>8 premiers canaux</strong>, que tous les talkies connaissent, et pas de code :
+          il suffit de mettre le poste sur le bon canal.</li>
+        <li>Le <strong>canal 1</strong> est le réglage d'usine de tous les talkies : à éviter.</li>
+        <li>Au-delà de 7 équipes, deux équipes partagent un canal avec un code (CTCSS) différent. Le code coupe le haut-parleur
+          sur les autres codes, mais une seule conversation passe à la fois sur le canal.</li>
+        <li><strong>CB</strong> : sans licence en France, 40 canaux sur 27 MHz. Le <strong>canal 9</strong> est le canal d'urgence,
+          le <strong>19</strong> celui des routiers : à laisser libres.</li>
+        <li>Pas de nom de personne, d'adresse ni de numéro de téléphone en phonie : tout le monde écoute.</li>
+        <li>Ce qui est reçu en phonie et compte pour la crise se porte à la <strong>main courante</strong>, avec pour origine
+          « Phonie PMR446 » ou « Phonie CB » et l'équipe qui a appelé.</li>
+      </ul>
+    </section>
+  } @else if (erreur) {
+    <p class="erreur" role="alert">{{ erreur }}</p>
+  }
+</div>

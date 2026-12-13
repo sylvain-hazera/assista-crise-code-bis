@@ -46,6 +46,7 @@ export const ADMIN_ROUTES: Routes = [
 
   // ── Préparation ──
   { path: 'equipes', loadComponent: () => import('./teams/teams.component').then(m => m.TeamsComponent), canActivate: [institutionalEffectiveGuard] },
+  { path: 'plan-phonie', loadComponent: () => import('./plan-phonie/plan-phonie.component').then(m => m.PlanPhonieComponent), canActivate: [institutionalEffectiveGuard] },
   // Manifestations d'associations sur la commune, et ce qu'elle partage avec elles (26/11/2026).
   { path: 'manifestations-commune', loadComponent: () => import('./manifestations-commune/manifestations-commune.component').then(m => m.ManifestationsCommuneComponent), canActivate: [institutionalEffectiveGuard, autoriteLocaleGuard] },
   { path: 'zones', loadComponent: () => import('./zones/zones.component').then(m => m.ZonesComponent), canActivate: [institutionalEffectiveGuard, autoriteLocaleGuard] },

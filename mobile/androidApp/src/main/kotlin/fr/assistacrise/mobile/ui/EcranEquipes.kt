@@ -139,6 +139,10 @@ private fun CarteEquipe(equipe: Equipe, nonLus: ModeleApplication.NonLus, surQui
             val radio = listOfNotNull(equipe.indicatif.takeIf { it.isNotBlank() }?.let { "@$it" },
                                       (equipe.canalMeshCore ?: equipe.canalMeshtastic)?.let { "canal $it" })
             if (radio.isNotEmpty()) Text(radio.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // Les canaux de talkie et de CB de l'équipe (plan de canaux phonie, 13/12/2026).
+            equipe.phonie?.libelle?.takeIf { it.isNotBlank() }?.let {
+                Text("Talkies : $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             equipe.missionTitre?.let { Text("Mission : $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {

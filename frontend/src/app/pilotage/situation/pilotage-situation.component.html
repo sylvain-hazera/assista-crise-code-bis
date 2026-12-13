@@ -99,8 +99,10 @@
             <p>{{ e.nom }} : @if (e.indicatif) { <strong>&#64;{{ e.indicatif }}</strong> } @else { <span class="discret">indicatif au premier message</span> }
               @if (e.transmissions) { <span class="discret"> · transmissions</span> }
               @if (e.dernier_message_radio) { <span class="discret"> · dernier message radio {{ e.dernier_message_radio | date:'dd/MM HH:mm' }}</span> }
+              @if (e.phonie) { <br><span class="discret">Talkies : {{ e.phonie }}</span> }
             </p>
           } @empty { <p class="discret">Aucune équipe engagée.</p> }
+          @for (c of t.radio.conflits_phonie ?? []; track c) { <p><span class="alerte">{{ c }}</span></p> }
         }
       </article>
     </section>

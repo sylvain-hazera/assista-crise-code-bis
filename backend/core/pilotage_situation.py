@@ -149,6 +149,8 @@ def radio(crise, environment):
         CanalMeshCore, CanalMeshtastic, Conversation, GenreConversation, MessageConversation, MessageTerrain, Team,
     )
 
+    from .phonie import conflits as conflits_phonie, libelle as libelle_phonie
+
     equipes = list(Team.objects.filter(assigned_crises=crise, actif=True, environment=environment).order_by("name"))
     ids = [t.id for t in equipes]
     meshtastic = set(CanalMeshtastic.objects.filter(equipe_id__in=ids).values_list("equipe_id", flat=True))
@@ -164,8 +166,11 @@ def radio(crise, environment):
         "equipes": [{
             "nom": t.name, "indicatif": t.indicatif or None, "transmissions": t.transmissions,
             "meshtastic": t.id in meshtastic, "meshcore": t.id in meshcore,
+            "phonie": libelle_phonie(t) or None,
             "dernier_message_radio": derniers[t.id].isoformat() if t.id in derniers else None,
         } for t in equipes],
+        # Plan de canaux phonie (13/12/2026) : équipes de plusieurs institutions sur la même crise.
+        "conflits_phonie": [c["texte"] for c in conflits_phonie([(t.name, t) for t in equipes])],
     }
 
 

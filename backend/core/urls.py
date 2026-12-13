@@ -175,6 +175,7 @@ from .views_delegation import DelegationGestionViewSet, ExportDonneesInstitution
 from .views_envoi import ConnecteurSMTPViewSet
 from .views_terrain import MessageTerrainViewSet
 from . import views_conversations  # noqa: E402
+from . import views_phonie  # noqa: E402
 from . import views_carte_ouverte, views_manifestations  # noqa: E402
 from . import views_marqueurs  # noqa: E402
 from . import views_carte_terrain  # noqa: E402
@@ -533,6 +534,10 @@ urlpatterns = [
     path('revue-droits/export/', RevueDroitsExportView.as_view(), name='revue-droits-export'),
     path('tableau-radio-meshcore/', TableauRadioMeshCoreView.as_view(), name='tableau-radio-meshcore'),
     path('tableau-radio-meshcore/noeud/', TableauRadioMeshCoreNoeudView.as_view(), name='tableau-radio-meshcore-noeud'),
+    # Plan de canaux phonie, talkies PMR446 et CB (13/12/2026, core/views_phonie.py).
+    path('phonie/plan/', views_phonie.PlanPhonieView.as_view(), name='phonie-plan'),
+    path('phonie/plan/proposer/', views_phonie.ProposerPhonieView.as_view(), name='phonie-proposer'),
+    path('phonie/plan/cellule/', views_phonie.CellulePhonieView.as_view(), name='phonie-cellule'),
     # Messagerie interne (23/11/2026, core/views_conversations.py) : remplace Matrix.
     path('conversations/', views_conversations.ConversationsView.as_view(), name='conversations'),
     path('conversations/<uuid:ident>/messages/', views_conversations.MessagesConversationView.as_view(), name='conversation-messages'),

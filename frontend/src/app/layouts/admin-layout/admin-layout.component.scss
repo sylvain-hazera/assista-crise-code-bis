@@ -218,3 +218,8 @@
     }
   }
 }
+// Impression d'une page d'administration (fiches PCS, plan de canaux phonie…) : sans menu ni en-tête.
+@media print {
+  .admin-header, .admin-sidebar, .poignee-sidebar { display: none !important; }
+  .admin-content { margin: 0 !important; padding: 0 !important; }
+}

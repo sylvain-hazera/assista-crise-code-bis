@@ -2112,6 +2112,26 @@ class TeamSerializer(serializers.ModelSerializer):
         return {"crise": str(crise.id), "meshtastic": meshtastic.nom, "meshcore": meshcore.nom,
                 "indicatif": attribuer_indicatif(obj, crise)}
 
+    phonie = serializers.SerializerMethodField()
+
+    def get_phonie(self, obj):
+        """Plan de canaux phonie (13/12/2026, core/phonie.py) : réglage des talkies et de la CB."""
+        from .phonie import avertissements_reglage, reglage
+        r = reglage(obj)
+        r["avertissements"] = avertissements_reglage(obj)
+        return r
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        from .phonie import CHAMPS, valider
+        saisie = {c: attrs[c] for c in CHAMPS if c in attrs}
+        if saisie:
+            try:
+                attrs.update(valider(saisie))
+            except ValueError as e:
+                raise serializers.ValidationError({"phonie": [str(e.args[0])]})
+        return attrs
+
     def validate_indicatif(self, valeur):
         """Indicatif radio (23/11/2026) : 2 à 6 lettres ou chiffres, en majuscules ; vide permis
         (il est alors proposé depuis le nom au premier message de crise)."""
@@ -2144,6 +2164,7 @@ class TeamSerializer(serializers.ModelSerializer):
             'id', 'name', 'description', 'color', 'created_at', 'actif',
             'est_equipe_rcsc',
             'indicatif', 'transmissions',
+            'phonie', 'phonie_pmr446_canal', 'phonie_pmr446_code', 'phonie_cb_canal', 'phonie_cb_modulation',
             'institution',
             'institution_nom',
             'commune_centre',

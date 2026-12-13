@@ -55,6 +55,12 @@ export interface Team {
   equipe_parente_nom?:          string | null;
   indicatif?:                   string;        // Indicatif radio (« @ALPHA » sur le canal de crise), 23/11/2026
   transmissions?:               boolean;       // Équipe transmissions : trie le pot commun des messages radio
+  /** Plan de canaux phonie (13/12/2026) : réglage des talkies PMR446 et de la CB. */
+  phonie?:                      ReglagePhonie;
+  phonie_pmr446_canal?:         number | null;
+  phonie_pmr446_code?:          number;
+  phonie_cb_canal?:             number | null;
+  phonie_cb_modulation?:        string;
   est_equipe_rcsc?:             boolean;       // Marque cette équipe comme LA RCSC de son institution (lecture seule, voir TeamService.designerRcsc) -- conditionne l'accès au registre des personnes vulnérables
 
   sous_equipes_info?:           { id: string; nom: string }[];
@@ -216,4 +222,13 @@ export interface NoeudEquipe {
 export interface NoeudsEquipe {
   version_plan: string;
   noeuds: NoeudEquipe[];
+}
+
+/** Réglage phonie d'une équipe ou de la cellule (core/phonie.py). */
+export interface ReglagePhonie {
+  pmr446: { canal: number; code: number; frequence_mhz: number; tonalite_hz: number | null } | null;
+  cb: { canal: number; modulation: string; frequence_mhz: number } | null;
+  /** « PMR446 canal 5 code 12 · CB canal 22 FM », vide si rien n'est réglé. */
+  libelle: string;
+  avertissements?: string[];
 }

@@ -42,7 +42,8 @@ export interface TableauxSituation {
             offres_disponibles?: { type: string; nombre: number }[]; renforts_24h?: { demandes: number; personnes: number } };
   radio: { erreur?: string; canal_crise?: { meshtastic: string | null; meshcore: string | null }; a_trier?: number;
            equipes?: { nom: string; indicatif: string | null; transmissions: boolean; meshtastic: boolean; meshcore: boolean;
-                       dernier_message_radio: string | null }[] };
+                       dernier_message_radio: string | null; phonie?: string | null }[];
+           conflits_phonie?: string[] };
 }
 
 /** Un centre d'accueil, de transit ou de regroupement des moyens (23/11/2026). */

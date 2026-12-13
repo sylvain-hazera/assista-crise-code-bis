@@ -1547,6 +1547,15 @@ class Institution(EnvironmentScopedModel):
         related_name="institutions"
     )
 
+    # Canal phonie de la cellule de crise de l'institution.
+    #: Plan de canaux phonie (13/12/2026, core/phonie.py) : talkies PMR446 (canal 1-16, code
+    #: CTCSS 0-38, 0 = sans code) et CB (canal 1-40, modulation). Rien n'est transmis par la
+    #: plateforme : c'est le réglage à faire sur les postes, affiché sur les fiches.
+    phonie_pmr446_canal = models.PositiveSmallIntegerField(null=True, blank=True)
+    phonie_pmr446_code = models.PositiveSmallIntegerField(default=0)
+    phonie_cb_canal = models.PositiveSmallIntegerField(null=True, blank=True)
+    phonie_cb_modulation = models.CharField(max_length=3, blank=True, default="FM")
+
     description = EncryptedTextField(
         blank=True,
         null=True
@@ -5538,6 +5547,13 @@ class Team(EnvironmentScopedModel):
     #: Équipe transmissions (23/11/2026) : ses membres trient le pot commun des crises où elle
     #: est engagée ; à défaut, c'est la régulation.
     transmissions = models.BooleanField(default=False)
+    #: Plan de canaux phonie (13/12/2026, core/phonie.py) : talkies PMR446 (canal 1-16, code
+    #: CTCSS 0-38, 0 = sans code) et CB (canal 1-40, modulation). Rien n'est transmis par la
+    #: plateforme : c'est le réglage à faire sur les postes, affiché sur les fiches.
+    phonie_pmr446_canal = models.PositiveSmallIntegerField(null=True, blank=True)
+    phonie_pmr446_code = models.PositiveSmallIntegerField(default=0)
+    phonie_cb_canal = models.PositiveSmallIntegerField(null=True, blank=True)
+    phonie_cb_modulation = models.CharField(max_length=3, blank=True, default="FM")
 
     est_equipe_rcsc = models.BooleanField(
         default=False,

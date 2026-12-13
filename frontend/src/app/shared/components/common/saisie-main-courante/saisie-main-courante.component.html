@@ -13,7 +13,11 @@
       @for (i of importances; track i.valeur) { <option [value]="i.valeur">{{ i.libelle }}</option> }
     </select>
     <input type="text" name="origine" maxlength="300" [(ngModel)]="origine" placeholder="Origine (qui informe ?)"
-           aria-label="Origine de l'information">
+           aria-label="Origine de l'information" list="mc-origines">
+    <!-- Origines fréquentes (13/12/2026) : ce qui arrive en phonie se porte ici, l'écrit fait foi. -->
+    <datalist id="mc-origines">
+      @for (o of originesFrequentes; track o) { <option [value]="o"></option> }
+    </datalist>
     <button type="submit" class="ajouter" [disabled]="!contenu.trim() || enCours || desactive">
       {{ enCours ? 'Enregistrement…' : 'Ajouter' }}
     </button>

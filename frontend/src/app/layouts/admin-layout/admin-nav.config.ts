@@ -217,6 +217,8 @@ export const NAV_ITEMS: NavItem[] = [
   { icon: 'phone_callback', label: 'Astreinte', route: '/admin/pcs-astreinte', groupe: 'preparation', sousGroupe: 'prep-organiser' },
   { icon: 'workspaces', label: 'Équipes', route: '/admin/equipes', groupe: 'preparation', sousGroupe: 'prep-organiser' },
   { icon: 'category', label: 'Compétences', route: '/admin/competences', groupe: 'preparation', sousGroupe: 'prep-organiser' },
+  // Plan de canaux des talkies PMR446 et de la CB (13/12/2026, core/phonie.py).
+  { icon: 'record_voice_over', label: 'Canaux phonie (talkies, CB)', route: '/admin/plan-phonie', groupe: 'preparation', sousGroupe: 'prep-organiser' },
   { icon: 'event_repeat', label: 'Campagnes de disponibilité', route: '/admin/campagnes-disponibilite', groupe: 'preparation', sousGroupe: 'prep-organiser', visibilite: 'campagnes' },
 
   // Préparer › Moyens

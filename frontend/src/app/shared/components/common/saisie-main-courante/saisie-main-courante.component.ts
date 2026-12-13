@@ -28,6 +28,9 @@ export class SaisieMainCouranteComponent {
   importance: ImportanceMainCourante = 'NORMALE';
   origine = '';
 
+  /** Proposées à la saisie de l'origine ; « Phonie » = talkie PMR446 ou CB (plan de canaux phonie). */
+  readonly originesFrequentes = ['Phonie PMR446 – équipe ', 'Phonie CB – équipe ', 'Téléphone', 'Radio LoRa', 'Sur place'];
+
   readonly categories: { valeur: CategorieMainCourante; libelle: string }[] = [
     { valeur: 'INFORMATION', libelle: 'Information' },
     { valeur: 'DECISION', libelle: 'Décision' },

@@ -37,6 +37,9 @@
                 @if (e.regulateur_nom) {
                   <span class="detail">Régulateur : {{ e.regulateur_nom }}</span>
                 }
+                @if (e.phonie?.libelle) {
+                  <span class="detail">Talkies : {{ e.phonie?.libelle }}</span>
+                }
               </a>
             </li>
           }
@@ -64,6 +67,9 @@
                 }
                 @if (e.regulateur_nom) {
                   <span class="detail">Régulateur : {{ e.regulateur_nom }}</span>
+                }
+                @if (e.phonie?.libelle) {
+                  <span class="detail">Talkies : {{ e.phonie?.libelle }}</span>
                 }
               </a>
             </li>
