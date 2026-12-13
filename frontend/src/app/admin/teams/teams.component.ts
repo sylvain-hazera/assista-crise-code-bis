@@ -318,6 +318,10 @@ export class TeamsComponent implements OnInit {
 
   submitCreate(): void {
     if (this.createForm.invalid) { this.createForm.markAllAsTouched(); return; }
+    // Un seul envoi à la fois (13/12/2026) : sans retour visible, un essai réel a créé la
+    // même équipe trois fois en six secondes. Le serveur refuse aussi les homonymes.
+    if (this.isSaving) return;
+    this.isSaving = true;
     const { name, description, leader, mission, indicatif } = this.createForm.value;
     const missionTitre = (mission ?? '').trim();
     const payload: Partial<Team> = {
@@ -334,6 +338,7 @@ export class TeamsComponent implements OnInit {
     };
     this.teamService.create(payload).subscribe({
       next: (team) => {
+        this.isSaving = false;
         this.closeModal();
         if (!missionTitre) {
           this.reloadTeams();
@@ -347,7 +352,10 @@ export class TeamsComponent implements OnInit {
           error: () => { this.reloadTeams(); this.showError("Équipe créée, mais la mission n'a pas pu être définie : redéfinissez-la depuis sa fiche."); },
         });
       },
-      error: () => this.showError('Erreur lors de la création.'),
+      error: (err) => {
+        this.isSaving = false;
+        this.showError(err?.error?.name?.[0] ?? 'Erreur lors de la création.');
+      },
     });
   }
 

@@ -170,7 +170,13 @@ export class PcsListeComponent implements OnInit {
     const nom = `PCC — ${this.libelleFonction()}`.slice(0, 100);
     this.teamService.create({ name: nom, ...(this.institutionId ? { institution: this.institutionId } : {}) } as never).subscribe({
       next: (equipe) => { this.creationEquipe = false; this.equipes = [...this.equipes, equipe]; this.saisie['equipe'] = equipe.id; },
-      error: () => { this.creationEquipe = false; this.erreur = "L'équipe n'a pas pu être créée."; },
+      error: (err) => {
+        this.creationEquipe = false;
+        // Homonyme refusé par le serveur (13/12/2026) : l'équipe existe déjà, on la reprend.
+        const existante = err?.error?.name && this.equipes.find(e => (e.name ?? '').trim().toLowerCase() === nom.trim().toLowerCase());
+        if (existante) { this.saisie['equipe'] = existante.id; return; }
+        this.erreur = err?.error?.name?.[0] ?? "L'équipe n'a pas pu être créée.";
+      },
     });
   }
 

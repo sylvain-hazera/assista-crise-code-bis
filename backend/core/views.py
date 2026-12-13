@@ -5595,6 +5595,25 @@ def _notifier_contacts_institution(request, institution, titre, message):
         )
 
 
+def _refuser_equipe_homonyme(nom, institution, environment, sauf=None):
+    """Une institution n'a pas deux équipes actives du même nom (13/12/2026).
+
+    Relevé sur l'essai de Rion-des-Landes (15/10/2026) : « RCSC 1 Guidage » créée trois fois
+    en six secondes, faute de retour visible après le clic. Comparaison sans casse ni accents
+    (`nom_comparable`), dans la même institution et le même environnement. Les cellules de
+    crise propres à chaque crise ne passent pas par ici (voir `_equipe_du_point`)."""
+    if institution is None or not (nom or "").strip():
+        return
+    from .institution_attachment import nom_comparable
+
+    cle = nom_comparable(nom)
+    autres = Team.objects.filter(institution=institution, environment=environment, actif=True)
+    if sauf is not None:
+        autres = autres.exclude(pk=sauf.pk)
+    if any(nom_comparable(t.name) == cle for t in autres.only("id", "name")):
+        raise ValidationError({"name": [f"Une équipe « {nom.strip()} » existe déjà dans votre institution."]})
+
+
 def _notify_institution_referent_of_team(team, institution, request):
     """Prévient le référent de l'institution qu'une équipe vient d'être créée sous son
     rattachement — le référent est le contact principal (ContactInstitution.contact_principal)
@@ -10048,6 +10067,8 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         if demandee is not None and not _appartient_a_institution(self.request, demandee):
             raise PermissionDenied("Vous ne pouvez créer une équipe que pour votre institution.")
         institution = demandee or getattr(self.request.user, 'institution', None)
+        _refuser_equipe_homonyme(serializer.validated_data.get('name'), institution,
+                                 get_active_environment(self.request))
         team = serializer.save(environment=get_active_environment(self.request), institution=institution)
         if 'themes' in serializer.validated_data and 'competences' not in serializer.validated_data:
             _synchroniser_competences_des_domaines(team, [])
@@ -10084,6 +10105,10 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         # plus bas). Une équipe encore sans institution (cas normal, voir perform_create) reste
         # ouverte à tout acteur institutionnel, comme avant ce correctif.
         instance = serializer.instance
+        if 'name' in serializer.validated_data:
+            _refuser_equipe_homonyme(serializer.validated_data['name'],
+                                     serializer.validated_data.get('institution', instance.institution),
+                                     instance.environment, sauf=instance)
         if instance.institution_id and not _appartient_a_equipe(self.request, instance):
             raise PermissionDenied(
                 "Vous ne pouvez modifier que les équipes de votre institution (ou de l'institution déléguée)."
@@ -10992,6 +11017,10 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         if not nom:
             return Response({"error": "Le nom de l'équipe est obligatoire."},
                             status=status.HTTP_400_BAD_REQUEST)
+        try:
+            _refuser_equipe_homonyme(nom, institution, get_active_environment(request))
+        except ValidationError as refus:
+            return Response({"error": refus.detail["name"][0]}, status=status.HTTP_400_BAD_REQUEST)
 
         demandes = request.data.get('utilisateurs') or []
         if not isinstance(demandes, list) or not demandes:

@@ -242,7 +242,7 @@ export class PlanModalComponent implements OnChanges {
 
   creerCellulesStandards(): void {
     const aCreer = this.CELLULES_STANDARDS.filter(c => !this.teams.some(t => t.name === c.name));
-    if (aCreer.length === 0) return;
+    if (aCreer.length === 0 || this.creantCellulesStandards) return;
     this.creantCellulesStandards = true;
     let restant = aCreer.length;
     for (const cellule of aCreer) {
@@ -297,7 +297,7 @@ export class PlanModalComponent implements OnChanges {
 
   creerEquipe(): void {
     const nom = this.teamNom.trim();
-    if (!nom) return;
+    if (!nom || this.teamSaving) return;
     this.teamSaving = true;
     this.teamError = '';
     this.teamService.create({ name: nom, leader: this.teamLeaderId || undefined }).subscribe({
