@@ -28,6 +28,8 @@ export class AlerteHabitantsComponent implements OnInit {
   criseId = '';
   canaux: CanalAlerte[] = [];
   destinataires = 0;
+  /** Crise d'essai : l'alerte ne part qu'à l'expéditeur, marquée EXERCICE (13/12/2026). */
+  exercice = false;
   alertes: AlerteHabitants[] = [];
   /** Canaux cochés, par code. */
   choisis: Record<string, boolean> = {};
@@ -64,6 +66,7 @@ export class AlerteHabitantsComponent implements OnInit {
         this.canaux = etat.apercu.canaux;
         this.terrain = etat.apercu.terrain ?? [];
         this.destinataires = etat.apercu.destinataires;
+        this.exercice = !!etat.apercu.exercice;
         this.alertes = etat.alertes;
         if (premier) for (const canal of this.canaux) this.choisis[canal.code] = etat.par_defaut.includes(canal.code) && canal.disponible;
         this.chargement = false;
@@ -103,9 +106,11 @@ export class AlerteHabitantsComponent implements OnInit {
   envoyer(): void {
     if (!this.pret) return;
     const combien = this.destinataires;
-    const numerique = this.canauxChoisis.length
+    const numerique = this.exercice
+      ? "Crise d'essai : cette alerte, marquée [EXERCICE EXERCICE EXERCICE], ne partira qu'à vous, pour constater le fonctionnement. Aucun habitant ne la recevra."
+      : this.canauxChoisis.length
       ? `Envoyer cette alerte à ${combien} personne${combien > 1 ? 's' : ''} par : ` + this.canauxChoisis.map(c => this.libelle(c)).join(', ') + '.'
-      : 'Aucun canal numérique : cette alerte ne passe que par le terrain.';
+        : 'Aucun canal numérique : cette alerte ne passe que par le terrain.';
     const terrain = this.terrainRetenu.length
       ? '\n\nSur le terrain : ' + this.terrainRetenu.map(m => m.type_libelle + (m.description ? ` (${m.description})` : '')).join(', ') + '.'
       : '';

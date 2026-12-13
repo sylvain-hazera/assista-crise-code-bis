@@ -22,7 +22,7 @@ enum class EspeceElevage(val libelle: String, val codeRadio: String) {
     LAPINS("Lapins", "LA"),
     CAMELIDES("Camélidés (lamas, alpagas)", "CM"),
     APICULTURE("Ruches", "AP"),
-    AUTRES("Autres animaux d'élevage", "AU"),
+    AUTRES("Autres animaux", "AU"),
 }
 
 /** Ce qu'on signale, avec son code radio (messages_terrain.CODE_SIGNALEMENT_ANIMAUX). */

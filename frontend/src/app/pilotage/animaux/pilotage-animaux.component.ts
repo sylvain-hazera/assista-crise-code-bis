@@ -21,7 +21,7 @@ import { BadgeAutonomieComponent } from '../../shared/components/common/carte-an
   standalone: true,
   imports: [DatePipe, FormsModule, BadgeAutonomieComponent],
   template: `
-    <h1><span class="material-icons" aria-hidden="true">pets</span> Animaux d'élevage</h1>
+    <h1><span class="material-icons" aria-hidden="true">pets</span> Chevaux, troupeaux et basse-cour</h1>
     @if (!pilotage.criseId()) {
       <p class="vide">Choisissez une crise dans la barre du haut.</p>
     } @else if (!synthese()) {

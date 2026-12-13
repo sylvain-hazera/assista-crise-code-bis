@@ -37,8 +37,13 @@
             @for (c of crises; track c.id) { <option [value]="c.id">{{ c.name }}</option> }
           </select></label>
       }
+      @if (exercice) {
+        <p class="note" role="status"><strong>Crise d'essai : aucun habitant ne recevra cette alerte.</strong> Elle part à vous seul,
+          marquée [EXERCICE EXERCICE EXERCICE], ni radio ni SMS de relais.</p>
+      } @else {
       <p class="note"><strong>{{ destinataires }} personne{{ destinataires > 1 ? 's' : '' }}</strong> recevr{{ destinataires > 1 ? 'ont' : 'a' }} cette alerte.
         @if (!destinataires) { Personne n'est encore abonné aux alertes de la commune : l'alerte ne toucherait personne. }</p>
+      }
 
       <label>Titre <input type="text" name="titre" [(ngModel)]="titre" maxlength="150" placeholder="Crue du Gier : évacuation du quartier bas"></label>
       <label>Message

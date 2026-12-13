@@ -14856,7 +14856,7 @@ class EspeceElevage(models.TextChoices):
     LAPINS = "LAPINS", "Lapins"
     CAMELIDES = "CAMELIDES", "Camélidés (lamas, alpagas)"
     APICULTURE = "APICULTURE", "Ruches"
-    AUTRES = "AUTRES", "Autres animaux d'élevage"
+    AUTRES = "AUTRES", "Autres animaux"
 
 
 #: L'espèce rejoint le classement existant (« quoi + pour qui ») : le routage vers les équipes

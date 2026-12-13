@@ -297,7 +297,7 @@ def _prevenir(lot, ordre):
     corps = (f"{lot.get_espece_display()}, {lot.nombre_tetes} têtes"
              + (f" ({lot.lieu_dit})" if lot.lieu_dit else "") + ". "
              + (ordre.message or "")
-             + " Répondez depuis « Mes animaux d'élevage » : j'évacue moi-même, ou j'ai besoin d'aide.")
+             + " Répondez depuis « Mes chevaux, troupeaux et basse-cour » : j'évacue moi-même, ou j'ai besoin d'aide.")
     canaux = []
     if lot.detenteur_id:
         try:
@@ -579,10 +579,10 @@ def relancer(environment, aujourd_hui=None, simuler=False) -> int:
         n += 1
         if simuler:
             continue
-        titre = "Vos animaux d'élevage : confirmez le registre"
+        titre = "Vos animaux : confirmez le registre"
         corps = (f"{lot.get_espece_display()}, {lot.nombre_tetes} têtes" + (f" ({lot.lieu_dit})" if lot.lieu_dit else "")
                  + ". Une fois par an, confirmez l'effectif, le lieu et vos moyens d'évacuation depuis "
-                   "« Mes animaux d'élevage » : en cas de crise, la commune sait qui aider et comment.")
+                   "« Mes chevaux, troupeaux et basse-cour » : en cas de crise, la commune sait qui aider et comment.")
         try:
             if lot.detenteur_id:
                 notifier(lot.detenteur, "INFORMATION", titre, corps, environment=environment)
@@ -878,7 +878,7 @@ def relancer_accueils(environment, maintenant=None, simuler=False) -> int:
         titre = ("Saison des feux : votre accueil d'animaux est-il toujours disponible ?" if saison
                  else "Votre accueil d'animaux est-il toujours disponible ?")
         corps = (f"« {accueil.nom} » ({places}). Mettez à jour la surface ou les places libres, ou confirmez d'un geste que "
-                 "vous êtes toujours disponible, depuis « Mes animaux d'élevage ». "
+                 "vous êtes toujours disponible, depuis « Mes chevaux, troupeaux et basse-cour ». "
                  + ("Pendant la saison des feux, nous vous le demandons tous les 15 jours : "
                     "en cas d'évacuation, la commune doit savoir où conduire les animaux." if saison else ""))
         try:

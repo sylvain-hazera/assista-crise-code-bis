@@ -195,7 +195,7 @@ def construire(crise, institution, environment, nommer=None) -> dict:
 
 TITRES = {
     "population": "Population", "demandes": "Demandes et dossiers", "moyens": "Moyens engagés",
-    "standard": "Standard de crise", "relogement": "Relogement", "animaux": "Animaux d'élevage",
+    "standard": "Standard de crise", "relogement": "Relogement", "animaux": "Chevaux, troupeaux et basse-cour",
 }
 
 

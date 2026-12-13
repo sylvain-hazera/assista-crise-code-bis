@@ -1,7 +1,7 @@
 <div class="mes-animaux">
   <p class="intro">
-    Déclarez vos animaux d'élevage (chevaux, bovins, moutons, volailles, ruches…) : en cas d'inondation ou
-    d'incendie, la mairie sait où ils sont, combien il en faut déplacer et si vous avez besoin d'aide.
+    Un cheval au pré, quelques moutons, des poules, des ruches ou tout un élevage : déclarez-les ici. En cas
+    d'inondation ou d'incendie, la mairie sait où ils sont, combien il en faut déplacer et si vous avez besoin d'aide.
   </p>
 
   @if (erreur) { <p class="erreur" role="alert"><span class="material-icons">error</span> {{ erreur }}</p> }
@@ -186,7 +186,7 @@
 
   <!-- Proposer un lieu d'accueil : validé par la mairie avant de servir. -->
   <section class="accueil">
-    <h3><span class="material-icons">home_work</span> Accueillir des animaux d'autres éleveurs</h3>
+    <h3><span class="material-icons">home_work</span> Accueillir les animaux des autres</h3>
     @for (a of mesAccueils; track a.id) {
       <p class="meta">
         {{ a.nom }} · {{ a.type_libelle }}@if (avecPre(a.type_accueil) && a.surface_ha) { ({{ a.surface_ha }} ha)} · {{ a.valide ? 'validé par la mairie' : 'en attente de validation' }}

@@ -35,6 +35,11 @@ Internet ni réseau mobile ; on ne sait pas qui écoute, donc ce canal n'annonce
 **En zone de démonstration, l'alerte ne part qu'à celui qui l'envoie** (règle de Sylvain,
 16/11/2026) : il constate le fonctionnement sans qu'aucun habitant reçoive une fausse alerte. La
 radio ne part pas : une diffusion ne se limite pas à une personne.
+
+**Sur une crise d'essai, même en production, jamais d'alerte aux habitants** (règle de Sylvain,
+13/12/2026). Même régime que la démonstration : à l'expéditeur seul, ni radio ni SMS de relais,
+et le titre porte `[EXERCICE EXERCICE EXERCICE]`. Relevé en préparant la reprise d'un exercice
+réel : rien ne retenait jusque-là une alerte lancée depuis une crise d'essai.
 """
 import logging
 
@@ -43,6 +48,14 @@ from django.db.models import Q
 from .models import AbonnementAlerte, AlertePopulation, Environment, GenreNotification, User
 
 logger = logging.getLogger(__name__)
+
+#: Marque de tout ce qui part d'une crise d'essai.
+MARQUE_EXERCICE = "[EXERCICE EXERCICE EXERCICE]"
+
+
+def est_exercice(crise) -> bool:
+    """Une crise d'essai : rien n'en part vers les habitants."""
+    return bool(crise is not None and getattr(crise, "essai", False))
 
 MATRIX, APPLICATION, EMAIL, SMS, INTRAMUROS = "MATRIX", "APPLICATION", "EMAIL", "SMS", "INTRAMUROS"
 MESHCORE, MESHTASTIC = "MESHCORE", "MESHTASTIC"
@@ -166,6 +179,7 @@ def declencher_sur_le_terrain(request, institution, crise, titre, message, ident
     from .main_courante_cellule import ecrire as ecrire_main_courante
 
     demonstration = environment == Environment.DEMO
+    exercice = est_exercice(crise)
     choisis = {m["id"]: m for m in moyens_de_terrain(institution, environment)}
     actions = []
     for identifiant in [str(i) for i in (identifiants or [])]:
@@ -177,6 +191,8 @@ def declencher_sur_le_terrain(request, institution, crise, titre, message, ident
         if identifiant in {str(r) for r in (relayer or [])}:
             if demonstration:
                 action["note"] = "Zone de démonstration : aucun SMS n'est parti."
+            elif exercice:
+                action["note"] = "Crise d'essai : aucun SMS n'est parti."
             elif not moyen["peut_relayer"]:
                 action["note"] = moyen["motif_relais"]
             else:
@@ -215,6 +231,8 @@ def apercu(institution, crise, environment) -> dict:
     etat = disponibilite(institution, crise, environment)
     return {
         "destinataires": len(personnes),
+        # Crise d'essai : l'écran prévient que l'alerte ne partira qu'à l'expéditeur.
+        "exercice": est_exercice(crise),
         "canaux": [
             {**canal, "disponible": etat[canal["code"]][0], "motif": etat[canal["code"]][1],
              "joignables": joignables[canal["code"]]}
@@ -244,6 +262,12 @@ def envoyer(request, institution, crise, titre, message, canaux, urgent=True, te
 
     environment = get_active_environment(request)
     demonstration = environment == Environment.DEMO
+    exercice = est_exercice(crise)
+    if exercice and not titre.startswith(MARQUE_EXERCICE):
+        titre = f"{MARQUE_EXERCICE} {titre}"[:150]   # le titre enregistré tient en 150 caractères
+    # Démonstration ou crise d'essai : à l'expéditeur seul, jamais aux habitants.
+    retenue = demonstration or exercice
+    motif = "Crise d'essai" if exercice and not demonstration else "Zone de démonstration"
     demandes = {APPLICATION if c == MATRIX else c for c in canaux}
     canaux = [c for c in CODES if c in demandes]
     personnes = list(destinataires(institution, crise, environment))
@@ -257,8 +281,8 @@ def envoyer(request, institution, crise, titre, message, canaux, urgent=True, te
     actifs = [code for code in canaux if etat[code][0]]
 
     for code in [c for c in actifs if c in (MESHCORE, MESHTASTIC)]:
-        if demonstration:
-            bilan[code]["note"] = "Zone de démonstration : la radio ne part pas (une diffusion ne se limite pas à vous)."
+        if retenue:
+            bilan[code]["note"] = f"{motif} : la radio ne part pas (une diffusion ne se limite pas à vous)."
             continue
         try:
             bilan[code]["partis"] = _diffuser_radio(request, institution, crise, code, titre, message, environment)
@@ -266,8 +290,8 @@ def envoyer(request, institution, crise, titre, message, canaux, urgent=True, te
             logger.exception("Alerte aux habitants : échec du canal %s", code)
             bilan[code]["echecs"] += 1
 
-    # En démonstration, un seul destinataire réel : l'expéditeur.
-    a_joindre = [request.user] if demonstration else personnes
+    # En démonstration ou sur une crise d'essai, un seul destinataire réel : l'expéditeur.
+    a_joindre = [request.user] if retenue else personnes
     for personne in a_joindre:
         for code in [c for c in actifs if c not in (MESHCORE, MESHTASTIC)]:
             try:
@@ -276,9 +300,9 @@ def envoyer(request, institution, crise, titre, message, canaux, urgent=True, te
             except Exception:  # noqa: BLE001 -- un canal en panne ne doit pas arrêter l'alerte
                 logger.exception("Alerte aux habitants : échec du canal %s", code)
                 bilan[code]["echecs"] += 1
-    if demonstration:
+    if retenue:
         for code in [c for c in actifs if c not in (MESHCORE, MESHTASTIC)]:
-            bilan[code]["note"] = "Zone de démonstration : envoyé à vous seul, pour constater le fonctionnement."
+            bilan[code]["note"] = f"{motif} : envoyé à vous seul, pour constater le fonctionnement."
 
     actions = declencher_sur_le_terrain(request, institution, crise, titre, message, terrain, relayer, environment)
     alerte = AlertePopulation.objects.create(
@@ -290,7 +314,8 @@ def envoyer(request, institution, crise, titre, message, canaux, urgent=True, te
         from .main_courante_cellule import ecrire as ecrire_main_courante
         ecrire_main_courante(
             institution, crise, request.user,
-            f"Alerte « {titre} » envoyée à {len(personnes)} destinataire(s) par : "
+            (f"Alerte « {titre} » d'exercice : envoyée à son seul auteur, par : " if exercice else
+             f"Alerte « {titre} » envoyée à {len(personnes)} destinataire(s) par : ")
             + ", ".join(f"{code} ({bilan[code]['partis']})" for code in canaux) + ".",
             categorie="ACTION", importance="IMPORTANTE", origine="Alerter les habitants", lien=alerte,
             environment=environment)

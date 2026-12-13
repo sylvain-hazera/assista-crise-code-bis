@@ -76,7 +76,7 @@
           <button class="tab-button" [class.active]="activeTab === 'animaux'"
                   (click)="setActiveTab('animaux')">
             <span class="material-icons">pets</span>
-            <span class="tab-text">Mes animaux d'élevage</span>
+            <span class="tab-text">Mes chevaux, troupeaux et basse-cour</span>
           </button>
           <button class="tab-button" [class.active]="activeTab === 'information'"
                   (click)="setActiveTab('information')">
@@ -460,7 +460,7 @@
       <!-- ══ MES ANIMAUX D'ÉLEVAGE (12/12/2026) ══════════════════════════════════════ -->
       @if (activeTab === 'animaux') {
         <div class="tab-panel">
-          <h2 class="titre-panneau">Mes animaux d'élevage</h2>
+          <h2 class="titre-panneau">Mes chevaux, troupeaux et basse-cour</h2>
           <app-mes-animaux></app-mes-animaux>
         </div>
       }

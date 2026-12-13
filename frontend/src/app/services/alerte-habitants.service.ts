@@ -36,7 +36,7 @@ export interface AlerteHabitants {
 }
 
 export interface EtatAlertes {
-  apercu: { destinataires: number; canaux: CanalAlerte[]; terrain?: MoyenTerrain[] };
+  apercu: { destinataires: number; exercice?: boolean; canaux: CanalAlerte[]; terrain?: MoyenTerrain[] };
   par_defaut: string[];
   alertes: AlerteHabitants[];
 }

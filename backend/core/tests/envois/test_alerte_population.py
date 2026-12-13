@@ -334,3 +334,44 @@ class TestMoyensDeTerrain:
 
     def test_sans_canal_ni_moyen_rien_ne_part(self, agent):
         assert agent.post(URL, {"titre": "Crue", "message": "Texte", "canaux": []}, format="json").status_code == 400
+
+
+@pytest.mark.django_db
+class TestCriseDEssai:
+    """Règle du 13/12/2026 : sur une crise d'essai, même en production, aucune alerte aux
+    habitants. Elle part à l'expéditeur seul, marquée [EXERCICE EXERCICE EXERCICE]."""
+
+    @pytest.fixture
+    def exercice(self, mairie):
+        return Crisis.objects.create(name="Feu de forêt — exercice", type="INCENDIE", essai=True,
+                                     location=Point(4.51, 45.47, srid=4326))
+
+    def test_aucun_habitant_ne_recoit_lalerte_dune_crise_dessai(self, agent, mairie, habitant, exercice, envois):
+        abonne, touche = habitant("abonne-ex"), habitant("touche-ex")
+        _abonner(abonne, mairie)
+        touche.affected_crisis = exercice
+        touche.save()
+        for h in (abonne, touche):
+            notifications_application.enregistrer_appareil(h, f"installation-{h.pk}")
+        assert agent.get(URL, {"crise": str(exercice.id)}).data["apercu"]["exercice"] is True
+
+        reponse = agent.post(URL, {"titre": "Évacuation", "message": "Quartier des pins.", "crise": str(exercice.id),
+                                   "canaux": ["APPLICATION", "EMAIL", "MESHCORE"]}, format="json")
+
+        assert reponse.status_code == 201, reponse.data
+        assert not NotificationApplication.objects.filter(utilisateur__in=[abonne, touche]).exists()
+        assert "Crise d'essai" in reponse.data["bilan"]["APPLICATION"]["note"]
+        alerte = AlertePopulation.objects.get()
+        assert alerte.titre.startswith("[EXERCICE EXERCICE EXERCICE] ")
+        assert envois["sms"] == []
+
+    def test_une_vraie_crise_alerte_toujours_les_habitants(self, agent, mairie, habitant, envois):
+        vraie = Crisis.objects.create(name="Feu réel", type="INCENDIE", location=Point(4.51, 45.47, srid=4326))
+        abonne = habitant("abonne-reel")
+        _abonner(abonne, mairie)
+        notifications_application.enregistrer_appareil(abonne, "installation-reel")
+        assert agent.get(URL, {"crise": str(vraie.id)}).data["apercu"]["exercice"] is False
+        reponse = agent.post(URL, {"titre": "Évacuation", "message": "Quartier des pins.", "crise": str(vraie.id),
+                                   "canaux": ["APPLICATION"]}, format="json")
+        assert reponse.status_code == 201, reponse.data
+        assert NotificationApplication.objects.get(utilisateur=abonne).titre == "Évacuation"

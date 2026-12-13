@@ -98,7 +98,7 @@ fun EcranAnimaux(modele: ModeleApplication) {
     var partie by rememberSaveable { mutableStateOf(Partie.SIGNALER) }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Animaux d'élevage", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+            Text("Chevaux, troupeaux et basse-cour", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
             TextButton(onClick = { modele.aller(Ecran.MISSIONS) }) { Text("Retour") }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {

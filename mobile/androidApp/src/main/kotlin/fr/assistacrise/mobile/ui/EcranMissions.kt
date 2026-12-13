@@ -116,7 +116,7 @@ fun EcranMissions(modele: ModeleApplication, compte: Compte) {
         OutlinedButton(onClick = modele::ouvrirAnimaux, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)) {
             Icon(IconeAnimaux, contentDescription = null, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(8.dp))
-            Text("Animaux d'élevage")
+            Text("Chevaux, troupeaux et basse-cour")
         }
 
         // Ce qui attend d'être envoyé est toujours sous les yeux, pas dans un sous-menu.

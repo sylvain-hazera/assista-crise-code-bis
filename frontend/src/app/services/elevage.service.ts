@@ -619,7 +619,7 @@ export const ESPECES_PAR_DEFAUT: ChoixElevage[] = [
   { code: 'OVINS', libelle: 'Ovins' }, { code: 'CAPRINS', libelle: 'Caprins' }, { code: 'PORCINS', libelle: 'Porcins' },
   { code: 'VOLAILLES', libelle: 'Volailles' }, { code: 'LAPINS', libelle: 'Lapins' },
   { code: 'CAMELIDES', libelle: 'Camélidés (lamas, alpagas)' }, { code: 'APICULTURE', libelle: 'Ruches' },
-  { code: 'AUTRES', libelle: "Autres animaux d'élevage" },
+  { code: 'AUTRES', libelle: 'Autres animaux' },
 ];
 
 /** Les étapes d'un transfert, dans l'ordre : chacune propose la suivante. */
