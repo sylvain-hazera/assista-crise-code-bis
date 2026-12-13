@@ -29,7 +29,7 @@ const corps = [];
 corps.push(new Paragraph({ spacing: { before: 2400, after: 200 }, alignment: AlignmentType.LEFT, children: [new TextRun({ text: "Assista-Crise", font: POLICE, size: 72, bold: true, color: BLEU })] }));
 corps.push(new Paragraph({ spacing: { after: 200 }, children: [new TextRun({ text: "Manuel de formation", font: POLICE, size: 44, bold: true })] }));
 corps.push(para([texte("À quoi sert chaque écran, pourquoi il existe, comment s'en servir.", { size: 26, color: GRIS })]));
-corps.push(para([texte("Version du 5 décembre 2026 — captures prises sur une commune inventée, pendant un exercice.", { size: 20, color: GRIS })], { spacing: { before: 600 } }));
+corps.push(para([texte("Version du 13 décembre 2026 — captures prises sur une commune inventée, pendant un exercice.", { size: 20, color: GRIS })], { spacing: { before: 600 } }));
 corps.push(new Paragraph({ children: [new PageBreak()] }));
 corps.push(new Paragraph({ heading: HeadingLevel.HEADING_1, children: [new TextRun({ text: "Sommaire", font: POLICE })] }));
 corps.push(new TableOfContents("Sommaire", { hyperlink: true, headingStyleRange: "1-2" }));

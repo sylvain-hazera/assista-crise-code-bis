@@ -2,6 +2,7 @@
 import json, urllib.request
 from playwright.sync_api import sync_playwright
 BASE = "http://manuel-proxy"; MDP = "Manuel-2026-exemple"
+V = "agent@val-fictif.exemple"; PX = "http://platexco-manuel"
 M, K, A, B, H = "maire@saint-exemple.exemple", "standard@saint-exemple.exemple", "presidente@secouristes.exemple", "benevole@secouristes.exemple", "habitante@courriel.exemple"
 LISTE = [
  (None, "/accueil", "public-accueil"), (None, "/help-request", "public-demander"), (None, "/help-proposal", "public-proposer"),
@@ -20,6 +21,12 @@ LISTE = [
  (M, "/admin/tablettes-pilotage", "mairie-tablettes"), (M, "/admin/manifestations-commune", "mairie-manifestations"), (M, "/admin/meshcore-canaux", "mairie-radio-canaux"),
  (M, "/pilotage", "pilotage-accueil"), (M, "/pilotage/decisions", "pilotage-decisions"), (M, "/pilotage/centres", "pilotage-centres"),
  (B, "/terrain", "terrain-accueil"), (None, "/ouvert", "public-ouvert"),
+ (M, "/admin/demarrer-mon-plan", "mairie-demarrer-plan"), (M, "/admin/materiel-voisins", "mairie-materiel-voisins"),
+ (H, "/settings?tab=animaux", "habitant-animaux"), (M, "/admin/animaux-elevage", "mairie-animaux"),
+ (M, "/pilotage/animaux", "pilotage-animaux"), (B, "/terrain/animaux", "terrain-animaux"),
+ (None, PX + "/connexion", "px-connexion"), (V, PX + "/annonces", "px-annonces"), (V, PX + "/publier", "px-publier"),
+ (V, PX + "/mes-annonces", "px-mes-annonces"), (V, PX + "/echanges", "px-echanges"), (V, PX + "/collectivite", "px-collectivite"),
+ (V, PX + "/recapitulatifs", "px-recaps"),
  (A, "/manifestations", "asso-manifestations"), (A, "/admin/delegations-gestion", "asso-delegations"),
  (A, "/admin/dashboard", "asso-tableau"), (A, "/admin/equipes", "asso-equipes"), (A, "/admin/membres-association", "asso-membres"), (A, "/admin/campagnes-disponibilite", "asso-campagnes"),
 ]
@@ -27,16 +34,22 @@ def jetons(email):
     r = urllib.request.Request(BASE + "/api/token/", json.dumps({"email": email, "password": MDP}).encode(), {"Content-Type": "application/json"})
     return json.load(urllib.request.urlopen(r))
 with sync_playwright() as p:
-    nav = p.chromium.launch(); ctxs = {}
+    # http local : la geolocalisation exige une origine sure.
+    nav = p.chromium.launch(args=["--unsafely-treat-insecure-origin-as-secure=http://manuel-proxy,http://platexco-manuel"]); ctxs = {}
     for qui, route, nom in LISTE:
         if qui not in ctxs:
-            ctx = nav.new_context(viewport={"width": 1280, "height": 800}, locale="fr-FR", timezone_id="Europe/Paris", device_scale_factor=1.5)
+            ctx = nav.new_context(viewport={"width": 1280, "height": 800}, locale="fr-FR", timezone_id="Europe/Paris", device_scale_factor=1.5,
+                                  geolocation={"latitude": 45.529, "longitude": 4.627}, permissions=["geolocation"])
+            # Position fictive (Saint-Exemple) : en http local, Chromium refuse la vraie.
+            ctx.add_init_script("""(() => { const pos = () => ({coords: {latitude: 45.529, longitude: 4.627, accuracy: 12}, timestamp: Date.now()});
+              const g = {getCurrentPosition: ok => setTimeout(() => ok(pos()), 50), watchPosition: ok => { setTimeout(() => ok(pos()), 50); return 1; }, clearWatch: () => {}};
+              Object.defineProperty(navigator, 'geolocation', {get: () => g}); })();""")
             if qui:
                 j = jetons(qui)
                 ctx.add_init_script("localStorage.setItem('access_token', %s); localStorage.setItem('refresh_token', %s); localStorage.setItem('current_user', %s); sessionStorage.setItem(\'invitation_demo_masquee\', '1');" % (json.dumps(j["access"]), json.dumps(j["refresh"]), json.dumps(json.dumps(j["user"]))))
             ctxs[qui] = ctx
         page = ctxs[qui].new_page()
-        try: page.goto(BASE + route, wait_until="networkidle", timeout=25000)
+        try: page.goto(route if route.startswith("http") else BASE + route, wait_until="networkidle", timeout=25000)
         except Exception: pass
         page.wait_for_timeout(1500)
         plus_tard = page.get_by_role("button", name="Plus tard")
