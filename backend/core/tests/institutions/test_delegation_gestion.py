@@ -283,3 +283,34 @@ class TestAssociationDeduite:
         r = self._sans_aasc(_client(bureau))
         assert r.status_code == 201, r.data
         assert DelegationGestion.objects.get().aasc == monde["aasc"]
+
+
+@pytest.mark.django_db
+class TestEnvironnementEtPerimetre:
+    """14/12/2026, Ordre de Malte 42 : délégation signée depuis la zone de démonstration, et
+    administrateur « regardant » l'association qui voyait la Gironde."""
+
+    def test_signee_depuis_la_demo_la_delegation_reste_en_production(self, monde):
+        bureau = monde["bureau"]
+        bureau.demo_role = "SECOURS"
+        bureau.save(update_fields=["demo_role"])
+        c = _client(bureau)
+        r = c.post(reverse("delegationgestion-list"), {
+            "aasc": str(monde["aasc"].id), "commune_code": "42186",
+            "convention_signee_le": "2026-12-14",
+        }, format="json", HTTP_X_ENVIRONMENT="DEMO")
+        assert r.status_code == 201, r.data
+        assert DelegationGestion.objects.get().environment == "PROD"
+
+    def test_l_administrateur_qui_regarde_une_association_ne_voit_que_ses_delegations(self, monde):
+        assert _deleguer(monde).status_code == 201
+        autre = Institution.objects.create(nom="Autre AASC", type=_type("aasc"))
+        admin = User.objects.create_user(username="adm@t.fr", email="adm@t.fr", password="x", type="ADMIN")
+        c = _client(admin)
+        url = reverse("delegationgestion-list")
+        def noms(**h):
+            r = c.get(url, **h)
+            return [d["id"] for d in (r.data.get("results", r.data) if isinstance(r.data, dict) else r.data)]
+        assert len(noms(HTTP_X_PERIMETRE=str(monde["aasc"].id))) == 1
+        assert noms(HTTP_X_PERIMETRE=str(autre.id)) == []
+        assert len(noms(HTTP_X_PERIMETRE="TOUT")) == 1

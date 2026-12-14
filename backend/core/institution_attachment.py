@@ -435,14 +435,16 @@ def _prevenir_les_membres(user, institution, role, request=None):
 
 
 def _clear_pending_institution_fields(user):
-    if user.pending_institution_name or user.pending_institution_type or user.pending_commune_name or user.pending_commune_code:
+    if (user.pending_institution_name or user.pending_institution_type or user.pending_commune_name
+            or user.pending_commune_code or getattr(user, 'pending_institution_id', None)):
+        user.pending_institution_id = None
         user.pending_institution_name = None
         user.pending_institution_type = None
         user.pending_commune_name = None
         user.pending_commune_code = None
         user.save(update_fields=[
             'pending_institution_name', 'pending_institution_type',
-            'pending_commune_name', 'pending_commune_code',
+            'pending_commune_name', 'pending_commune_code', 'pending_institution_id',
         ])
 
 
@@ -584,7 +586,22 @@ def attach_secours_user_to_institution(user, request=None):
     pending_type = (user.pending_institution_type or '').strip().lower()
     matched_institution = None
 
-    if pending_type == 'aasc':
+    choisie = None
+    if getattr(user, 'pending_institution_id', None):
+        # Choisie dans l'annuaire à l'inscription (14/12/2026) : rattachement exact.
+        choisie = Institution.objects.filter(
+            filtre_associatif("type__code"), pk=user.pending_institution_id, actif=True).first()
+
+    if pending_type == 'aasc' and choisie is None:
+        from .models import DemandeAdhesionAssociation, StatutAdhesionAssociation
+        if DemandeAdhesionAssociation.objects.filter(
+                demandeur=user, statut=StatutAdhesionAssociation.EN_ATTENTE).exists():
+            # La personne inscrit SON association (fiche déposée à l'inscription) : c'est la
+            # validation de la fiche par l'administrateur qui la crée et en fait le bureau
+            # (adhesion_association.accepter). Rien à rattacher d'ici là.
+            return None
+
+    if pending_type == 'aasc' or choisie is not None:
         # Une AASC n'est PAS créée par la personne qui demande à la rejoindre. Ce bloc faisait
         # un `get_or_create` sur le nom saisi à l'inscription : un bénévole tapant « Casques
         # jaunes » au lieu de « Réserve Résilience - Casques Jaunes » fabriquait une seconde
@@ -595,7 +612,7 @@ def attach_secours_user_to_institution(user, request=None):
         # Sans correspondance : on ne rattache rien et on rend None. L'appelant conserve alors
         # les `pending_*` pour un rattachement manuel (voir approve_account), exactement comme
         # pour une RCSC dont la mairie n'est pas encore enregistrée.
-        matched_institution = trouver_aasc(user.pending_institution_name)
+        matched_institution = choisie or trouver_aasc(user.pending_institution_name)
         if matched_institution is None:
             logger.warning(
                 "Compte AASC approuvé sans association correspondante (%r) : rattachement "

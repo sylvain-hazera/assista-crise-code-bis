@@ -202,7 +202,15 @@ class DelegationGestionViewSet(viewsets.ModelViewSet):
         qs = DelegationGestion.objects.select_related("collectivite", "aasc").filter(
             environment=get_active_environment(self.request))
         if get_effective_role(self.request) == UserRole.ADMINISTRATOR:
-            return qs
+            # 14/12/2026 : l'administrateur qui « regarde » une institution (sélecteur du haut)
+            # voit les délégations de celle-ci, pas celles de toute la plateforme -- sinon,
+            # placé sur l'Ordre de Malte 42, le suivi du département lui montrait la Gironde.
+            # Une route de détail reste ouverte (le sélecteur ne retire aucun droit).
+            from .perimetre_admin import admin_sans_filtre, institutions_visibles
+            if admin_sans_filtre(self.request, self):
+                return qs
+            visibles = institutions_visibles(self.request) or []
+            return qs.filter(collectivite_id__in=visibles) | qs.filter(aasc_id__in=visibles)
         mes = list(ContactInstitution.objects.filter(utilisateur=self.request.user, actif=True)
                    .values_list("institution_id", flat=True))
         return qs.filter(collectivite_id__in=mes) | qs.filter(aasc_id__in=mes)
@@ -278,8 +286,12 @@ class DelegationGestionViewSet(viewsets.ModelViewSet):
 
         try:
             with transaction.atomic():
+                # L'environnement est celui des institutions, pas celui du navigateur
+                # (14/12/2026) : l'Ordre de Malte 42 a signé sa délégation avec la Loire
+                # depuis la zone de démonstration ; la délégation, réelle, y était invisible
+                # pour la production et le suivi du département montrait la Gironde.
                 delegation = serializer.save(collectivite=collectivite, aasc=aasc, creee_par=user,
-                                             environment=get_active_environment(request))
+                                             environment=collectivite.environment)
         except IntegrityError:
             raise ValidationError({"collectivite": "Une délégation est déjà en vigueur entre ces deux institutions."})
         audit_log(request=request, action_code="CREATION", objet_type="DelegationGestion",

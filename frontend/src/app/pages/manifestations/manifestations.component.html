@@ -131,10 +131,59 @@
         </dl>
         @if (m.consignes) { <h3>Consignes</h3><p class="consignes">{{ m.consignes }}</p> }
         @if (m.documents?.length) {
-          <h3>Pièces jointes</h3>
+          <h3>Plans et fiches de poste</h3>
           <ul class="documents">
-            @for (d of m.documents; track d.id) { <li><button type="button" class="lien" (click)="telechargerDocument(d)">{{ d.nom }}</button></li> }
+            @for (d of m.documents; track d.id) {
+              <li><button type="button" class="lien" (click)="telechargerDocument(d)">{{ d.nom }}</button>
+                @if (m.organise) { <button type="button" class="lien danger" (click)="retirerDocument(d)" [attr.aria-label]="'Retirer ' + d.nom">Retirer</button> }</li>
+            }
           </ul>
+        }
+
+        <h3>Annuaire de la manifestation</h3>
+        @if (m.annuaire_visible) {
+          @if (m.contacts?.length) {
+            <div class="tableur">
+              <table>
+                <thead><tr><th>Rôle</th><th>Qui</th><th>Joindre</th>@if (m.organise) { <th></th> }</tr></thead>
+                <tbody>
+                  @for (c of m.contacts; track c.id) {
+                    <tr>
+                      <td>{{ c.role }}</td>
+                      <td>{{ c.nom }}@if (c.nom && c.organisme) { <br> }<span class="note">{{ c.organisme }}</span>
+                        @if (c.note) { <br><span class="note">{{ c.note }}</span> }</td>
+                      <td>@if (c.telephone) { <a [href]="'tel:' + c.telephone">{{ c.telephone }}</a> }
+                        @if (c.telephone && c.email) { <br> }@if (c.email) { <a [href]="'mailto:' + c.email">{{ c.email }}</a> }</td>
+                      @if (m.organise) {
+                        <td><button type="button" class="lien" (click)="modifierContact(c)">Modifier</button>
+                          <button type="button" class="lien danger" (click)="retirerContact(c)">Retirer</button></td>
+                      }
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          } @else {
+            <p class="note">Aucun contact pour l'instant.@if (m.organise) { Ajoutez l'organisateur, le poste de secours, la sono, la buvette… }</p>
+          }
+          @if (m.organise) {
+            @if (contactSaisi; as cs) {
+              <div class="poste-saisie contact-saisie">
+                <label>Rôle <input type="text" maxlength="120" [(ngModel)]="cs.role" placeholder="Poste de secours"></label>
+                <label>Nom <input type="text" maxlength="200" [(ngModel)]="cs.nom"></label>
+                <label>Organisme <input type="text" maxlength="200" [(ngModel)]="cs.organisme" placeholder="Comité des fêtes"></label>
+                <label>Téléphone <input type="tel" maxlength="40" [(ngModel)]="cs.telephone"></label>
+                <label>Courriel <input type="email" maxlength="200" [(ngModel)]="cs.email"></label>
+                <label>Note <input type="text" maxlength="1000" [(ngModel)]="cs.note" placeholder="Joignable de 7 h à 19 h"></label>
+              </div>
+              <button type="button" class="btn-primary" (click)="enregistrerContact()">{{ cs.id ? 'Enregistrer' : 'Ajouter le contact' }}</button>
+              <button type="button" class="lien" (click)="contactSaisi = null">Annuler</button>
+            } @else {
+              <button type="button" class="lien" (click)="nouveauContact()">+ un contact</button>
+            }
+          }
+        } @else {
+          <p class="note">Les numéros utiles de la manifestation s'affichent une fois inscrit sur un poste.</p>
         }
 
         @if (m.partages?.length) {
@@ -146,6 +195,18 @@
               @if (p.ouvert.consignes) { <p class="consignes"><strong>Consignes de la mairie :</strong> {{ p.ouvert.consignes }}</p> }
               @if (p.ouvert.arrete) { <p><button type="button" class="lien" (click)="telechargerPartage(p, 'arrete')">Arrêté de la mairie : {{ p.ouvert.arrete }}</button></p> }
               @for (c of p.ouvert.crises ?? []; track c.id) { <p class="alerte">Crise ouverte sur la commune : <strong>{{ c.nom }}</strong></p> }
+              @if (p.ouvert.repertoire?.length) {
+                <div class="annuaire-commune">
+                  <strong>Répertoire de la commune</strong>
+                  <ul>
+                    @for (a of p.ouvert.repertoire!; track $index) {
+                      <li><strong>{{ a.nom || a.organisme }}</strong>@if (a.nom && a.organisme) { · {{ a.organisme }} } <span class="note">({{ a.categorie }})</span>
+                        @if (a.telephone) { — <a [href]="'tel:' + a.telephone">{{ a.telephone }}</a> }
+                        @if (a.email) { — <a [href]="'mailto:' + a.email">{{ a.email }}</a> }</li>
+                    }
+                  </ul>
+                </div>
+              }
               @if (p.ouvert.pcs && m.organise) { <p><button type="button" class="lien" (click)="telechargerPartage(p, 'pcs')">Télécharger le plan communal de sauvegarde</button></p> }
               @if (m.organise && p.lignes?.length) {
                 <div class="tableur">
@@ -262,8 +323,8 @@
               <div class="actions">
                 <button type="button" class="btn-secondary" (click)="modifier()">Modifier</button>
                 <button type="button" class="btn-secondary" (click)="ouvrirNouveauPoste()">Ajouter un poste</button>
-                <label class="btn-secondary fichier">Joindre une image (plan)
-                  <input type="file" accept="image/png,image/jpeg,image/webp" (change)="joindre($event)"></label>
+                <label class="btn-secondary fichier">Joindre un plan ou une fiche (PDF, image)
+                  <input type="file" accept="application/pdf,image/png,image/jpeg" (change)="joindre($event)"></label>
                 @if (m.statut === 'BROUILLON') {
                   <button type="button" class="btn-primary" [disabled]="envoi" (click)="geste('publier')">Publier et prévenir les membres</button>
                   <button type="button" class="lien" (click)="supprimerBrouillon()">Supprimer le brouillon</button>

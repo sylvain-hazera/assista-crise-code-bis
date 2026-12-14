@@ -31,7 +31,8 @@
   dl { display: grid; grid-template-columns: max-content 1fr; gap: .25rem .75rem; margin: .5rem 0;
     dt { font-weight: 600; } dd { margin: 0; } }
   .consignes { white-space: pre-line; margin: 0; }
-  .documents { margin: 0; padding-left: 1.2rem; }
+  .documents { margin: 0; padding-left: 1.2rem; li { display: flex; gap: .75rem; align-items: baseline; } }
+  .annuaire-commune { margin: .5rem 0; ul { margin: .4rem 0 0; padding-left: 1.2rem; } }
   .tableur { overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; font-size: .9rem; }
   th, td { padding: .4rem .5rem; border: 1px solid var(--ac-border, #e5e7eb); text-align: left; vertical-align: middle; }

@@ -89,7 +89,7 @@
 
       <!-- Champs institutionnels -->
       @if(!isIndividual) {
-        @if (!isRescue || !registerForm.get('isRcsc')?.value) {
+        @if (!isRescue || (!registerForm.get('isRcsc')?.value && !registerForm.get('isAasc')?.value)) {
           <div class="form-group">
             <label for="institutionName" class="form-label">Nom de l’institution <span class="required">*</span></label>
             <input
@@ -132,7 +132,83 @@
           </div>
         }
 
-        @if (!isRescue || registerForm.get('isAasc')?.value) {
+        @if (estAasc) {
+          <fieldset class="form-group annuaire-associations">
+            <legend class="form-label">Votre association <span class="required">*</span></legend>
+            @if (!creationAssociation) {
+              <p class="aide">Retrouvez-la dans l'annuaire d'Assista-Crise : département, puis commune de son siège.</p>
+              <div class="select-wrapper">
+                <select class="form-select" aria-label="Département du siège" [ngModel]="annuaireDepartement"
+                        [ngModelOptions]="{ standalone: true }" (ngModelChange)="choisirAnnuaireDepartement($event)">
+                  <option value="">Département</option>
+                  @for (d of annuaireDepartements; track d.code) {
+                    <option [value]="d.code">{{ d.code === 'NR' ? d.nom : d.code + ' – ' + d.nom }} ({{ d.nombre }})</option>
+                  }
+                </select>
+                <span class="material-icons select-arrow">arrow_drop_down</span>
+              </div>
+              @if (annuaireDepartement) {
+                <div class="select-wrapper">
+                  <select class="form-select" aria-label="Commune du siège" [ngModel]="annuaireCommune"
+                          [ngModelOptions]="{ standalone: true }" (ngModelChange)="choisirAnnuaireCommune($event)">
+                    <option value="">Commune du siège</option>
+                    @for (c of annuaireCommunes; track c.code) {
+                      <option [value]="c.code">{{ c.nom }} ({{ c.nombre }})</option>
+                    }
+                  </select>
+                  <span class="material-icons select-arrow">arrow_drop_down</span>
+                </div>
+              }
+              @if (annuaireAssociations.length) {
+                <div class="choix-associations" role="radiogroup" aria-label="Association">
+                  @for (a of annuaireAssociations; track a.id) {
+                    <label class="checkbox-label">
+                      <input type="radio" name="associationId" [value]="a.id" [(ngModel)]="associationId"
+                             [ngModelOptions]="{ standalone: true }">
+                      <span class="checkbox-text">{{ a.nom }}@if (!a.agreee) { <em> (non agréée)</em> }</span>
+                    </label>
+                  }
+                </div>
+                <p class="aide">Le bureau de l'association validera votre inscription.</p>
+              }
+              <button type="button" class="lien-bouton" (click)="inscrireMonAssociation(true)">
+                Mon association n'est pas dans l'annuaire : je l'inscris
+              </button>
+            } @else {
+              <p class="aide">Vous inscrivez votre association. L'équipe Assista-Crise contrôle l'agrément puis valide la fiche :
+                vous en devenez alors membre du bureau, et vous pourrez la compléter d'ici là.</p>
+              <label class="form-label" for="ficheNom">Nom de l'association</label>
+              <input id="ficheNom" type="text" class="form-input" maxlength="200" [(ngModel)]="fiche.nom"
+                     [ngModelOptions]="{ standalone: true }" placeholder="Ordre de Malte France – Loire">
+              <label class="form-label" for="ficheActivite">Ce qu'elle fait, en une phrase</label>
+              <input id="ficheActivite" type="text" class="form-input" maxlength="300" [(ngModel)]="fiche.activite"
+                     [ngModelOptions]="{ standalone: true }" placeholder="Secours, postes de secours, aide aux sans-abri">
+              <label class="form-label" for="ficheCommune">Commune du siège</label>
+              <div class="autocomplete-wrapper">
+                <input id="ficheCommune" type="text" class="form-input" autocomplete="off" [ngModel]="ficheRechercheCommune"
+                       [ngModelOptions]="{ standalone: true }" (ngModelChange)="chercherCommuneFiche($event)" placeholder="Nom ou code postal">
+                @if (ficheCommunes.length) {
+                  <div class="autocomplete-dropdown" role="listbox">
+                    @for (c of ficheCommunes; track c.code) {
+                      <button type="button" class="autocomplete-item" (click)="choisirCommuneFiche(c)">{{ c.name }} @if (c.codePostal) { ({{ c.codePostal }}) }</button>
+                    }
+                  </div>
+                }
+              </div>
+              <label class="form-label" for="ficheAgrement">Agrément de sécurité civile (types et arrêté)</label>
+              <input id="ficheAgrement" type="text" class="form-input" maxlength="300" [(ngModel)]="fiche.agrement"
+                     [ngModelOptions]="{ standalone: true }" placeholder="Types A, B, C et D – arrêté du …">
+              <label class="form-label" for="ficheFonction">Votre fonction dans l'association</label>
+              <input id="ficheFonction" type="text" class="form-input" maxlength="100" [(ngModel)]="fiche.fonction"
+                     [ngModelOptions]="{ standalone: true }" placeholder="Délégué départemental">
+              <button type="button" class="lien-bouton" (click)="inscrireMonAssociation(false)">
+                Revenir à l'annuaire
+              </button>
+            }
+          </fieldset>
+        }
+
+        @if (!isRescue) {
           <div class="form-group">
             <label for="institutionType" class="form-label">Type d’institution <span class="required">*</span></label>
             <div class="select-wrapper">

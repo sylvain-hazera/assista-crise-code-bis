@@ -2,7 +2,9 @@ import { Component, OnInit, OnDestroy, Signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormBuilder, FormGroup, Validators, ReactiveFormsModule, AbstractControl, ValidationErrors, FormsModule } from '@angular/forms';
 import { Router, RouterModule } from '@angular/router';
-import { Subject, takeUntil } from 'rxjs';
+import { HttpClient } from '@angular/common/http';
+import { Subject, debounceTime, distinctUntilChanged, switchMap, takeUntil } from 'rxjs';
+import { environment } from '../../../../environments/environment';
 import { AuthService } from '../../services/auth.service';
 import { DefiInscriptionService } from '../../services/defi-inscription.service';
 import { UserRole } from '../../../shared/models/user.model';
@@ -49,6 +51,23 @@ export class RegisterComponent implements OnInit, OnDestroy {
     { value: UserRole.RESCUE, label: 'Secours organisés' },
   ];
 
+  // Secours organisés › AASC (14/12/2026) : l'association se CHOISIT dans l'annuaire du réseau,
+  // par département puis commune du siège ; si elle n'y est pas, la personne remplit sa fiche
+  // (validée ensuite par l'administrateur, qui contrôle l'agrément) et en devient le bureau.
+  annuaireDepartements: { code: string; nom: string; nombre: number }[] = [];
+  annuaireCommunes: { code: string; nom: string; nombre: number }[] = [];
+  annuaireAssociations: { id: string; nom: string; commune_nom: string; agreee: boolean }[] = [];
+  annuaireDepartement = '';
+  annuaireCommune = '';
+  associationId = '';
+  creationAssociation = false;
+  fiche = { nom: '', activite: '', agrement: '', fonction: '' };
+  ficheCommune: Commune | null = null;
+  ficheRechercheCommune = '';
+  ficheCommunes: Commune[] = [];
+  private ficheFrappe = new Subject<string>();
+  private readonly urlAnnuaire = `${environment.apiUrl}/associations/annuaire/`;
+
   // Chargé depuis InstitutionType. « aasc » est exclu : choisi par la case dédiée (Secours).
   institutionTypeOptions: InstitutionType[] = [];
 
@@ -64,6 +83,7 @@ export class RegisterComponent implements OnInit, OnDestroy {
     private institutionTypeService: InstitutionTypeService,
     private brandingService: BrandingService,
     private defiInscription: DefiInscriptionService,
+    private http: HttpClient,
   ) {
     this.verification = this.defiInscription.verification;
   }
@@ -85,6 +105,76 @@ export class RegisterComponent implements OnInit, OnDestroy {
     this.loadDepartments();
     this.loadInstitutionTypes();
     this.brandingService.branding$.subscribe(b => this.branding = b);
+    this.ficheFrappe.pipe(debounceTime(250), distinctUntilChanged(),
+      switchMap(q => this.locationService.searchCommunesByName(q)), takeUntil(this.destroy$))
+      .subscribe(c => this.ficheCommunes = c.slice(0, 8));
+  }
+
+  // ── Annuaire des associations (AASC) ────────────────────────────────────
+  private chargerAnnuaire(): void {
+    if (this.annuaireDepartements.length) { return; }
+    this.http.get<{ departements: { code: string; nom: string; nombre: number }[] }>(this.urlAnnuaire)
+      .subscribe({ next: r => this.annuaireDepartements = r.departements || [], error: () => {} });
+  }
+
+  choisirAnnuaireDepartement(code: string): void {
+    this.annuaireDepartement = code;
+    this.annuaireCommune = '';
+    this.annuaireCommunes = [];
+    this.annuaireAssociations = [];
+    this.associationId = '';
+    if (!code) { return; }
+    this.http.get<{ communes: { code: string; nom: string; nombre: number }[] }>(this.urlAnnuaire, { params: { departement: code } })
+      .subscribe({ next: r => this.annuaireCommunes = r.communes || [], error: () => {} });
+  }
+
+  choisirAnnuaireCommune(code: string): void {
+    this.annuaireCommune = code;
+    this.annuaireAssociations = [];
+    this.associationId = '';
+    if (!code) { return; }
+    this.http.get<{ associations: { id: string; nom: string; commune_nom: string; agreee: boolean }[] }>(this.urlAnnuaire, { params: { commune: code } })
+      .subscribe({
+        next: r => {
+          this.annuaireAssociations = r.associations || [];
+          if (this.annuaireAssociations.length === 1) { this.associationId = this.annuaireAssociations[0].id; }
+        },
+        error: () => {},
+      });
+  }
+
+  inscrireMonAssociation(oui: boolean): void {
+    this.creationAssociation = oui;
+    if (oui) { this.associationId = ''; }
+  }
+
+  chercherCommuneFiche(texte: string): void {
+    this.ficheRechercheCommune = texte;
+    this.ficheCommune = null;
+    this.ficheFrappe.next(texte);
+  }
+
+  choisirCommuneFiche(c: Commune): void {
+    this.ficheCommune = c;
+    this.ficheRechercheCommune = `${c.name}${c.codePostal ? ' (' + c.codePostal + ')' : ''}`;
+    this.ficheCommunes = [];
+  }
+
+  get estAasc(): boolean {
+    return this.isRescue && !!this.registerForm?.get('isAasc')?.value;
+  }
+
+  /** Message d'erreur si l'association n'est ni choisie ni décrite, sinon ''. */
+  private erreurAssociation(): string {
+    if (!this.estAasc) { return ''; }
+    if (this.creationAssociation) {
+      const f = this.fiche;
+      if (f.nom.trim().length < 2 || !f.activite.trim() || !this.ficheCommune || !f.agrement.trim()) {
+        return "Complétez la fiche de votre association : nom, ce qu'elle fait, commune du siège et agrément.";
+      }
+      return '';
+    }
+    return this.associationId ? '' : "Choisissez votre association dans l'annuaire, ou inscrivez-la si elle n'y est pas.";
   }
 
   private loadInstitutionTypes(): void {
@@ -153,6 +243,7 @@ export class RegisterComponent implements OnInit, OnDestroy {
   /** AASC/RCSC sont mutuellement exclusives — cocher l'une décoche l'autre. */
   onAascChange(checked: boolean): void {
     this.registerForm.patchValue({ isAasc: checked, isRcsc: checked ? false : this.registerForm.get('isRcsc')?.value });
+    if (checked) { this.chargerAnnuaire(); }
     this.toggleFieldsBasedOnUserType(this.registerForm.get('userType')?.value);
   }
 
@@ -205,7 +296,10 @@ export class RegisterComponent implements OnInit, OnDestroy {
 
         const isAasc = userType === UserRole.RESCUE && this.registerForm.get('isAasc')?.value;
         if (isAasc) {
-          // AASC : type forcé dans onSubmit.
+          // AASC : le nom vient de l'annuaire ou de la fiche (onSubmit), type forcé.
+          institutionNameControl?.clearValidators();
+          institutionNameControl?.setValue('');
+          institutionNameControl?.disable();
           institutionTypeControl?.clearValidators();
           institutionTypeControl?.setValue('');
           institutionTypeControl?.disable();
@@ -293,6 +387,11 @@ export class RegisterComponent implements OnInit, OnDestroy {
       this.markFormAsTouched();
       return;
     }
+    const erreurAssociation = this.erreurAssociation();
+    if (erreurAssociation) {
+      this.errorMessage = erreurAssociation;
+      return;
+    }
 
     this.isSubmitting = true;
     this.errorMessage = '';
@@ -312,7 +411,12 @@ export class RegisterComponent implements OnInit, OnDestroy {
     const effectiveInstitutionType = userType === UserRole.RESCUE && formValue.isAasc ? 'aasc'
       : userType === UserRole.RESCUE && formValue.isRcsc ? 'rcsc'
       : formValue.institutionType || '';
-    const effectiveInstitutionName = userType === UserRole.RESCUE && formValue.isRcsc ? '' : (formValue.institutionName || '');
+    let effectiveInstitutionName = userType === UserRole.RESCUE && formValue.isRcsc ? '' : (formValue.institutionName || '');
+    if (this.estAasc) {
+      effectiveInstitutionName = this.creationAssociation
+        ? this.fiche.nom.trim()
+        : (this.annuaireAssociations.find(a => a.id === this.associationId)?.nom || '');
+    }
 
     const registerData: any = {
       username: formValue.email,
@@ -339,6 +443,16 @@ export class RegisterComponent implements OnInit, OnDestroy {
       registerData.institution_type = effectiveInstitutionType;
       registerData.commune_name = commune?.name || '';
       registerData.commune_code = communeCode;
+    }
+    if (this.estAasc) {
+      if (this.creationAssociation) {
+        registerData.association_a_creer = {
+          nom: this.fiche.nom.trim(), activite: this.fiche.activite.trim(), commune_code: this.ficheCommune?.code,
+          agrement: this.fiche.agrement.trim(), fonction: this.fiche.fonction.trim(),
+        };
+      } else {
+        registerData.association_id = this.associationId;
+      }
     }
 
     const proceedToRegister = () => {

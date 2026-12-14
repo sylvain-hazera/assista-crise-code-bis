@@ -45,4 +45,19 @@ describe('RejoindreAssociationComponent', () => {
     requete.flush({ id: 'd1', nom: 'Floirac Citizen Band Amitié', statut: 'EN_ATTENTE', statut_libelle: 'En attente' });
     expect(composant.peutDeposer).toBeFalse();
   });
+
+  it('complète une fiche en attente de validation (PUT)', () => {
+    ouvrir(true);
+    composant.demande = { id: 'd1', nom: 'Ordre de Malte - Loire', activite: 'Secours', commune_code: '42218', commune_nom: 'Saint-Étienne',
+      echelon: 'DEPARTEMENT', echelon_libelle: 'Département', territoire: 'Loire', agrement: 'Arrêté', statut: 'EN_ATTENTE',
+      statut_libelle: 'En attente', motif_refus: '', date_demande: '2026-12-14', institution: null };
+    composant.completer();
+    expect(composant.peutDeposer).toBeTrue();
+    composant.telephone = '0477000000';
+    composant.envoyer();
+    const requete = http.expectOne(r => r.method === 'PUT' && r.url.endsWith('/associations/demandes/'));
+    expect(requete.request.body).toEqual(jasmine.objectContaining({ commune_code: '42218', agrement: 'Arrêté', telephone: '0477000000' }));
+    requete.flush({ ...composant.demande, telephone: '0477000000' });
+    expect(composant.edition).toBeFalse();
+  });
 });

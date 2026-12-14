@@ -18,7 +18,9 @@
         demande du {{ demande.date_demande | date:'dd/MM/yyyy' }}</p>
       <p>{{ demande.commune_nom }} · intervient jusqu'à : {{ demande.echelon_libelle }}@if (demande.territoire) { ({{ demande.territoire }}) }</p>
       @if (demande.statut === 'EN_ATTENTE') {
-        <p class="note">L'administrateur vérifie qu'il ne s'agit pas d'un doublon puis valide. Vous serez prévenu.</p>
+        <p class="note">L'administrateur vérifie l'agrément et qu'il ne s'agit pas d'un doublon, puis valide. Vous serez prévenu
+          et deviendrez membre du bureau de l'association.</p>
+        <button type="button" class="btn-secondary" (click)="completer()">Compléter la fiche</button>
       } @else {
         <p>Votre association est dans le réseau. <a routerLink="/admin/membres-association">Inviter mes membres</a> ·
           <a routerLink="/manifestations">Publier une manifestation</a></p>
@@ -70,7 +72,8 @@
         <input type="tel" name="telephone" maxlength="30" [(ngModel)]="telephone"></label>
 
       @if (erreur) { <p class="message erreur" role="alert">{{ erreur }}</p> }
-      <button type="submit" class="btn-primary" [disabled]="envoi">Envoyer la demande</button>
+      <button type="submit" class="btn-primary" [disabled]="envoi">{{ edition ? 'Enregistrer la fiche' : 'Envoyer la demande' }}</button>
+      @if (edition) { <button type="button" class="btn-secondary" (click)="edition = false">Annuler</button> }
       <p class="note">Si votre association est déjà dans le réseau, demandez plutôt à la rejoindre comme membre : son bureau
         acceptera votre candidature.</p>
     </form>

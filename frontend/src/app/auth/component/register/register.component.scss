@@ -406,3 +406,23 @@
   height: 1px;
   overflow: hidden;
 }
+
+// Annuaire des associations (Secours organisés › AASC, 14/12/2026).
+.annuaire-associations {
+  display: flex;
+  flex-direction: column;
+  gap: .6rem;
+  border: 1px solid var(--ac-border, #d6dde8);
+  border-radius: 8px;
+  padding: .9rem 1rem 1rem;
+
+  legend { padding: 0 .3rem; }
+  .aide { margin: 0; font-size: .875rem; color: var(--ac-text-muted, #5b6473); }
+  .choix-associations { display: flex; flex-direction: column; gap: .35rem; }
+  button.autocomplete-item { display: block; width: 100%; text-align: left; border: 0; background: transparent; font: inherit; }
+  .lien-bouton {
+    align-self: flex-start; padding: 0; border: 0; background: none; cursor: pointer;
+    color: var(--ac-primary, #2563eb); font: inherit; font-weight: 600; text-decoration: underline;
+  }
+  .lien-bouton:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+}

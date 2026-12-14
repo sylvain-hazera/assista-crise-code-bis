@@ -220,6 +220,9 @@ class User(AbstractUser):
     pending_institution_type = models.CharField(max_length=100, null=True, blank=True)
     pending_commune_name = EncryptedTextField(max_length=255, null=True, blank=True)
     pending_commune_code = models.CharField(max_length=20, null=True, blank=True)
+    # L'association CHOISIE dans l'annuaire à l'inscription (Secours organisés › AASC, 14/12/2026) :
+    # rattachement exact à l'approbation, sans dépendre d'un nom tapé.
+    pending_institution_id = models.UUIDField(null=True, blank=True)
 
     # ── CE CHAMP N'EST PAS L'APPARTENANCE ────────────────────────────────────────────────
     #
@@ -14538,6 +14541,27 @@ class InscriptionPoste(EnvironmentScopedModel):
         constraints = [models.UniqueConstraint(fields=["poste", "utilisateur"], name="uq_inscription_poste")]
 
 
+class ContactManifestation(EnvironmentScopedModel):
+    """L'annuaire d'une manifestation (14/12/2026) : organisateur, secours, sono, buvette, mairie
+    du jour… Le bureau le tient ; le bureau et les inscrits le voient. Nom, téléphone, courriel et
+    note chiffrés ; le rôle reste en clair pour trier."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    manifestation = models.ForeignKey(Manifestation, on_delete=models.CASCADE, related_name="contacts")
+    #: « Organisateur », « Poste de secours », « Sono »…
+    role = models.CharField(max_length=120)
+    nom = EncryptedTextField(blank=True, default="")
+    organisme = EncryptedTextField(blank=True, default="")
+    telephone = EncryptedTextField(blank=True, default="")
+    email = EncryptedTextField(blank=True, default="")
+    note = EncryptedTextField(blank=True, default="")
+    ordre = models.PositiveSmallIntegerField(default=0)
+    date_creation = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["ordre", "date_creation"]
+
+
 class InvitationCommune(models.TextChoices):
     PREVENUE = "PREVENUE", "Prévenue sur la plateforme"
     INVITEE = "INVITEE", "Invitée par courriel à rejoindre la plateforme"
@@ -14577,6 +14601,9 @@ class ElementPartage(models.TextChoices):
     ALERTES_COMMUNE = "ALERTES_COMMUNE", "Alertes de la commune"
     CRISE_COMMUNE = "CRISE_COMMUNE", "Crise sur la commune"
     CONSIGNES_ARRETE = "CONSIGNES_ARRETE", "Consignes et arrêté de la mairie"
+    #: 14/12/2026 : le minimum pour intervenir sans le PCS -- l'astreinte de la commune sur les
+    #: dates de la manifestation, et les élus et le personnel communal de l'annuaire.
+    REPERTOIRE_COMMUNE = "REPERTOIRE_COMMUNE", "Répertoire de la commune (élu ou cadre d'astreinte)"
     # Ce que seule la mairie peut ouvrir, au cas par cas.
     INTERVENTION_CRISE = "INTERVENTION_CRISE", "Intervenir sur une crise ouverte"
     PCS_LECTURE = "PCS_LECTURE", "Plan communal de sauvegarde en lecture"

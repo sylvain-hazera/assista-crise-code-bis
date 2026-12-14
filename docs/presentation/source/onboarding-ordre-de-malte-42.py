@@ -97,7 +97,7 @@ f.append(Spacer(1, 8))
 f.append(tableau([
     ["Étape", "Ce qui se passe", "Qui", "Durée indicative"],
     ["1. Cadrage", "Réunion, choix d'organisation, conventions et avenant RGPD", "Ordre de Malte 42, Assista-Crise, Département", "Semaine 1"],
-    ["2. Création", "Fred crée son compte puis l'association ; contrôle de l'agrément, bureau nommé", "Fred, puis Assista-Crise", "Semaine 1"],
+    ["2. Création", "Fred s'inscrit et inscrit l'association ; agrément contrôlé, fiche validée", "Fred, puis Assista-Crise", "Semaine 1"],
     ["3. Gestion", "Import des bénévoles, équipes, qualifications, disponibilités", "Bureau et encadrement", "Semaines 2 à 4"],
     ["4. Département", "Convention, amorçage du territoire, invitation des communes", "Département, Ordre de Malte 42", "Semaines 2 à 5"],
     ["5. Satellite", "Matériel, installation, validation, cartes hors ligne", "Référent technique, Assista-Crise", "Semaines 3 à 5"],
@@ -159,26 +159,26 @@ f.append(P("La plateforme gère l'opérationnel et les ressources humaines utile
 # ------------------------------------------------------------------ 2. creation
 f.append(CondPageBreak(130 * mm))
 f += titre("2. Création de l'association et du bureau")
-f.append(P("Fred s'inscrit lui-même puis crée l'association, en libre-service. Assista-Crise "
-           "n'intervient qu'une fois, pour contrôler l'agrément et ouvrir les droits du bureau."))
+f.append(P("Fred s'inscrit lui-même et inscrit l'association dans le même formulaire. "
+           "Assista-Crise n'intervient qu'une fois : contrôler l'agrément et valider la fiche."))
 f.append(P("Parcours", "h2"))
 f.append(tableau([
     ["Qui", "Geste", "Résultat"],
-    ["Fred", "Sur www.assista-crise.fr, <b>Inscription</b> en compte institutionnel ; il déclare "
-             "l'institution « Ordre de Malte France », type <b>AASC</b>.",
-     "Compte créé, courriel d'activation envoyé."],
-    ["Fred", "Clic sur le <b>lien d'activation</b>.",
-     "Compte actif ; la plateforme cherche une institution existante (domaine de l'adresse "
-     "électronique, annuaire officiel)."],
-    ["Fred", "Écran <b>« Compléter l'inscription »</b> : si l'Ordre de Malte France n'existe pas "
-             "encore, il le <b>crée</b> (nom, type AASC, adresse, téléphone, courriel) et choisit "
-             "son rôle. S'il existe déjà (autre délégation), il le <b>rejoint</b>.",
-     "Fred est « Créateur » et contact principal de l'association."],
-    ["Assista-Crise", "Alerte « Nouvelle institution » reçue : contrôle de l'<b>arrêté "
-                      "d'agrément</b>, puis Fred est nommé <b>membre du bureau</b>.",
-     "La rubrique « Mon association » s'ouvre ; Fred peut valider les adhésions et gérer les membres."],
-    ["Fred", "Crée l'équipe départementale <b>« Loire »</b> (échelon départemental, territoire 42).",
-     "Les bénévoles de la Loire y sont rangés d'office, d'après leur adresse."],
+    ["Fred", "Sur www.assista-crise.fr, <b>Inscription</b> : type de compte <b>Secours organisés</b>, "
+             "case <b>AASC</b>. Il cherche l'association dans l'annuaire : département, puis commune "
+             "du siège.",
+     "Si elle y est, il la choisit : son bureau validera son adhésion."],
+    ["Fred", "Elle n'y est pas : <b>« je l'inscris »</b>. Il remplit sa fiche : nom, activité, "
+             "commune du siège, <b>agrément</b> (types et arrêté), sa fonction.",
+     "Compte créé ; la fiche part à l'équipe Assista-Crise."],
+    ["Assista-Crise", "Contrôle de l'<b>arrêté d'agrément</b> et des doublons, puis validation "
+                      "de la fiche.",
+     "L'association est créée, le compte de Fred est ouvert ; il en est <b>membre du bureau</b> "
+     "et contact principal. Un courriel le prévient."],
+    ["Fred", "Tant que la fiche attend, un bandeau lui permet de la <b>compléter</b>. Ensuite, "
+             "il crée l'équipe départementale <b>« Loire »</b> (échelon départemental, territoire 42).",
+     "La rubrique « Mon association » est ouverte ; les bénévoles de la Loire sont rangés "
+     "d'office dans l'équipe, d'après leur adresse."],
 ], [28 * mm, 84 * mm, L - 112 * mm]))
 f.append(Spacer(1, 6))
 f.append(P("Ensuite", "h2"))

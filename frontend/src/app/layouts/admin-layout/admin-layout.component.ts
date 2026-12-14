@@ -6,6 +6,7 @@ import { User } from '../../shared/models/user.model';
 import { AdminHeaderComponent } from './admin-header/admin-header.component';
 import { AdminSidebarComponent } from './admin-sidebar/admin-sidebar.component';
 import { RappelConventionComponent } from '../../shared/components/common/rappel-convention/rappel-convention.component';
+import { RappelAssociationComponent } from '../../shared/components/common/rappel-association/rappel-association.component';
 import { RappelSecondFacteurComponent } from '../../shared/components/common/rappel-second-facteur/rappel-second-facteur.component';
 
 /** Menu latéral sur grand écran : largeur libre, icônes seules, ou masqué. */
@@ -26,7 +27,7 @@ import { BandeauDelegationComponent } from '../../shared/components/common/bande
 @Component({
   selector: 'app-admin-layout',
   standalone: true,
-  imports: [RouterOutlet, AdminHeaderComponent, AdminSidebarComponent, RappelSecondFacteurComponent, RappelConventionComponent, InvitationDemoComponent, BandeauDelegationComponent],
+  imports: [RouterOutlet, AdminHeaderComponent, AdminSidebarComponent, RappelSecondFacteurComponent, RappelAssociationComponent, RappelConventionComponent, InvitationDemoComponent, BandeauDelegationComponent],
   templateUrl: './admin-layout.component.html',
   styleUrls: ['./admin-layout.component.scss']
 })

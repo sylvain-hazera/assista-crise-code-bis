@@ -58,4 +58,33 @@ describe('RegisterComponent', () => {
       expect(component.registerForm.get('firstName')!.value).toBe('Jean');
     });
   });
+
+  /** Secours organisés › AASC (14/12/2026) : l'association se choisit dans l'annuaire, ou s'inscrit. */
+  describe('association AASC', () => {
+    beforeEach(() => {
+      component.registerForm.get('userType')!.setValue(UserRole.RESCUE);
+      component.onAascChange(true);
+    });
+
+    it('le nom tapé n\'est plus demandé : il vient de l\'annuaire', () => {
+      expect(component.registerForm.get('institutionName')!.enabled).toBeFalse();
+      expect(component.estAasc).toBeTrue();
+    });
+
+    it('refuse l\'envoi sans association choisie ni fiche', () => {
+      spyOn(component as any, 'erreurAssociation').and.callThrough();
+      expect((component as any).erreurAssociation()).toContain('annuaire');
+      component.associationId = 'a1';
+      expect((component as any).erreurAssociation()).toBe('');
+    });
+
+    it('exige une fiche complète, agrément compris, pour inscrire son association', () => {
+      component.inscrireMonAssociation(true);
+      component.fiche = { nom: 'Ordre de Malte – Loire', activite: 'Secours', agrement: '', fonction: '' };
+      component.choisirCommuneFiche({ code: '42218', name: 'Saint-Étienne', codesPostaux: ['42000'], codePostal: '42000', codeDepartement: '42' } as any);
+      expect((component as any).erreurAssociation()).toContain('agrément');
+      component.fiche.agrement = 'Types A et B';
+      expect((component as any).erreurAssociation()).toBe('');
+    });
+  });
 });

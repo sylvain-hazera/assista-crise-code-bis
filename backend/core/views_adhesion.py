@@ -9,7 +9,7 @@ from rest_framework.views import APIView
 
 from . import adhesion_association as aa
 from .audit import audit_log
-from .models import DemandeAdhesionAssociation, EchelonIntervention, Institution, UserRole
+from .models import DemandeAdhesionAssociation, EchelonIntervention, Environment, Institution, UserRole
 from .permissions import get_active_environment
 
 
@@ -47,6 +47,18 @@ class EtendueView(APIView):
         return Response({"echelons": _echelons(str(request.query_params.get("commune") or ""))})
 
 
+class AnnuaireAssociationsView(APIView):
+    """GET : départements ; ?departement=42 : communes du siège ; ?commune=<code> : associations.
+    Public : c'est l'annuaire du réseau, consulté à l'inscription. Toujours la production : la
+    démonstration ne crée jamais de compte."""
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        q = request.query_params
+        return Response(aa.annuaire(Environment.PROD, departement=str(q.get("departement") or "")[:3],
+                                    commune=str(q.get("commune") or "")[:10]))
+
+
 class DemandesAdhesionView(APIView):
     """POST : déposer la demande de son association (compte connecté). GET : la mienne, ou toutes
     (administrateur, ?toutes=1)."""
@@ -60,13 +72,13 @@ class DemandesAdhesionView(APIView):
             if statut:
                 qs = qs.filter(statut=statut)
             return Response({"demandes": [_demande_en_dict(d, admin=True) for d in qs[:200]]})
-        mienne = DemandeAdhesionAssociation.objects.filter(demandeur=request.user).first()
+        mienne = DemandeAdhesionAssociation.objects.filter(demandeur=request.user).order_by("-date_demande").first()
         return Response({"demande": _demande_en_dict(mienne) if mienne else None})
 
     def post(self, request):
         d = request.data
         try:
-            demande = aa.deposer(request.user, get_active_environment(request), nom=d.get("nom"), activite=d.get("activite"),
+            demande = aa.deposer(request.user, Environment.PROD, nom=d.get("nom"), activite=d.get("activite"),
                                  commune_code=str(d.get("commune_code") or ""), echelon=d.get("echelon"),
                                  agrement=d.get("agrement", ""), fonction=d.get("fonction", ""), telephone=d.get("telephone", ""))
         except aa.ErreurAdhesion as erreur:
@@ -74,6 +86,21 @@ class DemandesAdhesionView(APIView):
         audit_log(request=request, action_code="CREATION", objet_type="DemandeAdhesionAssociation", objet_id=demande.id,
                   commentaire="Demande d'adhésion d'une association au réseau")
         return Response(_demande_en_dict(demande), status=status.HTTP_201_CREATED)
+
+
+    def put(self, request):
+        """Compléter ou corriger sa fiche tant qu'elle attend la validation."""
+        demande = DemandeAdhesionAssociation.objects.filter(
+            demandeur=request.user, statut="EN_ATTENTE").order_by("-date_demande").first()
+        if demande is None:
+            raise ValidationError({"detail": "Aucune fiche en attente de validation."})
+        try:
+            aa.modifier(demande, request.user, **{c: request.data.get(c) for c in aa.CHAMPS_MODIFIABLES})
+        except aa.ErreurAdhesion as erreur:
+            raise ValidationError({"detail": str(erreur)})
+        audit_log(request=request, action_code="MODIFICATION", objet_type="DemandeAdhesionAssociation",
+                  objet_id=demande.id, commentaire="Fiche d'association complétée par le demandeur")
+        return Response(_demande_en_dict(demande))
 
 
 class DemandeAdhesionGesteView(APIView):

@@ -368,6 +368,12 @@ class UserSerializer(serializers.ModelSerializer):
     institution_type = serializers.CharField(write_only=True, required=False, allow_blank=True)
     commune_name = serializers.CharField(write_only=True, required=False, allow_blank=True)
     commune_code = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    # Secours organisés › AASC (14/12/2026) : l'association est CHOISIE dans l'annuaire
+    # (association_id), ou la personne inscrit la sienne (association_a_creer : nom, activite,
+    # commune_code, agrement, fonction) -- fiche validée ensuite par l'administrateur.
+    association_id = serializers.UUIDField(write_only=True, required=False, allow_null=True)
+    association_a_creer = serializers.DictField(write_only=True, required=False, allow_null=True)
+    association_a_declarer = serializers.SerializerMethodField()
     institution_nom = serializers.SerializerMethodField()
     institution_id = serializers.SerializerMethodField()
     institution_type_code = serializers.SerializerMethodField()
@@ -643,6 +649,7 @@ class UserSerializer(serializers.ModelSerializer):
         fields = ['id', 'username', 'email', 'first_name', 'last_name', 'type', 'demo_role',
                   'photo', 'photo_url', 'phone_number', 'password', 'postal_code', 'enabled', 'is_active',
                   'institution_name', 'institution_type', 'commune_name', 'commune_code',
+                  'association_id', 'association_a_creer', 'association_a_declarer',
                   'institution_nom', 'institution_id', 'institution_type_code',
                   'needs_institution_setup', 'ma_zone',
                   'souhaite_rejoindre_reserve', 'reserve_verifiee', 'reserve_a_verifier',
@@ -769,7 +776,11 @@ class UserSerializer(serializers.ModelSerializer):
                 # l'inscription AUT_LOCALE est rétrogradée en utilisateur simple (les secours RCSC
                 # se rattachent à une mairie existante par commune).
                 attrs['type'] = UserRole.SIMPLE_USER
-            elif user_type in {UserRole.LOCAL_AUTHORITY, UserRole.ORGANIZED_RESCUE}:
+            if user_type == UserRole.ORGANIZED_RESCUE and (attrs.get('institution_type') or '').lower() == 'aasc':
+                self._valider_association(attrs)
+
+            if user_type in {UserRole.LOCAL_AUTHORITY, UserRole.ORGANIZED_RESCUE} and attrs.get('type') == user_type \
+                    and not (user_type == UserRole.LOCAL_AUTHORITY and not (attrs.get('institution_name') or '').strip()):
                 valid, message, _details = InstitutionEmailValidator.validate_institution_account(
                     email=email,
                     institution_name=attrs.get('institution_name', ''),
@@ -782,7 +793,68 @@ class UserSerializer(serializers.ModelSerializer):
 
         return attrs
 
+    def _valider_association(self, attrs):
+        """AASC : l'association choisie dans l'annuaire, ou la fiche de celle qu'on inscrit."""
+        from .institution_attachment import filtre_associatif, nom_comparable
+        from .models import Commune, Environment
+        association_id = attrs.get('association_id')
+        fiche = attrs.get('association_a_creer')
+        if association_id:
+            institution = Institution.objects.filter(
+                filtre_associatif("type__code"), pk=association_id, actif=True,
+                environment=Environment.PROD).first()
+            if institution is None:
+                raise serializers.ValidationError(
+                    {'association_id': "Cette association n'est plus dans l'annuaire : choisissez-en une autre."})
+            attrs['institution_name'] = institution.nom
+            attrs['association_a_creer'] = None
+        elif fiche:
+            nettoyee = {c: str(fiche.get(c) or '').strip() for c in
+                        ('nom', 'activite', 'commune_code', 'agrement', 'fonction', 'echelon')}
+            erreurs = {}
+            if len(nettoyee['nom']) < 2:
+                erreurs['nom'] = "Indiquez le nom de l'association."
+            if not nettoyee['activite']:
+                erreurs['activite'] = "Dites en une phrase ce que fait l'association."
+            if not Commune.objects.filter(code=nettoyee['commune_code']).exists():
+                erreurs['commune_code'] = "Choisissez la commune du siège dans la liste."
+            if not nettoyee['agrement']:
+                erreurs['agrement'] = "Indiquez la référence de l'arrêté d'agrément de sécurité civile."
+            if not erreurs:
+                from .adhesion_association import doublons_possibles
+                identiques = [i for i in doublons_possibles(nettoyee['nom'])
+                              if nom_comparable(i.nom) == nom_comparable(nettoyee['nom'])]
+                if identiques:
+                    erreurs['nom'] = (f"« {identiques[0].nom} » est déjà sur Assista-Crise : "
+                                      "choisissez-la dans l'annuaire.")
+            if erreurs:
+                raise serializers.ValidationError({'association_a_creer': erreurs})
+            attrs['association_a_creer'] = nettoyee
+            attrs['institution_name'] = nettoyee['nom']
+            attrs['association_id'] = None
+
+    def get_association_a_declarer(self, obj):
+        """L'association que ce compte doit encore faire inscrire, pour le bandeau « Fiche de
+        votre association » (14/12/2026). Seulement pour soi ; None quand il n'y a rien à faire."""
+        requete = self.context.get('request')
+        if not (self.context.get('pour_soi') or (requete is not None and getattr(requete.user, 'id', None) == obj.id)):
+            return None
+        from .institution_attachment import filtre_associatif
+        from .models import DemandeAdhesionAssociation
+        demande = DemandeAdhesionAssociation.objects.filter(demandeur=obj).order_by('-date_demande').first()
+        if demande is not None and demande.statut == 'EN_ATTENTE':
+            return {"nom": demande.nom, "statut": "EN_ATTENTE"}
+        if (obj.pending_institution_type or '').lower() != 'aasc':
+            return None
+        if ContactInstitution.objects.filter(filtre_associatif(), utilisateur=obj, actif=True).exists():
+            return None
+        if demande is not None and demande.statut == 'REFUSEE':
+            return {"nom": demande.nom, "statut": "REFUSEE", "motif": demande.motif_refus}
+        return {"nom": obj.pending_institution_name or "", "statut": "A_DECLARER"}
+
     def create(self, validated_data):
+        association_id = validated_data.pop('association_id', None)
+        fiche_association = validated_data.pop('association_a_creer', None)
         # Utilisés après confirmation de l'email (core/institution_attachment.py) : jamais de
         # rattachement sur la foi d'un email non vérifié.
         pending_institution_name = validated_data.get('institution_name', '')
@@ -810,8 +882,20 @@ class UserSerializer(serializers.ModelSerializer):
             validated_data['pending_institution_type'] = pending_institution_type
             validated_data['pending_commune_name'] = pending_commune_name
             validated_data['pending_commune_code'] = pending_commune_code
+            if user_type == UserRole.ORGANIZED_RESCUE and association_id:
+                validated_data['pending_institution_id'] = association_id
 
         user = User.objects.create_user(**validated_data)
+
+        if user_type == UserRole.ORGANIZED_RESCUE and fiche_association:
+            # La personne inscrit son association : la fiche part tout de suite à
+            # l'administrateur, qui contrôle l'agrément et la valide (adhesion_association).
+            from . import adhesion_association as aa
+            from .models import Environment
+            aa.deposer(user, Environment.PROD, nom=fiche_association['nom'],
+                       activite=fiche_association['activite'], commune_code=fiche_association['commune_code'],
+                       echelon=fiche_association.get('echelon') or 'DEPARTEMENT',
+                       agrement=fiche_association['agrement'], fonction=fiche_association.get('fonction') or '')
 
         return user
 

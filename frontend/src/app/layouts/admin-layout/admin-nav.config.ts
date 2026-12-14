@@ -118,9 +118,6 @@ export const NAV_ITEMS: NavItem[] = [
   // « Je pars », « je rentre » (backend/core/engagements_personnels.py). Un bénévole
   // d'association est un compte ordinaire.
   { icon: 'schedule', label: "Mon relevé d'heures", route: '/mon-releve', groupe: 'mon-activite', visibilite: 'tous' },
-  // Manifestations de mes associations : je m'inscris sur un poste (core/manifestations.py, 26/11/2026).
-  // Le bureau y organise aussi : créer, publier, pointer.
-  { icon: 'event', label: 'Manifestations', route: '/manifestations', groupe: 'mon-activite', visibilite: 'manifestations' },
   // Visible même sans équipe : la page explique ce qu'il faut pour qu'elle se remplisse.
   { icon: 'bed', label: 'Hébergement', route: '/hebergement', groupe: 'mon-activite', visibilite: 'tous' },
 
@@ -234,6 +231,10 @@ export const NAV_ITEMS: NavItem[] = [
 
   // ── Mon association ──────────────────────────────────────────────────
   { icon: 'badge', label: 'Membres', route: '/admin/membres-association', groupe: 'association', visibilite: 'membres-association' },
+  // Manifestations de mes associations (core/manifestations.py, 26/11/2026) : le bureau les
+  // déclare et les organise (postes, publication, pointage), les membres s'y inscrivent. Rangée
+  // ici et non dans « Mon activité » (14/12/2026) : c'est là qu'une association la cherche.
+  { icon: 'event', label: 'Manifestations', route: '/manifestations', groupe: 'association', visibilite: 'manifestations' },
   // Heures et kilomètres validés, valorisation, abandons de frais et reçus fiscaux (core/benevolat.py).
   { icon: 'savings', label: 'Bénévolat', route: '/benevolat', groupe: 'association', visibilite: 'benevolat' },
 

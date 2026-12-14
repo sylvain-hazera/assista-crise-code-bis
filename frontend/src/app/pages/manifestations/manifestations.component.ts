@@ -34,15 +34,26 @@ export interface PartageCommune {
   id: string; commune_code: string; mairie: string | null; invitation?: string; invitation_libelle?: string;
   lignes?: LignePartage[];
   ouvert: { contact?: { nom: string; telephone: string }; consignes?: string; arrete?: string;
-            crises?: { id: string; nom: string }[]; pcs?: boolean };
+            crises?: { id: string; nom: string }[]; pcs?: boolean;
+            /** Répertoire de la commune (astreinte, élus) si la mairie l'a accepté : bureau et inscrits. */
+            repertoire?: { categorie: string; nom: string; organisme: string; telephone: string; email: string }[] };
+}
+
+/** Un contact de l'annuaire de la manifestation (14/12/2026). */
+export interface ContactManifestation {
+  id?: string; role: string; nom: string; organisme: string; telephone: string; email: string; note: string;
 }
 
 export const DEMANDES_POSSIBLES = [
   { code: 'CONTACT_JOUR_J', libelle: 'Contact mairie le jour J' },
+  { code: 'REPERTOIRE_COMMUNE', libelle: 'Répertoire de la commune : élu ou cadre d\'astreinte' },
   { code: 'ALERTES_COMMUNE', libelle: 'Alertes de la commune (météo, crue, orage)' },
   { code: 'CRISE_COMMUNE', libelle: 'Être prévenue si une crise s\'ouvre sur la commune' },
   { code: 'CONSIGNES_ARRETE', libelle: 'Consignes et arrêté de la mairie' },
 ];
+
+/** Toutes cochées à la création : le répertoire de la commune est le minimum pour intervenir. */
+export const DEMANDES_PAR_DEFAUT = DEMANDES_POSSIBLES.map(d => d.code);
 
 export interface Manifestation {
   id: string; institution: string; institution_nom: string; type: string; type_libelle: string; titre: string;
@@ -50,6 +61,8 @@ export interface Manifestation {
   places: number; occupes: number; je_suis_inscrit: boolean; organise: boolean;
   consignes?: string; postes?: Poste[]; documents?: { id: string; nom: string }[];
   communes?: string[]; partages?: PartageCommune[];
+  /** Annuaire de la manifestation : bureau et inscrits seulement. */
+  contacts?: ContactManifestation[]; annuaire_visible?: boolean;
 }
 
 /** Un poste en cours de saisie : type de point et position facultatifs. */
@@ -119,6 +132,8 @@ export class ManifestationsComponent implements OnInit {
   private centreDeLaCommune = '';
   motifAnnulation = '';
   annulation = false;
+  /** Contact de l'annuaire en cours de saisie (bureau). */
+  contactSaisi: ContactManifestation | null = null;
 
   private readonly url = `${environment.apiUrl}/manifestations/`;
   /** Les marqueurs terrain de la manifestation ouverte (26/11/2026). */
@@ -190,7 +205,7 @@ export class ManifestationsComponent implements OnInit {
     this.erreur = '';
     this.marqueurs = [];
     this.http.get<Manifestation>(`${this.url}${id}/`).subscribe({
-      next: (m) => { this.choisie = m; this.brouillon = null; this.nouveauPoste = null; this.annulation = false; },
+      next: (m) => { this.choisie = m; this.brouillon = null; this.nouveauPoste = null; this.annulation = false; this.contactSaisi = null; },
       error: (err) => this.erreur = err?.error?.detail || 'Manifestation introuvable.',
     });
     // Les marqueurs posés par le terrain (radio ou application, 26/11/2026) : sur la carte des points.
@@ -275,7 +290,7 @@ export class ManifestationsComponent implements OnInit {
     this.brouillon = {
       institution: asso.id, type: 'MANIFESTATION', titre: '', lieu: '', organisateur: '', consignes: '',
       debut: '', fin: '', postes: [this.ligneVide('PC_MANIFESTATION', 'PC de la manifestation'), this.ligneVide('SIGNALISATION')],
-      communes: [], demandes: DEMANDES_POSSIBLES.map(d => d.code),
+      communes: [], demandes: [...DEMANDES_PAR_DEFAUT],
     };
   }
 
@@ -442,8 +457,51 @@ export class ManifestationsComponent implements OnInit {
     const donnees = new FormData();
     donnees.append('fichier', fichier);
     this.http.post<Manifestation>(`${this.url}${m.id}/documents/`, donnees).subscribe({
-      next: (r) => this.recevoir(r, 'Image jointe.'),
-      error: (err) => this.echec(err, 'L\'image n\'a pas pu être jointe.'),
+      next: (r) => this.recevoir(r, 'Pièce jointe ajoutée.'),
+      error: (err) => this.echec(err, 'La pièce n\'a pas pu être jointe.'),
+    });
+  }
+
+  retirerDocument(doc: { id: string; nom: string }): void {
+    const m = this.choisie;
+    if (!m || !confirm(`Retirer « ${doc.nom} » ?`)) return;
+    this.http.delete<Manifestation>(`${this.url}${m.id}/documents/${doc.id}/`).subscribe({
+      next: (r) => this.recevoir(r, 'Pièce retirée.'),
+      error: (err) => this.echec(err, 'La pièce n\'a pas pu être retirée.'),
+    });
+  }
+
+  // --- Annuaire de la manifestation (bureau) ------------------------------------------------
+
+  nouveauContact(): void {
+    this.contactSaisi = { role: '', nom: '', organisme: '', telephone: '', email: '', note: '' };
+  }
+
+  modifierContact(c: ContactManifestation): void { this.contactSaisi = { ...c }; }
+
+  enregistrerContact(): void {
+    const m = this.choisie, c = this.contactSaisi;
+    if (!m || !c) return;
+    if (!c.role.trim() || !(c.nom.trim() || c.organisme.trim()) || !(c.telephone.trim() || c.email.trim())) {
+      this.erreur = 'Indiquez le rôle, un nom ou un organisme, et un téléphone ou un courriel.';
+      return;
+    }
+    this.erreur = '';
+    const { id, ...corps } = c;
+    const envoi = id ? this.http.patch<Manifestation>(`${this.url}${m.id}/contacts/${id}/`, corps)
+      : this.http.post<Manifestation>(`${this.url}${m.id}/contacts/`, corps);
+    envoi.subscribe({
+      next: (r) => { this.contactSaisi = null; this.recevoir(r, id ? 'Contact modifié.' : 'Contact ajouté.'); },
+      error: (err) => this.echec(err, 'Le contact n\'a pas pu être enregistré.'),
+    });
+  }
+
+  retirerContact(c: ContactManifestation): void {
+    const m = this.choisie;
+    if (!m || !c.id || !confirm(`Retirer « ${c.role} » de l'annuaire ?`)) return;
+    this.http.delete<Manifestation>(`${this.url}${m.id}/contacts/${c.id}/`).subscribe({
+      next: (r) => this.recevoir(r, 'Contact retiré.'),
+      error: (err) => this.echec(err, 'Le contact n\'a pas pu être retiré.'),
     });
   }
 

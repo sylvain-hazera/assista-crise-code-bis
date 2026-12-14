@@ -732,6 +732,8 @@ urlpatterns = [
     path('manifestations/<uuid:pk>/postes/', views_manifestations.PostesView.as_view(), name='manifestation_postes'),
     path('manifestations/<uuid:pk>/documents/', views_manifestations.DocumentsManifestationView.as_view(), name='manifestation_documents'),
     path('manifestations/<uuid:pk>/documents/<uuid:doc>/', views_manifestations.DocumentsManifestationView.as_view(), name='manifestation_document'),
+    path('manifestations/<uuid:pk>/contacts/', views_manifestations.ContactsManifestationView.as_view(), name='manifestation_contacts'),
+    path('manifestations/<uuid:pk>/contacts/<uuid:cid>/', views_manifestations.ContactsManifestationView.as_view(), name='manifestation_contact'),
     path('manifestations/partages/<uuid:pid>/pcs/', views_manifestations.PcsPartageView.as_view(), name='partage_pcs'),
     path('manifestations/partages/<uuid:pid>/arrete/', views_manifestations.ArretePartageView.as_view(), name='partage_arrete'),
     path('manifestations-commune/', views_manifestations.ManifestationsCommuneView.as_view(), name='manifestations_commune'),
@@ -747,6 +749,7 @@ urlpatterns = [
     path('mon-releve/abandon/', views_manifestations.MonAbandonView.as_view(), name='mon_abandon'),
     # Une association existante rejoint le réseau ; son étendue d'intervention (26/11/2026).
     path('associations/etendue/', views_adhesion.EtendueView.as_view(), name='association_etendue'),
+    path('associations/annuaire/', views_adhesion.AnnuaireAssociationsView.as_view(), name='associations_annuaire'),
     path('associations/demandes/', views_adhesion.DemandesAdhesionView.as_view(), name='adhesion_demandes'),
     path('associations/demandes/<uuid:pk>/', views_adhesion.DemandeAdhesionGesteView.as_view(), name='adhesion_demande'),
     path('associations/<uuid:pk>/echelon/', views_adhesion.EchelonAssociationView.as_view(), name='association_echelon'),

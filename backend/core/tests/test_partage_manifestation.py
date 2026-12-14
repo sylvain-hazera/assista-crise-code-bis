@@ -57,8 +57,8 @@ class TestPartage:
         etats = dict(PartageManifestation.objects.values_list("commune_code", "invitation"))
         assert etats == {"33167": "PREVENUE", "33119": "INVITEE", "33999": "INJOIGNABLE"}
         assert any("Manifestation sur votre commune" in n.titre for n in Notification.objects.all())
-        # Les quatre demandes par défaut.
-        assert LignePartage.objects.filter(partage__commune_code="33167").count() == 4
+        # Les cinq demandes par défaut, répertoire de la commune compris (14/12/2026).
+        assert LignePartage.objects.filter(partage__commune_code="33167").count() == 5
 
     def test_la_mairie_accepte_et_l_association_voit_le_contact(self, scene):
         m = _publier(scene)
@@ -72,7 +72,7 @@ class TestPartage:
         assert fiche["partages"][0]["ouvert"]["contact"]["telephone"] == "0556000000"
         # La liste de la mairie.
         liste = scene["agent"].get(reverse("manifestations_commune")).data["partages"]
-        assert liste[0]["manifestation"]["titre"] == "Course de Floirac" and len(liste[0]["lignes"]) == 7
+        assert liste[0]["manifestation"]["titre"] == "Course de Floirac" and len(liste[0]["lignes"]) == 8
 
     def test_l_association_ne_peut_pas_s_offrir_le_pcs_mais_la_mairie_si(self, scene):
         m = _publier(scene, demandes=["PCS_LECTURE", "CONTACT_JOUR_J"])

@@ -7,7 +7,12 @@ l'association, hors crise, ne devrait pas demander le PCS. » Puis : ce qui est 
 l'association « doit pouvoir être rajouté au cas par cas si la mairie décide de profiter de
 l'association pour leur demander d'intervenir et d'aider à la gestion de crise ».
 
-- L'association DEMANDE au plus quatre éléments (DEMANDABLES) ; seule la mairie accepte ou refuse.
+- L'association DEMANDE au plus cinq éléments (DEMANDABLES) ; seule la mairie accepte ou refuse.
+- Le répertoire de la commune (14/12/2026) : « une association qui intervient ne doit pas
+  forcément avoir accès au PCS mais à un certain répertoire de la commune, élu ou cadre
+  d'astreinte par exemple. C'est le minimum. » Demandé par défaut ; il ne contient que
+  l'astreinte sur les dates de la manifestation et les élus et le personnel communal de
+  l'annuaire, jamais le reste de l'annuaire de crise ; il ne s'affiche qu'au bureau et aux inscrits.
 - La mairie seule OFFRE les éléments sensibles (OFFRABLES) : intervenir sur une crise, PCS en
   lecture, registre des personnes vulnérables (qui renvoie à la désignation nominative existante).
 - Tout ne vaut que de la veille du début au lendemain de la fin de la manifestation ; une
@@ -23,8 +28,9 @@ from .models import (
     StatutLignePartage, StatutManifestation,
 )
 
-DEMANDABLES = [ElementPartage.CONTACT_JOUR_J, ElementPartage.ALERTES_COMMUNE, ElementPartage.CRISE_COMMUNE,
-               ElementPartage.CONSIGNES_ARRETE]
+DEMANDABLES = [ElementPartage.CONTACT_JOUR_J, ElementPartage.REPERTOIRE_COMMUNE, ElementPartage.ALERTES_COMMUNE,
+               ElementPartage.CRISE_COMMUNE, ElementPartage.CONSIGNES_ARRETE]
+DEMANDES_PAR_DEFAUT = list(DEMANDABLES)
 OFFRABLES = [ElementPartage.INTERVENTION_CRISE, ElementPartage.PCS_LECTURE, ElementPartage.REGISTRE_VULNERABLES]
 
 #: Ce que chaque élément ouvre, dit à la mairie avant qu'elle décide.
@@ -33,6 +39,7 @@ EXPLICATIONS = {
     ElementPartage.ALERTES_COMMUNE: "Vos alertes automatiques (météo, crue, orage…) vont aussi au bureau et aux inscrits pendant la manifestation.",
     ElementPartage.CRISE_COMMUNE: "Si une crise s'ouvre sur la commune pendant la manifestation, l'association en est prévenue et voit son nom et son état.",
     ElementPartage.CONSIGNES_ARRETE: "Vos consignes et votre arrêté (circulation, stationnement) sont joints à la manifestation, visibles des inscrits.",
+    ElementPartage.REPERTOIRE_COMMUNE: "Votre astreinte sur les dates de la manifestation, et les élus et le personnel communal de votre annuaire de crise : lisibles par le bureau et les inscrits pendant la manifestation. Rien d'autre de votre annuaire ni de votre plan.",
     ElementPartage.INTERVENTION_CRISE: "L'association devient acteur de la crise que vous choisissez, pour votre commune : dossiers et main courante selon les règles habituelles.",
     ElementPartage.PCS_LECTURE: "Le bureau de l'association peut télécharger votre plan communal de sauvegarde (annuaire compris) pendant la manifestation.",
     ElementPartage.REGISTRE_VULNERABLES: "Vous désignez nommément des membres de l'association sur le registre (engagement au secret compris) : rien n'est ouvert sans cette désignation.",
@@ -88,7 +95,7 @@ def preparer(manifestation, demandes=None, request=None):
     """Un partage par commune traversée, avec les demandes de l'association (toutes par défaut).
     Rejouable : ne recrée rien, n'ajoute que les demandes et communes nouvelles. Les communes ne sont
     invitées qu'une fois la manifestation publiée (voir inviter_les_communes)."""
-    demandes = [d for d in (demandes if demandes is not None else DEMANDABLES) if d in DEMANDABLES]
+    demandes = [d for d in (demandes if demandes is not None else DEMANDES_PAR_DEFAUT) if d in DEMANDABLES]
     for code in communes_de(manifestation):
         partage, _ = PartageManifestation.objects.get_or_create(
             manifestation=manifestation, commune_code=code,
@@ -305,8 +312,33 @@ def tableau(partage, pour_mairie=False) -> dict:
     }
 
 
-def ce_qui_est_ouvert(partage) -> dict:
-    """Pour la fiche de la manifestation, côté association : seulement ce qui est accordé et en vigueur."""
+def repertoire_de_la_commune(partage) -> list:
+    """Le minimum pour intervenir sans le PCS : l'astreinte (ou les astreintes) qui couvre la
+    manifestation, puis les élus et le personnel communal de l'annuaire de crise. Rien d'autre
+    (préfecture, gendarmerie, réseaux…), ni notes internes ni mode d'alerte. Le téléphone de
+    l'astreinte ne sort qu'en zone réelle, comme partout ailleurs (core/astreintes.py)."""
+    from .models import AstreintePCS, CategorieInterlocuteurPCS, Environment
+    if partage.mairie is None:
+        return []
+    m = partage.manifestation
+    du, au = (timezone.localtime(x).date() for x in fenetre(m))
+    reel = partage.environment != Environment.DEMO
+    lignes = [{"categorie": f"Astreinte du {a.debut:%d/%m} au {a.fin:%d/%m}", "nom": a.personne or "", "organisme": "",
+               "telephone": (a.telephone or "") if reel else "", "email": ""}
+              for a in AstreintePCS.objects.filter(dossier__institution=partage.mairie, environment=partage.environment,
+                                                   debut__lte=au, fin__gte=du).order_by("debut")]
+    lignes += [{"categorie": i.get_categorie_display(), "nom": i.nom or "", "organisme": i.organisme or "",
+                "telephone": i.telephone or "", "email": i.email or ""}
+               for i in partage.mairie.interlocuteurs_alerte_pcs.filter(
+                   environment=partage.environment, actif=True,
+                   categorie=CategorieInterlocuteurPCS.ELU_PERSONNEL_COMMUNAL).order_by("ordre")]
+    return lignes
+
+
+def ce_qui_est_ouvert(partage, annuaire_visible=False) -> dict:
+    """Pour la fiche de la manifestation, côté association : seulement ce qui est accordé et en vigueur.
+    `annuaire_visible` : la personne est au bureau ou inscrite (le répertoire de la commune ne va
+    pas à tous les membres)."""
     ouvert = {}
     if accorde(partage, ElementPartage.CONTACT_JOUR_J) and (partage.referent_nom or partage.referent_telephone):
         ouvert["contact"] = {"nom": partage.referent_nom, "telephone": partage.referent_telephone}
@@ -319,4 +351,6 @@ def ce_qui_est_ouvert(partage) -> dict:
                   if partage.commune_code in (c.zone_communes or [])]
         ouvert["crises"] = [{"id": str(c.id), "nom": c.name} for c in crises]
     ouvert["pcs"] = accorde(partage, ElementPartage.PCS_LECTURE)
+    if annuaire_visible and accorde(partage, ElementPartage.REPERTOIRE_COMMUNE):
+        ouvert["repertoire"] = repertoire_de_la_commune(partage)
     return ouvert

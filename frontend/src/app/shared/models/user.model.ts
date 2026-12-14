@@ -35,6 +35,8 @@ export interface User {
   // d'une AASC meme rattache ailleurs) -- pilote le menu et la garde de « Membres
   // association ». Une institution non associative ne doit pas voir cette page.
   acces_membres_association?: boolean;
+  /** AASC absente de l'annuaire : fiche à remplir, en attente, ou refusée (14/12/2026). */
+  association_a_declarer?: { nom: string; statut: 'A_DECLARER' | 'EN_ATTENTE' | 'REFUSEE'; motif?: string } | null;
   /** « Revue des droits » : administrateur, ou bureau / contact principal / responsable d'une institution. */
   acces_revue_droits?: boolean | null;
   // Peut mener une campagne de disponibilite : bureau d'une association, agent ou elu d'une

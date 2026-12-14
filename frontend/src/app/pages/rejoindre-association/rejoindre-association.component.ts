@@ -61,6 +61,9 @@ export class RejoindreAssociationComponent implements OnInit {
       .subscribe(c => this.communes = c.slice(0, 8));
     this.chargerEchelons('');
     if (!this.connecte) { this.charge = true; return; }
+    // Compte inscrit pour une AASC absente de l'annuaire : la fiche part de ce qu'il a déclaré.
+    const aDeclarer = this.auth.getCurrentUser?.()?.association_a_declarer;
+    if (aDeclarer?.statut === 'A_DECLARER') { this.nom = aDeclarer.nom; this.agree = true; }
     this.http.get<{ demande: DemandeAdhesion | null }>(`${this.url}demandes/`).subscribe({
       next: (r) => { this.demande = r.demande; this.charge = true; },
       error: () => { this.charge = true; },
@@ -85,8 +88,22 @@ export class RejoindreAssociationComponent implements OnInit {
       .subscribe({ next: (r) => this.echelons = r.echelons, error: () => {} });
   }
 
-  /** Une nouvelle demande est possible après un refus. */
-  get peutDeposer(): boolean { return !this.demande || this.demande.statut === 'REFUSEE'; }
+  /** Compléter la fiche en attente de validation (14/12/2026). */
+  edition = false;
+
+  /** Une nouvelle demande est possible après un refus ; une fiche en attente se complète. */
+  get peutDeposer(): boolean { return !this.demande || this.demande.statut === 'REFUSEE' || this.edition; }
+
+  completer(): void {
+    const d = this.demande;
+    if (!d) { return; }
+    this.nom = d.nom; this.activite = d.activite; this.echelon = d.echelon;
+    this.agree = !!d.agrement; this.agrement = d.agrement;
+    this.commune = { code: d.commune_code, name: d.commune_nom } as Commune;
+    this.rechercheCommune = d.commune_nom;
+    this.chargerEchelons(d.commune_code);
+    this.edition = true;
+  }
 
   envoyer(): void {
     if (!this.nom.trim() || !this.activite.trim()) { this.erreur = 'Indiquez le nom de l\'association et ce qu\'elle fait.'; return; }
@@ -94,11 +111,15 @@ export class RejoindreAssociationComponent implements OnInit {
     if (this.agree && !this.agrement.trim()) { this.erreur = 'Précisez l\'agrément (types et numéro), ou décochez la case.'; return; }
     this.erreur = '';
     this.envoi = true;
-    this.http.post<DemandeAdhesion>(`${this.url}demandes/`, {
+    const corps = {
       nom: this.nom.trim(), activite: this.activite.trim(), commune_code: this.commune.code, echelon: this.echelon,
       agrement: this.agree ? this.agrement.trim() : '', fonction: this.fonction.trim(), telephone: this.telephone.trim(),
-    }).subscribe({
-      next: (d) => { this.envoi = false; this.demande = d; },
+    };
+    const envoi$ = this.edition
+      ? this.http.put<DemandeAdhesion>(`${this.url}demandes/`, corps)
+      : this.http.post<DemandeAdhesion>(`${this.url}demandes/`, corps);
+    envoi$.subscribe({
+      next: (d) => { this.envoi = false; this.demande = d; this.edition = false; this.auth.fetchMe?.()?.subscribe({ error: () => {} }); },
       error: (err) => { this.envoi = false; this.erreur = err?.error?.detail || 'La demande n\'a pas pu être envoyée.'; },
     });
   }

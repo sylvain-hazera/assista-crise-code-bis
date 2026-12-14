@@ -85,10 +85,13 @@ def _en_dict(m, utilisateur, detail=False) -> dict:
     }
     if detail:
         from . import partage_manifestation as pm
+        # L'annuaire de la manifestation et le répertoire de la commune : bureau et inscrits
+        # seulement, pas tous les membres (14/12/2026).
+        annuaires = bureau or d["je_suis_inscrit"]
         # Ce que chaque commune partage : le tableau pour le bureau, ce qui est ouvert pour tous.
         d["partages"] = [dict(pm.tableau(p) if bureau else {"id": str(p.id), "commune_code": p.commune_code,
                                                              "mairie": p.mairie.nom if p.mairie else None},
-                              ouvert=pm.ce_qui_est_ouvert(p))
+                              ouvert=pm.ce_qui_est_ouvert(p, annuaire_visible=annuaires))
                          for p in m.partages.select_related("mairie").prefetch_related("lignes")]
         d["consignes"] = m.consignes
         d["postes"] = [_poste_en_dict(p, utilisateur, bureau) for p in postes]
@@ -98,7 +101,14 @@ def _en_dict(m, utilisateur, detail=False) -> dict:
         d["zone_rayon_km"] = zones_marqueurs.RAYON_MANIFESTATION_KM
         d["documents"] = [{"id": str(doc.id), "nom": (doc.metadata_publiques or {}).get("nom") or doc.fichier.name.rsplit("/", 1)[-1]}
                           for doc in m.documents.all()]
+        d["annuaire_visible"] = annuaires
+        d["contacts"] = [_contact_en_dict(c) for c in m.contacts.all()] if annuaires else []
     return d
+
+
+def _contact_en_dict(c) -> dict:
+    return {"id": str(c.id), "role": c.role, "nom": c.nom, "organisme": c.organisme, "telephone": c.telephone,
+            "email": c.email, "note": c.note, "ordre": c.ordre}
 
 
 def _manifestation(request, pk):
@@ -557,22 +567,26 @@ class RecuFiscalView(APIView):
 
 
 class DocumentsManifestationView(APIView):
-    """POST (multipart « fichier ») : joindre une image à une manifestation — plan du dispositif,
-    carte des postes (bureau). GET <doc> : la télécharger (ceux qui voient la manifestation)."""
+    """POST (multipart « fichier ») : joindre un plan à une manifestation — plan de masse, plan de
+    circulation, fiche de poste — en image ou en PDF (bureau ; PDF depuis le 14/12/2026).
+    GET <doc> : le télécharger (ceux qui voient la manifestation). DELETE <doc> : le retirer (bureau)."""
     permission_classes = [IsAuthenticated]
 
     def post(self, request, pk):
         from django.core.exceptions import ValidationError as DjangoValidationError
 
         from .models import Document
-        from .validators import validate_image_file
+        from .validators import validate_identity_document_file
         m = _manifestation(request, pk)
         _exiger_bureau(request, m.institution_id)
         fichier = request.FILES.get("fichier")
         if fichier is None:
-            raise ValidationError({"detail": "Joignez une image (plan, carte des postes)."})
+            raise ValidationError({"detail": "Joignez un plan ou une fiche de poste (PDF, JPEG ou PNG)."})
+        if m.documents.count() >= 30:
+            raise ValidationError({"detail": "30 pièces jointes au plus : retirez-en une d'abord."})
         try:
-            validate_image_file(fichier)
+            # PDF, JPEG ou PNG, 10 Mo : un plan de circulation arrive souvent en PDF.
+            validate_identity_document_file(fichier)
         except DjangoValidationError as erreur:
             raise ValidationError({"detail": " ".join(erreur.messages)})
         fichier.seek(0)
@@ -587,6 +601,64 @@ class DocumentsManifestationView(APIView):
         document = get_object_or_404(m.documents, id=doc)
         return FileResponse(document.fichier.open("rb"), as_attachment=True,
                             filename=(document.metadata_publiques or {}).get("nom") or "document")
+
+    def delete(self, request, pk, doc):
+        m = _manifestation(request, pk)
+        _exiger_bureau(request, m.institution_id)
+        document = get_object_or_404(m.documents, id=doc)
+        nom = (document.metadata_publiques or {}).get("nom") or ""
+        document.fichier.delete(save=False)
+        document.delete()
+        audit_log(request=request, action_code="SUPPRESSION", objet_type="Manifestation", objet_id=m.id,
+                  commentaire=f"Pièce jointe retirée : {nom}")
+        return Response(_en_dict(m, request.user, detail=True))
+
+
+class ContactsManifestationView(APIView):
+    """L'annuaire de la manifestation (14/12/2026). POST : ajouter un contact ; PATCH <cid> : le
+    modifier ; DELETE <cid> : le retirer. Bureau seulement ; la lecture passe par la fiche."""
+    permission_classes = [IsAuthenticated]
+
+    CHAMPS = (("role", 120), ("nom", 200), ("organisme", 200), ("telephone", 40), ("email", 200), ("note", 1000))
+
+    def _remplir(self, contact, donnees):
+        for champ, maxi in self.CHAMPS:
+            if champ in donnees:
+                setattr(contact, champ, _texte(donnees[champ], maxi))
+        if "ordre" in donnees:
+            try:
+                contact.ordre = max(0, min(1000, int(donnees["ordre"])))
+            except (TypeError, ValueError):
+                raise ValidationError({"detail": "Ordre : un entier est attendu."})
+        if not contact.role:
+            raise ValidationError({"detail": "Indiquez le rôle du contact (« Organisateur », « Poste de secours »…)."})
+        if not (contact.nom or contact.organisme):
+            raise ValidationError({"detail": "Indiquez un nom ou un organisme."})
+        if not (contact.telephone or contact.email):
+            raise ValidationError({"detail": "Indiquez un téléphone ou un courriel : sinon on ne peut pas le joindre."})
+        contact.save()
+
+    def post(self, request, pk):
+        from .models import ContactManifestation
+        m = _manifestation(request, pk)
+        _exiger_bureau(request, m.institution_id)
+        if m.contacts.count() >= 100:
+            raise ValidationError({"detail": "100 contacts au plus par manifestation."})
+        self._remplir(ContactManifestation(manifestation=m, environment=m.environment,
+                                           ordre=m.contacts.count()), request.data)
+        return Response(_en_dict(m, request.user, detail=True), status=status.HTTP_201_CREATED)
+
+    def patch(self, request, pk, cid):
+        m = _manifestation(request, pk)
+        _exiger_bureau(request, m.institution_id)
+        self._remplir(get_object_or_404(m.contacts, id=cid), request.data)
+        return Response(_en_dict(m, request.user, detail=True))
+
+    def delete(self, request, pk, cid):
+        m = _manifestation(request, pk)
+        _exiger_bureau(request, m.institution_id)
+        get_object_or_404(m.contacts, id=cid).delete()
+        return Response(_en_dict(m, request.user, detail=True))
 
 
 

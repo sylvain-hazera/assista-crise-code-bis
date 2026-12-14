@@ -2528,6 +2528,22 @@ class UserViewSet(viewsets.ModelViewSet):
                     )
                 except Exception as e:
                     print(f"Erreur envoi email rattachement RCSC manuel : {e}")
+            elif pending_type_secours == 'aasc' and matched_institution is None:
+                # 14/12/2026 (compte de l'Ordre de Malte 42) : association inconnue et aucune fiche
+                # déposée. La personne voit un bandeau qui l'invite à remplir la fiche de son
+                # association ; l'administrateur est prévenu pour ne pas la laisser sans réponse.
+                from .models import DemandeAdhesionAssociation
+                if not DemandeAdhesionAssociation.objects.filter(demandeur=user_to_approve).exists():
+                    try:
+                        from .notifications_admin import notifier_administrateurs
+                        notifier_administrateurs(
+                            "Compte AASC validé, association inconnue",
+                            # nom-reel-assume: alerte à l'administrateur, qui doit savoir qui relancer.
+                            f"{user_to_approve.first_name} {user_to_approve.last_name} a déclaré "
+                            f"« {user_to_approve.pending_institution_name or '?'} », absente de l'annuaire. "
+                            "Un bandeau lui demande de remplir la fiche de l'association.")
+                    except Exception:
+                        logger.exception("Notification AASC inconnue")
 
         # Envoyer email de confirmation (branding : voir matched_institution ci-dessus --
         # None hors branche SECOURS, retombe alors sur Assista-Crise par défaut)

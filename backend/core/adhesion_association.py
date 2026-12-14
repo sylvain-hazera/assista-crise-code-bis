@@ -157,6 +157,69 @@ def deposer(demandeur, environment, *, nom, activite, commune_code, echelon, agr
     return demande
 
 
+CHAMPS_MODIFIABLES = ("nom", "activite", "commune_code", "echelon", "agrement", "fonction", "telephone")
+
+
+def modifier(demande, par, **champs):
+    """Le demandeur complète ou corrige sa fiche tant qu'elle attend la validation."""
+    if demande.demandeur_id != par.id:
+        raise ErreurAdhesion("Seule la personne qui a déposé la fiche peut la modifier.")
+    if demande.statut != StatutAdhesionAssociation.EN_ATTENTE:
+        raise ErreurAdhesion("Cette fiche a déjà été traitée : elle ne se modifie plus ici.")
+    limites = {"nom": 200, "activite": 300, "agrement": 300, "fonction": 100, "telephone": 30}
+    for champ, valeur in champs.items():
+        if champ not in CHAMPS_MODIFIABLES or valeur is None:
+            continue
+        valeur = str(valeur).strip()
+        if champ in limites:
+            valeur = valeur[:limites[champ]]
+        if champ in ("nom", "activite") and not valeur:
+            raise ErreurAdhesion("Indiquez le nom de l'association et ce qu'elle fait.")
+        if champ == "commune_code" and _commune(valeur) is None:
+            raise ErreurAdhesion("Choisissez la commune du siège dans la liste.")
+        if champ == "echelon" and valeur not in EchelonIntervention.values:
+            continue
+        setattr(demande, champ, valeur)
+    demande.save()
+    return demande
+
+
+def annuaire(environment, departement="", commune=""):
+    """Annuaire public des associations du réseau, pour qu'un bénévole TROUVE la sienne au lieu
+    d'en taper le nom (14/12/2026) : départements, puis communes du siège, puis associations.
+    Les réserves communales n'y sont pas : on les rejoint par sa mairie."""
+    from .geo_reference import DEPARTEMENTS
+    from .institution_attachment import CODE_TYPE_AASC
+    qs = Institution.objects.filter(environment=environment, actif=True).filter(
+        type__code__in=[CODE_TYPE_AASC, CODE_TYPE_AASC.upper(), "association", "ASSOCIATION"]).select_related("type")
+    NR = "NR"
+    def dep(i):
+        return i.departement_code or ((i.commune_code or "")[:3] if (i.commune_code or "").startswith("97") else (i.commune_code or "")[:2]) or NR
+    if commune:
+        if commune.startswith(NR + "-"):
+            d = commune[len(NR) + 1:]
+            choisies = [i for i in qs if not i.commune_code and dep(i) == d]
+        else:
+            choisies = [i for i in qs if i.commune_code == commune]
+        return {"associations": sorted(({"id": str(i.id), "nom": i.nom, "commune_nom": i.commune_nom or "",
+                                         "agreee": (i.type.code or "").lower() == CODE_TYPE_AASC}
+                                        for i in choisies), key=lambda a: a["nom"].lower())}
+    if departement:
+        communes = {}
+        for i in qs:
+            if dep(i) != departement:
+                continue
+            code = i.commune_code or f"{NR}-{departement}"
+            nom = i.commune_nom or ("Commune non renseignée" if not i.commune_code else i.commune_code)
+            communes.setdefault(code, {"code": code, "nom": nom, "nombre": 0})["nombre"] += 1
+        return {"communes": sorted(communes.values(), key=lambda c: (c["code"].startswith(NR), c["nom"].lower()))}
+    deps = {}
+    for i in qs:
+        d = dep(i)
+        deps.setdefault(d, {"code": d, "nom": DEPARTEMENTS.get(d) or ("Non renseigné" if d == NR else d), "nombre": 0})["nombre"] += 1
+    return {"departements": sorted(deps.values(), key=lambda x: (x["code"] == NR, x["code"]))}
+
+
 @transaction.atomic
 def accepter(demande, par, request=None):
     """Crée l'association et fait du demandeur son bureau, d'un seul geste."""
@@ -188,6 +251,15 @@ def accepter(demande, par, request=None):
         champs.append("institution")
     if champs:
         u.save(update_fields=champs)
+    # Fiche déposée à l'inscription (14/12/2026) : valider l'association, c'est aussi valider la
+    # personne qui l'inscrit -- son compte s'ouvre, et sa déclaration en attente est soldée.
+    compte_ouvert = False
+    if not u.is_active:
+        u.is_active = u.enabled = True
+        u.save(update_fields=["is_active", "enabled"])
+        compte_ouvert = True
+    from .institution_attachment import _clear_pending_institution_fields
+    _clear_pending_institution_fields(u)
     get_or_create_institution_team(institution, request)
     demande.statut, demande.institution, demande.traite_par, demande.traite_le = (
         StatutAdhesionAssociation.ACCEPTEE, institution, par, timezone.now())
@@ -196,6 +268,18 @@ def accepter(demande, par, request=None):
     prevenir(demande.demandeur, f"{institution.nom} a rejoint le réseau",
              "Vous en êtes le bureau : invitez vos membres et publiez vos manifestations.",
              lien="/admin/membres-association", institution=institution, environment=demande.environment)
+    try:
+        from django.core.mail import send_mail
+        send_mail(
+            f"{institution.nom} a rejoint Assista-Crise",
+            (f"Bonjour {u.first_name},\n\n"
+             f"La fiche de {institution.nom} a été validée. "
+             + ("Votre compte est ouvert : " if compte_ouvert else "")
+             + "vous êtes membre du bureau de l'association sur Assista-Crise. Connectez-vous pour "
+             "inviter vos membres : https://www.assista-crise.fr/login\n\nL'équipe Assista-Crise"),
+            None, [u.email], fail_silently=True)
+    except Exception:
+        pass
     return institution
 
 

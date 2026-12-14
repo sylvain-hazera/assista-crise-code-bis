@@ -74,4 +74,31 @@ describe('ManifestationsComponent', () => {
     expect(c.points).toEqual([{ latitude: 44.84, longitude: -0.51, label: 'Carrefour (Point de signalisation)' }]);
     expect(composant.carte({ postes: [] } as unknown as Manifestation)).toBeNull();
   });
+  it('demande par défaut le répertoire de la commune (élu ou cadre d\'astreinte)', () => {
+    composant.liste = { manifestations: [], associations_organisees: [{ id: 'a1', nom: 'Radio-club' }], types: [] };
+    composant.creer();
+    expect(composant.brouillon!.demandes).toContain('REPERTOIRE_COMMUNE');
+  });
+
+  it('ajoute un contact à l\'annuaire de la manifestation (bureau)', () => {
+    composant.choisie = { ...M, organise: true, annuaire_visible: true, contacts: [] };
+    composant.nouveauContact();
+    composant.contactSaisi!.role = 'Poste de secours';
+    composant.enregistrerContact();
+    expect(composant.erreur).toContain('téléphone');                     // injoignable : refusé ici
+    composant.contactSaisi!.organisme = 'Croix-Blanche';
+    composant.contactSaisi!.telephone = '0600000000';
+    composant.enregistrerContact();
+    const requete = http.expectOne(r => r.method === 'POST' && r.url.endsWith('/manifestations/m1/contacts/'));
+    expect(requete.request.body.role).toBe('Poste de secours');
+    requete.flush({ ...M, organise: true, annuaire_visible: true, contacts: [{ id: 'c1', ...requete.request.body }] });
+    expect(composant.contactSaisi).toBeNull();
+    expect(composant.choisie!.contacts!.length).toBe(1);
+  });
+
+  it('dit à un membre non inscrit où trouver les numéros utiles', () => {
+    composant.choisie = { ...M, annuaire_visible: false, contacts: [] };
+    fixture.detectChanges();
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('une fois inscrit sur un poste');
+  });
 });
