@@ -38,7 +38,7 @@ def couverture(c, doc):
     for ligne in ["Répertoire des bénévoles et de leurs matériels",
                   "Mobilisation et position des équipes depuis l'application",
                   "Points d'eau incendie activés par les réserves communales",
-                  "Signalements des habitants lors des épisodes majeurs, hors du 18",
+                  "Signalements des habitants lors des épisodes majeurs, pour soulager le 18",
                   "Label JNR, protection des données et sécurité",
                   "Proposition de démarche pilote"]:
         c.drawString(M, y, "–  " + ligne)
@@ -81,73 +81,72 @@ f = [NextPageTemplate("std"), PageBreak()]
 f += titre("1. En bref")
 f.append(P("Assista-Crise est une plateforme <b>gratuite et open source</b> qui accompagne les communes "
            "avant, pendant et après une crise : feu de forêt, tempête, inondation. Elle relie les "
-           "habitants, les bénévoles, les <b>réserves communales de sécurité civile</b> (RCSC), les "
-           "associations agréées et les autorités, et donne à la cellule de crise communale un outil "
-           "complet pour conduire la réponse."))
-f.append(P("Pour un SDIS, son intérêt est simple : <b>tout ce qui relève de la sauvegarde communale "
-           "est pris en charge par les communes, organisé et tracé</b>, au lieu d'arriver au 18 ou de "
-           "se perdre. Le SDIS garde la vue d'ensemble et reçoit ce qui le concerne."))
+           "habitants, les bénévoles, les <b>réserves communales de sécurité civile</b>, les "
+           "associations agréées et les autorités, et donne à la cellule de crise communale de quoi "
+           "conduire la réponse."))
+f.append(P("Pour le SDIS, l'intérêt est simple : <b>ce qui relève de la sauvegarde communale est pris "
+           "en charge par les communes, organisé et tracé</b>, au lieu d'arriver au 18 ou de se perdre. "
+           "Le SDIS garde la vue d'ensemble et reçoit ce qui le concerne."))
 f.append(Spacer(1, 4))
 f.append(chiffres([("JNR 2026", "label Journée nationale de la résilience"),
                    ("2022", "née des feux de forêt de Gironde"),
-                   ("0 €", "gratuit pour les collectivités et le SDIS"),
-                   ("AGPL v3", "code source public")]))
+                   ("0 €", "pour les collectivités et le SDIS"),
+                   ("Open source", "code public, vérifiable par tous")]))
 f.append(Spacer(1, 8))
 f.append(encart("Assista-Crise ne remplace ni le 18, ni le 112, ni le CODIS, ni le commandement des "
-                "opérations de secours. Elle outille le maire et ses moyens communaux, sous la "
-                "direction des opérations, pour qu'ils fassent mieux et plus vite ce qui leur revient."))
+                "opérations de secours. Elle donne au maire et à ses moyens communaux de quoi faire "
+                "mieux et plus vite ce qui leur revient."))
 
 f += titre("2. Pourquoi les Landes")
 f += puces([
-    "<b>Le massif forestier des Landes de Gascogne</b> : les feux de 2022, à quelques kilomètres, "
-    "sont à l'origine du projet. Le circuit des points d'eau et la veille des feux en découlent.",
+    "<b>Le massif des Landes de Gascogne</b> : le projet est né des feux de 2022, aux portes du "
+    "département. Le circuit des points d'eau et la veille des feux viennent de là.",
     "<b>Les tempêtes</b> : Martin en 1999 et Klaus en 2009 ont montré ce qu'est un afflux d'appels "
-    "pour des arbres tombés, des toitures arrachées, des routes coupées. C'est là que les "
-    "signalements des habitants, triés par les communes, soulagent le 18.",
-    "<b>Les crues</b> de l'Adour et de ses affluents, et le <b>littoral</b> : la veille suit "
-    "Vigicrues par tronçon, les vigilances et la pluie.",
+    "pour des arbres tombés, des toitures arrachées, des routes coupées. Ce sont ces appels que les "
+    "signalements des habitants, pris en charge par les communes, retirent du 18.",
+    "<b>Les crues</b> de l'Adour et de ses affluents, et le <b>littoral</b> : la plateforme suit "
+    "Vigicrues, les vigilances et la pluie.",
     "<b>Des communes rurales et étendues</b>, où les réserves communales et les bénévoles sont les "
-    "premiers moyens disponibles.",
+    "premiers moyens sur place.",
 ])
 
 # ---------------------------------------------------------------- 3
 f += titre("3. Le répertoire des bénévoles et de leurs matériels")
-f.append(P("Chaque bénévole, réserviste ou membre d'association a une <b>fiche</b> : adresse géocodée "
-           "(qui le range dans son secteur), compétences, qualifications avec leur date d'échéance, "
-           "justificatifs validés par sa hiérarchie. Les habitants peuvent aussi <b>proposer</b> du "
-           "matériel, un véhicule ou un savoir-faire, rattachés à leur fiche."))
+f.append(P("Chaque bénévole, réserviste ou membre d'association a sa <b>fiche</b> : son adresse, qui "
+           "le rattache à son secteur, ses compétences, ses qualifications et leur date d'échéance, "
+           "ses diplômes vérifiés par son encadrement. Les habitants peuvent aussi <b>proposer</b> du "
+           "matériel, un véhicule ou un savoir-faire."))
 f.append(tableau([
     ["Ce qu'on recense", "Exemples"],
-    ["Matériel", "Pompes, cuves, remorques, groupes électrogènes, chambres froides, engins (catalogue)"],
-    ["Véhicules et transport", "Type, nombre de places ; immatriculation chiffrée"],
-    ["Compétences", "Secourisme (diplôme déclaré puis justifié), conduite, tronçonnage, "
-                    "<b>ancien sapeur-pompier</b> (calque dédié sur la carte)"],
-    ["Disponibilités", "Grille par créneaux, campagnes ciblées pour des dates précises, tours de garde"],
+    ["Matériel", "Pompes, cuves, remorques, groupes électrogènes, chambres froides, engins"],
+    ["Véhicules", "Type, nombre de places"],
+    ["Compétences", "Secourisme, conduite, tronçonnage, <b>anciens sapeurs-pompiers</b> "
+                    "(repérables sur la carte)"],
+    ["Disponibilités", "Planning par créneaux, appels à disponibilité pour des dates précises, tours de garde"],
 ], [L * 0.27, L * 0.73]))
 f.append(Spacer(1, 6))
-f.append(P("<b>Recherche ciblée</b> : par compétence, permis, qualification à jour, rayon autour de la "
-           "crise, commune, département, branche d'équipe. En quelques secondes, la cellule sait qui "
-           "peut tronçonner à moins de 15 km et dispose d'une remorque."))
-f.append(P("Les <b>RCSC</b> sont rattachées à leur mairie, avec ses droits sauf l'accès au registre "
-           "des personnes vulnérables. Une réserve peut venir <b>en renfort</b> dans une commune "
-           "voisine, sur accord du maire de cette commune."))
+f.append(P("<b>Recherche ciblée</b> : par compétence, permis, qualification à jour, distance, commune "
+           "ou équipe. En quelques secondes, la cellule sait qui peut tronçonner à moins de 15 km et "
+           "dispose d'une remorque."))
+f.append(P("Les <b>réserves communales</b> travaillent sous l'autorité de leur maire. Elles peuvent "
+           "venir <b>en renfort</b> dans une commune voisine, avec l'accord de son maire."))
 
 # ---------------------------------------------------------------- 4
 f += titre("4. Mobilisation et position depuis l'application")
 f += puces([
-    "<b>Missions sur le téléphone</b> : application Android, version iPhone (site /terrain) et "
-    "pilotage sur tablette. La cellule affecte, l'équipe reçoit.",
-    "<b>« Je pars », « Je rentre »</b> à l'heure du serveur : la commune sait à tout moment qui est "
-    "engagé, et le relevé d'heures se tient seul.",
+    "<b>Missions sur le téléphone</b> : application Android, version iPhone, pilotage sur "
+    "tablette. La cellule affecte, l'équipe reçoit.",
+    "<b>« Je pars », « Je rentre »</b> : la commune sait à tout moment qui est engagé, et les heures "
+    "se comptent toutes seules.",
     "<b>Messages de terrain en un geste</b> : arrivé sur place, danger, premiers secours, besoin de "
-    "renfort. « Danger » et « premiers secours » déclenchent une alerte immédiate à la cellule.",
-    "<b>Position des équipes sur la carte</b>, visible des seuls institutionnels. Sur Android, elle "
-    "n'est partagée que <b>pendant une mission</b> ; sur iPhone, sur accord explicite et 12 heures "
-    "au plus. Jamais de traçage permanent imposé.",
-    "<b>Hors réseau</b> : les saisies attendent le retour du réseau, les cartes IGN sont embarquées "
-    "sur le téléphone.",
-    "<b>Radio de secours</b> MeshCore et Meshtastic, <b>en service au quotidien</b> : un canal et un indicatif par équipe, "
-    "détection des SOS, quand les réseaux mobiles tombent.",
+    "renfort. « Danger » et « premiers secours » alertent immédiatement la cellule.",
+    "<b>Position des équipes sur la carte</b>, visible des seuls services (mairie, SDIS, "
+    "préfecture). Elle n'est partagée que <b>pendant une mission</b> ou avec l'accord de "
+    "l'intervenant : personne n'est suivi en dehors.",
+    "<b>Sans réseau</b> : les saisies partent dès que le réseau revient, et les cartes IGN sont "
+    "dans le téléphone.",
+    "<b>Radio de secours</b> (MeshCore, Meshtastic), <b>utilisée au quotidien</b> : quand les réseaux "
+    "mobiles tombent, chaque équipe garde son canal et son indicatif, et les SOS sont repérés.",
 ])
 f.append(encart("Pendant une tempête, les antennes relais tombent souvent en même temps que les "
                 "lignes. L'application continue de fonctionner sans réseau, et la radio prend le "
@@ -155,133 +154,131 @@ f.append(encart("Pendant une tempête, les antennes relais tombent souvent en m�
 
 # ---------------------------------------------------------------- 5
 f += titre("5. Les points d'eau incendie, activés par les réserves communales")
-f.append(P("Trois sources sont affichées <b>sans jamais être mélangées</b>, ce qui garantit que la "
-           "référence du SDIS reste la sienne :"))
+f.append(P("Trois sources sont affichées <b>sans jamais être mélangées</b> : la base du SDIS reste la "
+           "référence."))
 f.append(tableau([
     ["Source", "Rôle", "Qui la tient"],
-    ["Base du SDIS", "La référence. Import d'un fichier au <b>schéma national des PEI</b> (CSV ou GeoJSON).",
-     "Le SDIS"],
-    ["OpenStreetMap", "Indicative, en attendant la base du SDIS ; jamais réexportée vers le SDIS "
-                      "(licence ODbL).", "Relevé automatique"],
+    ["Base du SDIS", "La référence, importée au <b>schéma national des PEI</b>.", "Le SDIS"],
+    ["OpenStreetMap", "Indicative, en attendant la base du SDIS ; jamais mélangée à elle.",
+     "Contributeurs OpenStreetMap"],
     ["Terrain", "Point manquant ou indisponible signalé par la réserve ou un intervenant, validé par "
-                "la commune, puis marqué « transmis au SDIS ».", "Commune, RCSC"],
-], [L * 0.18, L * 0.60, L * 0.22]))
+                "la commune, puis transmis au SDIS.", "Commune, réserve"],
+], [L * 0.18, L * 0.57, L * 0.25]))
 f.append(P("Le circuit réflexe sur un feu", "h2"))
 f += puces([
-    "Sur une crise de type <b>incendie</b>, la cellule communale active les points d'eau voulus "
-    "en un geste ; chaque point devient une <b>mission</b> pour un binôme de la réserve.",
-    "Le binôme déclare depuis l'application : <b>en route</b>, <b>point actif</b> (ouvert, "
-    "remplissage possible), <b>fermé</b>.",
+    "Sur un <b>feu</b>, la cellule communale active les points d'eau voulus en un geste ; chaque "
+    "point devient une <b>mission</b> pour un binôme de la réserve.",
+    "Le binôme indique depuis l'application : <b>en route</b>, <b>point ouvert</b> (remplissage "
+    "possible), <b>fermé</b>.",
     "À chaque changement, la cellule est prévenue et le <b>CODIS reçoit un courriel</b> avec accusé "
-    "de réception, et un lien vers une <b>carte en direct</b> des points actifs, sans compte et sans "
-    "aucun nom de personne. Le lien est révocable.",
-    "L'export des points signalés se fait au <b>schéma national</b>, pour intégration dans la base "
-    "du SDIS.",
+    "de réception et le lien d'une <b>carte en direct</b> des points ouverts, consultable sans "
+    "compte et sans aucun nom de personne.",
+    "Les points signalés par le terrain s'exportent au <b>schéma national</b>, prêts à entrer dans "
+    "la base du SDIS.",
 ])
 f.append(capture("mairie-points-eau", "La page des points d'eau d'une commune : signalements à valider, "
-                 "import de la base SDIS, couverture, export au schéma national.", "Les points d'eau incendie"))
+                 "base du SDIS, couverture, export au schéma national.", "Les points d'eau incendie"))
 
 # ---------------------------------------------------------------- 6
 f += titre("6. Les signalements des habitants : soulager le 18")
 f.append(P("Lors d'une tempête, une grande part des appels ne relève pas de l'urgence vitale : arbre "
            "sur la chaussée, toiture endommagée, cave inondée, personne isolée mais en sécurité. "
-           "Assista-Crise donne aux habitants un <b>autre canal</b>, traité par la commune et ses "
-           "moyens, et les renvoie vers le 18 ou le 112 quand c'est nécessaire."))
+           "Assista-Crise donne aux habitants un <b>autre canal</b>, pris en charge par la commune, et "
+           "les renvoie vers le 18 ou le 112 quand il le faut."))
 f.append(tableau([
     ["Situation", "Où elle va"],
     ["Danger immédiat, personne blessée, départ de feu",
-     "<b>Le 18 ou le 112.</b> Rappelé <b>en tête de chaque formulaire</b> de demande et de "
-     "signalement (« ce formulaire n'alerte pas les secours »), en pied de page, sur l'accueil, à la "
-     "confirmation d'envoi, et dans les catégories concernées (« Départ de feu : appelez d'abord "
-     "le 18 ou le 112 »)."],
-    ["Arbre tombé, route coupée, toiture, inondation d'un bâtiment",
-     "Signalement sur la plateforme, avec photo géolocalisée et orientée ; traité par la commune, "
-     "confié à une équipe (RCSC, services techniques, bénévoles)."],
+     "<b>Le 18 ou le 112</b>, rappelés en tête de chaque formulaire (« ce formulaire n'alerte pas les "
+     "secours »), sur l'accueil et à la confirmation d'envoi."],
+    ["Arbre tombé, route coupée, toiture, inondation",
+     "Signalement avec photo localisée ; la commune le confie à une équipe (réserve, services "
+     "techniques, bénévoles)."],
     ["Besoin d'aide (hébergement, évacuation, ravitaillement, animaux)",
-     "Demande d'aide ; la commune la confie à l'équipe compétente."],
+     "Demande d'aide ; la commune la confie à l'équipe qui convient."],
     ["« Je suis en sécurité », « je suis hors zone »",
-     "Déclaration de sécurité : autant de recherches et d'appels en moins."],
-    ["Appels reçus en mairie", "Le <b>standard de crise</b> saisit l'appel pour l'habitant, qui "
-                               "entre dans le même circuit."],
+     "Autant de recherches et d'appels en moins."],
+    ["Appels reçus en mairie", "Le <b>standard de crise</b> enregistre l'appel pour l'habitant, qui "
+                               "suit le même circuit."],
 ], [L * 0.33, L * 0.67]))
 f.append(Spacer(1, 6))
 f += puces([
-    "Chaque signalement a un <b>statut</b> (non traité, en cours, traité) ; la cellule filtre, "
-    "affecte, et exporte.",
-    "Les <b>dégâts</b> font l'objet d'une tournée à pied, maison par maison, avec dangers relevés "
-    "(structure, électricité, gaz, eau) et photos scellées, pour le dossier de catastrophe naturelle.",
+    "Chaque signalement est suivi (<b>non traité, en cours, traité</b>) ; la cellule trie, affecte et "
+    "exporte.",
+    "Les <b>dégâts</b> se relèvent maison par maison, dangers compris (structure, électricité, gaz, "
+    "eau), avec des photos datées et infalsifiables pour le dossier de catastrophe naturelle.",
     "La <b>carte publique</b> montre aux habitants les crises et les centres d'accueil ouverts, "
-    "jamais la position des signalements de leurs voisins.",
+    "jamais les signalements de leurs voisins.",
 ])
-f.append(capture("mairie-signalements", "La liste des signalements et demandes d'une commune, filtrable "
-                 "par statut, zone, distance et compétence.", "Les signalements reçus par la commune"))
+f.append(capture("mairie-signalements", "Les signalements et demandes d'une commune, triés par état, "
+                 "zone, distance et compétence.", "Les signalements reçus par la commune"))
 
 # ---------------------------------------------------------------- 7
 f += titre("7. Ce que le SDIS voit et reçoit")
 f += puces([
-    "<b>Une vue globale</b> : un compte SDIS voit toute la crise, toutes communes confondues, là "
-    "où une mairie ne voit en détail que sa commune.",
+    "<b>Une vue d'ensemble</b> : le SDIS voit toute la crise, toutes communes confondues, là où une "
+    "mairie ne voit en détail que la sienne.",
     "<b>Des documents au format des sapeurs-pompiers</b> : message « Je suis, je vois, je prévois, "
-    "je fais, je demande » (guide de doctrine opérationnelle 2020), compte rendu d'actions "
-    "communales (guide PCS 2024), point de situation, demande FR-Alert.",
-    "<b>La veille du territoire</b> : foyers de feu détectés par satellite (FIRMS, EFFIS, "
-    "Meteosat de troisième génération toutes les 10 minutes), vigilances, Vigicrues par tronçon, "
-    "foudre, radar de pluie, rafales. Ce sont des suivis, pas une détection précoce.",
-    "<b>Le carroyage</b> des sapeurs-pompiers, importable sur la carte de la commune.",
-    "<b>Des serveurs de secours sur site</b> (satellites) : une instance complète qui fonctionne "
-    "sans Internet dans un PC de crise.",
+    "je fais, je demande », compte rendu des actions communales, point de situation, demande "
+    "FR-Alert.",
+    "<b>La veille du territoire</b> : foyers de feu vus par satellite (jusqu'à toutes les "
+    "10 minutes), vigilances, crues, foudre, pluie, rafales. Ces informations complètent la "
+    "détection, elles ne la remplacent pas.",
+    "<b>Le carroyage</b> des sapeurs-pompiers, sur la carte de la commune.",
+    "<b>Un serveur de secours sur place</b>, dans un PC de crise, qui fait fonctionner la plateforme "
+    "sans Internet.",
 ])
 
 # ---------------------------------------------------------------- 8
 f += titre("8. Label JNR, protection des données et sécurité")
 f.append(P("Label Journée nationale de la résilience", "h2"))
 f.append(P("Le projet a été retenu à l'appel à projets 2026 et <b>labellisé le 1er octobre 2026</b> "
-           "par la Direction générale de la sécurité civile et de la gestion des crises (bureau de "
-           "la préparation des populations). Il avait été labellisé « Résilience Tour » en 2023 et "
-           "présenté devant la chambre des départements du Sénat."))
-f.append(P("Données personnelles (RGPD)", "h2"))
+           "par la Direction générale de la sécurité civile et de la gestion des crises. Il avait été "
+           "labellisé « Résilience Tour » en 2023 et présenté devant la chambre des départements du "
+           "Sénat."))
+f.append(P("Données personnelles", "h2"))
 f += puces([
-    "<b>Chiffrement en base</b> de toutes les données personnelles (noms, coordonnées, adresses, "
-    "immatriculations).",
-    "<b>Registre des personnes vulnérables</b> dans un coffre séparé : chaque ouverture exige un "
-    "motif, est plafonnée et journalisée ; jamais ouvert aux associations.",
-    "<b>Chacun ne voit que son périmètre</b> : le détail dans sa commune, une synthèse chez les "
-    "voisins ; la vue globale aux services de l'État.",
-    "<b>Position des intervenants</b> partagée seulement pendant une mission ou sur accord explicite.",
-    "<b>Purge</b> des données personnelles à la clôture de la crise ; <b>export de réversibilité</b> "
-    "pour chaque collectivité ; convention de sous-traitance (article 28) pour les mairies, EPCI et SDIS.",
+    "<b>Chiffrement</b> de toutes les données personnelles : noms, coordonnées, adresses, "
+    "immatriculations.",
+    "<b>Registre des personnes vulnérables</b> à part, sous clé : chaque ouverture est motivée, "
+    "limitée et tracée ; jamais ouvert aux associations.",
+    "<b>Chacun voit ce qui le concerne</b> : le détail dans sa commune, une synthèse chez les "
+    "voisins, la vue d'ensemble pour les services de l'État.",
+    "<b>Position des intervenants</b> partagée seulement pendant une mission ou avec leur accord.",
+    "<b>Effacement</b> des données personnelles à la clôture de la crise ; chaque collectivité peut "
+    "récupérer toutes ses données à tout moment.",
+    "<b>Le SDIS et la préfecture ont accès aux données des interventions</b> : c'est écrit dans la "
+    "convention que signe chaque commune, et les habitants en sont informés sur chaque formulaire "
+    "(annexe A).",
 ])
 f.append(P("Sécurité", "h2"))
 f += puces([
-    "<b>Second facteur</b> (code à usage unique) obligatoire pour les comptes à pouvoir.",
-    "Pare-feu, <b>pare-feu applicatif</b> (ModSecurity, règles OWASP), bannissement automatique des "
-    "attaques, détection des collectes massives, conteneurs durcis, sauvegardes quotidiennes.",
-    "<b>Journal d'audit</b> des actions sensibles et des exports.",
-    "Hébergement en France ; code source public, donc auditable.",
+    "<b>Double authentification</b> obligatoire pour les comptes des services et des cellules de crise.",
+    "Pare-feu réseau et applicatif, blocage automatique des attaques, détection des aspirations de "
+    "données, sauvegardes quotidiennes chiffrées.",
+    "<b>Traçabilité</b> des consultations sensibles et des exports.",
+    "Hébergement en France ; code source public, donc vérifiable.",
 ])
 
 # ---------------------------------------------------------------- 9
 f += titre("9. Ce que nous construirions avec le SDIS 40")
-f.append(P("Par souci d'exactitude, voici ce qui <b>n'existe pas encore</b> et que le pilote "
-           "permettrait de construire avec vos équipes :"))
+f.append(P("Ce qui reste à construire, et que nous proposons de bâtir avec les équipes du SDIS :"))
 f.append(tableau([
     ["Piste", "Principe", "Aujourd'hui"],
-    ["<b>API de connexion</b> avec les systèmes du SDIS 40",
-     "Échanges de machine à machine, authentifiés et journalisés : points d'eau, synthèses de crise, "
-     "signalements utiles au SDIS. Périmètre et sens des échanges arrêtés ensemble.",
-     "Échanges par courriel, lien et fichier au schéma national"],
+    ["<b>API de connexion</b> avec l'outil du SDIS 40",
+     "Échanges directs et sécurisés entre les deux outils : points d'eau, synthèses de crise, "
+     "signalements utiles au SDIS. Contenu et sens des échanges définis ensemble.",
+     "Courriel, lien et fichier au schéma national"],
     ["Regroupement des signalements en double",
-     "Au dépôt, l'habitant voit qu'un arbre tombé est déjà signalé à 80 m et confirme « c'est le "
-     "même » ; côté cellule, les signalements proches et de même nature sont proposés au "
-     "regroupement en un seul incident, jamais d'office.",
-     "Tri à la main ; regroupement déjà fait pour les dégâts"],
+     "À l'envoi, l'habitant voit qu'un arbre tombé est déjà signalé à 80 m et répond « c'est le "
+     "même » ; la cellule se voit proposer de réunir les signalements proches en un seul incident.",
+     "Tri à la main ; déjà fait pour les dégâts"],
     ["Validation des points d'eau par le SDIS",
-     "Les points transmis arrivent dans une file du SDIS du département : intégré à la base, "
-     "refusé avec motif, ou indisponible signalé en retour aux communes.",
-     "La commune valide, le SDIS reste la référence"],
+     "Les points transmis arrivent au SDIS, qui répond : intégré à sa base, refusé avec motif, ou "
+     "indisponible ; les communes sont prévenues.",
+     "La commune valide ; la base du SDIS fait référence"],
     ["Synthèse automatique vers le CODIS et le COD de la préfecture",
-     "Synthèse chiffrée par commune, sans aucun nom, envoyée à intervalle réglé ou à chaque "
-     "fait marquant, avec accusé de réception et carte en direct ; disponible aussi par l'API.",
+     "Chiffres par commune, sans aucun nom, envoyés à intervalle régulier ou à chaque fait "
+     "marquant, avec accusé de réception et carte en direct ; aussi par l'API.",
      "Courriel et carte pour les points d'eau ; documents à la demande"],
 ], [L * 0.24, L * 0.50, L * 0.26]))
 
@@ -289,24 +286,70 @@ f.append(tableau([
 f += titre("10. Proposition de démarche pilote")
 f.append(tableau([
     ["Étape", "Contenu"],
-    ["1. Cadrage", "Démonstration sur une commune fictive, puis cadrage de l'<b>API de connexion</b> : "
-                  "données échangées, sens, sécurité, systèmes du SDIS concernés."],
-    ["2. Points d'eau", "Export de la base des PEI du SDIS 40 au schéma national (quel logiciel "
-                        "DECI ?), import et contrôle."],
-    ["3. Communes pilotes", "Deux ou trois communes landaises avec une réserve communale : plan "
-                            "communal, fiches des réservistes, matériel."],
-    ["4. Exercice", "Un exercice tempête et un exercice feu de forêt sur une crise d'essai : "
-                    "signalements simulés, mobilisation, points d'eau, transmission au CODIS."],
-    ["5. Retour d'expérience", "Priorisation des pistes de la section 9 avec le SDIS, puis "
-                               "extension progressive."],
+    ["1. Cadrage", "Démonstration, puis cadrage de l'<b>API de connexion</b> : données échangées, "
+                  "sens, sécurité, outils du SDIS concernés."],
+    ["2. Points d'eau", "Export de la base des PEI du SDIS 40 depuis son logiciel, au schéma "
+                        "national, puis import et contrôle."],
+    ["3. Communes pilotes", "Deux ou trois communes landaises dotées d'une réserve communale : "
+                            "plan communal, fiches des réservistes, matériel."],
+    ["4. Exercices", "Un exercice tempête et un exercice feu de forêt : signalements simulés, "
+                     "mobilisation, points d'eau, transmission au CODIS."],
+    ["5. Retour d'expérience", "Choix des pistes de la section 9 avec le SDIS, puis extension "
+                               "progressive."],
 ], [L * 0.22, L * 0.78]))
-f.append(Spacer(1, 8))
-f.append(P("<b>Contact</b> : Sylvain HAZERA, porteur du projet – www.assista-crise.fr – "
-           "github.com/sylvain-hazera/assista-crise-code-bis"))
+
+# ---------------------------------------------------------------- annexe A
+f.append(PageBreak())
+f += titre("Annexe A – Les données échangées")
+f.append(P("Les données des communes leur appartiennent. La convention que signe chaque commune "
+           "<b>donne au SDIS et à la préfecture l'accès aux données des interventions</b>, par leurs "
+           "comptes sur la plateforme et, demain, par l'API de connexion. Les habitants en sont "
+           "informés sur chaque formulaire."))
+f.append(P("Données des communes", "h2"))
+f.append(tableau([
+    ["Quand", "Données", "Précautions"],
+    ["En continu", "Crises, zone et communes touchées ; chiffres par commune ; signalements de danger "
+                   "sur la voie publique (nature, lieu, heure, état) ; points d'eau signalés et leur "
+                   "état ; centres d'accueil et places libres ; matériel mobilisable ; bilan des dégâts",
+     "Sans les coordonnées des habitants qui signalent"],
+    ["Pour une intervention", "Demande d'aide à domicile (adresse, besoin) ; dégâts par adresse avec "
+                              "danger (gaz, structure, électricité) ; position des équipes engagées, "
+                              "sous leur indicatif ; contacts de crise des communes",
+     "Quand l'intervention l'exige ; chaque consultation est tracée"],
+    ["Non transmis", "Registre des personnes vulnérables ; pièces d'identité et justificatifs ; "
+                     "fiches des bénévoles en dehors de leur engagement",
+     "Le registre va au préfet, à sa demande, quand le plan d'alerte et d'urgence est déclenché"],
+], [L * 0.18, L * 0.52, L * 0.30]))
+f.append(Spacer(1, 4))
+f.append(P("En retour, le SDIS peut transmettre sa base de points d'eau, les points indisponibles, "
+           "le carroyage, ses réponses sur les points signalés par le terrain, et des consignes à "
+           "relayer aux communes."))
+f.append(P("Données externes", "h2"))
+f.append(tableau([
+    ["Données", "Source"],
+    ["Vigilances, observations, pluie, rafales, neige et verglas prévus, vent, météo des forêts", "Météo-France"],
+    ["Vigilance crues, hauteurs d'eau et débits des rivières", "Vigicrues, Hub'Eau"],
+    ["Foyers de feu détectés par satellite", "NASA FIRMS"],
+    ["Feux suivis et éclairs vus par satellite", "EUMETSAT (Meteosat troisième génération)"],
+    ["Surfaces brûlées", "Copernicus EFFIS"],
+    ["Antennes mobiles en panne", "Arcep"],
+    ["Routes, circulation, arrêtés de circulation", "Bison Futé, DiaLog"],
+    ["Restrictions d'eau", "VigiEau"],
+    ["Passages aux urgences", "Santé publique France"],
+    ["Défibrillateurs", "Géo'DAE"],
+    ["Stations-service et ruptures de carburant", "Prix des carburants"],
+    ["Séismes", "BCSF-Rénass"],
+    ["Niveau de la mer", "Shom"],
+    ["Adresses, risques, entreprises, services publics", "BAN, Géorisques, SIRENE, Annuaire de l'administration"],
+], [L * 0.62, L * 0.38]))
+f.append(Spacer(1, 4))
+f.append(P("<b>Nos calculs</b> : surcote de la mer, cumul de pluie sur 24 heures, tendance des rivières "
+           "sur 1 et 3 heures, potentiel d'orage de feu, simulations d'inondation et de ruissellement "
+           "par adresse."))
 
 # ---------------------------------------------------------------- annexe
 f.append(PageBreak())
-f += titre("Annexe – Aperçu de la plateforme")
+f += titre("Annexe B – Aperçu de la plateforme")
 f.append(P("Captures prises sur une commune fictive, pendant un exercice. Les noms et adresses sont "
            "inventés."))
 for nom, t, leg in [
@@ -317,7 +360,7 @@ for nom, t, leg in [
     ("mairie-carte", "La carte de crise",
      "Demandes, signalements, équipes, centres et zone de la crise."),
     ("benevole-fiche", "La fiche du bénévole",
-     "Coordonnées, disponibilités, justificatifs ; le secteur découle de l'adresse."),
+     "Coordonnées, disponibilités, diplômes ; le secteur se déduit de l'adresse."),
     ("mairie-veille", "La veille du territoire",
      "Vigilances, pluie, orages, foudre et feux relevés en continu sur la commune."),
     ("pilotage-accueil", "Le pilotage sur tablette",
