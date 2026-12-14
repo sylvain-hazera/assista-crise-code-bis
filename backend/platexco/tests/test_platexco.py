@@ -165,6 +165,21 @@ class TestVisibilite:
         annonce = c.get("/api/platexco/annonces/").json()[0]
         assert 25 < annonce["distance_km"] < 35
 
+    def test_recherche_texte_sans_injection(self, monde):
+        """Le texte cherche reste du texte : ni guillemet, ni joker, ni SQL ne changent la requete."""
+        _annonce(_client(monde["maire_bordeaux"]), titre="Tracteur")
+        c = _client(monde["agent_libourne"])
+        for q in ("' OR '1'='1", "x' OR 1=1 --", "%", "_", "'; SELECT pg_sleep(3); --", '") OR 1=1 --'):
+            assert _titres(c, q=q) == set(), q
+
+    def test_parametres_numeriques_invalides_400(self, monde):
+        c = _client(monde["agent_libourne"])
+        for params in ({"etoiles_max": "abc"}, {"etoiles_min": "1'"}, {"etoiles_max": "-1"},
+                       {"distance_max": "nan"}, {"distance_max": "1e999"}, {"distance_max": "x"}):
+            r = c.get("/api/platexco/annonces/", params)
+            assert r.status_code == 400, (params, r.status_code)
+        assert c.get("/api/platexco/annonces/", {"distance_max": ""}).status_code == 200
+
     def test_position_au_centre_de_la_commune(self, monde):
         """La carte place l'annonce au centre de la commune (referentiel public), [lon, lat]."""
         _annonce(_client(monde["maire_bordeaux"]), titre="Tracteur")

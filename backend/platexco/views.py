@@ -33,6 +33,20 @@ def _choix(enum):
     return [{"code": c, "libelle": l} for c, l in enum.choices]
 
 
+def _nombre(params, nom, conversion=int, minimum=0, maximum=None):
+    """Parametre numerique de l'URL : absent -> None ; illisible ou hors bornes -> 400 (jamais 500)."""
+    brut = params.get(nom)
+    if brut in (None, ""):
+        return None
+    try:
+        valeur = conversion(brut)
+    except (TypeError, ValueError):
+        raise ValidationError({nom: "Nombre attendu."})
+    if valeur != valeur or valeur < minimum or (maximum is not None and valeur > maximum):  # NaN compris
+        raise ValidationError({nom: "Valeur hors limites."})
+    return valeur
+
+
 def _lon_lat(centre):
     return [centre[1], centre[0]] if centre else None
 
@@ -103,10 +117,12 @@ class AnnonceViewSet(viewsets.ModelViewSet):
                 qs = qs.filter(**{f"{champ}__in": p[champ].split(",")})
         if p.get("mobilisable") == "1":
             qs = qs.filter(mobilisable_crise=True)
-        if p.get("etoiles_max"):
-            qs = qs.filter(etoiles__lte=int(p["etoiles_max"]))
-        if p.get("etoiles_min"):
-            qs = qs.filter(etoiles__gte=int(p["etoiles_min"]))
+        etoiles_max = _nombre(p, "etoiles_max", maximum=100)
+        if etoiles_max is not None:
+            qs = qs.filter(etoiles__lte=etoiles_max)
+        etoiles_min = _nombre(p, "etoiles_min", maximum=100)
+        if etoiles_min is not None:
+            qs = qs.filter(etoiles__gte=etoiles_min)
         if p.get("q"):
             # Titre et description sont en clair (annonces publiques entre collectivites).
             for mot in p["q"].split()[:5]:
@@ -124,10 +140,10 @@ class AnnonceViewSet(viewsets.ModelViewSet):
         annonces = list(self.get_queryset()[:500])
         regard = self._collectivite()
         dist = visibilite.distances(regard, {a.institution for a in annonces})
-        distance_max = request.query_params.get("distance_max")
-        if distance_max:
+        distance_max = _nombre(request.query_params, "distance_max", conversion=float, maximum=5000)
+        if distance_max is not None:
             annonces = [a for a in annonces if dist.get(a.institution_id) is not None
-                        and dist[a.institution_id] <= float(distance_max)]
+                        and dist[a.institution_id] <= distance_max]
         if request.query_params.get("tri") == "distance":
             annonces.sort(key=lambda a: dist.get(a.institution_id, 1e9))
         ctx = self.get_serializer_context()
