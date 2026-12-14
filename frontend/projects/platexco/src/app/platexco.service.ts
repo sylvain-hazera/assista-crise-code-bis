@@ -271,6 +271,11 @@ export function telecharger(blob: Blob, nom: string): void {
 export function messageErreur(err: { status?: number; error?: unknown }, parDefaut = 'Une erreur est survenue.'): string {
   const e = err?.error as Record<string, unknown> | null | undefined;
   if (err?.status === 0) return 'Le serveur ne répond pas. Vérifiez la connexion.';
+  // 403 sans JSON : c'est le pare-feu applicatif (WAF) qui a refusé la requête avant l'API
+  // (recherche contenant du SQL, par exemple). Un refus de l'API, lui, porte un « detail ».
+  if (err?.status === 403 && (e === null || e === undefined || typeof e !== 'object')) {
+    return 'Requête refusée par le pare-feu (mots ou caractères réservés). Reformulez votre recherche.';
+  }
   if (e && typeof e === 'object') {
     if (typeof e['detail'] === 'string') return e['detail'];
     const premier = Object.values(e)[0];

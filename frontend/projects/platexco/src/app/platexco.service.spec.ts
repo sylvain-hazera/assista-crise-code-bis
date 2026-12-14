@@ -14,4 +14,12 @@ describe('Platexco : utilitaires', () => {
     expect(messageErreur({ status: 0 })).toContain('ne répond pas');
     expect(messageErreur({ status: 500, error: null }, 'Échec.')).toBe('Échec.');
   });
+
+  it('distingue le refus du pare-feu (403 en HTML) du refus de l\'API (403 en JSON)', () => {
+    const waf = messageErreur({ status: 403, error: '<html><head><title>403 Forbidden</title></head></html>' }, 'Échec.');
+    expect(waf).toContain('pare-feu');
+    expect(messageErreur({ status: 403, error: null }, 'Échec.')).toContain('pare-feu');
+    expect(messageErreur({ status: 403, error: { detail: 'Réservé aux collectivités.' } }, 'Échec.'))
+      .toBe('Réservé aux collectivités.');
+  });
 });
