@@ -7,7 +7,7 @@ publique /convention-sous-traitance (frontend/src/app/public/legal/convention-so
 `Institution.convention_sous_traitance_version` à chaque acceptation, pour ne jamais prétendre
 couvrir une future révision du texte sans nouvelle acceptation explicite."""
 
-CONVENTION_VERSION = "2026-09-18"
+CONVENTION_VERSION = "2026-12-14"
 
 # Types d'institution considérés comme "collectivité" au sens de la page RGPD ("mairie, EPCI,
 # service de secours") — DISTINCT de _institution_est_autorite_locale (mairie/EPCI seulement,
@@ -68,6 +68,30 @@ II. DESCRIPTION DU TRAITEMENT
   l'aide, signalant un événement, se déclarant en sécurité ou recherchés ; agents, élus et
   bénévoles de la collectivité utilisant la plateforme.
 
+II bis. ACCÈS DES SERVICES DE SECOURS ET DE L'ÉTAT AUX DONNÉES DES INTERVENTIONS
+Le responsable de traitement donne instruction au sous-traitant de rendre accessibles au
+service départemental d'incendie et de secours (SDIS) et aux services de la préfecture (dont
+le centre opérationnel départemental) compétents sur son territoire les données des
+interventions conduites sur la plateforme, pour la coordination des secours et la gestion de
+la crise (missions d'intérêt public : article L. 1424-2 du code général des collectivités
+territoriales, articles L. 742-1 et suivants du code de la sécurité intérieure).
+- Données concernées : crises et leur zone ; signalements et demandes d'aide, avec leur
+  localisation ; missions, dossiers et leur suivi ; équipes engagées et leur position pendant
+  l'engagement ; points d'eau incendie ; dégâts relevés ; centres d'accueil et leurs capacités ;
+  main courante et points de situation ; coordonnées des personnes concernées lorsqu'elles sont
+  nécessaires à une intervention.
+- Modalités : comptes nominatifs de ces services sur la plateforme et, lorsqu'elle est mise en
+  place, une interface de programmation (API) authentifiée. Chaque consultation sensible et
+  chaque export sont journalisés.
+- Exclusions : le registre des personnes vulnérables, communiqué au seul préfet, à sa demande,
+  lors du déclenchement du plan d'alerte et d'urgence (article L. 121-6-1 du code de l'action
+  sociale et des familles) ; les pièces d'identité et justificatifs ; les fiches des bénévoles
+  en dehors de leur engagement.
+- Ces services sont destinataires des données. Pour l'usage qu'ils en font dans leurs propres
+  systèmes, ils sont responsables de leurs propres traitements.
+- Le responsable de traitement informe les personnes concernées de ces destinataires ; la
+  mention d'information des formulaires et la politique de confidentialité les citent.
+
 III. DURÉE
 La convention prend effet à la date d'acceptation ci-dessus et reste applicable tant que la
 collectivité dispose d'un compte actif sur la plateforme.
@@ -92,7 +116,9 @@ Le sous-traitant s'engage à :
 10. assister le responsable de traitement dans la réalisation d'analyses d'impact, le cas
     échéant ;
 11. mettre en œuvre les mesures de sécurité décrites dans la politique de confidentialité
-    (HTTPS, mots de passe hachés, accès restreints par rôle, sauvegardes à accès restreint) ;
+    (HTTPS, mots de passe hachés, données personnelles chiffrées en base, second facteur pour
+    les comptes à pouvoir, accès restreints par rôle et par territoire, journal d'audit,
+    sauvegardes chiffrées à accès restreint) ;
 12. au choix du responsable de traitement en fin de relation contractuelle, détruire ou
     restituer les données de ses crises ;
 13. communiquer les coordonnées du délégué à la protection des données (voir /rgpd) ;

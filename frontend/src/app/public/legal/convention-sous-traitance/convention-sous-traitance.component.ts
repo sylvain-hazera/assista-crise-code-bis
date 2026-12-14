@@ -6,7 +6,7 @@ import { CONTACT_ADRESSE, CONTACT_EMAIL, CONTACT_NOM } from '../../../shared/uti
  * (core/convention_sous_traitance.py), qui DOIT rester synchronisée avec cette date : c'est
  * elle qui est enregistrée sur AcceptationConvention.version_acceptee à chaque acceptation, et
  * qui détermine si une institution doit ré-accepter après une mise à jour du texte. */
-export const CONVENTION_VERSION = '2026-09-18';
+export const CONVENTION_VERSION = '2026-12-14';
 
 import { BandeauMarqueBlancheComponent } from '../../../shared/components/common/bandeau-marque-blanche/bandeau-marque-blanche.component';
 
