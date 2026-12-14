@@ -274,7 +274,7 @@ export function messageErreur(err: { status?: number; error?: unknown }, parDefa
   // 403 sans JSON : c'est le pare-feu applicatif (WAF) qui a refusé la requête avant l'API
   // (recherche contenant du SQL, par exemple). Un refus de l'API, lui, porte un « detail ».
   if (err?.status === 403 && (e === null || e === undefined || typeof e !== 'object')) {
-    return 'Requête refusée par le pare-feu (mots ou caractères réservés). Reformulez votre recherche.';
+    return 'Requête refusée. Reformulez.';
   }
   if (e && typeof e === 'object') {
     if (typeof e['detail'] === 'string') return e['detail'];

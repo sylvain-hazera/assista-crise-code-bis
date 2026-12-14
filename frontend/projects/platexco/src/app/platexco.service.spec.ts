@@ -17,8 +17,8 @@ describe('Platexco : utilitaires', () => {
 
   it('distingue le refus du pare-feu (403 en HTML) du refus de l\'API (403 en JSON)', () => {
     const waf = messageErreur({ status: 403, error: '<html><head><title>403 Forbidden</title></head></html>' }, 'Échec.');
-    expect(waf).toContain('pare-feu');
-    expect(messageErreur({ status: 403, error: null }, 'Échec.')).toContain('pare-feu');
+    expect(waf).toBe('Requête refusée. Reformulez.');
+    expect(messageErreur({ status: 403, error: null }, 'Échec.')).toBe('Requête refusée. Reformulez.');
     expect(messageErreur({ status: 403, error: { detail: 'Réservé aux collectivités.' } }, 'Échec.'))
       .toBe('Réservé aux collectivités.');
   });
