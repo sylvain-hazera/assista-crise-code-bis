@@ -30,6 +30,8 @@ data class ManifestationAsso(
     val postes: List<PosteManifestation> = emptyList(),
     /** Ce que chaque commune traversée a ouvert à l'association (26/11/2026). */
     val partages: List<PartageCommune> = emptyList(),
+    /** L'annuaire de la manifestation (14/12/2026) : bureau et inscrits seulement, vide sinon. */
+    val contacts: List<ContactManifestation> = emptyList(),
     /** Où l'application peut poser un marqueur (28/11/2026) : autour de ces points [lat, lon]. */
     @SerialName("zone_points") val zonePoints: List<List<Double>> = emptyList(),
     @SerialName("zone_rayon_km") val zoneRayonKm: Double = 5.0,
@@ -59,6 +61,30 @@ data class OuvertParLaCommune(
     val contact: ContactMairie? = null,
     val consignes: String? = null,
     val crises: List<CriseOuverte> = emptyList(),
+    /** Répertoire de la commune (14/12/2026) : l'astreinte sur les dates, les élus. Bureau et inscrits. */
+    val repertoire: List<NumeroCommune> = emptyList(),
+)
+
+/** Une ligne du répertoire de la commune : « Astreinte du 12/12 au 19/12 », « Élu ou personnel communal ». */
+@Serializable
+data class NumeroCommune(
+    val categorie: String = "",
+    val nom: String = "",
+    val organisme: String = "",
+    val telephone: String = "",
+    val email: String = "",
+)
+
+/** Un contact de l'annuaire de la manifestation : organisateur, poste de secours, sono… */
+@Serializable
+data class ContactManifestation(
+    val id: String = "",
+    val role: String = "",
+    val nom: String = "",
+    val organisme: String = "",
+    val telephone: String = "",
+    val email: String = "",
+    val note: String = "",
 )
 
 @Serializable

@@ -124,6 +124,24 @@ private fun CarteManifestation(m: ManifestationAsso, detail: ManifestationAsso?,
                             })
                     }
                     o.consignes?.takeIf { it.isNotBlank() }?.let { Text("Consignes de la mairie : $it", style = MaterialTheme.typography.bodySmall) }
+                    // Le répertoire de la commune (14/12/2026) : l'astreinte et les élus, pas le PCS.
+                    if (o.repertoire.isNotEmpty()) {
+                        Spacer(Modifier.padding(top = 6.dp))
+                        Text("Répertoire ${pc.mairie ?: "de la commune"}", style = MaterialTheme.typography.labelLarge)
+                        o.repertoire.forEach { r ->
+                            LigneAppel(listOf(r.nom.ifBlank { r.organisme }, r.categorie).filter { it.isNotBlank() }.joinToString(" · "),
+                                r.telephone)
+                        }
+                    }
+                }
+                // L'annuaire de la manifestation (14/12/2026) : organisateur, secours, sono…
+                if (detail.contacts.isNotEmpty()) {
+                    Spacer(Modifier.padding(top = 6.dp))
+                    Text("Annuaire de la manifestation", style = MaterialTheme.typography.labelLarge)
+                    detail.contacts.forEach { c ->
+                        LigneAppel(listOf(c.role, c.nom.ifBlank { c.organisme }, c.note).filter { it.isNotBlank() }.joinToString(" · "),
+                            c.telephone)
+                    }
                 }
                 Spacer(Modifier.padding(top = 6.dp))
                 val contextePostes = androidx.compose.ui.platform.LocalContext.current
@@ -157,4 +175,17 @@ private fun CarteManifestation(m: ManifestationAsso, detail: ManifestationAsso?,
             }
         }
     }
+}
+
+/** Une ligne d'annuaire : toucher le numéro ouvre le composeur (jamais d'appel direct). */
+@Composable
+private fun LigneAppel(libelle: String, telephone: String) {
+    val contexte = androidx.compose.ui.platform.LocalContext.current
+    Text(if (telephone.isBlank()) libelle else "$libelle — $telephone",
+        style = MaterialTheme.typography.bodyMedium,
+        color = if (telephone.isBlank()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
+        modifier = if (telephone.isBlank()) Modifier else Modifier.clickable {
+            runCatching { contexte.startActivity(android.content.Intent(android.content.Intent.ACTION_DIAL,
+                android.net.Uri.parse("tel:$telephone"))) }
+        })
 }

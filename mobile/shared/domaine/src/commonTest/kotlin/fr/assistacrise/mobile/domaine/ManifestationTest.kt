@@ -29,4 +29,15 @@ class ManifestationTest {
         assertEquals("0556000000", m.partages.single().ouvert.contact?.telephone)
         assertEquals("Parking interdit", m.partages.single().ouvert.consignes)
     }
+
+    @Test fun litLAnnuaireEtLeRepertoireDeLaCommune() {
+        val m = json.decodeFromString(ManifestationAsso.serializer(), """
+            {"id":"m1","titre":"Course","debut":"2027-03-01T08:00:00Z","fin":"2027-03-01T12:00:00Z","annuaire_visible":true,
+             "contacts":[{"id":"c1","role":"Poste de secours","nom":"","organisme":"Croix-Blanche","telephone":"0600000000","email":"","note":"","ordre":0}],
+             "partages":[{"id":"p1","commune_code":"33167","mairie":"Mairie de Floirac",
+               "ouvert":{"crises":[],"pcs":false,"repertoire":[{"categorie":"Astreinte du 28/02 au 03/03","nom":"Cadre d'astreinte",
+                 "organisme":"","telephone":"+33611111111","email":""}]}}]}""")
+        assertEquals("Croix-Blanche", m.contacts.single().organisme)
+        assertEquals("+33611111111", m.partages.single().ouvert.repertoire.single().telephone)
+    }
 }
