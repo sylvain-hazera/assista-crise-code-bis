@@ -99,6 +99,12 @@ export class UserService {
 
   /** POST /api/users/creer-mon-institution/ — crée l'institution et y rattache le compte.
    * `convention_acceptee` exigé pour mairie/EPCI/SDIS. */
+  /** Accepte la version en vigueur de la convention au nom d'une collectivité. */
+  accepterConvention(institutionId: string): Observable<User> {
+    return this.http.post<User>(`${this.apiUrl}/users/accepter-convention/`,
+      { institution_id: institutionId, convention_acceptee: true });
+  }
+
   creerMonInstitution(data: {
     nom: string; type: string; description?: string; telephone?: string;
     email?: string; adresse?: string; commune_code?: string; commune_nom?: string;

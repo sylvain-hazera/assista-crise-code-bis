@@ -34,6 +34,39 @@ def institution_necessite_convention(institution) -> bool:
 # send_mail_logged) — reflète le contenu de la page /convention-sous-traitance ; toute
 # modification de fond doit être répercutée aux deux endroits et la version incrémentée aux deux
 # endroits.
+#: Rôles qui engagent leur collectivité en acceptant la convention : ceux qui l'acceptent déjà à
+#: l'activation (autorité locale, service de secours). Un simple utilisateur ou un bénévole
+#: rattaché ne signe pas au nom de la mairie.
+ROLES_SIGNATAIRES = {"AUT_LOCALE", "SECOURS"}
+
+
+def conventions_a_renouveler(utilisateur):
+    """Collectivités de ce compte dont la convention a été acceptée dans une version
+    antérieure (décision du 14/12/2026 : l'article II bis, accès du SDIS et de la préfecture
+    aux données des interventions, doit être accepté explicitement ; une acceptation ne couvre
+    jamais une révision qu'elle n'a pas vue). Rien pour une collectivité qui n'a encore rien
+    accepté : c'est l'activation qui s'en charge (`institution_necessite_convention`)."""
+    from .models import ContactInstitution
+
+    if getattr(utilisateur, "type", None) not in ROLES_SIGNATAIRES:
+        return []
+    contacts = (ContactInstitution.objects
+                .filter(utilisateur=utilisateur, actif=True,
+                        institution__type__code__in=[c for c in CODES_TYPES_COLLECTIVITE] +
+                        [c.upper() for c in CODES_TYPES_COLLECTIVITE],
+                        institution__convention_sous_traitance_acceptee_le__isnull=False)
+                .exclude(institution__convention_sous_traitance_version=CONVENTION_VERSION)
+                .select_related("institution"))
+    vues, resultat = set(), []
+    for contact in contacts:
+        institution = contact.institution
+        if institution.pk in vues:
+            continue
+        vues.add(institution.pk)
+        resultat.append(institution)
+    return resultat
+
+
 TEXTE_CONVENTION = """CONVENTION DE SOUS-TRAITANCE (ARTICLE 28 DU RGPD)
 Version du {version}
 

@@ -276,3 +276,77 @@ class TestCreerMonInstitutionConventionGate:
         assert institution.convention_sous_traitance_acceptee_le is not None
         assert institution.convention_sous_traitance_acceptee_par_id == user.id
         assert any("Convention de sous-traitance" in m.subject for m in mail.outbox)
+
+
+@pytest.mark.django_db
+class TestRenouvellementConvention:
+    """14/12/2026 : une collectivité qui a accepté une version antérieure doit accepter la
+    nouvelle (article II bis : accès du SDIS et de la préfecture aux données des interventions)."""
+
+    def _mairie_signee(self, version="2026-09-18"):
+        from django.utils import timezone
+        type_mairie = InstitutionType.objects.get_or_create(code="mairie", defaults={"libelle": "Mairie"})[0]
+        mairie = Institution.objects.create(nom="Mairie de Test", type=type_mairie)
+        mairie.convention_sous_traitance_acceptee_le = timezone.now()
+        mairie.convention_sous_traitance_version = version
+        mairie.save()
+        return mairie
+
+    def _membre(self, create_user, mairie, type_compte="AUT_LOCALE", email="maire@test.fr"):
+        user = create_user(username=email, email=email, type=type_compte)
+        ContactInstitution.objects.create(institution=mairie, utilisateur=user, actif=True)
+        return user
+
+    def test_ancienne_version_proposee_au_signataire(self, api_client, create_user):
+        mairie = self._mairie_signee()
+        user = self._membre(create_user, mairie)
+        api_client.force_authenticate(user=user)
+        reponse = api_client.get(reverse('auth_me'))
+        assert reponse.data["conventions_a_renouveler"] == [
+            {"id": str(mairie.pk), "nom": "Mairie de Test", "version_acceptee": "2026-09-18"}]
+
+    def test_version_courante_rien_a_renouveler(self, api_client, create_user):
+        mairie = self._mairie_signee(version=CONVENTION_VERSION)
+        user = self._membre(create_user, mairie)
+        api_client.force_authenticate(user=user)
+        assert api_client.get(reverse('auth_me')).data["conventions_a_renouveler"] == []
+
+    def test_simple_utilisateur_ne_signe_pas(self, api_client, create_user):
+        mairie = self._mairie_signee()
+        user = self._membre(create_user, mairie, type_compte="UTIL_SIMPLE", email="benevole@test.fr")
+        api_client.force_authenticate(user=user)
+        assert api_client.get(reverse('auth_me')).data["conventions_a_renouveler"] == []
+        reponse = api_client.post(reverse('user-accepter-convention'),
+                                  {"institution_id": str(mairie.pk), "convention_acceptee": True}, format='json')
+        assert reponse.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_acceptation_pose_la_version_et_envoie_le_texte(self, api_client, create_user, mailoutbox):
+        mairie = self._mairie_signee()
+        user = self._membre(create_user, mairie)
+        api_client.force_authenticate(user=user)
+        reponse = api_client.post(reverse('user-accepter-convention'),
+                                  {"institution_id": str(mairie.pk), "convention_acceptee": True}, format='json')
+        assert reponse.status_code == status.HTTP_200_OK
+        assert reponse.data["conventions_a_renouveler"] == []
+        mairie.refresh_from_db()
+        assert mairie.convention_sous_traitance_version == CONVENTION_VERSION
+        assert mairie.convention_sous_traitance_acceptee_par == user
+        assert any("II bis" in m.body for m in mailoutbox)
+
+    def test_sans_case_cochee_refuse(self, api_client, create_user):
+        mairie = self._mairie_signee()
+        user = self._membre(create_user, mairie)
+        api_client.force_authenticate(user=user)
+        reponse = api_client.post(reverse('user-accepter-convention'),
+                                  {"institution_id": str(mairie.pk)}, format='json')
+        assert reponse.status_code == status.HTTP_400_BAD_REQUEST
+        mairie.refresh_from_db()
+        assert mairie.convention_sous_traitance_version == "2026-09-18"
+
+    def test_collectivite_d_un_autre_refusee(self, api_client, create_user):
+        mairie = self._mairie_signee()
+        intrus = create_user(username="intrus@test.fr", email="intrus@test.fr", type="AUT_LOCALE")
+        api_client.force_authenticate(user=intrus)
+        reponse = api_client.post(reverse('user-accepter-convention'),
+                                  {"institution_id": str(mairie.pk), "convention_acceptee": True}, format='json')
+        assert reponse.status_code == status.HTTP_400_BAD_REQUEST

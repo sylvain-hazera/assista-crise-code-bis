@@ -380,6 +380,7 @@ class UserSerializer(serializers.ModelSerializer):
     acces_manifestations = serializers.SerializerMethodField()
     acces_benevolat = serializers.SerializerMethodField()
     second_facteur = serializers.SerializerMethodField()
+    conventions_a_renouveler = serializers.SerializerMethodField()
     est_benevole_association = serializers.SerializerMethodField()
     acces_radio = serializers.SerializerMethodField()
     niveau_acces_radio = serializers.SerializerMethodField()
@@ -498,6 +499,21 @@ class UserSerializer(serializers.ModelSerializer):
             return True
         from .revue_droits import institutions_revisables
         return bool(institutions_revisables(obj))
+
+    def get_conventions_a_renouveler(self, obj):
+        """Collectivités dont ce compte doit accepter la nouvelle version de la convention
+        (bandeau de rappel). Seulement pour soi-même : ce n'est l'affaire de personne d'autre."""
+        from .convention_sous_traitance import conventions_a_renouveler
+
+        request = self.context.get("request")
+        demandeur = getattr(request, "user", None)
+        pour_soi = (self.context.get("pour_soi")
+                    or (demandeur is not None and getattr(demandeur, "is_authenticated", False)
+                        and demandeur.pk == obj.pk))
+        if not pour_soi:
+            return []
+        return [{"id": str(i.pk), "nom": i.nom, "version_acceptee": i.convention_sous_traitance_version}
+                for i in conventions_a_renouveler(obj)]
 
     def get_second_facteur(self, obj):
         """Où en est la protection du compte. Complet pour soi-même (le site s'en sert pour
@@ -630,7 +646,7 @@ class UserSerializer(serializers.ModelSerializer):
                   'institution_nom', 'institution_id', 'institution_type_code',
                   'needs_institution_setup', 'ma_zone',
                   'souhaite_rejoindre_reserve', 'reserve_verifiee', 'reserve_a_verifier',
-                  'acces_registre_vulnerables', 'acces_membres_association', 'acces_revue_droits', 'acces_campagnes', 'acces_manifestations', 'acces_benevolat', 'second_facteur',
+                  'acces_registre_vulnerables', 'acces_membres_association', 'acces_revue_droits', 'acces_campagnes', 'acces_manifestations', 'acces_benevolat', 'second_facteur', 'conventions_a_renouveler',
                   'est_benevole_association',
                   'acces_radio', 'niveau_acces_radio']
         extra_kwargs = {

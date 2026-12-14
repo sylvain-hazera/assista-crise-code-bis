@@ -47,6 +47,8 @@ export interface User {
   /** Protection par code de sécurité. Complet pour soi ; `{ actif }` seulement quand un
    * administrateur regarde le compte d'un autre ; absent sinon. */
   second_facteur?: EtatSecondFacteur | { actif: boolean } | null;
+  /** Collectivités dont ce compte doit accepter la nouvelle version de la convention. */
+  conventions_a_renouveler?: { id: string; nom: string; version_acceptee: string | null }[];
   // Rattachement actif a une AASC -- pilote l'entree « Ma fiche de benevole ». Distinct de
   // acces_membres_association, qui dit qui ADMINISTRE des membres : un administrateur y est
   // vrai sans etre benevole de personne.

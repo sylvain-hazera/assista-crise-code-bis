@@ -595,7 +595,7 @@ def _traiter_acceptation_convention(request, institution, user):
     ValidationError plutôt que de renvoyer une Response, pour que Django annule aussi la
     création de l'institution qui vient d'avoir lieu si la convention est refusée — jamais
     d'institution "orpheline" créée sans qu'aucune convention n'ait été acceptée pour elle)."""
-    from .convention_sous_traitance import CONVENTION_VERSION, construire_texte_convention, institution_necessite_convention
+    from .convention_sous_traitance import institution_necessite_convention
 
     if not institution_necessite_convention(institution):
         return
@@ -605,6 +605,15 @@ def _traiter_acceptation_convention(request, institution, user):
                                     "article 28) pour activer un compte mairie/EPCI/service de "
                                     "secours — voir /convention-sous-traitance.",
         })
+
+    _enregistrer_acceptation_convention(request, institution, user)
+    return None
+
+
+def _enregistrer_acceptation_convention(request, institution, user):
+    """Pose la version acceptée, journalise et envoie le texte signé par courriel. Commun à
+    l'activation et au renouvellement d'une convention acceptée dans une version antérieure."""
+    from .convention_sous_traitance import CONVENTION_VERSION, construire_texte_convention
 
     maintenant = timezone.now()
     institution.convention_sous_traitance_acceptee_le = maintenant
@@ -629,7 +638,6 @@ def _traiter_acceptation_convention(request, institution, user):
         recipient_list=[user.email],
         fail_silently=False,
     )
-    return None
 
 
 def send_crisis_regulateur_invite_email(request, user, crisis, institution):
@@ -2268,6 +2276,24 @@ class UserViewSet(viewsets.ModelViewSet):
             "pending_commune_name": user.pending_commune_name,
             "pending_commune_code": user.pending_commune_code,
         })
+
+    @action(detail=False, methods=['post'], url_path='accepter-convention')
+    def accepter_convention(self, request):
+        """Accepte la version en vigueur de la convention au nom d'une collectivité qui en avait
+        accepté une version antérieure (bandeau de rappel, 14/12/2026)."""
+        from .convention_sous_traitance import conventions_a_renouveler
+
+        if request.data.get('convention_acceptee') is not True:
+            return Response({"error": "Cochez l'acceptation de la convention."},
+                            status=status.HTTP_400_BAD_REQUEST)
+        institution_id = str(request.data.get('institution_id') or '')
+        institution = next((i for i in conventions_a_renouveler(request.user)
+                            if str(i.pk) == institution_id), None)
+        if institution is None:
+            return Response({"error": "Aucune convention à renouveler pour cette collectivité."},
+                            status=status.HTTP_400_BAD_REQUEST)
+        _enregistrer_acceptation_convention(request, institution, request.user)
+        return Response(UserSerializer(request.user, context=self.get_serializer_context()).data)
 
     @action(detail=False, methods=['post'], url_path='confirmer-institution')
     def confirmer_institution(self, request):
