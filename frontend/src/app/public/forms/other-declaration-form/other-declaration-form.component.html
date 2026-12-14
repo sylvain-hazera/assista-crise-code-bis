@@ -41,6 +41,8 @@
       </div>
     </div>
 
+    <app-bandeau-urgence></app-bandeau-urgence>
+
     <!-- Form for "Je suis en sécurité" -->
     @if(state === StateForm.DeclareSafe) {
       <form [formGroup]="declareSafeForm" (ngSubmit)="onSubmit()">

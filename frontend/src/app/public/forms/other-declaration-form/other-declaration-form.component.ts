@@ -15,6 +15,7 @@ import { AddressPickerComponent } from '../../../shared/components/common/addres
 import { TagSearchInputComponent } from '../../../shared/components/common/tag-search-input/tag-search-input.component';
 import { AddressResult } from '../../../shared/models/address-result.model';
 import { CentreAccueilPublic } from '../../../shared/models/point-operationnel.model';
+import { BandeauUrgenceComponent } from '../../../shared/components/public/bandeau-urgence/bandeau-urgence.component';
 import { RgpdNoticeComponent } from '../../../shared/components/public/rgpd-notice/rgpd-notice.component';
 import { ValidationSummaryComponent } from '../../../shared/components/public/validation-summary/validation-summary.component';
 import { CriseLieuThemeComponent } from '../../../shared/components/public/crise-lieu-theme/crise-lieu-theme.component';
@@ -28,7 +29,7 @@ import { titreDepot } from '../../../shared/utils/titre-depot.util';
 @Component({
   selector: 'app-other-declaration-form',
   standalone: true,
-  imports: [ReactiveFormsModule, CommonModule, FormsModule, AddressPickerComponent, TagSearchInputComponent, RgpdNoticeComponent, ValidationSummaryComponent, CriseLieuThemeComponent],
+  imports: [ReactiveFormsModule, CommonModule, FormsModule, AddressPickerComponent, TagSearchInputComponent, RgpdNoticeComponent, BandeauUrgenceComponent, ValidationSummaryComponent, CriseLieuThemeComponent],
   templateUrl: './other-declaration-form.component.html',
   styleUrl: './other-declaration-form.component.scss'
 })

@@ -12,6 +12,7 @@ import { User } from '../../../shared/models/user.model';
 import { AuthService } from '../../../auth/services/auth.service';
 import { AddressPickerComponent } from '../../../shared/components/common/address-picker/address-picker.component';
 import { AddressResult } from '../../../shared/models/address-result.model';
+import { BandeauUrgenceComponent } from '../../../shared/components/public/bandeau-urgence/bandeau-urgence.component';
 import { RgpdNoticeComponent } from '../../../shared/components/public/rgpd-notice/rgpd-notice.component';
 import { ValidationSummaryComponent } from '../../../shared/components/public/validation-summary/validation-summary.component';
 import { PhotoGalleryPickerComponent } from '../../../shared/components/public/photo-gallery-picker/photo-gallery-picker.component';
@@ -59,7 +60,7 @@ import {
 @Component({
   selector: 'app-request-help-form',
   standalone: true,
-  imports: [ReactiveFormsModule, CommonModule, FormsModule, AddressPickerComponent, RgpdNoticeComponent, ValidationSummaryComponent, PhotoGalleryPickerComponent, TagSearchInputComponent, CriseLieuThemeComponent],
+  imports: [ReactiveFormsModule, CommonModule, FormsModule, AddressPickerComponent, RgpdNoticeComponent, BandeauUrgenceComponent, ValidationSummaryComponent, PhotoGalleryPickerComponent, TagSearchInputComponent, CriseLieuThemeComponent],
   templateUrl: './request-help-form.component.html',
   styleUrl: './request-help-form.component.scss'
 })
