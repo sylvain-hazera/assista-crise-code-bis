@@ -5,6 +5,9 @@
       Inscrivez-vous sur un poste : s'il est complet, vous passez en liste d'attente et vous êtes prévenu si une place se libère.</p>
   </header>
 
+  @if (liste?.admin_choisir_association) {
+    <p class="message" role="note">Pour créer ou organiser les manifestations d'une association, choisissez-la dans « Je regarde ».</p>
+  }
   @if (erreur) { <p class="message erreur" role="alert">{{ erreur }}</p> }
   @if (message) { <p class="message" role="status">{{ message }}</p> }
 

@@ -186,6 +186,20 @@ def _poste(m, donnees, poste=None):
     return poste
 
 
+def _association_regardee(request):
+    """L'association qu'un administrateur regarde (« Je regarde », X-Perimetre), sinon None.
+    Ne donne aucun droit : l'administrateur organise déjà tout (manifestations.organise) ; ceci
+    ne fait que lui proposer l'association dans le formulaire et réduire la liste."""
+    from .institution_attachment import est_type_associatif
+    from .perimetre_admin import admin_voit_tout, est_administrateur, institution_regardee
+    if not est_administrateur(request) or admin_voit_tout(request):
+        return None
+    regardee = institution_regardee(request)
+    if regardee is None or not est_type_associatif(getattr(regardee.type, "code", "")):
+        return None
+    return regardee
+
+
 class ManifestationsView(APIView):
     """GET ?du=&au= : les manifestations visibles. POST : en créer une (bureau), brouillon."""
     permission_classes = [IsAuthenticated]
@@ -199,6 +213,16 @@ class ManifestationsView(APIView):
                       debut__lte=timezone.make_aware(datetime.datetime.combine(au, datetime.time.max)))
               .select_related("institution").prefetch_related("postes__inscriptions").order_by("debut"))
         organisees = Institution.objects.filter(id__in=mf.associations_organisees_par(request.user)).order_by("nom")
+        from .perimetre_admin import admin_voit_tout, est_administrateur
+        regardee = _association_regardee(request)
+        if regardee is None and est_administrateur(request) and not admin_voit_tout(request):
+            # Il regarde une mairie, un SDIS… : pas d'association, pas de manifestation à lister.
+            qs = qs.none()
+        elif regardee is not None:
+            # L'administrateur qui regarde une association (14/12/2026) : ses manifestations, et il
+            # peut en créer pour elle -- dépanner un bureau, ou lui montrer.
+            qs = qs.filter(institution=regardee)
+            organisees = Institution.objects.filter(id=regardee.id)
         from .models import PointType
         return Response({
             "manifestations": [_en_dict(m, request.user) for m in qs[:500]],
@@ -206,6 +230,8 @@ class ManifestationsView(APIView):
             "types_points": [{"code": t.code, "libelle": t.libelle} for t in PointType.objects.filter(
                 actif=True, code__in=TYPES_POINTS_POSTE).order_by("libelle")],
             "associations_organisees": [{"id": str(i.id), "nom": i.nom} for i in organisees],
+            # L'administrateur sans association regardée : la page lui dit comment en organiser une.
+            "admin_choisir_association": est_administrateur(request) and regardee is None,
             "types": [{"code": c, "libelle": l} for c, l in TypeManifestation.choices],
         })
 

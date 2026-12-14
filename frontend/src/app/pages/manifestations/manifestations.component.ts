@@ -75,6 +75,8 @@ interface ListeManifestations {
   manifestations: Manifestation[];
   types_points?: { code: string; libelle: string }[];
   associations_organisees: { id: string; nom: string }[];
+  /** Administrateur sans association dans « Je regarde » (14/12/2026). */
+  admin_choisir_association?: boolean;
   types: { code: string; libelle: string }[];
 }
 

@@ -101,4 +101,11 @@ describe('ManifestationsComponent', () => {
     fixture.detectChanges();
     expect((fixture.nativeElement as HTMLElement).textContent).toContain('une fois inscrit sur un poste');
   });
+
+  it('dit à l\'administrateur de choisir une association dans « Je regarde »', () => {
+    composant.liste = { manifestations: [], associations_organisees: [], types: [], admin_choisir_association: true };
+    fixture.detectChanges();
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('choisissez-la dans « Je regarde »');
+    expect(composant.organise).toBeFalse();
+  });
 });

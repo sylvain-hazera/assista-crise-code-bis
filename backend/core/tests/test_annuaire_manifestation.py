@@ -120,3 +120,27 @@ class TestRepertoireDeLaCommune:
         assert "repertoire" not in s["max"].get(fiche).data["partages"][0]["ouvert"]
         # Hors de la fenêtre (veille → lendemain) : fermé.
         assert not pm.accorde(partage, "REPERTOIRE_COMMUNE", maintenant=timezone.now() + datetime.timedelta(days=3))
+
+
+@pytest.mark.django_db
+class TestAdministrateurQuiRegardeUneAssociation:
+    def test_propose_l_association_regardee_et_cree_pour_elle(self, scene, create_user):
+        admin = create_user(username="admin@plateforme.fr", email="admin@plateforme.fr", type="ADMIN")
+        c = _client(admin)
+        _publier(scene)
+        # Sans « Je regarde » : rien à organiser proposé, toutes les manifestations listées.
+        sans = c.get(reverse("manifestations")).data
+        assert sans["associations_organisees"] == [] and sans["admin_choisir_association"] is True
+        regard = {"HTTP_X_PERIMETRE": str(scene["asso"].id)}
+        liste = c.get(reverse("manifestations"), **regard).data
+        assert [a["id"] for a in liste["associations_organisees"]] == [str(scene["asso"].id)]
+        assert len(liste["manifestations"]) == 1
+        debut = timezone.now() + datetime.timedelta(days=3)
+        r = c.post(reverse("manifestations"), {"institution": str(scene["asso"].id), "titre": "Exercice",
+                                               "debut": debut.isoformat(),
+                                               "fin": (debut + datetime.timedelta(hours=2)).isoformat()},
+                   format="json", **regard)
+        assert r.status_code == 201 and r.data["organise"] is True
+        # Une mairie regardée : pas une association, rien de proposé, et la liste est vide.
+        mairie = c.get(reverse("manifestations"), HTTP_X_PERIMETRE=str(scene["mairie"].id)).data
+        assert mairie["associations_organisees"] == [] and mairie["manifestations"] == []
