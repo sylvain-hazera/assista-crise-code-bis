@@ -161,3 +161,23 @@ class EchelonAssociationView(APIView):
                   commentaire=f"Étendue d'intervention : {institution.get_echelon_intervention_display()}"
                   + (f" ({institution.rayon_intervention_km} km)" if institution.rayon_intervention_km else ""))
         return Response(self._reponse(request, institution))
+
+
+class ApercuInvitationView(APIView):
+    """GET ?jeton=… : l'association à laquelle invite un lien du bureau (15/12/2026), pour que la
+    page d'inscription la présélectionne. Public : le lien est envoyé à quelqu'un qui n'a pas
+    encore de compte. Même réponse 404 pour un jeton inconnu, expiré ou désactivé."""
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        from .crypto_fields import empreinte_jeton
+        from .models import InvitationAssociation
+        jeton = str(request.query_params.get("jeton") or "").strip()
+        invitation = (InvitationAssociation.objects.filter(jeton_empreinte=empreinte_jeton(jeton))
+                      .select_related("institution").first() if jeton else None)
+        if invitation is None or not invitation.utilisable:
+            return Response({"detail": "Ce lien d'invitation n'est pas (ou plus) valide."}, status=404)
+        i = invitation.institution
+        return Response({"association": {"id": str(i.id), "nom": i.nom, "commune_nom": i.commune_nom or "",
+                                         "commune_code": i.commune_code or "",
+                                         "departement_code": i.departement_code or ""}})

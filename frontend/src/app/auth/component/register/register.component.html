@@ -132,7 +132,19 @@
           </div>
         }
 
-        @if (estAasc) {
+        @if (invitationInvalide) {
+          <p class="invitation-invalide" role="alert">Ce lien d'invitation n'est pas (ou plus) valide. Vous pouvez
+            quand même vous inscrire et choisir votre association dans l'annuaire, ou demander un nouveau lien à son bureau.</p>
+        }
+        @if (estAasc && invitation && associationId === invitation.association.id) {
+          <fieldset class="form-group annuaire-associations">
+            <legend class="form-label">Votre association</legend>
+            <p class="invitation-recue" role="status">
+              Vous êtes invité à rejoindre <strong>{{ invitation.association.nom }}</strong>@if (invitation.association.commune_nom) { ({{ invitation.association.commune_nom }}) }.
+              Son bureau reçoit votre candidature et active votre compte en l'acceptant.
+            </p>
+          </fieldset>
+        } @else if (estAasc) {
           <fieldset class="form-group annuaire-associations">
             <legend class="form-label">Votre association <span class="required">*</span></legend>
             @if (!creationAssociation) {

@@ -4283,9 +4283,11 @@ class CandidatureAssociationSerializer(serializers.ModelSerializer):
     class Meta:
         model = CandidatureAssociation
         fields = "__all__"
+        # `utilisateur` : toujours le compte connecté (perform_create) — jamais choisi par le
+        # client, sinon on candidaterait au nom d'un autre.
         read_only_fields = (
             "etape", "pris_en_charge_par", "motif_refus", "date_demande",
-            "date_prise_en_charge", "date_decision", "modifie_le", "invitation",
+            "date_prise_en_charge", "date_decision", "modifie_le", "invitation", "utilisateur",
         )
 
     def get_utilisateur_nom(self, obj):

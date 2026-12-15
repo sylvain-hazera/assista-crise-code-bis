@@ -1,0 +1,21 @@
+.page { max-width: 46rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; display: flex; flex-direction: column; gap: 1rem; }
+h1 { margin: 0; font-size: 1.5rem; }
+h2 { margin: 0 0 .4rem; font-size: 1.05rem; }
+.chapeau, .note { margin: 0; color: var(--text-muted, #5b6472); }
+.encart { padding: 1rem; border-radius: 10px; background: var(--surface-2, rgba(60, 77, 129, .06));
+  display: flex; flex-direction: column; gap: .6rem; align-items: flex-start; }
+.formulaire { display: flex; flex-direction: column; gap: .8rem;
+  label { display: flex; flex-direction: column; gap: .3rem; font-weight: 600; }
+  select, textarea { font: inherit; padding: .45rem .55rem; border-radius: 6px; border: 1px solid var(--border, #c9cfdb); }
+  button { align-self: flex-start; } }
+.associations { border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: .35rem;
+  legend { font-weight: 600; margin-bottom: .3rem; } }
+.association { flex-direction: row !important; align-items: center; gap: .5rem !important; font-weight: 400 !important; }
+.invitation { margin: 0; padding: .6rem .8rem; border-radius: 8px; background: color-mix(in srgb, var(--primary, #3c4d81) 10%, transparent); }
+.mes-candidatures { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .4rem;
+  li { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; } }
+.pastille { font-size: .8rem; padding: .1rem .5rem; border-radius: 999px; background: rgba(60, 77, 129, .12);
+  &.ok { background: rgba(31, 122, 61, .15); color: #1f7a3d; }
+  &.ko { background: rgba(180, 35, 24, .12); color: #b42318; } }
+.date, .motif { font-size: .85rem; color: var(--text-muted, #5b6472); }
+.message { margin: 0; &.ok { color: #1f7a3d; } &.erreur { color: #b42318; } }

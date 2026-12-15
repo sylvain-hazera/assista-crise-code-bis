@@ -1,7 +1,7 @@
 import { Component, OnInit, OnDestroy, Signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormBuilder, FormGroup, Validators, ReactiveFormsModule, AbstractControl, ValidationErrors, FormsModule } from '@angular/forms';
-import { Router, RouterModule } from '@angular/router';
+import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 import { HttpClient } from '@angular/common/http';
 import { Subject, debounceTime, distinctUntilChanged, switchMap, takeUntil } from 'rxjs';
 import { environment } from '../../../../environments/environment';
@@ -61,6 +61,10 @@ export class RegisterComponent implements OnInit, OnDestroy {
   annuaireCommune = '';
   associationId = '';
   creationAssociation = false;
+  /** Lien d'invitation envoyé par le bureau (15/12/2026) : l'association est déjà choisie, et la
+   * candidature arrive chez son bureau. */
+  invitation: { jeton: string; association: { id: string; nom: string; commune_nom: string } } | null = null;
+  invitationInvalide = false;
   fiche = { nom: '', activite: '', agrement: '', fonction: '' };
   ficheCommune: Commune | null = null;
   ficheRechercheCommune = '';
@@ -84,6 +88,7 @@ export class RegisterComponent implements OnInit, OnDestroy {
     private brandingService: BrandingService,
     private defiInscription: DefiInscriptionService,
     private http: HttpClient,
+    private route: ActivatedRoute,
   ) {
     this.verification = this.defiInscription.verification;
   }
@@ -108,6 +113,32 @@ export class RegisterComponent implements OnInit, OnDestroy {
     this.ficheFrappe.pipe(debounceTime(250), distinctUntilChanged(),
       switchMap(q => this.locationService.searchCommunesByName(q)), takeUntil(this.destroy$))
       .subscribe(c => this.ficheCommunes = c.slice(0, 8));
+    this.lireInvitation();
+  }
+
+  /** `?invitation=<jeton>` : présélectionne « Secours organisés » et l'association qui invite. */
+  private lireInvitation(): void {
+    const jeton = this.route.snapshot?.queryParamMap?.get('invitation');
+    if (!jeton) { return; }
+    if (this.authService.isLoggedIn()) {
+      // Déjà un compte : la candidature se dépose depuis la page dédiée, sans réinscription.
+      this.router.navigate(['/candidater-association'], { queryParams: { invitation: jeton } });
+      return;
+    }
+    this.http.get<{ association: { id: string; nom: string; commune_nom: string } }>(
+      `${environment.apiUrl}/associations/invitation/`, { params: { jeton } })
+      .pipe(takeUntil(this.destroy$))
+      .subscribe({
+        next: (r) => {
+          this.invitation = { jeton, association: r.association };
+          this.registerForm.patchValue({ userType: UserRole.RESCUE });
+          this.onAascChange(true);
+          this.creationAssociation = false;
+          this.annuaireAssociations = [{ ...r.association, agreee: true }];
+          this.associationId = r.association.id;
+        },
+        error: () => this.invitationInvalide = true,
+      });
   }
 
   // ── Annuaire des associations (AASC) ────────────────────────────────────
@@ -452,6 +483,9 @@ export class RegisterComponent implements OnInit, OnDestroy {
         };
       } else {
         registerData.association_id = this.associationId;
+        if (this.invitation && this.invitation.association.id === this.associationId) {
+          registerData.invitation = this.invitation.jeton;
+        }
       }
     }
 

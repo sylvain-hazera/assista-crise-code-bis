@@ -1,0 +1,89 @@
+<div class="page">
+  <h1>Rejoindre une association</h1>
+  <p class="chapeau">Choisissez l'association dans l'annuaire, ou suivez le lien que son bureau vous a envoyé. Votre
+    candidature part à son bureau, qui est prévenu et vous accepte comme membre.</p>
+
+  @if (invitationInvalide) {
+    <p class="message erreur" role="alert">Ce lien d'invitation n'est pas (ou plus) valide. Demandez-en un nouveau au
+      bureau, ou choisissez l'association dans l'annuaire.</p>
+  }
+
+  @if (!connecte) {
+    <section class="encart">
+      @if (invitation) {
+        <p>Vous êtes invité à rejoindre <strong>{{ invitation.nom }}</strong>.</p>
+      }
+      <p>Pour envoyer votre candidature, connectez-vous, ou créez votre compte : l'association sera déjà choisie.</p>
+      <a class="btn-primary" [routerLink]="'/register'" [queryParams]="jeton ? { invitation: jeton } : {}">Créer mon compte</a>
+      <a class="btn-secondary" routerLink="/login" [queryParams]="{ returnUrl: retourApresConnexion }">Me connecter</a>
+    </section>
+  } @else {
+    @if (mesCandidatures.length) {
+      <section class="encart">
+        <h2>Mes candidatures</h2>
+        <ul class="mes-candidatures">
+          @for (c of mesCandidatures; track c.id) {
+            <li>
+              <strong>{{ c.institution_nom }}</strong>
+              <span class="pastille" [class.ok]="c.etape === 'ACCEPTE'" [class.ko]="c.etape === 'REFUSE'">{{ c.etape_libelle }}</span>
+              <span class="date">le {{ c.date_demande | date:'dd/MM/yyyy' }}</span>
+              @if (c.etape === 'REFUSE' && c.motif_refus) { <span class="motif">{{ c.motif_refus }}</span> }
+            </li>
+          }
+        </ul>
+      </section>
+    }
+
+    <form class="formulaire" (ngSubmit)="envoyer()">
+      @if (invitation) {
+        <p class="invitation">Vous êtes invité à rejoindre <strong>{{ invitation.nom }}</strong>@if (invitation.commune_nom) { ({{ invitation.commune_nom }}) }.</p>
+      } @else {
+        <label>Département du siège
+          <select name="departement" [ngModel]="departement" (ngModelChange)="choisirDepartement($event)">
+            <option value="">Choisir…</option>
+            @for (d of departements; track d.code) {
+              <option [value]="d.code">{{ d.code }} — {{ d.nom }} ({{ d.nombre }})</option>
+            }
+          </select>
+        </label>
+        @if (departement) {
+          <label>Commune du siège
+            <select name="commune" [ngModel]="commune" (ngModelChange)="choisirCommune($event)">
+              <option value="">Choisir…</option>
+              @for (c of communes; track c.code) {
+                <option [value]="c.code">{{ c.nom }} ({{ c.nombre }})</option>
+              }
+            </select>
+          </label>
+        }
+        @if (associations.length) {
+          <fieldset class="associations">
+            <legend>Association</legend>
+            @for (a of associations; track a.id) {
+              <label class="association">
+                <input type="radio" name="association" [value]="a.id" [(ngModel)]="associationId">
+                <span>{{ a.nom }}</span>
+                @if (enCours(a.id); as c) { <span class="pastille">{{ c.etape_libelle }}</span> }
+              </label>
+            }
+          </fieldset>
+        }
+      }
+
+      <label>Un mot pour le bureau (facultatif)
+        <textarea name="message" rows="3" maxlength="1000" [(ngModel)]="message"
+                  placeholder="Secouriste PSE1, disponible les week-ends…"></textarea>
+      </label>
+
+      @if (succes) { <p class="message ok" role="status">{{ succes }}</p> }
+      @if (erreur) { <p class="message erreur" role="alert">{{ erreur }}</p> }
+
+      <button type="submit" class="btn-primary" [disabled]="envoi || (!invitation && !associationId)">
+        {{ envoi ? 'Envoi…' : 'Envoyer ma candidature' }}
+      </button>
+    </form>
+
+    <p class="note">Votre association n'est pas dans l'annuaire ?
+      <a routerLink="/rejoindre-association">Inscrivez-la</a> : vous en deviendrez le bureau.</p>
+  }
+</div>

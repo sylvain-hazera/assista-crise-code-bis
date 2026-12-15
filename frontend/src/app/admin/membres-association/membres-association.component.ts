@@ -1,6 +1,7 @@
-import { Component, OnInit } from '@angular/core';
+import { Component, OnInit, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { ActivatedRoute } from '@angular/router';
 import { forkJoin } from 'rxjs';
 
 import { AssociationService } from '../../services/association.service';
@@ -24,6 +25,7 @@ import { environment } from '../../../environments/environment';
 
 type Onglet = 'membres' | 'etendue' | 'arborescence' | 'candidatures' | 'disponibilites' | 'liens'
   | 'catalogue';
+const ONGLETS: Onglet[] = ['membres', 'etendue', 'arborescence', 'candidatures', 'disponibilites', 'liens', 'catalogue'];
 
 /** Un nœud de l'arborescence des équipes. Construit côté client à partir de `equipe_parente` :
  * le serveur sert une liste plate, et la hiérarchie est déjà dans les données. */
@@ -226,6 +228,9 @@ export class MembresAssociationComponent implements OnInit {
   nouveauLien = { libelle: '', date_expiration: '' };
   refusEnCours: { id: string; motif: string } | null = null;
 
+  /** `?onglet=candidatures` : le lien des notifications de candidature (15/12/2026). */
+  private readonly route = inject(ActivatedRoute, { optional: true });
+
   constructor(
     private associationService: AssociationService,
     private contactService: ContactInstitutionService,
@@ -243,6 +248,8 @@ export class MembresAssociationComponent implements OnInit {
   }
 
   ngOnInit(): void {
+    const onglet = this.route?.snapshot?.queryParamMap?.get('onglet') as Onglet | null;
+    if (onglet && ONGLETS.includes(onglet)) { this.onglet = onglet; }
     this.charger();
     // La liste des catégories vient du serveur, jamais d'une constante recopiée ici : c'est
     // la même table qui décide de détruire le fichier.

@@ -237,6 +237,10 @@ export const NAV_ITEMS: NavItem[] = [
   { icon: 'event', label: 'Manifestations', route: '/manifestations', groupe: 'association', visibilite: 'manifestations' },
   // Heures et kilomètres validés, valorisation, abandons de frais et reçus fiscaux (core/benevolat.py).
   { icon: 'savings', label: 'Bénévolat', route: '/benevolat', groupe: 'association', visibilite: 'benevolat' },
+  // Rejoindre une association déjà inscrite (15/12/2026) : annuaire ou lien d'invitation, la
+  // candidature part au bureau, qui est prévenu. Ouvert à tous : un agent de mairie peut aussi
+  // être bénévole.
+  { icon: 'person_add', label: 'Rejoindre une association', route: '/candidater-association', groupe: 'association', visibilite: 'tous' },
 
   // ── Communications / Radio ───────────────────────────────────────────
   // Menu court (04/12/2026, revue « débutant ») : l'essentiel ici ; tableau, diagnostic,

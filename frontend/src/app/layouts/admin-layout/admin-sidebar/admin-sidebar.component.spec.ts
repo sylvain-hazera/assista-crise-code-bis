@@ -73,7 +73,10 @@ describe('AdminSidebarComponent', () => {
     expect(visibles).toEqual([
       // Même liste ; depuis la revue du 19/11/2026, « Devenir passerelle » est rangé en tête
       // de la radio, juste après « Accueil radio », et non plus en haut du menu.
-      'Mes interventions', "Mon relevé d'heures", 'Hébergement', 'Accueil radio', 'Devenir passerelle',
+      // « Rejoindre une association » (15/12/2026) : la porte d'entrée d'un bénévole vers une
+      // association déjà inscrite ; la page dit comment candidater, ou s'inscrire.
+      'Mes interventions', "Mon relevé d'heures", 'Hébergement', 'Rejoindre une association',
+      'Accueil radio', 'Devenir passerelle',
     ]);
   });
 

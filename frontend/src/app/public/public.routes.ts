@@ -28,6 +28,12 @@ export const PUBLIC_ROUTES: Routes = [
           .then(m => m.RegisterComponent)
       },
       {
+        // Lien d'invitation d'une association (« Membres › Liens d'invitation ») : il pointait
+        // vers une page inexistante jusqu'au 15/12/2026. Les paramètres (?invitation=) suivent.
+        path: 'inscription',
+        redirectTo: 'register',
+      },
+      {
         // Écran d'attente affiché juste après l'inscription (voir VerifierEmailComponent).
         path: 'verifier-email',
         loadComponent: () => import('../auth/component/verifier-email/verifier-email.component')
@@ -183,6 +189,14 @@ export const PUBLIC_ROUTES: Routes = [
         canActivate: [authGuard, manifestationsGuard],
         loadComponent: () => import('../pages/manifestations/manifestations.component')
           .then(m => m.ManifestationsComponent)
+      },
+      {
+        // Rejoindre une association déjà inscrite, avec son compte (15/12/2026) : annuaire ou
+        // lien d'invitation, la candidature part au bureau. Publique : sans compte, la page
+        // renvoie vers l'inscription avec l'association déjà choisie.
+        path: 'candidater-association',
+        loadComponent: () => import('../pages/candidater-association/candidater-association.component')
+          .then(m => m.CandidaterAssociationComponent)
       },
       {
         // Une association existante demande à rejoindre le réseau (26/11/2026). Publique : la page

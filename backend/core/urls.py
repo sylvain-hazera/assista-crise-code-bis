@@ -749,6 +749,7 @@ urlpatterns = [
     path('mon-releve/abandon/', views_manifestations.MonAbandonView.as_view(), name='mon_abandon'),
     # Une association existante rejoint le réseau ; son étendue d'intervention (26/11/2026).
     path('associations/etendue/', views_adhesion.EtendueView.as_view(), name='association_etendue'),
+    path('associations/invitation/', views_adhesion.ApercuInvitationView.as_view(), name='association_invitation_apercu'),
     path('associations/annuaire/', views_adhesion.AnnuaireAssociationsView.as_view(), name='associations_annuaire'),
     path('associations/demandes/', views_adhesion.DemandesAdhesionView.as_view(), name='adhesion_demandes'),
     path('associations/demandes/<uuid:pk>/', views_adhesion.DemandeAdhesionGesteView.as_view(), name='adhesion_demande'),

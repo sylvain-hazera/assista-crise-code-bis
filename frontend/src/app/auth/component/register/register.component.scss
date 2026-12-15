@@ -426,3 +426,8 @@
   }
   .lien-bouton:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 }
+
+.invitation-recue { margin: .2rem 0 0; padding: .6rem .8rem; border-radius: 8px;
+  background: color-mix(in srgb, var(--primary, #3c4d81) 10%, transparent); }
+.invitation-invalide { margin: .4rem 0; padding: .6rem .8rem; border-radius: 8px;
+  background: color-mix(in srgb, #b42318 10%, transparent); color: #8a1c12; }

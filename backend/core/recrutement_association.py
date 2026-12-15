@@ -3,7 +3,7 @@
 Le circuit tel que l'association le pratique : demande reçue, prise en charge par quelqu'un du
 bureau, pièces et qualifications vérifiées, puis acceptée — ou refusée.
 
-Deux principes qui expliquent la forme de ce module :
+Trois principes qui expliquent la forme de ce module :
 
 1. **Accepter fait TOUT d'un geste** : le compte est activé, le rattachement posé, l'accès à la
    démonstration ouvert, la personne ajoutée à l'équipe de l'association et son niveau
@@ -15,6 +15,11 @@ Deux principes qui expliquent la forme de ce module :
 2. **Rien n'est accordé par un lien.** Une invitation pose une candidature, elle n'ouvre aucun
    droit : quelqu'un qui devinerait un jeton obtiendrait une demande de plus à examiner, pas un
    accès. C'est le bureau qui décide, toujours.
+
+3. **Le bureau est prévenu et décide** (15/12/2026) : une inscription qui choisit l'association
+   dans l'annuaire, ou qui arrive par un lien d'invitation, devient une candidature de
+   l'onglet Candidatures ; chaque membre du bureau en est averti (site, application, courriel).
+   Accepter active le compte : la personne n'attend plus l'administrateur ni la mairie.
 """
 import logging
 
@@ -82,6 +87,81 @@ def demander_a_rejoindre(institution, utilisateur, message=None, invitation=None
     return candidature, True
 
 
+def candidature_a_l_inscription(utilisateur, jeton_invitation=None, request=None):
+    """Après une inscription « Secours organisés » qui a choisi une association dans
+    l'annuaire (ou suivi un lien d'invitation) : pose la candidature et prévient le bureau.
+    Rend la candidature, ou None si aucune association existante n'a été choisie. Ne lève
+    jamais : l'inscription est faite, une alerte manquée ne doit pas la défaire."""
+    from .institution_attachment import filtre_associatif
+    from .models import Institution, InvitationAssociation
+    try:
+        invitation = None
+        if jeton_invitation:
+            invitation = InvitationAssociation.objects.filter(
+                jeton_empreinte=empreinte_jeton(jeton_invitation)).select_related("institution").first()
+            if invitation is not None and not invitation.utilisable:
+                invitation = None
+        institution_id = getattr(utilisateur, "pending_institution_id", None) or (
+            invitation.institution_id if invitation else None)
+        if not institution_id:
+            return None
+        institution = Institution.objects.filter(filtre_associatif("type__code"), pk=institution_id, actif=True).first()
+        if institution is None:
+            return None
+        if invitation is not None and invitation.institution_id != institution.id:
+            invitation = None
+        candidature, creee = demander_a_rejoindre(institution, utilisateur, invitation=invitation)
+        if creee:
+            prevenir_bureau(candidature, request=request)
+        return candidature
+    except Exception:  # noqa: BLE001
+        logger.exception("Candidature à l'inscription non posée pour %s", getattr(utilisateur, "pk", None))
+        return None
+
+
+def prevenir_bureau(candidature, request=None) -> int:
+    """Chaque membre actif du bureau : notification du site et de l'application, et courriel.
+    Rend le nombre de personnes prévenues. Ne lève jamais."""
+    from django.conf import settings
+
+    from .audit import send_mail_logged
+    from .notifications_application import prevenir
+
+    try:
+        institution, candidat = candidature.institution, candidature.utilisateur
+        bureau = [c.utilisateur for c in ContactInstitution.objects.filter(
+            institution=institution, membre_bureau=True, actif=True,
+            utilisateur__is_active=True).select_related("utilisateur")]
+        if not bureau:
+            # Personne au bureau : l'administrateur prend le relais (il peut instruire).
+            from .notifications_application import prevenir_administrateurs
+            prevenir_administrateurs(
+                f"Candidature sans bureau : {institution.nom}",
+                f"{institution.nom} n'a aucun membre du bureau pour instruire une candidature.",
+                lien="/admin/membres-association?onglet=candidatures")
+            return 0
+        # nom-reel-assume: le bureau instruit la candidature, il doit savoir qui la dépose.
+        nom = f"{candidat.first_name} {candidat.last_name}".strip() or candidat.email
+        lien = "/admin/membres-association?onglet=candidatures"
+        adresse = f"{settings.SERVER_URL.rstrip('/')}{lien}"
+        titre = f"Nouvelle candidature : {institution.nom}"
+        corps = (f"{nom} demande à rejoindre {institution.nom}. Son compte s'active quand vous acceptez "
+                 "sa candidature (Mon association › Membres › Candidatures).")
+        for membre in bureau:
+            prevenir(membre, titre, corps, lien=lien, institution=institution,
+                     environment=candidature.environment)
+        destinataires = [m.email for m in bureau if m.email]
+        if destinataires:
+            send_mail_logged(
+                request, titre,
+                f"Bonjour,\n\n{corps}\n\nOuvrir les candidatures : {adresse}\n",
+                None, destinataires, fail_silently=True)
+        return len(bureau)
+    except Exception:  # noqa: BLE001
+        logger.exception("Bureau non prévenu de la candidature %s", getattr(candidature, "pk", None))
+        return 0
+
+
 def prendre_en_charge(candidature, par, request=None):
     """Un membre du bureau se déclare responsable du dossier.
 
@@ -133,6 +213,12 @@ def accepter(candidature, par, request=None):
         champs_compte.append("is_active")
     if champs_compte:
         utilisateur.save(update_fields=champs_compte)
+
+    # Inscrit en choisissant cette association : sa demande est servie, elle ne doit plus
+    # attendre dans « Validations de comptes ».
+    if getattr(utilisateur, "pending_institution_id", None) == institution.id:
+        from .institution_attachment import _clear_pending_institution_fields
+        _clear_pending_institution_fields(utilisateur)
 
     contact, cree = _get_or_create_contact_institution(institution, utilisateur, "Membre")
     if cree:

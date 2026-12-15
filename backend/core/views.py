@@ -2173,6 +2173,12 @@ class UserViewSet(viewsets.ModelViewSet):
                 commentaire=f"Inscription compte : {user.email}",
             )
 
+            if getattr(user, 'type', None) == UserRole.ORGANIZED_RESCUE:
+                # Association choisie dans l'annuaire, ou lien d'invitation (15/12/2026) : une
+                # candidature que son bureau instruit, et dont il est prévenu.
+                from .recrutement_association import candidature_a_l_inscription
+                candidature_a_l_inscription(user, (request.data.get('invitation') or '').strip() or None, request)
+
             if getattr(user, 'type', None) == UserRole.LOCAL_AUTHORITY:
                 # Compte créé mais désactivé (enabled=False, posé par UserSerializer.create) tant
                 # que l'email n'est pas confirmé : pas de token ici. Le rattachement à une
@@ -2508,6 +2514,13 @@ class UserViewSet(viewsets.ModelViewSet):
         matched_institution = None
         if user_to_approve.type == UserRole.ORGANIZED_RESCUE:
             matched_institution = attach_secours_user_to_institution(user_to_approve, request)
+            if matched_institution is not None:
+                # Validé ici plutôt que dans l'onglet Candidatures : le dossier du bureau se
+                # ferme aussi, sinon il resterait à instruire une personne déjà membre.
+                CandidatureAssociation.objects.filter(
+                    utilisateur=user_to_approve, institution=matched_institution,
+                ).exclude(etape__in=[CandidatureAssociation.Etape.ACCEPTE, CandidatureAssociation.Etape.REFUSE]).update(
+                    etape=CandidatureAssociation.Etape.ACCEPTE, date_decision=timezone.now(), pris_en_charge_par=validator)
             if pending_type_secours == 'rcsc' and matched_institution is None:
                 try:
                     send_mail_logged(
@@ -2628,7 +2641,14 @@ class UserViewSet(viewsets.ModelViewSet):
         user_to_reject.pending_institution_type = None
         user_to_reject.pending_commune_name = None
         user_to_reject.pending_commune_code = None
+        user_to_reject.pending_institution_id = None
         user_to_reject.save()
+        # Le dossier du bureau se ferme aussi (15/12/2026), avec le motif donné ici.
+        for ouverte in CandidatureAssociation.objects.filter(utilisateur=user_to_reject).exclude(
+                etape__in=[CandidatureAssociation.Etape.ACCEPTE, CandidatureAssociation.Etape.REFUSE]):
+            ouverte.etape, ouverte.motif_refus = CandidatureAssociation.Etape.REFUSE, str(reason)[:500]
+            ouverte.date_decision, ouverte.pris_en_charge_par = timezone.now(), validator
+            ouverte.save(update_fields=["etape", "motif_refus", "date_decision", "pris_en_charge_par", "modifie_le"])
         return Response({
             'message': 'Compte rejeté',
             'user': UserSerializer(user_to_reject, context={'request': request}).data
@@ -21285,6 +21305,8 @@ class CandidatureAssociationViewSet(EnvironmentScopedViewSetMixin, viewsets.Mode
                 objet_type="CandidatureAssociation", objet_id=candidature.id,
                 commentaire=f"Demande de rattachement a {institution.nom}",
             )
+            from .recrutement_association import prevenir_bureau
+            prevenir_bureau(candidature, request=self.request)
 
     def _instruire(self, pk, geste, **extra):
         """Enveloppe commune aux quatre actions : traduit les refus du domaine en réponses HTTP.
@@ -21353,6 +21375,8 @@ class CandidatureAssociationViewSet(EnvironmentScopedViewSetMixin, viewsets.Mode
                 commentaire=f"Demande de rattachement a {candidature.institution.nom} "
                             f"via lien d'invitation",
             )
+            from .recrutement_association import prevenir_bureau
+            prevenir_bureau(candidature, request=request)
         return Response(self.get_serializer(candidature).data,
                         status=status.HTTP_201_CREATED if creee else status.HTTP_200_OK)
 
