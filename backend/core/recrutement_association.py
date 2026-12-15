@@ -219,6 +219,7 @@ def accepter(candidature, par, request=None):
     if getattr(utilisateur, "pending_institution_id", None) == institution.id:
         from .institution_attachment import _clear_pending_institution_fields
         _clear_pending_institution_fields(utilisateur)
+    _solder_candidature_reserve(utilisateur, institution)
 
     contact, cree = _get_or_create_contact_institution(institution, utilisateur, "Membre")
     if cree:
@@ -253,6 +254,7 @@ def refuser(candidature, par, motif, request=None):
         raise ValueError("Un refus doit indiquer son motif.")
     _avancer(candidature, CandidatureAssociation.Etape.REFUSE, par, request)
     candidature.motif_refus = motif
+    _solder_candidature_reserve(candidature.utilisateur, candidature.institution)
     candidature.pris_en_charge_par = candidature.pris_en_charge_par or par
     candidature.date_decision = timezone.now()
     candidature.save(update_fields=["etape", "motif_refus", "pris_en_charge_par",
@@ -266,6 +268,14 @@ def refuser(candidature, par, motif, request=None):
                         f"{candidature.institution.nom}",
         )
     return candidature
+
+
+def _solder_candidature_reserve(utilisateur, institution):
+    """Candidature cochée à l'inscription sur le site d'une réserve : la décision du bureau la
+    solde, et le bandeau « candidature en cours » disparaît du compte de la personne."""
+    if getattr(utilisateur, "reserve_institution_id", None) == institution.id and not utilisateur.reserve_verifiee:
+        utilisateur.reserve_verifiee = True
+        utilisateur.save(update_fields=["reserve_verifiee"])
 
 
 def _avancer(candidature, vers, par, request=None):

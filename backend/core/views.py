@@ -14685,7 +14685,17 @@ class RegisterView(generics.CreateAPIView):
             if institution is not None and institution.reserve_active:
                 user.reserve_institution = institution
                 user.save(update_fields=["reserve_institution"])
-                _notifier_responsable_reserve(user, institution, self.request)
+                # Une vraie candidature (15/12/2026) : le bureau la trouve dans Membres ›
+                # Candidatures, où il accepte ou refuse. Avant, seul un message renvoyait vers
+                # « la page Utilisateurs », où rien ne permettait de la traiter.
+                from .institution_attachment import filtre_associatif
+                from .recrutement_association import demander_a_rejoindre, prevenir_bureau
+                if Institution.objects.filter(filtre_associatif("type__code"), pk=institution.pk).exists():
+                    candidature, creee = demander_a_rejoindre(institution, user)
+                    if creee:
+                        prevenir_bureau(candidature, request=self.request)
+                else:
+                    _notifier_responsable_reserve(user, institution, self.request)
 
         # Le lien d'activation part d'ici -- c'est CE chemin que le formulaire public appelle
         # (voir envoyer_email_creation_compte pour l'historique des deux inscriptions divergentes).
