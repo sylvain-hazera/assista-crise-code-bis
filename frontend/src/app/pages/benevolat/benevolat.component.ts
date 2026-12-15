@@ -70,7 +70,6 @@ export class BenevolatComponent implements OnInit {
   aRefuser: AbandonFrais | null = null;
   motif = '';
   /** Jusqu'où l'association intervient (26/11/2026) : échelon compté depuis son siège. */
-  etendue: { echelon: string; echelons: { code: string; libelle: string; territoire: string }[]; modifiable: boolean; concernee: boolean } | null = null;
 
   private readonly url = `${environment.apiUrl}/benevolat/`;
 
@@ -92,21 +91,7 @@ export class BenevolatComponent implements OnInit {
     return [courante + 1, courante, courante - 1, courante - 2];
   }
 
-  chargerEtendue(): void {
-    this.http.get<BenevolatComponent['etendue']>(`${environment.apiUrl}/associations/${this.institution}/echelon/`).subscribe({
-      next: (e) => this.etendue = e, error: () => this.etendue = null,
-    });
-  }
-
-  changerEtendue(echelon: string): void {
-    this.http.put<BenevolatComponent['etendue']>(`${environment.apiUrl}/associations/${this.institution}/echelon/`, { echelon }).subscribe({
-      next: (e) => { this.etendue = e; this.message = 'Étendue d\'intervention enregistrée.'; },
-      error: (err) => this.erreur = err?.error?.detail || 'L\'étendue n\'a pas pu être changée.',
-    });
-  }
-
   charger(): void {
-    this.chargerEtendue();
     this.erreur = '';
     this.http.get<Valorisation>(this.url, { params: { institution: this.institution, annee: String(this.annee) } }).subscribe({
       next: (d) => {

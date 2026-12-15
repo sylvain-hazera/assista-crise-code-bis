@@ -7,6 +7,7 @@ import { AssociationService } from '../../services/association.service';
 import { AuthService } from '../../auth/services/auth.service';
 import { ContactInstitutionService } from '../../services/contact-institution.service';
 import { InstitutionService } from '../../services/institution.service';
+import { EtendueInterventionComponent } from '../../shared/components/common/etendue-intervention/etendue-intervention.component';
 import {
   AnnuaireAssociation, CampagneGrille, CandidatureAssociation, ETAPES_CIRCUIT,
   EtapeCandidature, GrilleDisponibilites, InvitationAssociation, LIBELLES_ROLE_EQUIPE,
@@ -21,7 +22,7 @@ import { ContactInstitution, Institution } from '../../shared/models/institution
 import { BlocAjoutComponent, ChampInvitation } from '../../shared/components/common/bloc-ajout/bloc-ajout.component';
 import { environment } from '../../../environments/environment';
 
-type Onglet = 'membres' | 'arborescence' | 'candidatures' | 'disponibilites' | 'liens'
+type Onglet = 'membres' | 'etendue' | 'arborescence' | 'candidatures' | 'disponibilites' | 'liens'
   | 'catalogue';
 
 /** Un nœud de l'arborescence des équipes. Construit côté client à partir de `equipe_parente` :
@@ -63,9 +64,10 @@ export type TriAnnuaire = 'nom' | 'fonction' | 'commune' | 'perimes' | 'silencie
  * comme en « aasc » selon la facon dont elles ont ete creees. */
 const CODE_TYPE_AASC = 'aasc';
 /** Les institutions qui gerent des membres comme une association : les AASC, et la reserve
- * communale (RCSC, institution fille de sa mairie) depuis le 23/11/2026 -- miroir de
+ * communale (RCSC, institution fille de sa mairie) depuis le 23/11/2026, et les associations
+ * non agreees (15/12/2026) -- miroir de
  * institution_attachment.TYPES_ASSOCIATIFS. */
-const TYPES_ASSOCIATIFS = [CODE_TYPE_AASC, 'rcsc'];
+const TYPES_ASSOCIATIFS = [CODE_TYPE_AASC, 'rcsc', 'association'];
 
 /**
  * Gestion des membres d'une association agréée de sécurité civile : annuaire, recrutement,
@@ -100,7 +102,7 @@ import {
 @Component({
   selector: 'app-membres-association',
   standalone: true,
-  imports: [TelephonePipe, CommonModule, FormsModule, BlocAjoutComponent,
+  imports: [TelephonePipe, CommonModule, FormsModule, BlocAjoutComponent, EtendueInterventionComponent,
             ConservationPiecesComponent],
   templateUrl: './membres-association.component.html',
   styleUrl: './membres-association.component.scss',

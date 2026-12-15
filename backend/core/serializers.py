@@ -3495,6 +3495,25 @@ class InstitutionSerializer(
             "convention_sous_traitance_version",
         ]
 
+    def validate(self, attrs):
+        """L'étendue « rayon » exige un rayon en kilomètres ; tout autre échelon l'efface
+        (15/12/2026)."""
+        attrs = super().validate(attrs)
+        if "echelon_intervention" in attrs or "rayon_intervention_km" in attrs:
+            from .adhesion_association import ErreurAdhesion, rayon_valide
+            from .models import EchelonIntervention
+            instance = getattr(self, "instance", None)
+            echelon = attrs.get("echelon_intervention", getattr(instance, "echelon_intervention", None))
+            if echelon == EchelonIntervention.RAYON:
+                rayon = attrs.get("rayon_intervention_km", getattr(instance, "rayon_intervention_km", None))
+                try:
+                    attrs["rayon_intervention_km"] = rayon_valide(rayon)
+                except ErreurAdhesion as erreur:
+                    raise serializers.ValidationError({"rayon_intervention_km": str(erreur)})
+            else:
+                attrs["rayon_intervention_km"] = None
+        return attrs
+
     def validate_atouts(self, valeur):
         """Uniquement des clés du catalogue (`core/atouts.py`), sans doublon."""
         from .atouts import CLES

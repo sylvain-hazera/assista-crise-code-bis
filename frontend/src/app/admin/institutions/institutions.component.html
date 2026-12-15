@@ -260,6 +260,25 @@
             </app-tag-search-input>
           }
 
+          @if (typeAvecEtendue) {
+            <label>Étendue d'intervention
+              <select formControlName="echelon_intervention">
+                @for (e of echelonsIntervention; track e.code) {
+                  <option [value]="e.code">{{ e.libelle }}</option>
+                }
+              </select>
+            </label>
+            @if (institutionForm.value.echelon_intervention === 'RAYON') {
+              <label>Rayon autour du siège, en km
+                <input type="number" min="1" max="500" step="1" formControlName="rayon_intervention_km"/>
+              </label>
+              <p class="hint">Compté depuis le centre de la commune du siège : une commune est dans l'étendue si son centre est dans le cercle.</p>
+            }
+            @if (!institutionForm.value.commune_code) {
+              <p class="hint">Renseignez la commune du siège : c'est d'elle que part l'étendue.</p>
+            }
+          }
+
           <label class="checkbox-row">
             <input type="checkbox" formControlName="actif"/> Institution active
           </label>

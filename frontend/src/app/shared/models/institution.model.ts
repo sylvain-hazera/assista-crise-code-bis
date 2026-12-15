@@ -34,6 +34,9 @@ export interface Institution {
   commune_code?: string | null;
   commune_nom?: string | null;
   commune_code_postal?: string | null;
+  /** Étendue d'intervention d'une association (COMMUNE, RAYON, EPCI…) et rayon en km. */
+  echelon_intervention?: string | null;
+  rayon_intervention_km?: number | null;
   actif: boolean;
   date_creation?: string;
   // Voir InstitutionSerializer.get_salons_matrix -- toujours les deux clés, valeur null tant

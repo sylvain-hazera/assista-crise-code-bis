@@ -9,10 +9,14 @@ pour que chacun se connecte à l'instance locale avec ses identifiants habituels
 - Un compte de l'institution qui n'est plus dans la liste du central (parti, désactivé) est
   désactivé localement, pas supprimé : ses écritures locales gardent leur auteur.
 - L'accès à la zone de démonstration (demo_role) suit celui du central.
+- Les rattachements de ces comptes à l'institution (actif, bureau, statut) suivent aussi le
+  central (15/12/2026) : sans eux, le bureau d'une association n'avait pas la main sur ses
+  membres hors ligne. Écrits par QuerySet (pas de save(), qui provisionne les salons Matrix) ;
+  un rattachement absent du central est désactivé, pas supprimé.
 """
 from django.db import IntegrityError, transaction
 
-from .models import Institution, InstitutionType, User
+from .models import ContactInstitution, Institution, InstitutionType, User
 
 CHAMPS_INSTITUTION = (
     "nom", "commune_code", "commune_nom", "epci_code", "departement_code", "region_code",
@@ -68,4 +72,43 @@ def appliquer_comptes(donnees: dict) -> dict:
         User.objects.filter(institution_id=infos["id"], is_active=True, is_superuser=False)
         .exclude(pk__in=recus).update(is_active=False)
     )
+    if "rattachements" in donnees:   # un central plus ancien ne les envoie pas : on n'y touche pas
+        compteurs["rattachements"] = appliquer_rattachements(infos["id"], donnees["rattachements"], recus)
     return compteurs
+
+
+CHAMPS_RATTACHEMENT = ("actif", "membre_bureau", "contact_principal", "statut", "environment")
+
+
+def appliquer_rattachements(institution_id, rattachements, comptes_recus) -> int:
+    """Crée ou met à jour les rattachements reçus ; désactive ceux des comptes du central qui n'y
+    sont plus. Un rattachement dont le compte n'a pas pu être copié est ignoré."""
+    presents = set(User.objects.filter(pk__in=[r["utilisateur"] for r in rattachements]).values_list("pk", flat=True))
+    presents = {str(pk) for pk in presents}
+    gardes = set()
+    # Le contact principal est unique par institution : on le retire d'abord partout, puis on
+    # le repose sur celui que désigne le central.
+    ContactInstitution.objects.filter(institution_id=institution_id, contact_principal=True).update(contact_principal=False)
+    for r in rattachements:
+        if r["utilisateur"] not in presents:
+            continue
+        champs = {k: r.get(k) for k in CHAMPS_RATTACHEMENT if r.get(k) is not None}
+        existant = ContactInstitution.objects.filter(pk=r["id"])
+        if not existant.exists():
+            # Même personne déjà rattachée localement sous un autre identifiant : on la reprend.
+            existant = ContactInstitution.objects.filter(
+                institution_id=institution_id, utilisateur_id=r["utilisateur"], environment=r.get("environment"))
+        if existant.exists():
+            existant.update(**champs)
+            gardes.update(str(pk) for pk in existant.values_list("pk", flat=True))
+        else:
+            try:
+                with transaction.atomic():
+                    ContactInstitution.objects.bulk_create([ContactInstitution(
+                        id=r["id"], institution_id=institution_id, utilisateur_id=r["utilisateur"], **champs)])
+                gardes.add(r["id"])
+            except IntegrityError:
+                continue
+    (ContactInstitution.objects.filter(institution_id=institution_id, utilisateur_id__in=comptes_recus, actif=True)
+     .exclude(pk__in=gardes).update(actif=False, membre_bureau=False))
+    return len(gardes)

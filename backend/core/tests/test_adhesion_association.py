@@ -129,3 +129,73 @@ def test_proposer_son_aide_seulement_dans_son_etendue(communes, create_user):
     assert reponse.status_code == 400 and "en dehors" in reponse.data["error"]
     libourne = Crisis.objects.create(name="Crue à Libourne", type="INONDATION", location="POINT (-0.24 44.92)", zone_communes=["33243"])
     assert _client(pres).post(url(libourne), {"institution": str(fcba.id), "themes": [besoin.pk]}, format="json").status_code in (200, 201)
+
+
+@pytest.fixture
+def centres(communes):
+    # Centres réels approchés : Bordeaux à ~4 km de Floirac, Libourne à ~23 km, Pau à ~170 km.
+    for code, lat, lon in [("33167", 44.835, -0.524), ("33063", 44.837, -0.579),
+                           ("33243", 44.915, -0.243), ("64445", 43.300, -0.370)]:
+        Commune.objects.filter(code=code).update(centre_latitude=lat, centre_longitude=lon)
+
+
+@pytest.mark.django_db
+class TestRayonAutourDuSiege:
+    def _asso(self, rayon=None, echelon="RAYON"):
+        itype, _ = InstitutionType.objects.get_or_create(code="association", defaults={"libelle": "Association"})
+        return Institution.objects.create(nom=f"Ordre de Malte essai {echelon} {rayon}", type=itype, commune_code="33167",
+                                          echelon_intervention=echelon, rayon_intervention_km=rayon)
+
+    def test_le_cercle_part_du_centre_de_la_commune_du_siege(self, centres):
+        dix = self._asso(10)
+        assert aa.commune_dans_etendue(dix, "33063")
+        assert not aa.commune_dans_etendue(dix, "33243")
+        trente = self._asso(30)
+        assert aa.commune_dans_etendue(trente, "33243") and not aa.commune_dans_etendue(trente, "64445")
+
+    def test_message_hors_etendue_dit_le_rayon(self, centres):
+        assert "10 km autour de Floirac" in aa.message_hors_etendue(self._asso(10))
+
+    def test_l_administrateur_regle_le_rayon(self, centres, admin):
+        asso = self._asso(echelon="COMMUNE")
+        url = reverse("association_echelon", args=[asso.id])
+        assert _client(admin).put(url, {"echelon": "RAYON"}, format="json").status_code == 400
+        assert _client(admin).put(url, {"echelon": "RAYON", "rayon_km": 900}, format="json").status_code == 400
+        reponse = _client(admin).put(url, {"echelon": "RAYON", "rayon_km": 25}, format="json")
+        assert reponse.status_code == 200, reponse.data
+        assert reponse.data["rayon_km"] == 25
+        territoires = {e["code"]: e["territoire"] for e in reponse.data["echelons"]}
+        assert territoires["RAYON"] == "25 km autour de Floirac"
+        # Un autre échelon efface le rayon.
+        assert _client(admin).put(url, {"echelon": "DEPARTEMENT"}, format="json").data["rayon_km"] is None
+
+    def test_un_membre_simple_ne_change_rien(self, centres, create_user):
+        asso = self._asso(echelon="COMMUNE")
+        membre = create_user(username="membre@malte.fr", email="membre@malte.fr", type="SECOURS")
+        ContactInstitution.objects.create(institution=asso, utilisateur=membre, actif=True, membre_bureau=False)
+        url = reverse("association_echelon", args=[asso.id])
+        assert _client(membre).put(url, {"echelon": "RAYON", "rayon_km": 20}, format="json").status_code == 400
+        asso.refresh_from_db()
+        assert asso.echelon_intervention == "COMMUNE"
+
+    def test_fiche_institution_exige_le_rayon(self, centres, admin):
+        asso = self._asso(echelon="COMMUNE")
+        url = reverse("institution-detail", args=[asso.id])
+        refus = _client(admin).patch(url, {"echelon_intervention": "RAYON"}, format="json")
+        assert refus.status_code == 400 and "rayon_intervention_km" in refus.data
+        ok = _client(admin).patch(url, {"echelon_intervention": "RAYON", "rayon_intervention_km": 15}, format="json")
+        assert ok.status_code == 200, ok.data
+        asso.refresh_from_db()
+        assert (asso.echelon_intervention, asso.rayon_intervention_km) == ("RAYON", 15)
+        _client(admin).patch(url, {"echelon_intervention": "EPCI"}, format="json")
+        asso.refresh_from_db()
+        assert asso.rayon_intervention_km is None
+
+    def test_la_demande_d_adhesion_ne_propose_pas_le_rayon(self, centres, create_user):
+        codes = [e["code"] for e in APIClient().get(reverse("association_etendue"), {"commune": "33167"}).data["echelons"]]
+        assert "RAYON" not in codes
+        pres = create_user(username="pres9@malte.fr", email="pres9@malte.fr", type="VOLUNTEER")
+        reponse = _client(pres).post(reverse("adhesion_demandes"), {
+            "nom": "Malte Floirac", "activite": "Secourisme", "commune_code": "33167", "echelon": "RAYON"}, format="json")
+        assert reponse.status_code == 201, reponse.data
+        assert reponse.data["echelon"] == "COMMUNE"

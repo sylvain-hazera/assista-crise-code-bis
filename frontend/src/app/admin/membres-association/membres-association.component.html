@@ -78,7 +78,16 @@
               (click)="ouvrirOnglet('liens')">
         <span class="material-icons">link</span> Liens d'invitation
       </button>
+      <button type="button" [class.actif]="onglet === 'etendue'"
+              (click)="ouvrirOnglet('etendue')">
+        <span class="material-icons">my_location</span> Étendue d'intervention
+      </button>
     </nav>
+
+    <!-- ══ Étendue d'intervention (15/12/2026, venue de la page Bénévolat) ══ -->
+    @if (onglet === 'etendue') {
+      <app-etendue-intervention [institution]="institutionChoisie"></app-etendue-intervention>
+    }
 
     <!-- ══ Annuaire ════════════════════════════════════════════════════════ -->
     @if (onglet === 'membres') {

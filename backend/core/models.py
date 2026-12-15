@@ -1524,6 +1524,9 @@ class EchelonIntervention(models.TextChoices):
     """Étendue d'intervention d'une association, du plus proche au plus large, comptée depuis la
     commune de son siège (décision de Sylvain du 26/11/2026)."""
     COMMUNE = "COMMUNE", "Commune du siège"
+    #: Un cercle autour du centre de la commune du siège, rayon en kilomètres
+    #: (Institution.rayon_intervention_km, 15/12/2026).
+    RAYON = "RAYON", "Rayon autour du siège"
     EPCI = "EPCI", "Intercommunalité"
     DEPARTEMENT = "DEPARTEMENT", "Département"
     REGION = "REGION", "Région"
@@ -1666,6 +1669,9 @@ class Institution(EnvironmentScopedModel):
     #: commune). Changé librement par son bureau. Voir core/adhesion_association.py.
     echelon_intervention = models.CharField(
         max_length=12, choices=EchelonIntervention.choices, default=EchelonIntervention.COMMUNE)
+    #: Rayon en kilomètres, compté depuis le centre de la commune du siège ; ne sert qu'avec
+    #: l'échelon RAYON (15/12/2026). Une commune est dans l'étendue si son centre est dans le cercle.
+    rayon_intervention_km = models.PositiveSmallIntegerField(null=True, blank=True)
 
     def save(self, *args, **kwargs):
         if self.commune_code:

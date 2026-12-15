@@ -8,6 +8,8 @@ Décisions de Sylvain :
 - « Par défaut, le périmètre de l'association, c'est elle. » L'étendue n'est pas une liste de
   territoires : c'est un échelon compté depuis la commune du siège — commune, intercommunalité,
   département, région, zone de défense, national (outre-mer compris).
+- 15/12/2026 : ou un rayon en kilomètres autour du siège (centre de sa commune), réglable aussi
+  par l'administrateur depuis la fiche de l'institution.
 - L'étendue dit jusqu'où l'association peut **être sollicitée** (demande de mobilisation) ou
   **solliciter** une commune pour proposer son intervention (proposer son aide sur une crise).
 - N'importe quel échelon est ouvert à une association non agréée ; le bureau le change librement.
@@ -20,12 +22,40 @@ from .models import (
     StatutAdhesionAssociation,
 )
 
-ORDRE = [EchelonIntervention.COMMUNE, EchelonIntervention.EPCI, EchelonIntervention.DEPARTEMENT,
+ORDRE = [EchelonIntervention.COMMUNE, EchelonIntervention.RAYON, EchelonIntervention.EPCI, EchelonIntervention.DEPARTEMENT,
          EchelonIntervention.REGION, EchelonIntervention.ZONE, EchelonIntervention.NATIONAL]
 
 
 class ErreurAdhesion(ValueError):
     """Geste refusé ; le message est fait pour être lu."""
+
+
+#: Bornes du rayon d'intervention, en kilomètres : au-delà de 500, l'échelon national dit mieux
+#: la même chose.
+RAYON_MIN_KM, RAYON_MAX_KM = 1, 500
+
+
+def rayon_valide(rayon_km):
+    """Le rayon en entier, ou ErreurAdhesion avec un message lisible."""
+    try:
+        rayon = int(rayon_km)
+    except (TypeError, ValueError):
+        raise ErreurAdhesion("Indiquez le rayon d'intervention en kilomètres.")
+    if not RAYON_MIN_KM <= rayon <= RAYON_MAX_KM:
+        raise ErreurAdhesion(f"Le rayon doit être compris entre {RAYON_MIN_KM} et {RAYON_MAX_KM} km.")
+    return rayon
+
+
+def _centre(commune):
+    """(lat, lon) du centre de la commune, résolu une fois puis gardé en base ; None si inconnu."""
+    if commune is None:
+        return None
+    if commune.centre_latitude is None or commune.centre_longitude is None:
+        from .geo_lookup import _resolve_commune
+        _resolve_commune(commune)
+    if commune.centre_latitude is None or commune.centre_longitude is None:
+        return None
+    return commune.centre_latitude, commune.centre_longitude
 
 
 def zone_de_departement(departement_code: str):
@@ -43,7 +73,7 @@ def _commune(code):
     return Commune.objects.filter(code=code).first() if code else None
 
 
-def libelles(commune_code: str) -> dict:
+def libelles(commune_code: str, rayon_km=None) -> dict:
     """Ce que chaque échelon veut dire depuis cette commune : « Floirac », « Bordeaux Métropole »,
     « Gironde », « Nouvelle-Aquitaine », « zone Sud-Ouest », « toute la France »."""
     from .geo_lookup import commune_from_code, epci_nom_from_code
@@ -54,6 +84,8 @@ def libelles(commune_code: str) -> dict:
     zone = zone_de_departement(c.departement_code or "")
     return {
         EchelonIntervention.COMMUNE: c.nom or commune_from_code(c.code) or c.code,
+        EchelonIntervention.RAYON: (f"{rayon_km} km autour de {c.nom or c.code}" if rayon_km
+                                    else f"autour de {c.nom or c.code}"),
         EchelonIntervention.EPCI: (epci_nom_from_code(c.epci_code) if c.epci_code else "") or "intercommunalité",
         EchelonIntervention.DEPARTEMENT: DEPARTEMENTS.get(c.departement_code) or c.departement_code or "",
         EchelonIntervention.REGION: REGIONS.get(c.region_code) or c.region_code or "",
@@ -73,6 +105,13 @@ def commune_dans_etendue(institution, commune_code: str) -> bool:
         return False
     if echelon == EchelonIntervention.COMMUNE:
         return siege.code == cible.code
+    if echelon == EchelonIntervention.RAYON:
+        rayon = getattr(institution, "rayon_intervention_km", None)
+        a, b = _centre(siege), _centre(cible)
+        if not rayon or a is None or b is None:
+            return siege.code == cible.code
+        from .alertes_naturelles import distance_km
+        return distance_km(a[0], a[1], b[0], b[1]) <= rayon
     if echelon == EchelonIntervention.EPCI:
         return bool(siege.epci_code) and siege.epci_code == cible.epci_code
     if echelon == EchelonIntervention.DEPARTEMENT:
@@ -106,9 +145,14 @@ def crise_dans_etendue(institution, crise) -> bool:
 
 
 def message_hors_etendue(institution) -> str:
-    libelle = libelles(institution.commune_code).get(institution.echelon_intervention, "")
-    return (f"{institution.nom} intervient jusqu'à l'échelon « {institution.get_echelon_intervention_display().lower()} »"
-            + (f" ({libelle})" if libelle else "") + " : cette commune est en dehors. Son bureau peut élargir cette étendue.")
+    libelle = libelles(institution.commune_code, getattr(institution, "rayon_intervention_km", None)).get(
+        institution.echelon_intervention, "")
+    if institution.echelon_intervention == EchelonIntervention.RAYON:
+        debut = f"{institution.nom} intervient {libelle or 'autour de son siège'}"
+    else:
+        debut = (f"{institution.nom} intervient jusqu'à l'échelon « {institution.get_echelon_intervention_display().lower()} »"
+                 + (f" ({libelle})" if libelle else ""))
+    return (debut + " : cette commune est en dehors. Son bureau peut élargir cette étendue.")
 
 
 # --- La demande ---------------------------------------------------------------------------------
@@ -134,7 +178,9 @@ def deposer(demandeur, environment, *, nom, activite, commune_code, echelon, agr
         raise ErreurAdhesion("Indiquez le nom de l'association et ce qu'elle fait.")
     if _commune(commune_code) is None:
         raise ErreurAdhesion("Choisissez la commune du siège dans la liste.")
-    if echelon not in EchelonIntervention.values:
+    # Le rayon se règle une fois l'association inscrite (bureau ou administrateur) : la demande
+    # ne porte pas de distance.
+    if echelon not in EchelonIntervention.values or echelon == EchelonIntervention.RAYON:
         echelon = EchelonIntervention.COMMUNE
     if DemandeAdhesionAssociation.objects.filter(demandeur=demandeur, statut=StatutAdhesionAssociation.EN_ATTENTE).exists():
         raise ErreurAdhesion("Vous avez déjà une demande en attente : l'administrateur y répond au plus vite.")
@@ -297,13 +343,15 @@ def refuser(demande, par, motif):
     return demande
 
 
-def changer_echelon(institution, par, echelon):
-    """Le bureau change librement l'étendue d'intervention (décision du 26/11/2026)."""
+def changer_echelon(institution, par, echelon, rayon_km=None):
+    """Le bureau change librement l'étendue d'intervention (décision du 26/11/2026) ;
+    l'administrateur aussi. Le rayon n'est gardé qu'avec l'échelon RAYON."""
     from .manifestations import organise
     if not organise(par, institution.id):
         raise ErreurAdhesion("Seul le bureau de l'association change son étendue d'intervention.")
     if echelon not in EchelonIntervention.values:
         raise ErreurAdhesion("Échelon inconnu.")
     institution.echelon_intervention = echelon
-    institution.save(update_fields=["echelon_intervention"])
+    institution.rayon_intervention_km = rayon_valide(rayon_km) if echelon == EchelonIntervention.RAYON else None
+    institution.save(update_fields=["echelon_intervention", "rayon_intervention_km"])
     return institution

@@ -13,9 +13,12 @@ from .models import DemandeAdhesionAssociation, EchelonIntervention, Environment
 from .permissions import get_active_environment
 
 
-def _echelons(commune_code):
-    noms = aa.libelles(commune_code) if commune_code else {}
-    return [{"code": c, "libelle": l, "territoire": noms.get(c, "")} for c, l in EchelonIntervention.choices]
+def _echelons(commune_code, rayon_km=None, avec_rayon=False):
+    """Les échelons proposés et ce qu'ils veulent dire depuis cette commune. Le rayon n'est
+    proposé qu'à une association déjà inscrite (pas dans la demande d'adhésion)."""
+    noms = aa.libelles(commune_code, rayon_km) if commune_code else {}
+    return [{"code": c, "libelle": l, "territoire": noms.get(c, "")} for c, l in EchelonIntervention.choices
+            if avec_rayon or c != EchelonIntervention.RAYON]
 
 
 def _demande_en_dict(d, admin=False) -> dict:
@@ -139,7 +142,10 @@ class EchelonAssociationView(APIView):
     def _reponse(self, request, institution):
         from . import manifestations as mf
         return {"institution": str(institution.id), "nom": institution.nom, "echelon": institution.echelon_intervention,
-                "echelons": _echelons(institution.commune_code), "modifiable": mf.organise(request.user, institution.id),
+                "rayon_km": institution.rayon_intervention_km,
+                "rayon_min_km": aa.RAYON_MIN_KM, "rayon_max_km": aa.RAYON_MAX_KM,
+                "echelons": _echelons(institution.commune_code, institution.rayon_intervention_km, avec_rayon=True),
+                "modifiable": mf.organise(request.user, institution.id),
                 "concernee": aa.soumise_a_l_etendue(institution)}
 
     def get(self, request, pk):
@@ -148,9 +154,10 @@ class EchelonAssociationView(APIView):
     def put(self, request, pk):
         institution = self._institution(request, pk)
         try:
-            aa.changer_echelon(institution, request.user, request.data.get("echelon"))
+            aa.changer_echelon(institution, request.user, request.data.get("echelon"), request.data.get("rayon_km"))
         except aa.ErreurAdhesion as erreur:
             raise ValidationError({"detail": str(erreur)})
         audit_log(request=request, action_code="MODIFICATION", objet_type="Institution", objet_id=institution.id,
-                  commentaire=f"Étendue d'intervention : {institution.get_echelon_intervention_display()}")
+                  commentaire=f"Étendue d'intervention : {institution.get_echelon_intervention_display()}"
+                  + (f" ({institution.rayon_intervention_km} km)" if institution.rayon_intervention_km else ""))
         return Response(self._reponse(request, institution))

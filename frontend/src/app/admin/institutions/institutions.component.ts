@@ -529,6 +529,8 @@ export class InstitutionsComponent implements OnInit {
       commune_code: [null],
       commune_nom: [null],
       commune_code_postal: [null],
+      echelon_intervention: ['COMMUNE'],
+      rayon_intervention_km: [null],
       actif: [true],
     });
 
@@ -652,14 +654,14 @@ export class InstitutionsComponent implements OnInit {
 
   // ══ Institutions — CRUD ═══════════════════════════════════════
   openCreate(): void {
-    this.institutionForm.reset({ actif: true });
+    this.institutionForm.reset({ actif: true, echelon_intervention: 'COMMUNE' });
     this.modal = 'create';
   }
 
   submitCreate(): void {
     if (this.institutionForm.invalid) { this.institutionForm.markAllAsTouched(); return; }
     this.isSaving = true;
-    this.institutionService.create(this.institutionForm.value).subscribe({
+    this.institutionService.create(this.corpsInstitution()).subscribe({
       next: (creee) => {
         this.reloadInstitutions();
         this.showSuccess('Institution créée.');
@@ -792,12 +794,46 @@ export class InstitutionsComponent implements OnInit {
       commune_code: institution.commune_code,
       commune_nom: institution.commune_nom,
       commune_code_postal: institution.commune_code_postal,
+      echelon_intervention: institution.echelon_intervention || 'COMMUNE',
+      rayon_intervention_km: institution.rayon_intervention_km ?? null,
       actif: institution.actif,
     });
     this.modal = 'edit';
   }
 
   communeSearchFn = (q: string) => this.locationService.searchCommunesByName(q);
+
+  /** Étendues d'intervention d'une association (adhesion_association.py) ; le rayon se compte
+   * depuis le centre de la commune du siège (15/12/2026). */
+  readonly echelonsIntervention = [
+    { code: 'COMMUNE', libelle: 'Commune du siège' },
+    { code: 'RAYON', libelle: 'Rayon autour du siège (km)' },
+    { code: 'EPCI', libelle: 'Intercommunalité' },
+    { code: 'DEPARTEMENT', libelle: 'Département' },
+    { code: 'REGION', libelle: 'Région' },
+    { code: 'ZONE', libelle: 'Zone de défense' },
+    { code: 'NATIONAL', libelle: 'National (outre-mer compris)' },
+  ];
+
+  /** Seules une AASC et une association non agréée ont une étendue : une mairie, un SDIS ou une
+   * préfecture agissent selon leur type (core/adhesion_association.soumise_a_l_etendue). */
+  get typeAvecEtendue(): boolean {
+    const id = this.institutionForm?.value?.type;
+    const code = (this.types.find(t => t.id === id)?.code || '').toLowerCase();
+    return code === 'aasc' || code === 'association';
+  }
+
+  /** Le corps envoyé : sans étendue pour un type qui n'en a pas, sans rayon hors échelon RAYON. */
+  private corpsInstitution(): Partial<Institution> {
+    const v = { ...this.institutionForm.value };
+    if (!this.typeAvecEtendue) {
+      delete v.echelon_intervention;
+      delete v.rayon_intervention_km;
+    } else if (v.echelon_intervention !== 'RAYON') {
+      v.rayon_intervention_km = null;
+    }
+    return v;
+  }
 
   onCommuneSelected(commune: Commune): void {
     this.institutionForm.patchValue({
@@ -814,9 +850,13 @@ export class InstitutionsComponent implements OnInit {
   submitEdit(): void {
     if (!this.selectedInstitution?.id || this.institutionForm.invalid) { this.institutionForm.markAllAsTouched(); return; }
     this.isSaving = true;
-    this.institutionService.patch(this.selectedInstitution.id, this.institutionForm.value).subscribe({
+    this.institutionService.patch(this.selectedInstitution.id, this.corpsInstitution()).subscribe({
       next: () => { this.reloadInstitutions(); this.showSuccess('Institution modifiée.'); this.closeModal(); this.isSaving = false; },
-      error: (err) => { this.showError('Erreur lors de la modification.', err); this.isSaving = false; },
+      error: (err) => {
+        const rayon = err?.error?.rayon_intervention_km;
+        this.showError(rayon ? String(rayon) : 'Erreur lors de la modification.', err);
+        this.isSaving = false;
+      },
     });
   }
 

@@ -26135,9 +26135,22 @@ class SatelliteViewSet(
             for u in utilisateurs
             if not (u.email or "").endswith(".assista-crise.local")
         ]
+        # Les rattachements de ces comptes à l'institution (15/12/2026) : sans eux, le bureau
+        # d'une association n'était plus qu'un compte « rattaché » sur le satellite, et la page
+        # Membres lui restait fermée hors ligne. Seulement l'état (actif, bureau, statut) : ni
+        # fonction ni dates, qui n'y servent pas.
+        ids_comptes = {c["id"] for c in comptes}
+        rattachements = [
+            {"id": str(r.id), "utilisateur": str(r.utilisateur_id), "actif": r.actif,
+             "membre_bureau": r.membre_bureau, "contact_principal": r.contact_principal,
+             "statut": r.statut, "environment": r.environment}
+            for r in ContactInstitution.objects.filter(institution=institution)
+            if str(r.utilisateur_id) in ids_comptes
+        ]
         audit_log(
             request=request, action_code="EXPORT", objet_type="Satellite", objet_id=satellite.id,
-            commentaire=f"Copie des comptes de « {institution.nom} » vers le satellite {satellite.nom} : {len(comptes)} compte(s)",
+            commentaire=f"Copie des comptes de « {institution.nom} » vers le satellite {satellite.nom} : "
+                        f"{len(comptes)} compte(s), {len(rattachements)} rattachement(s)",
         )
         return Response({
             "institution": {
@@ -26150,6 +26163,7 @@ class SatelliteViewSet(
                 "secteur_nom": institution.secteur_nom, "environment": institution.environment,
             },
             "comptes": comptes,
+            "rattachements": rattachements,
         })
 
     @action(detail=True, methods=['post'], url_path='synchroniser')

@@ -114,3 +114,50 @@ class TestComptesSatellite:
         autre = self._compte("aaaaaaaa-0000-0000-0000-000000000005", "autre@mairie.fr", "x")
         resultat = appliquer_comptes(self._donnees([doublon, autre]))
         assert resultat["ignores"] == 1 and resultat["crees"] == 1
+
+
+@pytest.mark.django_db
+class TestRattachementsCopies:
+    """15/12/2026 : le bureau d'une association garde la main sur ses membres hors ligne."""
+
+    INSTITUTION = "11111111-2222-3333-4444-555555555555"
+
+    def test_le_central_envoie_les_rattachements_de_ses_comptes(self, create_user, institution):
+        satellite, service, maire = _satellite_valide(create_user, institution)
+        ContactInstitution.objects.filter(utilisateur=maire).update(membre_bureau=True)
+        r = service.get(reverse("satellite-comptes", args=[satellite.id]))
+        rattachements = {x["utilisateur"]: x for x in r.data["rattachements"]}
+        assert rattachements[str(maire.id)]["membre_bureau"] is True
+        assert "fonction" not in rattachements[str(maire.id)]
+
+    def _donnees(self, comptes, rattachements):
+        donnees = TestComptesSatellite()._donnees(comptes, self.INSTITUTION)
+        donnees["rattachements"] = rattachements
+        return donnees
+
+    def test_bureau_copie_puis_retire(self):
+        outil = TestComptesSatellite()
+        fred = outil._compte("aaaaaaaa-0000-0000-0000-000000000011", "fred@asso.fr", "x")
+        lien = {"id": "bbbbbbbb-0000-0000-0000-000000000011", "utilisateur": fred["id"], "actif": True,
+                "membre_bureau": True, "contact_principal": False, "statut": "ACTIF", "environment": "PROD"}
+        appliquer_comptes(self._donnees([fred], [lien]))
+        copie = ContactInstitution.objects.get(pk=lien["id"])
+        assert copie.membre_bureau and copie.actif and str(copie.institution_id) == self.INSTITUTION
+
+        lien["membre_bureau"] = False
+        appliquer_comptes(self._donnees([fred], [lien]))
+        assert ContactInstitution.objects.get(pk=lien["id"]).membre_bureau is False
+
+        # Rattachement supprimé au central : désactivé ici, pas effacé.
+        appliquer_comptes(self._donnees([fred], []))
+        copie = ContactInstitution.objects.get(pk=lien["id"])
+        assert copie.actif is False and copie.membre_bureau is False
+
+    def test_un_central_ancien_sans_rattachements_ne_touche_a_rien(self):
+        outil = TestComptesSatellite()
+        fred = outil._compte("aaaaaaaa-0000-0000-0000-000000000012", "fred2@asso.fr", "x")
+        lien = {"id": "bbbbbbbb-0000-0000-0000-000000000012", "utilisateur": fred["id"], "actif": True,
+                "membre_bureau": True, "contact_principal": False, "statut": "ACTIF", "environment": "PROD"}
+        appliquer_comptes(self._donnees([fred], [lien]))
+        appliquer_comptes(outil._donnees([fred], self.INSTITUTION))
+        assert ContactInstitution.objects.get(pk=lien["id"]).membre_bureau is True
