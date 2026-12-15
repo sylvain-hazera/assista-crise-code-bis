@@ -285,3 +285,5 @@ def _avancer(candidature, vers, par, request=None):
             f"il ne recule pas, et une décision prise ne se reprend pas."
         )
     candidature.etape = vers
+    # Qui a fait le geste : sur un satellite, le central le rejoue au nom de cette personne.
+    candidature._auteur_geste = par

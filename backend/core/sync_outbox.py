@@ -115,6 +115,12 @@ from .sync_stock import CHAMPS as _CHAMPS_STOCK  # noqa: E402
 
 CHAMPS_PAR_MODELE.update(_CHAMPS_STOCK)
 
+# Candidatures (15/12/2026) : la décision du bureau sur le satellite. Le central ne recopie pas
+# ces champs, il rejoue le geste (SatelliteViewSet : _appliquer_decision_candidature).
+CHAMPS_PAR_MODELE["CandidatureAssociation"] = [
+    "institution_id", "utilisateur_id", "etape", "message_candidat", "motif_refus",
+]
+
 APPEND_ONLY = {
     "DossierCommentaire", "DossierHistorique", "DeclarationSecurite", "MessageMeshLog",
     "CanalMeshCore", "CanalMeshtastic", "MessageCanalMeshCore", "MessageMeshtasticLog",
@@ -124,12 +130,12 @@ APPEND_ONLY = {
     "DepotStock", "ArticleStock", "MouvementStock",
     "HabitationHistorique", "HabitationCommentaire", "ConstatTerrain", "TypeBien",
 }
-MUTABLE = {"Dossier", "Mission", "Habitation", "MarqueurTerrain"}
+MUTABLE = {"Dossier", "Mission", "Habitation", "MarqueurTerrain", "CandidatureAssociation"}
 MODELES_SYNCHRONISABLES = APPEND_ONLY | MUTABLE
 
 # Champs auteur possibles, par ordre de préférence — best-effort : tous les modèles
 # synchronisables n'ont pas d'auteur direct (Mission n'en a pas).
-CHAMPS_AUTEUR_POSSIBLES = ("auteur", "declare_par", "expediteur")
+CHAMPS_AUTEUR_POSSIBLES = ("_auteur_geste", "auteur", "declare_par", "expediteur", "pris_en_charge_par")
 
 
 def _valeur_serialisable(valeur):

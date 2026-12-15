@@ -2177,7 +2177,10 @@ class UserViewSet(viewsets.ModelViewSet):
                 # Association choisie dans l'annuaire, ou lien d'invitation (15/12/2026) : une
                 # candidature que son bureau instruit, et dont il est prévenu.
                 from .recrutement_association import candidature_a_l_inscription
-                candidature_a_l_inscription(user, (request.data.get('invitation') or '').strip() or None, request)
+                candidature_inscription = candidature_a_l_inscription(
+                    user, (request.data.get('invitation') or '').strip() or None, request)
+            else:
+                candidature_inscription = None
 
             if getattr(user, 'type', None) == UserRole.LOCAL_AUTHORITY:
                 # Compte créé mais désactivé (enabled=False, posé par UserSerializer.create) tant
@@ -2198,24 +2201,26 @@ class UserViewSet(viewsets.ModelViewSet):
                 envoyer_email_creation_compte(request, user)
 
                 # Notifier les administrateurs (voir core/notifications_admin.py -- hors
-                # adresses factices des comptes démo, jamais d'exception propagée).
-                notifier_administrateurs(
-                    f"Compte en attente de validation - {user.get_type_display()}",
-                    (
-                        f"Un nouveau compte nécessite votre validation :\n\n"
-                        f"- Nom : {user.first_name} {user.last_name}\n"
-                        f"- Email : {user.email}\n"
-                        f"- Type : {user.get_type_display()}\n"
-                        f"- Institution déclarée : {user.pending_institution_name or 'non renseignée'}"
-                        f" ({user.pending_institution_type or 'type non renseigné'})\n"
-                        f"- Commune : {user.pending_commune_name or 'non renseignée'}\n"
-                        f"- Code postal : {user.postal_code or 'Non renseigné'}\n\n"
-                        f"Valider ou rejeter ce compte : {settings.SERVER_URL.rstrip('/')}/admin/validations-comptes"
-                    ),
-                    request=request,
-                )
+                # adresses factices des comptes démo, jamais d'exception propagée). Pas pour une
+                # candidature à une association : son bureau est prévenu et décide (15/12/2026).
+                if candidature_inscription is None:
+                    notifier_administrateurs(
+                        f"Compte en attente de validation - {user.get_type_display()}",
+                        (
+                            f"Un nouveau compte nécessite votre validation :\n\n"
+                            f"- Nom : {user.first_name} {user.last_name}\n"
+                            f"- Email : {user.email}\n"
+                            f"- Type : {user.get_type_display()}\n"
+                            f"- Institution déclarée : {user.pending_institution_name or 'non renseignée'}"
+                            f" ({user.pending_institution_type or 'type non renseigné'})\n"
+                            f"- Commune : {user.pending_commune_name or 'non renseignée'}\n"
+                            f"- Code postal : {user.postal_code or 'Non renseigné'}\n\n"
+                            f"Valider ou rejeter ce compte : {settings.SERVER_URL.rstrip('/')}/admin/validations-comptes"
+                        ),
+                        request=request,
+                    )
 
-                if getattr(user, 'type', None) in {'AUT_LOCALE', 'SECOURS', 'ADMIN'}:
+                if getattr(user, 'type', None) in {'AUT_LOCALE', 'SECOURS', 'ADMIN'} and candidature_inscription is None:
                     try:
                         send_mail_logged(
                             request,
@@ -25241,6 +25246,9 @@ def _appliquer_evenement_synchronisation(satellite, evenement, request):
 
     auteur_local = evenement.get('auteur_local_email') or 'auteur local inconnu'
 
+    if nom_modele == "CandidatureAssociation":
+        return _appliquer_decision_candidature(satellite, evenement, objet_id, payload, request)
+
     try:
         with transaction.atomic():
             if nom_modele in APPEND_ONLY:
@@ -25301,6 +25309,64 @@ def _appliquer_evenement_synchronisation(satellite, evenement, request):
             return {"id": evenement_id, "resultat": "applique"}
     except Exception as exc:
         _logger_sync.exception("Échec application événement de synchronisation %s (%s)", evenement_id, nom_modele)
+        return {"id": evenement_id, "resultat": "erreur", "detail": str(exc)}
+
+
+def _appliquer_decision_candidature(satellite, evenement, objet_id, payload, request):
+    """Une décision du bureau prise sur le satellite (15/12/2026) : le central REJOUE le geste
+    (prendre en charge, vérifier, accepter, refuser) au nom de la personne qui l'a fait, avec
+    ses effets (accepter active le compte et pose le rattachement). Jamais une recopie de
+    champs. Seulement pour l'association du satellite, et seulement par un membre de son
+    bureau (ou un administrateur). Une candidature déjà tranchée autrement ici devient un
+    conflit à arbitrer, pas un écrasement."""
+    from . import recrutement_association as ra
+    from .crypto_fields import blind_index
+
+    evenement_id = evenement.get('id')
+    email = (evenement.get('auteur_local_email') or '').strip()
+    try:
+        with transaction.atomic():
+            par = User.objects.filter(email_bidx=blind_index(email)).first() if email else None
+            candidature = CandidatureAssociation.objects.filter(
+                pk=objet_id, institution_id=satellite.institution_id).select_related("institution", "utilisateur").first()
+            if candidature is None:
+                # Déposée sur le satellite par un compte qui y existe : la même demande ici.
+                if evenement.get('action') != 'CREATION' or str(payload.get("institution_id")) != str(satellite.institution_id):
+                    return {"id": evenement_id, "resultat": "erreur", "detail": "Candidature inconnue pour cette association."}
+                candidat = User.objects.filter(pk=payload.get("utilisateur_id")).first()
+                if candidat is None:
+                    return {"id": evenement_id, "resultat": "erreur", "detail": "Candidat inconnu du central."}
+                candidature, _ = ra.demander_a_rejoindre(satellite.institution, candidat,
+                                                         message=payload.get("message_candidat") or None)
+                ra.prevenir_bureau(candidature, request=request)
+            vers = payload.get("etape")
+            if not vers or vers == candidature.etape or vers == CandidatureAssociation.Etape.DEMANDE:
+                return {"id": evenement_id, "resultat": "deja_applique"}
+            if par is None or not ra.peut_instruire(par, candidature.institution):
+                return {"id": evenement_id, "resultat": "erreur",
+                        "detail": "Décision prise par une personne qui n'est pas au bureau de l'association."}
+            if candidature.etape in (CandidatureAssociation.Etape.ACCEPTE, CandidatureAssociation.Etape.REFUSE):
+                ConflitSynchronisation.objects.create(
+                    satellite=satellite, modele="CandidatureAssociation", objet_id=objet_id,
+                    payload_local=payload, etat_central_au_conflit={"etape": candidature.etape},
+                    environment=satellite.environment,
+                )
+                _notifier_conflit_synchronisation(satellite, "CandidatureAssociation", objet_id)
+                return {"id": evenement_id, "resultat": "conflit", "detail": "candidature déjà tranchée au central"}
+            gestes = {
+                CandidatureAssociation.Etape.PRISE_EN_CHARGE: lambda: ra.prendre_en_charge(candidature, par, request),
+                CandidatureAssociation.Etape.VERIFICATION: lambda: ra.marquer_verifiee(candidature, par, request),
+                CandidatureAssociation.Etape.ACCEPTE: lambda: ra.accepter(candidature, par, request),
+                CandidatureAssociation.Etape.REFUSE: lambda: ra.refuser(candidature, par, payload.get("motif_refus"), request),
+            }
+            if vers not in gestes:
+                return {"id": evenement_id, "resultat": "erreur", "detail": f"Étape inconnue : {vers}."}
+            gestes[vers]()
+            return {"id": evenement_id, "resultat": "applique"}
+    except (PermissionError, ValueError) as exc:
+        return {"id": evenement_id, "resultat": "erreur", "detail": str(exc)}
+    except Exception as exc:  # noqa: BLE001
+        _logger_sync.exception("Décision de candidature non appliquée (%s)", objet_id)
         return {"id": evenement_id, "resultat": "erreur", "detail": str(exc)}
 
 
@@ -26171,10 +26237,39 @@ class SatelliteViewSet(
             for r in ContactInstitution.objects.filter(institution=institution)
             if str(r.utilisateur_id) in ids_comptes
         ]
+        # Les candidatures (15/12/2026) : le satellite est la référence de son bureau, qui les
+        # instruit sur place. Celles en cours, et les décisions des 30 derniers jours pour que le
+        # satellite ferme ce qui a été tranché ici. Les candidats en cours voyagent avec : leur
+        # compte y reste inactif tant que la candidature n'est pas acceptée.
+        from datetime import timedelta
+        ouvertes = [CandidatureAssociation.Etape.DEMANDE, CandidatureAssociation.Etape.PRISE_EN_CHARGE,
+                    CandidatureAssociation.Etape.VERIFICATION]
+        candidatures_qs = CandidatureAssociation.objects.filter(institution=institution).filter(
+            Q(etape__in=ouvertes) | Q(date_decision__gte=timezone.now() - timedelta(days=30))
+        ).select_related("utilisateur", "invitation")
+        candidatures, candidats = [], {}
+        for c in candidatures_qs:
+            candidatures.append({
+                "id": str(c.id), "utilisateur": str(c.utilisateur_id), "etape": c.etape,
+                "message_candidat": c.message_candidat or "", "motif_refus": c.motif_refus or "",
+                "date_demande": c.date_demande.isoformat() if c.date_demande else None,
+                "date_decision": c.date_decision.isoformat() if c.date_decision else None,
+                "invitation_libelle": c.invitation.libelle if c.invitation_id else "",
+                "environment": c.environment,
+            })
+            u = c.utilisateur
+            if c.etape in ouvertes and str(u.id) not in ids_comptes:
+                # nom-reel-assume: le bureau instruit la candidature, il doit savoir qui la dépose.
+                candidats[str(u.id)] = {
+                    "id": str(u.id), "username": u.username, "email": u.email,
+                    "first_name": u.first_name, "last_name": u.last_name, "type": u.type,
+                    "demo_role": u.demo_role, "password": u.password,
+                }
         audit_log(
             request=request, action_code="EXPORT", objet_type="Satellite", objet_id=satellite.id,
             commentaire=f"Copie des comptes de « {institution.nom} » vers le satellite {satellite.nom} : "
-                        f"{len(comptes)} compte(s), {len(rattachements)} rattachement(s)",
+                        f"{len(comptes)} compte(s), {len(rattachements)} rattachement(s), "
+                        f"{len(candidatures)} candidature(s)",
         )
         return Response({
             "institution": {
@@ -26188,6 +26283,8 @@ class SatelliteViewSet(
             },
             "comptes": comptes,
             "rattachements": rattachements,
+            "candidatures": candidatures,
+            "candidats": list(candidats.values()),
         })
 
     @action(detail=True, methods=['post'], url_path='synchroniser')

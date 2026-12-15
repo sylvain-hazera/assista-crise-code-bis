@@ -13,10 +13,14 @@ pour que chacun se connecte à l'instance locale avec ses identifiants habituels
   central (15/12/2026) : sans eux, le bureau d'une association n'avait pas la main sur ses
   membres hors ligne. Écrits par QuerySet (pas de save(), qui provisionne les salons Matrix) ;
   un rattachement absent du central est désactivé, pas supprimé.
+- Les candidatures à l'association (15/12/2026) : le satellite est la référence de son bureau.
+  Les candidats en cours y ont leur compte, INACTIF jusqu'à l'acceptation. Une décision prise
+  ici et pas encore remontée au central (file de synchronisation) n'est jamais écrasée.
 """
 from django.db import IntegrityError, transaction
+from django.utils.dateparse import parse_datetime
 
-from .models import ContactInstitution, Institution, InstitutionType, User
+from .models import CandidatureAssociation, ContactInstitution, Institution, InstitutionType, User
 
 CHAMPS_INSTITUTION = (
     "nom", "commune_code", "commune_nom", "epci_code", "departement_code", "region_code",
@@ -68,13 +72,77 @@ def appliquer_comptes(donnees: dict) -> dict:
             continue
         compteurs["crees" if nouveau else "mis_a_jour"] += 1
 
+    # Accepté ici, pas encore remonté : le central ne le connaît pas encore comme membre, ce
+    # n'est pas un départ.
+    acceptes_en_attente = _acceptes_pas_encore_remontes(infos["id"])
     compteurs["desactives"] = (
         User.objects.filter(institution_id=infos["id"], is_active=True, is_superuser=False)
-        .exclude(pk__in=recus).update(is_active=False)
+        .exclude(pk__in=recus).exclude(pk__in=acceptes_en_attente).update(is_active=False)
     )
     if "rattachements" in donnees:   # un central plus ancien ne les envoie pas : on n'y touche pas
         compteurs["rattachements"] = appliquer_rattachements(infos["id"], donnees["rattachements"], recus)
+    if "candidatures" in donnees:
+        compteurs["candidatures"] = appliquer_candidatures(
+            infos["id"], donnees["candidatures"], donnees.get("candidats", []))
     return compteurs
+
+
+def _decisions_locales_en_attente():
+    """Ids des candidatures décidées ici dont l'événement n'est pas encore parti au central."""
+    from .models import EtatEvenementSynchronisation, EvenementSynchronisation
+    return {str(i) for i in EvenementSynchronisation.objects.filter(
+        modele="CandidatureAssociation").exclude(etat=EtatEvenementSynchronisation.SYNCHRONISE)
+        .values_list("objet_id", flat=True)}
+
+
+def _acceptes_pas_encore_remontes(institution_id):
+    en_attente = _decisions_locales_en_attente()
+    return list(CandidatureAssociation.objects.filter(
+        institution_id=institution_id, etape=CandidatureAssociation.Etape.ACCEPTE, pk__in=en_attente)
+        .values_list("utilisateur_id", flat=True))
+
+
+def appliquer_candidatures(institution_id, candidatures, candidats) -> int:
+    """Crée les comptes des candidats (inactifs), puis crée ou met à jour les candidatures par
+    QuerySet (aucun signal : rien ne repart vers le central). Rend le nombre de candidatures."""
+    for compte in candidats:
+        if User.objects.filter(pk=compte["id"]).exists():
+            continue   # déjà là (accepté ici, ou membre ailleurs) : on ne touche à rien
+        utilisateur = User(id=compte["id"], is_active=False, enabled=False, is_staff=False,
+                           demo_role=compte.get("demo_role") or None, password=compte["password"])
+        for champ in CHAMPS_COMPTE:
+            setattr(utilisateur, champ, compte.get(champ) or "")
+        try:
+            with transaction.atomic():
+                utilisateur.save()
+        except IntegrityError:
+            continue
+
+    en_attente = _decisions_locales_en_attente()
+    nombre = 0
+    for c in candidatures:
+        if c["id"] in en_attente:
+            continue   # la décision prise ici part au central : elle fait foi jusque-là
+        if not User.objects.filter(pk=c["utilisateur"]).exists():
+            continue
+        champs = {"etape": c["etape"], "message_candidat": c.get("message_candidat") or None,
+                  "motif_refus": c.get("motif_refus") or "", "environment": c.get("environment") or "PROD"}
+        if c.get("date_decision"):
+            champs["date_decision"] = parse_datetime(c["date_decision"])
+        existante = CandidatureAssociation.objects.filter(pk=c["id"])
+        if existante.exists():
+            existante.update(**champs)
+        else:
+            try:
+                with transaction.atomic():
+                    CandidatureAssociation.objects.bulk_create([CandidatureAssociation(
+                        id=c["id"], institution_id=institution_id, utilisateur_id=c["utilisateur"], **champs)])
+            except IntegrityError:
+                continue
+            if c.get("date_demande"):
+                CandidatureAssociation.objects.filter(pk=c["id"]).update(date_demande=parse_datetime(c["date_demande"]))
+        nombre += 1
+    return nombre
 
 
 CHAMPS_RATTACHEMENT = ("actif", "membre_bureau", "contact_principal", "statut", "environment")

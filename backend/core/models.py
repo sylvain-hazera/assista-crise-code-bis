@@ -12426,6 +12426,9 @@ class ModeleSynchronisable(models.TextChoices):
     DEPOT_STOCK = "DepotStock", "Dépôt de stock"
     ARTICLE_STOCK = "ArticleStock", "Article de stock"
     MOUVEMENT_STOCK = "MouvementStock", "Mouvement de stock"
+    # Candidatures à l'association du satellite (15/12/2026) : son bureau les instruit sur place ;
+    # le central rejoue le geste (accepter active le compte), il ne recopie pas des champs.
+    CANDIDATURE_ASSOCIATION = "CandidatureAssociation", "Candidature à une association"
     # L'évaluation des dégâts hors ligne (20/11/2026, core/evaluation_terrain.py).
     HABITATION = "Habitation", "Bien évalué"
     HABITATION_HISTORIQUE = "HabitationHistorique", "Historique d'un bien"

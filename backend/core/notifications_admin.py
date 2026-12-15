@@ -44,10 +44,13 @@ def filtre_comptes_en_attente():
 
     from .models import UserRole
 
+    # Une candidature en cours à une association (15/12/2026) : c'est son bureau qui l'instruit
+    # (onglet Candidatures), pas la validation des comptes.
+    ouvertes = ("DEMANDE", "PRISE_EN_CHARGE", "VERIFICATION")
     return Q(enabled=False) & (
         Q(is_active=True)
         | (Q(type=UserRole.ORGANIZED_RESCUE) & Q(pending_institution_type__isnull=False) & ~Q(pending_institution_type=''))
-    )
+    ) & ~Q(candidatures__etape__in=ouvertes)
 
 
 def notifier_administrateurs(subject, message, request=None):
