@@ -765,6 +765,13 @@ EOF
         log "Nœud MeshCore introuvable ($meshcore_dev) -- meshcore-proxy mis en attente (0 réplique)."
         scale_args+=(--scale meshcore-proxy=0)
     fi
+    # Le pont MeshCore ne sert à rien sans relais radio, et s'arrête aussitôt sans compagnon
+    # déclaré (COMPAGNON_ID vide) : il tournerait alors en boucle de redémarrage, ce que la mise
+    # à jour à distance prend pour une panne (constaté le 14/12/2026). Il attend avec le relais.
+    if [[ " ${scale_args[*]} " == *" meshcore-proxy=0 "* ]] || [ -z "$(valeur_env MESHCORE_COMPAGNON_ID)" ]; then
+        log "Pas de compagnon MeshCore en service -- meshcore-bridge mis en attente (0 réplique)."
+        scale_args+=(--scale meshcore-bridge=0)
+    fi
     if [ -f "$REPERTOIRE_SCRIPT/.sans_meshtastic" ] || [ ! -e "$meshtastic_dev" ]; then
         log "Radio Meshtastic introuvable ($meshtastic_dev) -- meshtastic-bridge mis en attente (0 réplique)."
         scale_args+=(--scale meshtastic-bridge=0)
