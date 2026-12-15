@@ -629,6 +629,14 @@ def _enregistrer_acceptation_convention(request, institution, user):
                     f"{user.email} au nom de {institution.nom}.",
     )
 
+    # Une commune qui signe : ses données publiques sont rapatriées dans la foulée (annuaire de
+    # crise, risques, sites sensibles, simulations), au plus une fois par mois.
+    from .amorcage_commune import lancer as lancer_amorcage_commune
+    try:
+        lancer_amorcage_commune(institution, par=user, declenchement="CONVENTION", forcer=False)
+    except Exception:  # noqa: BLE001 -- jamais bloquant pour la signature
+        logger.exception("Amorçage de la commune non programmé (institution %s)", institution.pk)
+
     texte = construire_texte_convention(institution, user, maintenant, settings.SERVER_URL)
     send_mail_logged(
         request,

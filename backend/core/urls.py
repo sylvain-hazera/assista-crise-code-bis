@@ -7,7 +7,7 @@ from .views_pwa import ClePushView, IconePwaView, ManifestePwaView
 from .grafana import GrafanaTokenView
 from .sante_sources import SanteSourcesView
 from .visibilite_communes import SyntheseCommunesView
-from .demarrage_pcs import DemarragePCSView
+from .demarrage_pcs import AmorcageCommuneView, DemarragePCSView
 from .views_connexion import (
     ConnexionCodeView, ConnexionDebutView, ConnexionEnvoyerCodeView,
     SecondFacteurCodesSecoursView, SecondFacteurConfirmerView, SecondFacteurEnvoyerCodeView,
@@ -698,6 +698,7 @@ urlpatterns = [
     path('point-de-situation/', PointDeSituationView.as_view(), name='point_de_situation'),
     path('synthese-communes/', SyntheseCommunesView.as_view(), name='synthese_communes'),
     path('demarrage-pcs/', DemarragePCSView.as_view(), name='demarrage_pcs'),
+    path('demarrage-pcs/amorcage/', AmorcageCommuneView.as_view(), name='amorcage_commune'),
     path('mon-engagement/', EngagementPersonnelView.as_view(), name='mon_engagement'),
     path('mon-releve/', MonReleveView.as_view(), name='mon_releve'),
     path('releves-equipe/', RelevesEquipeView.as_view(), name='releves_equipe'),

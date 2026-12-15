@@ -21,3 +21,12 @@ li.fait h2 { color: var(--ac-text-muted, #5b6275); }
 .btn { text-decoration: none; margin-top: .2rem; }
 .suite { margin: 0; line-height: 1.55; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.amorcage { display: flex; flex-direction: column; gap: .5rem; align-items: flex-start; padding: .8rem 1rem;
+  border: 1px solid var(--ac-border, #e5e7eb); border-radius: 10px; background: var(--ac-surface-2, #f8fafc);
+  p { margin: 0; line-height: 1.5; max-width: 65ch; } }
+.sources { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .3rem;
+  li { display: flex; align-items: center; gap: .45rem; font-size: .92rem; }
+  .material-icons { font-size: 1.15rem; color: var(--ac-text-muted, #94a3b8); }
+  .statut-TERMINEE .material-icons { color: var(--ac-green-text, #15803d); }
+  .statut-ECHEC .material-icons, .note { color: var(--ac-amber-text, #92400e); }
+  .note { font-size: .8rem; } }

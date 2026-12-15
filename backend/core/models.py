@@ -6673,6 +6673,29 @@ class AmorcageDepartement(EnvironmentScopedModel):
         ordering = ["-debut"]
 
 
+class AmorcageCommune(EnvironmentScopedModel):
+    """Amorçage d'une commune seule (15/12/2026) : annuaire de crise, adresses, risques, sites
+    sensibles et simulations, comme pour un département (voir core/amorcage_commune.py). Une
+    ligne par lancement ; `etapes` garde le statut, les comptes et l'erreur de chacune."""
+
+    class Declenchement(models.TextChoices):
+        CONVENTION = "CONVENTION", "Signature de la convention"
+        BOUTON = "BOUTON", "Demandé depuis le parcours de démarrage"
+        RATTRAPAGE = "RATTRAPAGE", "Rattrapage des communes déjà inscrites"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    institution = models.ForeignKey(Institution, on_delete=models.CASCADE, related_name="amorcages_commune")
+    commune_code = models.CharField(max_length=10)
+    lance_par = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    declenchement = models.CharField(max_length=12, choices=Declenchement.choices, default=Declenchement.BOUTON)
+    debut = models.DateTimeField(auto_now_add=True)
+    fin = models.DateTimeField(null=True, blank=True)
+    etapes = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        ordering = ["-debut"]
+
+
 def _jeton_collectivite():
     import secrets
     return secrets.token_urlsafe(32)

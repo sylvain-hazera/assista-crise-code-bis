@@ -263,9 +263,27 @@ def enchainer_amorcage_task(etape: str, communes: list, environment: str, refere
 
 @shared_task(queue=FILE_LOURDE, acks_late=True, time_limit=600, soft_time_limit=570)
 def reprendre_amorcages_task(silence_minutes: int = 30):
-    """Relance les amorçages arrêtés (core/amorcage_departement.reprendre)."""
+    """Relance les amorçages arrêtés, départements (core/amorcage_departement.reprendre) et
+    communes seules (core/amorcage_commune.reprendre)."""
+    from . import amorcage_commune
     from .amorcage_departement import reprendre
-    return reprendre(silence_minutes)
+    return reprendre(silence_minutes) + amorcage_commune.reprendre(silence_minutes)
+
+
+@shared_task(queue=FILE_LOURDE, acks_late=True, time_limit=3600, soft_time_limit=3540)
+def amorcer_commune_task(amorcage_id: str, jeton=None):
+    """Amorçage d'une commune seule (core/amorcage_commune.py). `jeton` : un message d'avant une
+    reprise (pas le bon jeton) est ignoré."""
+    from .amorcage_commune import executer
+    from .models import AmorcageCommune
+
+    amorcage = AmorcageCommune.objects.select_related("institution__type").filter(pk=amorcage_id).first()
+    if amorcage is None or amorcage.fin is not None:
+        return
+    attendu = ((amorcage.etapes or {}).get("_principal") or {}).get("jeton")
+    if attendu and jeton != attendu:
+        return
+    executer(amorcage, jeton)
 
 
 def _reprise_au_demarrage(sender=None, **kwargs):

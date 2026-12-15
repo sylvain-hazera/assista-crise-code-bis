@@ -79,3 +79,37 @@ class DemarragePCSView(APIView):
             # Le contrôle complet, pour la suite : combien de points le plan entier signale encore.
             "manques_plan_complet": len(contenu.get("manques", [])),
         })
+
+
+class AmorcageCommuneView(APIView):
+    """GET /api/demarrage-pcs/amorcage/ -- où en est la préparation des données publiques de la
+    commune (core/amorcage_commune.py) ; POST la (re)lance. Pour une mairie seulement."""
+    permission_classes = [IsInstitutionalActor]
+
+    def _mairie(self, request):
+        from rest_framework.exceptions import PermissionDenied
+
+        from .amorcage_commune import est_commune
+        from .views_pcs import _institution
+        institution = _institution(request)
+        if not est_commune(institution):
+            raise PermissionDenied("La préparation automatique est réservée aux mairies.")
+        return institution
+
+    def get(self, request):
+        from . import amorcage_commune
+        institution = self._mairie(request)
+        dernier = institution.amorcages_commune.first()
+        if dernier is not None and dernier.fin is None:
+            amorcage_commune.reprendre(amorcage=dernier)
+        return Response({"amorcage": amorcage_commune.etat(dernier)})
+
+    def post(self, request):
+        from . import amorcage_commune
+        from .audit import audit_log
+        institution = self._mairie(request)
+        amorcage = amorcage_commune.lancer(institution, par=request.user, declenchement="BOUTON")
+        audit_log(request=request, action_code="IMPORT_LISTE", objet_type="AmorcageCommune",
+                  objet_id=amorcage.id if amorcage else None,
+                  commentaire=f"Préparation des données publiques de la commune {institution.commune_code} demandée.")
+        return Response({"amorcage": amorcage_commune.etat(amorcage)}, status=202)

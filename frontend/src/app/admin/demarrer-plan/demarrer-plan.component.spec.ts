@@ -30,11 +30,38 @@ describe('DemarrerPlanComponent', () => {
   });
 
   it("propose la première étape qui reste", () => {
+    http.expectOne(r => r.url.endsWith('/demarrage-pcs/amorcage/')).flush({ amorcage: null });
     http.expectOne(r => r.url.endsWith('/demarrage-pcs/')).flush(etat);
     fixture.detectChanges();
     expect(fixture.componentInstance.prochaine?.code).toBe('ASTREINTE');
     const prochaine = fixture.nativeElement.querySelector('li.prochaine');
     expect(prochaine.textContent).toContain('Faire maintenant');
     expect(fixture.nativeElement.querySelectorAll('li.fait').length).toBe(1);
+  });
+
+  it("propose de préparer la commune puis montre l'avancement", () => {
+    http.expectOne(r => r.url.endsWith('/demarrage-pcs/amorcage/')).flush({ amorcage: null });
+    http.expectOne(r => r.url.endsWith('/demarrage-pcs/')).flush(etat);
+    fixture.detectChanges();
+    const bouton: HTMLButtonElement = fixture.nativeElement.querySelector('.amorcage button');
+    expect(bouton.textContent).toContain('Préparer ma commune');
+    bouton.click();
+    const post = http.expectOne(r => r.method === 'POST' && r.url.endsWith('/demarrage-pcs/amorcage/'));
+    post.flush({ amorcage: { id: 'a1', debut: '2026-12-15', fin: null, interrompu: false, etapes: [
+      { code: 'annuaire', libelle: 'Annuaire de crise', statut: 'TERMINEE' },
+      { code: 'risques', libelle: 'Risques connus', statut: 'EN_COURS' },
+    ] } });
+    fixture.detectChanges();
+    expect(fixture.componentInstance.enCours).toBeTrue();
+    expect(fixture.nativeElement.querySelectorAll('.sources li').length).toBe(2);
+    expect(fixture.nativeElement.querySelector('.amorcage button')).toBeNull();
+    fixture.destroy();
+  });
+
+  it("n'affiche rien pour une collectivité qui n'est pas une mairie", () => {
+    http.expectOne(r => r.url.endsWith('/demarrage-pcs/amorcage/')).flush({}, { status: 403, statusText: 'Forbidden' });
+    http.expectOne(r => r.url.endsWith('/demarrage-pcs/')).flush(etat);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.amorcage')).toBeNull();
   });
 });

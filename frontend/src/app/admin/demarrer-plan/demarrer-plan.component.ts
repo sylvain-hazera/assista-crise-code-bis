@@ -1,4 +1,4 @@
-import { Component, OnInit } from '@angular/core';
+import { Component, OnDestroy, OnInit } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { RouterLink } from '@angular/router';
 
@@ -13,6 +13,23 @@ export interface EtapeDemarrage {
   route: string;
   fait: boolean;
   reste: string;
+}
+
+/** Une étape de la préparation des données publiques de la commune (backend/core/amorcage_commune.py). */
+export interface EtapeAmorcage {
+  code: string;
+  libelle: string;
+  statut?: 'EN_ATTENTE' | 'EN_COURS' | 'TERMINEE' | 'ECHEC';
+  erreur?: string;
+  erreurs?: string[];
+}
+
+export interface AmorcageCommune {
+  id: string;
+  debut: string;
+  fin: string | null;
+  interrompu: boolean;
+  etapes: EtapeAmorcage[];
 }
 
 export interface Demarrage {
@@ -35,13 +52,48 @@ export interface Demarrage {
   templateUrl: './demarrer-plan.component.html',
   styleUrl: './demarrer-plan.component.scss',
 })
-export class DemarrerPlanComponent implements OnInit {
+export class DemarrerPlanComponent implements OnInit, OnDestroy {
   demarrage: Demarrage | null = null;
   erreur = '';
+  /** undefined : pas une mairie (ou pas encore lu) ; null : jamais préparée. */
+  amorcage: AmorcageCommune | null | undefined = undefined;
+  envoi = false;
+  private minuterie: ReturnType<typeof setTimeout> | null = null;
+  private readonly urlAmorcage = `${environment.apiUrl}/demarrage-pcs/amorcage/`;
 
   constructor(private http: HttpClient) {}
 
+  ngOnDestroy(): void {
+    if (this.minuterie) clearTimeout(this.minuterie);
+  }
+
+  get enCours(): boolean {
+    return !!this.amorcage && !this.amorcage.fin && !this.amorcage.interrompu;
+  }
+
+  /** Préparation des données publiques : lue au chargement, relue tant qu'elle tourne. */
+  lireAmorcage(): void {
+    this.http.get<{ amorcage: AmorcageCommune | null }>(this.urlAmorcage).subscribe({
+      next: r => { this.amorcage = r.amorcage; this.suivre(); },
+      error: () => this.amorcage = undefined,
+    });
+  }
+
+  preparer(): void {
+    this.envoi = true;
+    this.http.post<{ amorcage: AmorcageCommune | null }>(this.urlAmorcage, {}).subscribe({
+      next: r => { this.envoi = false; this.amorcage = r.amorcage; this.suivre(); },
+      error: () => this.envoi = false,
+    });
+  }
+
+  private suivre(): void {
+    if (this.minuterie) clearTimeout(this.minuterie);
+    if (this.enCours) this.minuterie = setTimeout(() => this.lireAmorcage(), 10000);
+  }
+
   ngOnInit(): void {
+    this.lireAmorcage();
     this.http.get<Demarrage>(`${environment.apiUrl}/demarrage-pcs/`).subscribe({
       next: d => this.demarrage = d,
       error: err => this.erreur = err?.error?.detail || "L'état du plan n'a pas pu être lu.",

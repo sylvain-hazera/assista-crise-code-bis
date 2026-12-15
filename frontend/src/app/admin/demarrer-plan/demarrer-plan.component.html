@@ -8,6 +8,38 @@
 
   @if (erreur) { <p class="erreur" role="alert">{{ erreur }}</p> }
 
+  @if (amorcage !== undefined) {
+    <section class="amorcage" aria-labelledby="titre-amorcage">
+      <div class="tete">
+        <h2 id="titre-amorcage">Les données publiques de votre commune</h2>
+        @if (enCours) { <span class="duree">en cours…</span> }
+      </div>
+      <p>
+        Assista-Crise rapatrie pour vous ce qui est déjà publié : l'annuaire des services à prévenir,
+        vos adresses, vos risques connus, vos sites sensibles et une simulation d'inondation.
+        Vous n'avez rien à saisir pour cette partie.
+      </p>
+      @if (amorcage) {
+        <ul class="sources">
+          @for (e of amorcage.etapes; track e.code) {
+            <li [class]="'statut-' + (e.statut || 'EN_ATTENTE')">
+              <span class="material-icons" aria-hidden="true">{{
+                e.statut === 'TERMINEE' ? 'check_circle' : e.statut === 'ECHEC' ? 'error_outline'
+                : e.statut === 'EN_COURS' ? 'sync' : 'schedule' }}</span>
+              <span>{{ e.libelle }}</span>
+              @if (e.statut === 'ECHEC') { <span class="note">non récupéré, vous pourrez relancer</span> }
+            </li>
+          }
+        </ul>
+      }
+      @if (!enCours) {
+        <button type="button" class="btn btn-secondary" (click)="preparer()" [disabled]="envoi">
+          {{ amorcage ? 'Mettre à jour les données publiques' : 'Préparer ma commune' }}
+        </button>
+      }
+    </section>
+  }
+
   @if (demarrage; as d) {
     <div class="avancement" role="status">
       <div class="jauge" aria-hidden="true"><span [style.width.%]="d.faites / d.etapes.length * 100"></span></div>
