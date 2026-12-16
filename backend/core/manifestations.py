@@ -136,36 +136,74 @@ def occupes(poste) -> int:
     return poste.inscriptions.filter(statut__in=ACTIVES).count()
 
 
+def _pour_un_autre(poste, utilisateur, par) -> bool:
+    """Le bureau inscrit ou désinscrit quelqu'un d'autre que lui (16/12/2026) : seul celui qui
+    organise la manifestation le peut."""
+    if par is None or par == utilisateur:
+        return False
+    if not organise(par, poste.manifestation.institution_id):
+        raise ErreurManifestation("Seul le bureau de l'association inscrit ou désinscrit un autre membre.")
+    return True
+
+
+def poste_modifie(poste, avant):
+    """Après un changement d'horaires d'un poste d'une manifestation publiée : les inscrits du
+    poste (et sa liste d'attente) gardent leur place et sont prévenus (16/12/2026)."""
+    if (poste.debut, poste.fin) == avant or poste.manifestation.statut != StatutManifestation.PUBLIEE:
+        return
+    gens = [i.utilisateur for i in poste.inscriptions.filter(
+        statut__in=ACTIVES + (StatutInscriptionPoste.LISTE_ATTENTE,)).select_related("utilisateur")]
+    debut, fin = timezone.localtime(poste.debut), timezone.localtime(poste.fin)
+    _prevenir(gens, f"Horaires modifiés : {poste.manifestation.titre}",
+              f"Le poste « {poste.intitule} » a désormais lieu le {debut:%d/%m} de {debut:%H:%M} à {fin:%H:%M}. "
+              "Votre inscription est conservée ; prévenez le bureau si vous ne pouvez plus venir.", poste.manifestation)
+
+
 @transaction.atomic
-def inscrire(poste, utilisateur):
-    """Inscrit la personne sur le poste, ou en liste d'attente s'il est complet."""
+def inscrire(poste, utilisateur, par=None):
+    """Inscrit la personne sur le poste, ou en liste d'attente s'il est complet. Avec `par` (le
+    bureau qui inscrit un membre), les mêmes règles s'appliquent et la personne est prévenue."""
     poste = PosteManifestation.objects.select_for_update().select_related("manifestation").get(pk=poste.pk)
     m = poste.manifestation
+    pour_un_autre = _pour_un_autre(poste, utilisateur, par)
     if m.statut != StatutManifestation.PUBLIEE:
         raise ErreurManifestation("On ne s'inscrit que sur une manifestation publiée.")
     if poste.fin <= timezone.now():
         raise ErreurManifestation("Ce poste est passé.")
     if m.institution_id not in associations_de(utilisateur):
-        raise ErreurManifestation("Cette manifestation est réservée aux membres de l'association.")
+        raise ErreurManifestation("Cette personne n'est pas membre active de l'association." if pour_un_autre
+                                  else "Cette manifestation est réservée aux membres de l'association.")
     ligne, _ = InscriptionPoste.objects.get_or_create(
         poste=poste, utilisateur=utilisateur, defaults={"environment": m.environment, "statut": StatutInscriptionPoste.DESISTE})
     if ligne.statut in ACTIVES + (StatutInscriptionPoste.LISTE_ATTENTE,):
+        if pour_un_autre:
+            raise ErreurManifestation("Cette personne est déjà inscrite sur ce poste.")
         return ligne
     ligne.statut = StatutInscriptionPoste.INSCRIT if occupes(poste) < poste.places else StatutInscriptionPoste.LISTE_ATTENTE
     ligne.inscrit_le = timezone.now()
     ligne.save(update_fields=["statut", "inscrit_le"])
+    if pour_un_autre:
+        _prevenir([utilisateur], f"Inscrit par le bureau : {m.titre}",
+                  f"Le bureau vous a inscrit au poste « {poste.intitule} » {_quand(poste)}"
+                  + (" (liste d'attente)." if ligne.statut == StatutInscriptionPoste.LISTE_ATTENTE else "."), m)
     return ligne
 
 
 @transaction.atomic
-def desister(poste, utilisateur):
+def desister(poste, utilisateur, par=None):
+    """Désiste la personne ; avec `par` (le bureau qui désinscrit un membre), elle est prévenue."""
     poste = PosteManifestation.objects.select_for_update().select_related("manifestation").get(pk=poste.pk)
+    pour_un_autre = _pour_un_autre(poste, utilisateur, par)
     ligne = InscriptionPoste.objects.filter(poste=poste, utilisateur=utilisateur).first()
     if ligne is None or ligne.statut not in (StatutInscriptionPoste.INSCRIT, StatutInscriptionPoste.LISTE_ATTENTE):
-        raise ErreurManifestation("Vous n'êtes pas inscrit sur ce poste.")
+        raise ErreurManifestation("Cette personne n'est pas inscrite sur ce poste (ou a déjà été pointée)." if pour_un_autre
+                                  else "Vous n'êtes pas inscrit sur ce poste.")
     liberait = ligne.statut == StatutInscriptionPoste.INSCRIT
     ligne.statut = StatutInscriptionPoste.DESISTE
     ligne.save(update_fields=["statut"])
+    if pour_un_autre:
+        _prevenir([utilisateur], f"Désinscrit par le bureau : {poste.manifestation.titre}",
+                  f"Le bureau vous a retiré du poste « {poste.intitule} » {_quand(poste)}.", poste.manifestation)
     if liberait:
         monter_la_liste(poste)
     return ligne

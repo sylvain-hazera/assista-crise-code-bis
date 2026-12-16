@@ -187,6 +187,22 @@ class TestCommandesEtFactures:
         assert [t["nom"] for t in asso["client"].get("/api/stocks/tiers/", {"recherche": "protec"}).data] == ["Protec SARL"]
         assert asso["client"].get("/api/stocks/tiers/", {"recherche": "inconnu"}).data == []
 
+    def test_un_fournisseur_se_corrige_se_met_de_cote_mais_ne_se_supprime_pas_sil_sert(self, asso, create_user):
+        fournisseur, _commande = self._commande(asso)
+        url = f"/api/stocks/tiers/{fournisseur['id']}/"
+
+        maj = asso["client"].patch(url, {"nom": "Protec SAS", "telephone": "0102030405", "actif": False}, format="json")
+        assert maj.status_code == 200, maj.data
+        tiers = TiersStock.objects.get(pk=fournisseur["id"])
+        assert (tiers.nom, tiers.telephone, tiers.actif) == ("Protec SAS", "0102030405", False)
+
+        # Une commande le cite : on ne le supprime pas, on le désactive.
+        assert asso["client"].delete(url).status_code == 400 and TiersStock.objects.filter(pk=tiers.pk).exists()
+
+        _mairie, _agent, client = _institution(create_user, "Mairie voisine", "mairie-tiers-maj")
+        assert client.patch(url, {"nom": "Piraté"}, format="json").status_code == 404
+        assert TiersStock.objects.get(pk=tiers.pk).nom == "Protec SAS"
+
 
 @pytest.mark.django_db
 class TestPrets:

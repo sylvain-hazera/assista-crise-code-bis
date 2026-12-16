@@ -96,6 +96,41 @@ describe('ManifestationsComponent', () => {
     expect(composant.choisie!.contacts!.length).toBe(1);
   });
 
+  it('modifie un poste existant (bureau)', () => {
+    composant.choisie = { ...M, organise: true };
+    composant.modifierPoste(M.postes![0]);
+    composant.posteEdite!.intitule = 'Carrefour nord';
+    composant.posteEdite!.places = 3;
+    composant.enregistrerPoste();
+    const requete = http.expectOne(r => r.method === 'PATCH' && r.url.endsWith('/manifestations/postes/p1/'));
+    expect(requete.request.body.intitule).toBe('Carrefour nord');
+    expect(requete.request.body.places).toBe(3);
+    requete.flush({ ...M, organise: true });
+    expect(composant.posteEdite).toBeNull();
+    expect(composant.message).toContain('Poste modifié');
+  });
+
+  it('le bureau inscrit puis désinscrit un membre', () => {
+    const poste = { ...M.postes![0], occupes: 0, inscrits: [] };
+    const m = { ...M, organise: true, postes: [poste], membres: [{ id: 'u1', nom: 'Léa Martin' }, { id: 'u2', nom: 'Max' }] };
+    composant.choisie = m;
+    composant.membreChoisi['p1'] = 'u1';
+    composant.inscrireMembre(poste);
+    const inscription = http.expectOne(r => r.method === 'POST' && r.url.endsWith('/manifestations/postes/p1/'));
+    expect(inscription.request.body).toEqual({ geste: 'inscrire', utilisateur: 'u1' });
+    const inscrit = { id: 'i1', utilisateur: 'u1', nom: 'Léa Martin', statut: 'INSCRIT', inscrit_le: demain, pointe_le: null };
+    const apres = { ...m, postes: [{ ...poste, occupes: 1, inscrits: [inscrit] }] };
+    inscription.flush(apres);
+    expect(composant.message).toContain('Léa Martin est inscrit');
+    expect(composant.membresInscriptibles(apres, apres.postes[0]).map(x => x.id)).toEqual(['u2']);
+    spyOn(window, 'confirm').and.returnValue(true);
+    composant.desinscrire(apres.postes[0], inscrit);
+    const retrait = http.expectOne(r => r.method === 'POST' && r.url.endsWith('/manifestations/postes/p1/'));
+    expect(retrait.request.body).toEqual({ geste: 'desister', utilisateur: 'u1' });
+    retrait.flush(m);
+    expect(composant.message).toContain('désinscrit');
+  });
+
   it('dit à un membre non inscrit où trouver les numéros utiles', () => {
     composant.choisie = { ...M, annuaire_visible: false, contacts: [] };
     fixture.detectChanges();

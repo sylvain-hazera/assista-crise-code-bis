@@ -191,6 +191,10 @@ export class AdminSidebarComponent {
     return !!u?.bureau_association || ['aasc', 'rcsc', 'association'].includes((u?.institution_type_code ?? '').toLowerCase());
   }
 
+  libelle(item: NavItem): string {
+    return item.libelleAssociation && item.rangeeAssociation && this.coteAssociation ? item.libelleAssociation : item.label;
+  }
+
   groupeDe(item: NavItem): GroupeNavId {
     return item.rangeeAssociation && this.coteAssociation ? 'association' : item.groupe;
   }

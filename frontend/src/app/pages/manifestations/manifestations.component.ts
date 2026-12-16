@@ -63,6 +63,8 @@ export interface Manifestation {
   communes?: string[]; partages?: PartageCommune[];
   /** Annuaire de la manifestation : bureau et inscrits seulement. */
   contacts?: ContactManifestation[]; annuaire_visible?: boolean;
+  /** Les membres actifs que le bureau peut inscrire sur un poste (bureau seulement). */
+  membres?: { id: string; nom: string }[];
 }
 
 /** Un poste en cours de saisie : type de point et position facultatifs. */
@@ -127,6 +129,10 @@ export class ManifestationsComponent implements OnInit {
   placement: SaisiePoste | null = null;
   /** Un poste existant qu'on place (ou déplace) sur la carte : sa nouvelle position. */
   placerPoste: Poste | null = null;
+  /** Le poste existant en cours de modification (bureau). */
+  posteEdite: (SaisiePoste & { id: string; remarque: string }) | null = null;
+  /** Le membre choisi, par poste, pour l'inscrire (bureau). */
+  membreChoisi: Record<string, string> = {};
   positionPlacee: { latitude: number; longitude: number } | null = null;
   /** Où ouvrir la carte d'un point pas encore placé : un point déjà placé, sinon le centre de la
    * première commune de la manifestation. */
@@ -207,7 +213,10 @@ export class ManifestationsComponent implements OnInit {
     this.erreur = '';
     this.marqueurs = [];
     this.http.get<Manifestation>(`${this.url}${id}/`).subscribe({
-      next: (m) => { this.choisie = m; this.brouillon = null; this.nouveauPoste = null; this.annulation = false; this.contactSaisi = null; },
+      next: (m) => {
+        this.choisie = m; this.brouillon = null; this.nouveauPoste = null; this.annulation = false; this.contactSaisi = null;
+        this.posteEdite = null; this.membreChoisi = {};
+      },
       error: (err) => this.erreur = err?.error?.detail || 'Manifestation introuvable.',
     });
     // Les marqueurs posés par le terrain (radio ou application, 26/11/2026) : sur la carte des points.
@@ -441,6 +450,65 @@ export class ManifestationsComponent implements OnInit {
     this.http.delete<Manifestation>(`${this.url}postes/${poste.id}/`).subscribe({
       next: (r) => this.recevoir(r, 'Poste retiré.'),
       error: (err) => this.echec(err, 'Le poste n\'a pas pu être retiré.'),
+    });
+  }
+
+  modifierPoste(p: Poste): void {
+    this.erreur = '';
+    this.posteEdite = {
+      id: p.id, intitule: p.intitule, remarque: p.remarque ?? '', debut: this.enLocal(p.debut), fin: this.enLocal(p.fin),
+      places: p.places, type_point: p.type_point ?? '', latitude: p.latitude ?? null, longitude: p.longitude ?? null,
+    };
+  }
+
+  enregistrerPoste(): void {
+    const p = this.posteEdite;
+    if (!p) return;
+    if (!p.intitule.trim()) { this.erreur = 'Donnez un intitulé au poste.'; return; }
+    if (!p.debut || !p.fin) { this.erreur = 'Indiquez le début et la fin du poste.'; return; }
+    this.erreur = '';
+    this.envoi = true;
+    this.http.patch<Manifestation>(`${this.url}postes/${p.id}/`, {
+      intitule: p.intitule, remarque: p.remarque, places: p.places, debut: this.iso(p.debut), fin: this.iso(p.fin),
+      type_point: p.type_point || null,
+    }).subscribe({
+      next: (r) => { this.posteEdite = null; this.recevoir(r, 'Poste modifié. Les inscrits sont prévenus si les horaires ont changé.'); },
+      error: (err) => this.echec(err, 'Le poste n\'a pas pu être modifié.'),
+    });
+  }
+
+  /** Les membres actifs pas encore inscrits (ni en attente, ni pointés) sur ce poste. */
+  membresInscriptibles(m: Manifestation, p: Poste): { id: string; nom: string }[] {
+    const deja = new Set((p.inscrits ?? []).map(i => i.utilisateur));
+    return (m.membres ?? []).filter(x => !deja.has(x.id));
+  }
+
+  /** Le bureau inscrit un membre sur un poste (liste d'attente si le poste est complet). */
+  inscrireMembre(p: Poste): void {
+    const id = this.membreChoisi[p.id];
+    if (!id) return;
+    const nom = this.choisie?.membres?.find(x => x.id === id)?.nom ?? 'Le membre';
+    this.erreur = '';
+    this.envoi = true;
+    this.http.post<Manifestation>(`${this.url}postes/${p.id}/`, { geste: 'inscrire', utilisateur: id }).subscribe({
+      next: (r) => {
+        delete this.membreChoisi[p.id];
+        const statut = r.postes?.find(x => x.id === p.id)?.inscrits?.find(i => i.utilisateur === id)?.statut;
+        this.recevoir(r, statut === 'LISTE_ATTENTE' ? `${nom} : poste complet, inscrit en liste d'attente. Il est prévenu.`
+          : `${nom} est inscrit sur le poste. Il est prévenu.`);
+      },
+      error: (err) => this.echec(err, 'L\'inscription n\'a pas pu être enregistrée.'),
+    });
+  }
+
+  /** Le bureau désinscrit un membre ; le premier de la liste d'attente prend sa place. */
+  desinscrire(p: Poste, inscrit: InscritPoste): void {
+    if (!confirm(`Désinscrire ${inscrit.nom} du poste « ${p.intitule} » ? Il en sera prévenu.`)) return;
+    this.erreur = '';
+    this.envoi = true;
+    this.http.post<Manifestation>(`${this.url}postes/${p.id}/`, { geste: 'desister', utilisateur: inscrit.utilisateur }).subscribe({
+      next: (r) => this.recevoir(r, `${inscrit.nom} est désinscrit du poste.`),
+      error: (err) => this.echec(err, 'La désinscription n\'a pas pu être enregistrée.'),
     });
   }
 

@@ -181,6 +181,7 @@
     <button type="button" [class.actif]="onglet === 'depots'" (click)="ouvrirOnglet('depots')">Dépôts ({{ depots.length }})</button>
     <button type="button" [class.actif]="onglet === 'commandes'" (click)="ouvrirOnglet('commandes')">Commandes et factures</button>
     <button type="button" [class.actif]="onglet === 'prets'" (click)="ouvrirOnglet('prets')">Prêts de matériel</button>
+    <button type="button" [class.actif]="onglet === 'tiers'" (click)="ouvrirOnglet('tiers')">Fournisseurs et partenaires</button>
     <button type="button" [class.actif]="onglet === 'reservations'" (click)="ouvrirOnglet('reservations')">Où en a-t-on ? Réserver</button>
     <button type="button" [class.actif]="onglet === 'dotations'" (click)="ouvrirOnglet('dotations')">Dotations types</button>
     <button type="button" [class.actif]="onglet === 'appareils'" (click)="ouvrirOnglet('appareils')">Appareils</button>
@@ -260,6 +261,7 @@
 
   @if (onglet === 'commandes') { <app-stocks-commandes [etat]="etat" (stockChange)="charger()"></app-stocks-commandes> }
   @if (onglet === 'prets') { <app-stocks-prets [etat]="etat" (stockChange)="charger()"></app-stocks-prets> }
+  @if (onglet === 'tiers') { <app-stocks-tiers></app-stocks-tiers> }
   @if (onglet === 'reservations' || onglet === 'dotations' || onglet === 'appareils') {
     <app-stocks-logistique [vue]="onglet" [etat]="etat" (stockChange)="charger()"></app-stocks-logistique>
   }

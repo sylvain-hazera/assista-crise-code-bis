@@ -263,7 +263,8 @@
                   <td>{{ p.intitule }}@if (p.type_point_libelle) { <br><span class="type-point">{{ p.type_point_libelle }}</span> }
                     @if (p.remarque) { <br><span class="note">{{ p.remarque }}</span> }
                     @if (p.latitude != null) { <br><a class="lien" target="_blank" rel="noopener" [href]="'https://www.openstreetmap.org/directions?to=' + p.latitude + '%2C' + p.longitude">Itinéraire</a> }
-                    @if (m.organise) { <br><button type="button" class="lien" (click)="placerExistant(p)">{{ p.latitude != null ? 'Déplacer sur la carte' : 'Placer sur la carte' }}</button> }</td>
+                    @if (m.organise) { <br><button type="button" class="lien" (click)="placerExistant(p)">{{ p.latitude != null ? 'Déplacer sur la carte' : 'Placer sur la carte' }}</button>
+                      @if (m.statut === 'BROUILLON' || m.statut === 'PUBLIEE') { <button type="button" class="lien" (click)="modifierPoste(p)">Modifier</button> } }</td>
                   <td>{{ p.debut | date:'dd/MM HH:mm' }} – {{ p.fin | date:'HH:mm' }}</td>
                   <td class="nombre">{{ p.occupes }}/{{ p.places }}@if (p.attente) { <br><span class="note">+{{ p.attente }} en attente</span> }</td>
                   <td>
@@ -278,26 +279,61 @@
                     }
                   </td>
                 </tr>
-                @if (m.organise && p.inscrits?.length) {
+                @if (posteEdite?.id === p.id && posteEdite; as pe) {
                   <tr class="inscrits">
                     <td colspan="4">
-                      <ul>
-                        @for (i of p.inscrits; track i.id) {
-                          <li>
-                            <span>{{ i.nom }}</span>
-                            <span class="pastille" [class.inscrit]="i.statut === 'INSCRIT'" [class.present]="i.statut === 'PRESENT'">{{ libelleStatut(i.statut) }}</span>
-                            @if (commence(p.debut) && i.statut !== 'LISTE_ATTENTE') {
-                              <button type="button" class="lien" (click)="pointer(i, true)" [disabled]="i.statut === 'PRESENT'">Présent</button>
-                              <button type="button" class="lien" (click)="pointer(i, false)" [disabled]="i.statut === 'ABSENT'">Absent</button>
-                            }
-                          </li>
-                        }
-                      </ul>
+                      <div class="poste-saisie">
+                        <label>Type de point <select [(ngModel)]="pe.type_point">
+                          @for (t of liste?.types_points ?? []; track t.code) { <option [value]="t.code">{{ t.libelle }}</option> }
+                          <option value="">Sans type</option>
+                        </select></label>
+                        <label>Intitulé <input type="text" maxlength="200" [(ngModel)]="pe.intitule"></label>
+                        <label>Début <input type="datetime-local" [(ngModel)]="pe.debut"></label>
+                        <label>Fin <input type="datetime-local" [(ngModel)]="pe.fin"></label>
+                        <label>Places <input type="number" [min]="p.occupes || 1" max="500" [(ngModel)]="pe.places"></label>
+                        <label class="large">Remarque <input type="text" maxlength="2000" [(ngModel)]="pe.remarque"></label>
+                      </div>
+                      @if (p.occupes) { <p class="note">{{ p.occupes }} inscrit(s) : ils gardent leur place et sont prévenus si les horaires changent.</p> }
+                      <button type="button" class="btn-primary" [disabled]="envoi" (click)="enregistrerPoste()">Enregistrer le poste</button>
+                      <button type="button" class="lien" (click)="posteEdite = null">Annuler</button>
                     </td>
                   </tr>
                 }
-                @if (m.organise && !(p.inscrits?.length)) {
-                  <tr class="inscrits"><td colspan="4"><button type="button" class="lien" (click)="retirerPoste(p)">Retirer ce poste</button></td></tr>
+                @if (m.organise) {
+                  <tr class="inscrits">
+                    <td colspan="4">
+                      @if (p.inscrits?.length) {
+                        <ul>
+                          @for (i of p.inscrits; track i.id) {
+                            <li>
+                              <span>{{ i.nom }}</span>
+                              <span class="pastille" [class.inscrit]="i.statut === 'INSCRIT'" [class.present]="i.statut === 'PRESENT'">{{ libelleStatut(i.statut) }}</span>
+                              @if (commence(p.debut) && i.statut !== 'LISTE_ATTENTE') {
+                                <button type="button" class="lien" (click)="pointer(i, true)" [disabled]="i.statut === 'PRESENT'">Présent</button>
+                                <button type="button" class="lien" (click)="pointer(i, false)" [disabled]="i.statut === 'ABSENT'">Absent</button>
+                              }
+                              @if (i.statut === 'INSCRIT' || i.statut === 'LISTE_ATTENTE') {
+                                <button type="button" class="lien danger" [disabled]="envoi" (click)="desinscrire(p, i)">Désinscrire</button>
+                              }
+                            </li>
+                          }
+                        </ul>
+                      } @else {
+                        <button type="button" class="lien" (click)="retirerPoste(p)">Retirer ce poste</button>
+                      }
+                      @if (m.statut === 'PUBLIEE' && !commence(p.fin) && membresInscriptibles(m, p).length) {
+                        <div class="inscrire-membre">
+                          <label>Inscrire un membre
+                            <select [(ngModel)]="membreChoisi[p.id]" [attr.aria-label]="'Membre à inscrire sur ' + p.intitule">
+                              <option [ngValue]="undefined">Choisir…</option>
+                              @for (x of membresInscriptibles(m, p); track x.id) { <option [value]="x.id">{{ x.nom }}</option> }
+                            </select></label>
+                          <button type="button" class="btn-secondary" [disabled]="envoi || !membreChoisi[p.id]" (click)="inscrireMembre(p)">
+                            {{ p.occupes >= p.places ? 'Inscrire en liste d\'attente' : 'Inscrire' }}</button>
+                        </div>
+                      }
+                    </td>
+                  </tr>
                 }
               }
             </tbody>

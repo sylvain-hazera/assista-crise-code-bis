@@ -182,6 +182,10 @@ export class MembresAssociationComponent implements OnInit {
   membreSelectionne: string | null = null;
   nouvelleQualification = { qualification: '', date_obtention: '', date_expiration: '',
                             organisme: '' };
+  /** Id du titre en cours de correction, ou null pour une saisie nouvelle. Le même
+   * formulaire sert aux deux : corriger une date ne doit pas obliger à supprimer le titre
+   * puis à le ressaisir, ce qui ferait perdre sa pièce et sa vérification. */
+  qualificationEnCorrection: string | null = null;
 
   // ── Arborescence des équipes et vérification des justificatifs ──────────────
   equipes: Team[] = [];
@@ -1316,15 +1320,40 @@ export class MembresAssociationComponent implements OnInit {
   }
 
   ouvrirSaisie(membre: ContactInstitution): void {
-    this.membreSelectionne = this.membreSelectionne === membre.utilisateur
-      ? null : membre.utilisateur;
+    // Un clic sur « + » pendant une correction repart sur une saisie nouvelle, il ne referme
+    // pas le formulaire.
+    const refermer = this.membreSelectionne === membre.utilisateur
+      && !this.qualificationEnCorrection;
+    this.membreSelectionne = refermer ? null : membre.utilisateur;
+    this.qualificationEnCorrection = null;
     this.nouvelleQualification = { qualification: '', date_obtention: '',
                                    date_expiration: '', organisme: '' };
+  }
+
+  /** Ouvre le formulaire de saisie sur un titre existant, pour en corriger les dates ou
+   * l'organisme. Le titre lui-même ne se change pas ici : cela passe par « Ce n'est pas
+   * le bon titre » à côté de la pièce, qui décide aussi du sort du fichier. */
+  corrigerQualification(q: QualificationMembre): void {
+    this.membreSelectionne = q.utilisateur;
+    this.qualificationEnCorrection = q.id;
+    this.nouvelleQualification = {
+      qualification: q.qualification,
+      date_obtention: q.date_obtention ?? '',
+      date_expiration: q.date_expiration ?? '',
+      organisme: q.organisme ?? '',
+    };
+  }
+
+  annulerSaisieQualification(): void {
+    this.membreSelectionne = null;
+    this.qualificationEnCorrection = null;
   }
 
   /** Préremplit l'échéance depuis la durée habituelle du titre — une proposition, pas une
    * contrainte : c'est la date portée par l'attestation réelle qui fait foi. */
   onQualificationChoisie(): void {
+    // En correction, l'échéance saisie vient de l'attestation : on ne l'écrase pas.
+    if (this.qualificationEnCorrection) { return; }
     const titre = this.catalogue.find(q => q.id === this.nouvelleQualification.qualification);
     const base = this.nouvelleQualification.date_obtention;
     if (!titre?.validite_mois || !base) { return; }
@@ -1337,6 +1366,24 @@ export class MembresAssociationComponent implements OnInit {
     if (!this.membreSelectionne || !this.nouvelleQualification.qualification) { return; }
     const { qualification, date_obtention, date_expiration, organisme } =
       this.nouvelleQualification;
+    if (this.qualificationEnCorrection) {
+      this.associationService.corrigerQualification(this.qualificationEnCorrection, {
+        date_obtention: date_obtention || null,
+        date_expiration: date_expiration || null,
+        organisme: organisme || null,
+      }).subscribe({
+        next: (maj) => {
+          this.qualifications = this.qualifications.map(x => (x.id === maj.id ? maj : x));
+          this.membreSelectionne = null;
+          this.qualificationEnCorrection = null;
+          this.message = 'Titre corrigé.';
+          this.erreur = '';
+        },
+        error: (err) => this.erreur = err?.error?.detail
+          || "Impossible d'enregistrer cette correction.",
+      });
+      return;
+    }
     this.associationService.enregistrerQualification({
       utilisateur: this.membreSelectionne,
       qualification,

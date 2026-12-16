@@ -1,7 +1,8 @@
 import { ConnecteursSmtpComponent } from '../connecteurs-smtp/connecteurs-smtp.component';
 import { PcsRisquesComponent } from '../pcs-risques/pcs-risques.component';
 import { PcsAnnuaireComponent } from '../pcs-annuaire/pcs-annuaire.component';
-import { Component, OnInit } from '@angular/core';
+import { Component, OnInit, inject } from '@angular/core';
+import { ActivatedRoute } from '@angular/router';
 import { CommonModule } from '@angular/common';
 import { Router, RouterLink } from '@angular/router';
 import { FormsModule, ReactiveFormsModule, FormBuilder, FormGroup, Validators } from '@angular/forms';
@@ -209,9 +210,19 @@ export class InstitutionsComponent implements OnInit {
   readonly categoriesInterlocuteurPCS = CATEGORIES_INTERLOCUTEUR_PCS;
   readonly modesAlertePCS = MODES_ALERTE_PCS;
 
+  private route = inject(ActivatedRoute, { optional: true });
+
   ngOnInit(): void {
     this.buildForms();
     this.loadAll();
+  }
+
+  /** Ouverte sur une institution (?institution=<id>) : le bureau d'une association arrive
+   * directement sur la fiche de la sienne (16/12/2026), sans chercher dans une liste. */
+  private ouvrirDemandee(): void {
+    const id = this.route?.snapshot?.queryParamMap?.get('institution');
+    const cible = id ? this.institutions.find(i => i.id === id) : null;
+    if (cible) { this.openDetail(cible); }
   }
 
   // ── Onglet « Envois » : identifiants propres à l'institution ──────────────────────────
@@ -626,6 +637,7 @@ export class InstitutionsComponent implements OnInit {
         this.contacts = [];
         this.affectationsRoles = [];
         this.isLoading = false;
+        this.ouvrirDemandee();
       },
       error: () => {
         this.showError('Impossible de charger les données.');

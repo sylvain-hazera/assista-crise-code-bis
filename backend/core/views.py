@@ -26247,10 +26247,11 @@ class SatelliteViewSet(
             return [permissions.IsAuthenticated()]
         if self.action == 'acces_local':
             return [permissions.IsAuthenticated()]
+        # Le bureau d'une association aussi (16/12/2026) : le satellite de SES associations.
         if self.action in ('generer_jeton', 'valider', 'revoquer', 'regenerer_identifiants',
                            'mettre_a_jour', 'annuler_mise_a_jour'):
-            return [IsInstitutionalActor(), DenyInDemo()]
-        return [IsInstitutionalActor()]
+            return [IsInstitutionalActorOrBureau(), DenyInDemo()]
+        return [IsInstitutionalActorOrBureau()]
 
     def get_queryset(self):
         if self.action in ('contact', 'donnees', 'comptes', 'adresses', 'pieces', 'synchroniser', 'recuperer_identifiants',
@@ -26266,13 +26267,23 @@ class SatelliteViewSet(
         qs = super().get_queryset()
         if admin_sans_filtre(self.request, self):
             return qs
+        from .permissions import associations_du_bureau, bureau_seul
+        if bureau_seul(self.request):
+            return qs.filter(institution_id__in=associations_du_bureau(self.request.user))
         # Ses rattachements actifs ; pour un administrateur, l'institution qu'il regarde.
         mes_institutions = institutions_visibles(self.request)
         return qs.filter(institution_id__in=mes_institutions)
 
     @action(detail=False, methods=['post'], url_path='generer-jeton')
     def generer_jeton(self, request):
-        institution = _resolve_institution_or_400(request)
+        from .permissions import bureau_seul, institution_du_bureau
+        if bureau_seul(request):
+            institution = institution_du_bureau(request, request.data.get('institution'))
+            if institution is None:
+                return Response({"error": "Vous n'êtes au bureau d'aucune association : pas de satellite à enrôler."},
+                                status=status.HTTP_403_FORBIDDEN)
+        else:
+            institution = _resolve_institution_or_400(request)
         if isinstance(institution, Response):
             return institution
         profil = request.data.get('profil') or ProfilSatellite.GW

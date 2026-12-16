@@ -320,6 +320,51 @@ describe('MembresAssociationComponent', () => {
     });
   });
 
+  describe('la correction d\'un titre', () => {
+    const titre = {
+      id: 'qm1', utilisateur: 'u7', qualification: 'q1', qualification_nom: 'PSE1',
+      date_obtention: '2024-01-10', date_expiration: '2025-01-10', organisme: 'Ancien',
+      expiree: true, jours_avant_expiration: null, statut: 'VERIFIEE',
+    } as any;
+
+    it('recharge le titre dans le formulaire de saisie', () => {
+      composant.corrigerQualification(titre);
+
+      expect(composant.membreSelectionne).toBe('u7');
+      expect(composant.qualificationEnCorrection).toBe('qm1');
+      expect(composant.nouvelleQualification.date_expiration).toBe('2025-01-10');
+      expect(composant.nouvelleQualification.organisme).toBe('Ancien');
+    });
+
+    it('n\'écrase pas l\'échéance saisie en changeant la date d\'obtention', () => {
+      composant.catalogue = [{ id: 'q1', nom: 'PSE1', validite_mois: 12, actif: true }];
+      composant.corrigerQualification(titre);
+      composant.nouvelleQualification.date_obtention = '2026-03-15';
+
+      composant.onQualificationChoisie();
+
+      expect(composant.nouvelleQualification.date_expiration).toBe('2025-01-10');
+    });
+
+    it('enregistre par PATCH et remplace la ligne', () => {
+      composant.qualifications = [titre];
+      composant.corrigerQualification(titre);
+      composant.nouvelleQualification.date_expiration = '2027-01-10';
+
+      composant.enregistrerQualification();
+
+      const req = http.expectOne(r => r.method === 'PATCH'
+        && r.url.endsWith('/qualifications-membres/qm1/'));
+      expect(req.request.body).toEqual({
+        date_obtention: '2024-01-10', date_expiration: '2027-01-10', organisme: 'Ancien',
+      });
+      req.flush({ ...titre, date_expiration: '2027-01-10', expiree: false });
+
+      expect(composant.qualifications[0].date_expiration).toBe('2027-01-10');
+      expect(composant.qualificationEnCorrection).toBeNull();
+    });
+  });
+
   describe('l\'en-tête de la grille', () => {
     it('abrège le jour de la semaine et le numéro', () => {
       // Quinze colonnes n'ont pas la place d'une date complète, et « me 28 » se lit mieux que

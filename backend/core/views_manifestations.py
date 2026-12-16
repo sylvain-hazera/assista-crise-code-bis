@@ -95,6 +95,9 @@ def _en_dict(m, utilisateur, detail=False) -> dict:
                          for p in m.partages.select_related("mairie").prefetch_related("lignes")]
         d["consignes"] = m.consignes
         d["postes"] = [_poste_en_dict(p, utilisateur, bureau) for p in postes]
+        if bureau:
+            # Les membres actifs que le bureau peut inscrire lui-même sur un poste (16/12/2026).
+            d["membres"] = sorted(({"id": str(u.id), "nom": _nom(u)} for u in mf._membres(m)), key=lambda x: x["nom"].lower())
         # Où l'application peut poser un marqueur (28/11/2026) : autour de ces points.
         from . import zones_marqueurs
         d["zone_points"] = [[round(la, 5), round(lo, 5)] for la, lo in zones_marqueurs.points_de_manifestation(m)]
@@ -163,6 +166,11 @@ def _poste(m, donnees, poste=None):
             poste.places = max(1, min(500, int(donnees["places"])))
         except (TypeError, ValueError):
             raise ValidationError({"detail": "Nombre de places : un entier est attendu."})
+        if not nouveau:
+            deja = mf.occupes(poste)
+            if poste.places < deja:
+                raise ValidationError({"detail": f"{deja} bénévoles sont déjà inscrits sur ce poste : gardez au moins "
+                                                 f"{deja} places, ou désinscrivez d'abord quelqu'un."})
     if "type_point" in donnees:
         from .models import PointType
         code = str(donnees.get("type_point") or "")
@@ -324,7 +332,8 @@ class PostesView(APIView):
 
 
 class PosteView(APIView):
-    """PATCH / DELETE d'un poste (bureau) ; POST {geste: inscrire | desister} (membre)."""
+    """PATCH / DELETE d'un poste (bureau) ; POST {geste: inscrire | desister} (membre pour
+    lui-même, ou bureau pour un membre avec `utilisateur`)."""
     permission_classes = [IsAuthenticated]
 
     def _poste(self, request, pid):
@@ -335,8 +344,10 @@ class PosteView(APIView):
     def patch(self, request, pid):
         poste = self._poste(request, pid)
         _exiger_bureau(request, poste.manifestation.institution_id)
+        avant = (poste.debut, poste.fin)
         _poste(poste.manifestation, request.data, poste)
         mf.monter_la_liste(poste)
+        mf.poste_modifie(poste, avant)
         return Response(_en_dict(poste.manifestation, request.user, detail=True))
 
     def delete(self, request, pid):
@@ -350,15 +361,31 @@ class PosteView(APIView):
 
     def post(self, request, pid):
         poste = self._poste(request, pid)
+        personne = request.user
+        if request.data.get("utilisateur") and str(request.data["utilisateur"]) != str(request.user.id):
+            # Le bureau inscrit ou désinscrit un membre (16/12/2026).
+            _exiger_bureau(request, poste.manifestation.institution_id)
+            import uuid
+
+            from django.contrib.auth import get_user_model
+            try:
+                personne = get_user_model().objects.filter(id=uuid.UUID(str(request.data["utilisateur"]))).first()
+            except ValueError:
+                personne = None
+            if personne is None:
+                raise ValidationError({"detail": "Membre introuvable."})
         try:
             if request.data.get("geste") == "inscrire":
-                mf.inscrire(poste, request.user)
+                mf.inscrire(poste, personne, par=request.user)
             elif request.data.get("geste") == "desister":
-                mf.desister(poste, request.user)
+                mf.desister(poste, personne, par=request.user)
             else:
                 raise ValidationError({"detail": "Geste inconnu."})
         except mf.ErreurManifestation as erreur:
             raise ValidationError({"detail": str(erreur)})
+        if personne != request.user:
+            audit_log(request=request, action_code="MODIFICATION", objet_type="PosteManifestation", objet_id=poste.id,
+                      commentaire=f"Bureau : {request.data.get('geste')} d'un membre")
         return Response(_en_dict(poste.manifestation, request.user, detail=True))
 
 

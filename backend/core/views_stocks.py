@@ -22,34 +22,19 @@ from .perimetre_admin import institution_regardee as _institution_regardee, inst
 from .permissions import INSTITUTIONAL_TYPES, IsInstitutionalActor, IsInstitutionalActorOrBureau, _peut_gerer_stock_point, get_active_environment, get_effective_role
 
 
-def _bureau_seul(request) -> bool:
-    """Un membre du bureau d'une association sans compte institutionnel (16/12/2026) : il tient
-    le stock de SES associations (bureau), et de rien d'autre."""
-    from .permissions import est_bureau_association
-    return get_effective_role(request) not in INSTITUTIONAL_TYPES and est_bureau_association(request.user)
-
-
-def _associations_du_bureau(request) -> list:
-    from .institution_attachment import filtre_associatif
-    from .models import ContactInstitution
-    return list(ContactInstitution.objects.filter(
-        filtre_associatif(), utilisateur=request.user, actif=True, membre_bureau=True, institution__actif=True,
-    ).values_list("institution_id", flat=True))
-
-
 def institution_regardee(request):
-    if _bureau_seul(request):
-        ids = _associations_du_bureau(request)
-        propre = getattr(request.user, "institution_id", None)
-        choisie = propre if propre in ids else (ids[0] if ids else None)
-        from .models import Institution
-        return Institution.objects.filter(pk=choisie).first() if choisie else None
+    """Le bureau d'une association sur compte simple tient le stock de SES associations
+    (16/12/2026), et de rien d'autre ; les autres, comme partout."""
+    from .permissions import bureau_seul, institution_du_bureau
+    if bureau_seul(request):
+        return institution_du_bureau(request)
     return _institution_regardee(request)
 
 
 def institutions_visibles(request):
-    if _bureau_seul(request):
-        return _associations_du_bureau(request)
+    from .permissions import associations_du_bureau, bureau_seul
+    if bureau_seul(request):
+        return associations_du_bureau(request.user)
     return _institutions_visibles(request)
 
 
@@ -532,6 +517,13 @@ class TiersStockViewSet(_StockViewSet):
         tiers = serializer.save(institution=_institution_ou_refus(self.request), environment=get_active_environment(self.request))
         audit_log(request=self.request, action_code="CREATION", objet_type="TiersStock", objet_id=tiers.id,
                   commentaire="Tiers de stock créé")
+
+    def perform_update(self, serializer):
+        # Correction ou mise à l'écart (« plus utilisé ») : tracé comme la création. Le nom est
+        # chiffré, il ne figure donc pas dans le journal.
+        tiers = serializer.save()
+        audit_log(request=self.request, action_code="MODIFICATION", objet_type="TiersStock", objet_id=tiers.id,
+                  commentaire="Tiers de stock modifié" + ("" if tiers.actif else " (plus utilisé)"))
 
 
 def _du_stock(request, modele, identifiant, champ="institution_id"):

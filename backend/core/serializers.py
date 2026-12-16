@@ -4265,6 +4265,13 @@ class QualificationMembreSerializer(serializers.ModelSerializer):
             "justificatif": {"write_only": True, "required": False},
         }
 
+    def update(self, instance, validated_data):
+        # Corriger un titre (16/12/2026) touche ses dates et son organisme, jamais la personne
+        # ni le titre lui-même : changer de titre passe par `requalifier` et ses contrôles.
+        validated_data.pop("utilisateur", None)
+        validated_data.pop("qualification", None)
+        return super().update(instance, validated_data)
+
     def get_verifie_par_nom(self, obj):
         if not obj.verifie_par:
             return None

@@ -144,7 +144,8 @@ class TestQuiPeutCreerUneInstitution:
         membre = _membre(create_user, association, "DEPLACEUR")
         fille = Institution.objects.create(
             nom="Fille à déplacer", type=type_aasc, institution_parente=association)
-        ContactInstitution.objects.create(institution=fille, utilisateur=membre, actif=True)
+        # Au bureau : depuis le 16/12/2026, seul le bureau modifie la fiche d'une association.
+        ContactInstitution.objects.create(institution=fille, utilisateur=membre, actif=True, membre_bureau=True)
 
         reponse = _client(membre).patch(
             reverse("institution-detail", args=[str(fille.id)]),

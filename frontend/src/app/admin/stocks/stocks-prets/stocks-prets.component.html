@@ -20,7 +20,7 @@
         <label class="large">{{ n.sens === 'CONSENTI' ? 'À qui' : 'Qui nous le prête' }} <span class="obligatoire">*</span>
           <select name="tiers" [(ngModel)]="n.tiers">
             <option value="">— Choisir —</option>
-            @for (t of tiers; track t.id) { <option [value]="t.id">{{ t.nom }} ({{ typesTiers[t.type] }})</option> }
+            @for (t of tiersActifs; track t.id) { <option [value]="t.id">{{ t.nom }} ({{ typesTiers[t.type] }})</option> }
           </select>
           @if (!nouveauTiers) { <button type="button" class="lien" (click)="nouveauTiers = { nom: '', type: 'PARTICULIER', telephone: '', email: '' }">Ajouter une personne ou une entreprise</button> }
         </label>

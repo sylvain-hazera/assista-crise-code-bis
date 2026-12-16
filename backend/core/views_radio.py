@@ -8,13 +8,17 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .permissions import DenyInDemo, IsInstitutionalActor, get_effective_role
+from .permissions import DenyInDemo, IsInstitutionalActor, IsInstitutionalActorOrBureau, get_effective_role
 
 
 def _gere(request, institution):
     from .creation_institution import gere_institution
     from .models import UserRole
+    from .permissions import associations_du_bureau, bureau_seul
 
+    if bureau_seul(request):
+        # Le bureau d'une association sur compte simple (16/12/2026) : ses associations seules.
+        return institution.id in associations_du_bureau(request.user)
     return gere_institution(request.user, institution, get_effective_role(request) == UserRole.ADMINISTRATOR)
 
 
@@ -22,7 +26,7 @@ class PlanEmplacementsView(APIView):
     """GET : le plan des deux protocoles et les canaux de la structure qu'on peut y mettre.
     PUT {protocole, emplacements: {rôle: n}, supplementaires: [{libelle, emplacement, canal}]}."""
 
-    permission_classes = [IsInstitutionalActor, DenyInDemo]
+    permission_classes = [IsInstitutionalActorOrBureau, DenyInDemo]   # bureau d association : voir _gere
 
     def _institution(self, request, institution_id):
         from .models import Institution

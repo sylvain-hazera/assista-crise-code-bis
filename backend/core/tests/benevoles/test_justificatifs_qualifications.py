@@ -377,3 +377,49 @@ class TestNotificationEtCompteur:
         _client(benevole).post(URL, {"qualification": str(psc1.id)}, format='multipart')
 
         assert _client(chef).get(f"{URL}a-verifier/").data['total'] == 0
+
+
+@pytest.mark.django_db
+class TestCorrectionDuTitre:
+    """Corriger une date ou un organisme saisis de travers (16/12/2026).
+
+    L'écran ne proposait que d'ajouter ou de retirer : corriger une date d'expiration obligeait
+    à supprimer le titre puis à le ressaisir, en perdant au passage sa pièce et sa vérification.
+    La correction passe par le PATCH existant, avec le même droit que la saisie."""
+
+    @pytest.fixture
+    def contexte(self, create_user, asso, psc1):
+        benevole = _membre(create_user, 'titu8', asso)
+        bureau = _membre(create_user, 'bureau8', asso, bureau=True, type_compte='SECOURS')
+        reponse = _client(bureau).post(URL, {
+            "utilisateur": str(benevole.id), "qualification": str(psc1.id),
+            "date_obtention": "2024-01-10", "date_expiration": "2025-01-10",
+        }, format='json')
+        assert reponse.status_code == 201, reponse.data
+        return QualificationMembre.objects.get(), bureau
+
+    def test_le_bureau_corrige_une_date(self, contexte):
+        titre, bureau = contexte
+        reponse = _client(bureau).patch(f"{URL}{titre.id}/", {
+            "date_expiration": "2027-01-10", "organisme": "Croix de test",
+        }, format='json')
+
+        assert reponse.status_code == 200, reponse.data
+        titre.refresh_from_db()
+        assert str(titre.date_expiration) == "2027-01-10"
+        assert titre.organisme == "Croix de test"
+
+    def test_un_membre_d_une_AUTRE_association_est_refuse(self, contexte, create_user):
+        titre, _ = contexte
+        itype, _ = InstitutionType.objects.get_or_create(
+            code='AASC_JUST', defaults={'libelle': 'Association'})
+        autre = Institution.objects.create(nom="Autre association", type=itype)
+        etranger = _membre(create_user, 'etranger8', autre)
+
+        reponse = _client(etranger).patch(f"{URL}{titre.id}/", {
+            "date_expiration": "2030-01-01",
+        }, format='json')
+
+        assert reponse.status_code in (403, 404)
+        titre.refresh_from_db()
+        assert str(titre.date_expiration) == "2025-01-10"

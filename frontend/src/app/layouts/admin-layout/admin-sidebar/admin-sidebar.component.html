@@ -18,10 +18,10 @@
       [routerLink]="item.route"
       routerLinkActive="active"
       class="nav-item"
-      [title]="item.label"
+      [title]="libelle(item)"
       (click)="navigation.emit()">
       <span class="material-icons">{{ item.icon }}</span>
-      <span class="nav-label">{{ item.label }}</span>
+      <span class="nav-label">{{ libelle(item) }}</span>
           @if (compteurDe(item) > 0) {
             <span class="pastille" [attr.aria-label]="compteurDe(item) + ' en attente'">{{ compteurDe(item) > 99 ? '99+' : compteurDe(item) }}</span>
           }
@@ -36,10 +36,10 @@
           [routerLink]="item.route"
           routerLinkActive="active"
           class="nav-item"
-          [title]="item.label"
+          [title]="libelle(item)"
           (click)="navigation.emit()">
           <span class="material-icons">{{ item.icon }}</span>
-          <span class="nav-label">{{ item.label }}</span>
+          <span class="nav-label">{{ libelle(item) }}</span>
           @if (compteurDe(item) > 0) {
             <span class="pastille" [attr.aria-label]="compteurDe(item) + ' en attente'">{{ compteurDe(item) > 99 ? '99+' : compteurDe(item) }}</span>
           }
@@ -62,10 +62,10 @@
                   [routerLink]="item.route"
                   routerLinkActive="active"
                   class="nav-item nav-item-sous"
-                  [title]="item.label"
+                  [title]="libelle(item)"
                   (click)="navigation.emit()">
                   <span class="material-icons">{{ item.icon }}</span>
-                  <span class="nav-label">{{ item.label }}</span>
+                  <span class="nav-label">{{ libelle(item) }}</span>
           @if (compteurDe(item) > 0) {
             <span class="pastille" [attr.aria-label]="compteurDe(item) + ' en attente'">{{ compteurDe(item) > 99 ? '99+' : compteurDe(item) }}</span>
           }
@@ -90,10 +90,10 @@
                           [routerLink]="item.route"
                           routerLinkActive="active"
                           class="nav-item nav-item-sous nav-item-sous-sous"
-                          [title]="item.label"
+                          [title]="libelle(item)"
                           (click)="navigation.emit()">
                           <span class="material-icons">{{ item.icon }}</span>
-                          <span class="nav-label">{{ item.label }}</span>
+                          <span class="nav-label">{{ libelle(item) }}</span>
           @if (compteurDe(item) > 0) {
             <span class="pastille" [attr.aria-label]="compteurDe(item) + ' en attente'">{{ compteurDe(item) > 99 ? '99+' : compteurDe(item) }}</span>
           }

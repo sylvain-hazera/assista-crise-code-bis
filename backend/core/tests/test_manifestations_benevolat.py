@@ -37,7 +37,7 @@ def asso(db, create_user):
     ContactInstitution.objects.create(institution=fcba, utilisateur=lea, actif=True)
     ContactInstitution.objects.create(institution=fcba, utilisateur=max_, actif=True)
     return {"fcba": fcba, "bureau": _client(bureau), "treso": _client(tresorier), "lea": _client(lea), "max": _client(max_),
-            "intrus": _client(intrus), "lea_user": lea, "bureau_user": bureau}
+            "intrus": _client(intrus), "lea_user": lea, "bureau_user": bureau, "intrus_user": intrus}
 
 
 def _iso(dt):
@@ -116,6 +116,63 @@ class TestManifestations:
             c.execute("SELECT intitule FROM core_postemanifestation")
             (intitule,) = c.fetchone()
         assert "Course" not in titre and "Castel" not in lieu and "Gilet" not in consignes and "D936" not in intitule
+
+    def test_modifier_un_poste_previent_ses_inscrits(self, asso):
+        m = _creer(asso, places=2)
+        asso["bureau"].post(reverse("manifestation_geste", args=[m["id"]]), {"geste": "publier"}, format="json")
+        poste = m["postes"][0]
+        url = reverse("manifestation_poste", args=[poste["id"]])
+        asso["lea"].post(url, {"geste": "inscrire"}, format="json")
+        debut = timezone.now() + datetime.timedelta(days=3, hours=1)
+        reponse = asso["bureau"].patch(url, {"intitule": "Carrefour D936 nord", "places": 3, "debut": _iso(debut),
+                                             "fin": _iso(debut + datetime.timedelta(hours=2))}, format="json")
+        assert reponse.status_code == 200, reponse.data
+        d = reponse.data["postes"][0]
+        assert d["intitule"] == "Carrefour D936 nord" and d["places"] == 3 and d["occupes"] == 1
+        # L'inscription est gardée, et Léa est prévenue du nouvel horaire.
+        assert InscriptionPoste.objects.get().statut == "INSCRIT"
+        assert any("Horaires modifiés" in n.titre for n in Notification.objects.filter(utilisateur=asso["lea_user"]))
+
+    def test_moins_de_places_que_d_inscrits_refuse(self, asso):
+        m = _creer(asso, places=2)
+        asso["bureau"].post(reverse("manifestation_geste", args=[m["id"]]), {"geste": "publier"}, format="json")
+        url = reverse("manifestation_poste", args=[m["postes"][0]["id"]])
+        asso["lea"].post(url, {"geste": "inscrire"}, format="json")
+        asso["max"].post(url, {"geste": "inscrire"}, format="json")
+        reponse = asso["bureau"].patch(url, {"places": 1}, format="json")
+        assert reponse.status_code == 400 and "déjà inscrits" in reponse.data["detail"]
+        assert asso["bureau"].get(reverse("manifestation", args=[m["id"]])).data["postes"][0]["places"] == 2
+
+    def test_un_membre_ne_modifie_pas_un_poste_ni_n_inscrit_les_autres(self, asso):
+        m = _creer(asso)
+        asso["bureau"].post(reverse("manifestation_geste", args=[m["id"]]), {"geste": "publier"}, format="json")
+        url = reverse("manifestation_poste", args=[m["postes"][0]["id"]])
+        assert asso["max"].patch(url, {"places": 5}, format="json").status_code == 403
+        reponse = asso["max"].post(url, {"geste": "inscrire", "utilisateur": str(asso["lea_user"].id)}, format="json")
+        assert reponse.status_code == 403
+        assert not InscriptionPoste.objects.exists()
+
+    def test_le_bureau_inscrit_puis_desinscrit_un_membre(self, asso):
+        m = _creer(asso)
+        asso["bureau"].post(reverse("manifestation_geste", args=[m["id"]]), {"geste": "publier"}, format="json")
+        detail = asso["bureau"].get(reverse("manifestation", args=[m["id"]])).data
+        assert str(asso["lea_user"].id) in [x["id"] for x in detail["membres"]]
+        url = reverse("manifestation_poste", args=[m["postes"][0]["id"]])
+        lea = str(asso["lea_user"].id)
+        reponse = asso["bureau"].post(url, {"geste": "inscrire", "utilisateur": lea}, format="json")
+        assert reponse.status_code == 200, reponse.data
+        assert [i["utilisateur"] for i in reponse.data["postes"][0]["inscrits"]] == [lea]
+        assert InscriptionPoste.objects.get(utilisateur=asso["lea_user"]).statut == "INSCRIT"
+        # Pas de doublon.
+        assert asso["bureau"].post(url, {"geste": "inscrire", "utilisateur": lea}, format="json").status_code == 400
+        reponse = asso["bureau"].post(url, {"geste": "desister", "utilisateur": lea}, format="json")
+        assert reponse.status_code == 200, reponse.data
+        assert InscriptionPoste.objects.get(utilisateur=asso["lea_user"]).statut == "DESISTE"
+        titres = [n.titre for n in Notification.objects.filter(utilisateur=asso["lea_user"])]
+        assert any("Inscrit par le bureau" in t for t in titres) and any("Désinscrit par le bureau" in t for t in titres)
+        # Le bureau n'inscrit pas une personne étrangère à l'association.
+        intrus = asso["intrus_user"]   # pas de recherche par nom d'utilisateur : la colonne est chiffrée
+        assert asso["bureau"].post(url, {"geste": "inscrire", "utilisateur": str(intrus.id)}, format="json").status_code == 400
 
 
 def _ligne_validee(asso, km="120", vehicule="VOITURE", heures=5):

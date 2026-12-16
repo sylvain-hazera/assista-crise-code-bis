@@ -15,8 +15,9 @@ import { Gs1, formesDuGtin, lireGs1 } from '../../shared/utils/gs1';
 import { StocksCommandesComponent } from './stocks-commandes/stocks-commandes.component';
 import { StocksPretsComponent } from './stocks-prets/stocks-prets.component';
 import { StocksLogistiqueComponent } from './stocks-logistique/stocks-logistique.component';
+import { StocksTiersComponent } from './stocks-tiers/stocks-tiers.component';
 
-type Onglet = 'etat' | 'journal' | 'depots' | 'commandes' | 'prets' | 'reservations' | 'dotations' | 'appareils';
+type Onglet = 'etat' | 'journal' | 'depots' | 'commandes' | 'prets' | 'tiers' | 'reservations' | 'dotations' | 'appareils';
 
 /**
  * Gestion des stocks de l'institution : ce qu'elle possède, où, combien, et ce qui en est sorti.
@@ -28,7 +29,7 @@ type Onglet = 'etat' | 'journal' | 'depots' | 'commandes' | 'prets' | 'reservati
 @Component({
   selector: 'app-stocks',
   standalone: true,
-  imports: [CommonModule, FormsModule, StocksCommandesComponent, StocksPretsComponent, StocksLogistiqueComponent],
+  imports: [CommonModule, FormsModule, StocksCommandesComponent, StocksPretsComponent, StocksLogistiqueComponent, StocksTiersComponent],
   templateUrl: './stocks.component.html',
   styleUrl: './stocks.component.scss',
 })
@@ -74,7 +75,7 @@ export class StocksComponent implements OnInit {
   ngOnInit(): void {
     // Ouvert depuis une autre page sur le bon onglet (?onglet=appareils) : pas de détour par le menu.
     const onglet = this.route?.snapshot?.queryParamMap?.get('onglet') as Onglet | null;
-    if (onglet && ['etat', 'journal', 'depots', 'commandes', 'prets', 'reservations', 'dotations', 'appareils'].includes(onglet)) {
+    if (onglet && ['etat', 'journal', 'depots', 'commandes', 'prets', 'tiers', 'reservations', 'dotations', 'appareils'].includes(onglet)) {
       this.onglet = onglet;
     }
     this.charger();

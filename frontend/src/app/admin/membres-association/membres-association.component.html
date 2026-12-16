@@ -82,6 +82,12 @@
               (click)="ouvrirOnglet('etendue')">
         <span class="material-icons">my_location</span> Étendue d'intervention
       </button>
+      @if (estBureau && institutionChoisie) {
+        <!-- La fiche (coordonnées, envois) vit sur la page Institutions : un lien, pas un détour par le menu. -->
+        <a routerLink="/admin/institutions" [queryParams]="{ institution: institutionChoisie }">
+          <span class="material-icons">apartment</span> Fiche de l'association
+        </a>
+      }
     </nav>
 
     <!-- ══ Étendue d'intervention (15/12/2026, venue de la page Bénévolat) ══ -->
@@ -196,6 +202,11 @@
                         — {{ q.jours_avant_expiration }} j
                       }
                     }
+                    <button type="button" class="retirer" (click)="corrigerQualification(q)"
+                            title="Corriger les dates ou l'organisme"
+                            aria-label="Corriger ce titre">
+                      <span class="material-icons">edit</span>
+                    </button>
                     <button type="button" class="retirer" (click)="supprimerQualification(q)"
                             title="Retirer ce titre">×</button>
                   </span>
@@ -216,7 +227,8 @@
                     <label>
                       Titre
                       <select [(ngModel)]="nouvelleQualification.qualification"
-                              (ngModelChange)="onQualificationChoisie()" name="q-titre">
+                              (ngModelChange)="onQualificationChoisie()" name="q-titre"
+                              [disabled]="!!qualificationEnCorrection">
                         <option value="">— Choisir —</option>
                         @for (q of catalogue; track q.id) {
                           <option [ngValue]="q.id">{{ q.nom }}</option>
@@ -240,12 +252,24 @@
                     </label>
                     <button type="button" class="btn-primary sm"
                             [disabled]="!nouvelleQualification.qualification"
-                            (click)="enregistrerQualification()">Enregistrer</button>
+                            (click)="enregistrerQualification()">
+                      {{ qualificationEnCorrection ? 'Enregistrer la correction' : 'Enregistrer' }}
+                    </button>
+                    <button type="button" class="btn-secondary sm"
+                            (click)="annulerSaisieQualification()">Annuler</button>
                   </div>
-                  <p class="page-hint">
-                    L'échéance est préremplie depuis la durée habituelle du titre, à titre de
-                    proposition : c'est la date portée par l'attestation réelle qui fait foi.
-                  </p>
+                  @if (qualificationEnCorrection) {
+                    <p class="page-hint">
+                      Correction de {{ nomQualification(nouvelleQualification.qualification) }} :
+                      seules les dates et l'organisme se modifient ici. Si ce n'est pas le bon
+                      titre, retirez-le et saisissez le bon.
+                    </p>
+                  } @else {
+                    <p class="page-hint">
+                      L'échéance est préremplie depuis la durée habituelle du titre, à titre de
+                      proposition : c'est la date portée par l'attestation réelle qui fait foi.
+                    </p>
+                  }
                 </td>
               </tr>
             }

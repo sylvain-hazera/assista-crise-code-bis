@@ -133,7 +133,10 @@ export class PlanEmplacementsComponent implements OnInit {
   private auth = inject(AuthService);
 
   readonly roles = ROLES;
-  readonly institutionId = this.auth.getCurrentUser()?.institution_id ?? null;
+  // ?institution= : le bureau d'une association ouvre le plan de la sienne (16/12/2026), même
+  // quand son compte est rattaché ailleurs ; le serveur vérifie qu'il en est au bureau.
+  readonly institutionId = new URLSearchParams(location.search).get('institution')
+    ?? this.auth.getCurrentUser()?.institution_id ?? null;
   readonly plans = signal<PlanProtocole[]>([]);
   readonly chargement = signal(true);
   readonly enregistrement = signal<string | null>(null);

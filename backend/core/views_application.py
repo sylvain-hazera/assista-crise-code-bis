@@ -268,8 +268,19 @@ def _revoquer_sessions(utilisateur):
 
 def _appareils_de_la_collectivite(request):
     from .models import AppareilMobile
+    from .permissions import bureau_seul, institution_du_bureau
     from .views_pcs import _institution
 
+    if bureau_seul(request):
+        # Le bureau d'une association (16/12/2026) : les téléphones et tablettes de SES membres.
+        institution = institution_du_bureau(request)
+        if institution is None:
+            from rest_framework.exceptions import PermissionDenied
+            raise PermissionDenied("Vous n'êtes au bureau d'aucune association.")
+        return institution, AppareilMobile.objects.filter(
+            utilisateur__institutions__institution=institution,
+            utilisateur__institutions__actif=True,
+        ).distinct().select_related("utilisateur", "perdu_par")
     institution = _institution(request)
     return institution, AppareilMobile.objects.filter(utilisateur__institution=institution).select_related("utilisateur", "perdu_par")
 
@@ -312,8 +323,8 @@ class AppareilsCollectiviteView(APIView):
     remplacée ou muette depuis 30 jours ne l'est plus (05/12/2026)."""
 
     def get_permissions(self):
-        from .permissions import IsInstitutionalActor
-        return [IsInstitutionalActor()]
+        from .permissions import IsInstitutionalActorOrBureau
+        return [IsInstitutionalActorOrBureau()]   # le bureau d'une association aussi (16/12/2026)
 
     def get(self, request):
         from . import coffre_collectivite
@@ -359,8 +370,8 @@ class AppareilCollectiviteView(APIView):
     contact, et il ne reçoit plus de notifications d'ici là."""
 
     def get_permissions(self):
-        from .permissions import IsInstitutionalActor
-        return [IsInstitutionalActor()]
+        from .permissions import IsInstitutionalActorOrBureau
+        return [IsInstitutionalActorOrBureau()]   # le bureau d'une association aussi (16/12/2026)
 
     def delete(self, request, pk):
         from django.shortcuts import get_object_or_404
@@ -385,8 +396,8 @@ class AppareilPerduView(APIView):
     Tracé à la main courante ; les sessions du titulaire sont révoquées."""
 
     def get_permissions(self):
-        from .permissions import IsInstitutionalActor
-        return [IsInstitutionalActor()]
+        from .permissions import IsInstitutionalActorOrBureau
+        return [IsInstitutionalActorOrBureau()]   # le bureau d'une association aussi (16/12/2026)
 
     def _appareil(self, request, pk):
         from django.shortcuts import get_object_or_404

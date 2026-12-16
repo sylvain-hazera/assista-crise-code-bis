@@ -207,11 +207,17 @@ class IsInstitutionMemberOrAdministrator(BasePermission):
         if get_effective_role(request) == UserRole.ADMINISTRATOR:
             return True
         from .delegation_gestion import est_delegue
+        from .institution_attachment import est_type_associatif
         from .models import ContactInstitution
-        return ContactInstitution.objects.filter(
+        contacts = ContactInstitution.objects.filter(
             institution=obj, utilisateur=request.user, actif=True,
             environment=get_active_environment(request),
-        ).exists() or est_delegue(request.user, obj)
+        )
+        # Une association est gouvernée par son bureau (16/12/2026) : un simple bénévole ne
+        # modifie pas sa fiche, ses coordonnées ni ses réglages.
+        if est_type_associatif(getattr(getattr(obj, "type", None), "code", None)):
+            contacts = contacts.filter(membre_bureau=True)
+        return contacts.exists() or est_delegue(request.user, obj)
 
 
 class IsSelfOrInstitutional(BasePermission):
@@ -651,6 +657,39 @@ def est_bureau_association(user) -> bool:
     return ContactInstitution.objects.filter(
         filtre_associatif(), utilisateur=user, actif=True, membre_bureau=True, institution__actif=True,
     ).exists()
+
+
+def associations_du_bureau(user) -> list:
+    """Identifiants des associations actives dont `user` est au bureau."""
+    if not getattr(user, "is_authenticated", False):
+        return []
+    from .institution_attachment import filtre_associatif
+    from .models import ContactInstitution
+    return list(ContactInstitution.objects.filter(
+        filtre_associatif(), utilisateur=user, actif=True, membre_bureau=True, institution__actif=True,
+    ).values_list("institution_id", flat=True))
+
+
+def bureau_seul(request) -> bool:
+    """Un membre du bureau d'une association SANS rôle institutionnel (16/12/2026) : il gère
+    ses associations, et rien d'autre. Chaque vue ouverte au bureau réduit alors son périmètre
+    à `associations_du_bureau` -- jamais à toutes les institutions dont il est simple membre."""
+    return (getattr(request.user, "is_authenticated", False)
+            and get_effective_role(request) not in INSTITUTIONAL_TYPES
+            and est_bureau_association(request.user))
+
+
+def institution_du_bureau(request, demandee=None):
+    """L'association pour laquelle un bureau sur compte simple agit : celle demandée si elle
+    en est, sinon la sienne (`User.institution`) si elle en est, sinon la première."""
+    from .models import Institution
+    ids = associations_du_bureau(request.user)
+    if demandee:
+        choisie = next((i for i in ids if str(i) == str(demandee)), None)
+    else:
+        propre = getattr(request.user, "institution_id", None)
+        choisie = propre if propre in ids else (ids[0] if ids else None)
+    return Institution.objects.filter(pk=choisie).first() if choisie else None
 
 
 class IsInstitutionalActorOrBureau(BasePermission):

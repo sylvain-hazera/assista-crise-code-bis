@@ -173,6 +173,13 @@ export class AssociationService {
     return this.http.post<QualificationMembre>(`${this.qualificationsMembres}/`, data);
   }
 
+  /** PATCH des dates et de l'organisme d'un titre existant. Le titre lui-même passe par
+   * `requalifierPiece`, et le statut ne se pose jamais ainsi (refusé côté serveur). */
+  corrigerQualification(id: string, data: Partial<QualificationMembre>)
+      : Observable<QualificationMembre> {
+    return this.http.patch<QualificationMembre>(`${this.qualificationsMembres}/${id}/`, data);
+  }
+
   supprimerQualification(id: string): Observable<void> {
     return this.http.delete<void>(`${this.qualificationsMembres}/${id}/`);
   }

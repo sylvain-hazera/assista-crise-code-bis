@@ -1,0 +1,60 @@
+<div class="stocks-page sous-page">
+  <p class="note">Les fournisseurs, donateurs, prêteurs et emprunteurs avec qui l'association échange du matériel. Ils
+    s'ajoutent au fil des commandes et des prêts ; corrigez ici leurs coordonnées, ou décochez « Encore utilisé » pour ne
+    plus les proposer. Les commandes et prêts passés gardent leur nom.</p>
+
+  @if (erreur) { <p class="message erreur" role="alert">{{ erreur }}</p> }
+  @if (message) { <p class="message" role="status">{{ message }}</p> }
+
+  @if (fiche; as f) {
+    <form class="fiche" (ngSubmit)="enregistrer()">
+      <h2>{{ f.id ? 'Modifier la fiche' : 'Nouveau fournisseur ou partenaire' }}</h2>
+      <div class="ligne">
+        <label class="large">Nom <span class="obligatoire">*</span> <input type="text" name="nom" [(ngModel)]="f.nom" autocomplete="off"></label>
+        <label>Qui est-ce
+          <select name="type" [(ngModel)]="f.type">@for (type of typesTiers | keyvalue: null; track type.key) { <option [value]="type.key">{{ type.value }}</option> }</select></label>
+      </div>
+      <div class="ligne">
+        <label>Personne à contacter <input type="text" name="contact" [(ngModel)]="f.contact" autocomplete="off"></label>
+        <label>Téléphone <input type="tel" name="telephone" [(ngModel)]="f.telephone" autocomplete="off"></label>
+        <label>Courriel <input type="email" name="email" [(ngModel)]="f.email" autocomplete="off"></label>
+      </div>
+      <div class="ligne">
+        <label class="large">Adresse <input type="text" name="adresse" [(ngModel)]="f.adresse" autocomplete="off"></label>
+        <label>SIRET <input type="text" name="siret" [(ngModel)]="f.siret" autocomplete="off"></label>
+      </div>
+      <label>Notes <input type="text" name="notes" [(ngModel)]="f.notes" placeholder="Conditions, horaires de livraison, remise accordée…"></label>
+      <div class="ligne cases">
+        <label class="case"><input type="checkbox" name="est_fournisseur" [(ngModel)]="f.est_fournisseur"> On lui passe des commandes</label>
+        @if (f.id) { <label class="case"><input type="checkbox" name="actif" [(ngModel)]="f.actif"> Encore utilisé</label> }
+      </div>
+      <div class="actions">
+        <button type="submit" class="btn-primary" [disabled]="envoi || !f.nom?.trim()">Enregistrer</button>
+        <button type="button" class="btn-secondary" (click)="fiche = null">Annuler</button>
+      </div>
+    </form>
+  } @else {
+    <div class="barre">
+      <button type="button" class="btn-primary" (click)="nouveau()"><span class="material-icons">add</span> Nouveau fournisseur ou partenaire</button>
+      <span class="espace"></span>
+      @if (inactifs) {
+        <label class="case"><input type="checkbox" name="voir_inactifs" [(ngModel)]="voirInactifs"> Afficher aussi ceux qui ne sont plus utilisés ({{ inactifs }})</label>
+      }
+    </div>
+  }
+
+  <table class="liste">
+    <thead><tr><th>Nom</th><th>Contact</th><th>Téléphone</th><th>Courriel</th><th></th></tr></thead>
+    <tbody>
+      @for (t of affiches; track t.id) {
+        <tr [class.inactif]="!t.actif">
+          <td>{{ t.nom }}<small>{{ typesTiers[t.type] }}@if (t.est_fournisseur) { · fournisseur }@if (!t.actif) { · plus utilisé }</small></td>
+          <td>{{ t.contact }}</td>
+          <td>{{ t.telephone }}</td>
+          <td>{{ t.email }}</td>
+          <td class="gestes"><button type="button" class="lien" (click)="modifier(t)">modifier</button></td>
+        </tr>
+      } @empty { <tr><td colspan="5" class="note">Aucun fournisseur ni partenaire pour l'instant. Ils s'ajoutent aussi depuis une commande ou un prêt.</td></tr> }
+    </tbody>
+  </table>
+</div>

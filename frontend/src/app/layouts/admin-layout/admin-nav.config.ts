@@ -49,6 +49,8 @@ export interface NavItem {
   /** Pour une association (16/12/2026) : l'entrée se range dans « Mon association », là où
    * le bureau la cherche, au lieu de son cadre habituel. Une seule entrée, une seule route. */
   rangeeAssociation?: boolean;
+  /** Son nom quand elle est rangée dans « Mon association » (« Fiche de l'association »). */
+  libelleAssociation?: string;
   visibilite?: VisibiliteNav;
   /** Pastille : le nombre de choses qui attendent sur cette page. */
   compteur?: CompteurNav;
@@ -265,10 +267,10 @@ export const NAV_ITEMS: NavItem[] = [
   { icon: 'usb', label: 'Devenir passerelle', route: '/devenir-passerelle', groupe: 'communications', visibilite: 'tous' },
   // APK « Pilotage » (01/12/2026) : application Android de la cellule de crise, passerelle radio
   // et mode dégradé hors connexion. Jamais publique : téléchargée ici seulement.
-  { icon: 'tablet_android', label: 'Application Pilotage', route: '/admin/application-pilotage', groupe: 'communications', visibilite: 'institutionnel' },
-  { icon: 'phonelink_lock', label: 'Tablettes de pilotage', route: '/admin/tablettes-pilotage', groupe: 'communications', visibilite: 'institutionnel' },
+  { icon: 'tablet_android', label: 'Application Pilotage', route: '/admin/application-pilotage', groupe: 'communications', visibilite: 'institutionnel-ou-bureau', rangeeAssociation: true },
+  { icon: 'phonelink_lock', label: 'Tablettes de pilotage', route: '/admin/tablettes-pilotage', groupe: 'communications', visibilite: 'institutionnel-ou-bureau', rangeeAssociation: true },
   // Plan d'emplacements des radios des membres (03/12/2026) : rôles et canaux de la structure.
-  { icon: 'view_list', label: 'Canaux des radios des membres', route: '/admin/plan-emplacements', groupe: 'communications', visibilite: 'institutionnel' },
+  { icon: 'view_list', label: 'Canaux des radios des membres', route: '/admin/plan-emplacements', groupe: 'communications', visibilite: 'institutionnel-ou-bureau', rangeeAssociation: true },
   // Toute la carte du réseau radio (10/11/2026).
   { icon: 'travel_explore', label: 'Carte radio', route: '/admin/carte-radio', groupe: 'communications', visibilite: 'radio' },
   // Occupation du canal, trafic par type, nœuds, traceroutes d'une passerelle (19/11/2026).
@@ -278,7 +280,7 @@ export const NAV_ITEMS: NavItem[] = [
   // Jusqu'où porte un site (backend/core/relief_radio.py).
   { icon: 'cell_tower', label: 'Planification radio', route: '/admin/couverture-radio', groupe: 'communications', visibilite: 'radio', avance: true },
   // Boîtiers déployés sur site (satellite/README.md) : une machine, pas un poste radio.
-  { icon: 'router', label: 'Satellites', route: '/admin/satellites', groupe: 'communications' },
+  { icon: 'router', label: 'Satellites', route: '/admin/satellites', groupe: 'communications', visibilite: 'institutionnel-ou-bureau', rangeeAssociation: true },
 
   // Sous-cadre MeshCore
   { icon: 'smartphone', label: 'Passerelles MeshCore', route: '/admin/meshcore-companions', groupe: 'communications', sousGroupe: 'meshcore', visibilite: 'radio' },
@@ -297,7 +299,10 @@ export const NAV_ITEMS: NavItem[] = [
   // ── Administration : la plateforme et ses comptes ────────────────────
   // Ouvert à tout compte institutionnel : c'est là que le bureau d'une association configure
   // ses envois ; la CRÉATION est encadrée (core/creation_institution.py).
-  { icon: 'apartment', label: 'Institutions', route: '/admin/institutions', groupe: 'administration' },
+  // Le bureau d'une association, même en compte simple (16/12/2026), y tient la fiche de son
+  // association : coordonnées, envois, ce qu'elle peut apporter.
+  { icon: 'apartment', label: 'Institutions', route: '/admin/institutions', groupe: 'administration',
+    visibilite: 'institutionnel-ou-bureau', rangeeAssociation: true, libelleAssociation: "Fiche de l'association" },
   // Qui est membre de quelle institution, par la personne.
   { icon: 'switch_account', label: 'Rattachements', route: '/admin/rattachements', groupe: 'administration' },
   { icon: 'rule', label: 'Revue des droits', route: '/admin/revue-droits', groupe: 'administration', visibilite: 'revue-droits' },

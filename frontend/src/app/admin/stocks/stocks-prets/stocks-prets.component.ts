@@ -55,6 +55,9 @@ export class StocksPretsComponent implements OnInit {
     this.stocks.tiers().subscribe({ next: (t) => this.tiers = t, error: () => {} });
   }
 
+  /** Ceux qu'on propose pour un nouveau prêt : un tiers marqué « plus utilisé » dans
+   * « Fournisseurs et partenaires » reste sur les prêts passés, mais ne se choisit plus. */
+  get tiersActifs(): TiersStock[] { return this.tiers.filter(t => t.actif); }
   get affiches(): PretMateriel[] { return this.filtre === 'TOUS' ? this.prets : this.prets.filter(p => p.statut === 'EN_COURS'); }
   get enRetard(): number { return this.prets.filter(p => p.en_retard).length; }
   get depots() { return (this.etat?.depots ?? []).filter(d => d.actif && !d.point); }

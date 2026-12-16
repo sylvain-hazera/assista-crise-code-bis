@@ -23,7 +23,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .audit import audit_log
-from .permissions import IsInstitutionalActor
+from .permissions import IsInstitutionalActor, IsInstitutionalActorOrBureau
 
 DOSSIER = Path(os.environ.get("APK_PILOTAGE_DOSSIER", "/srv/apk-pilotage"))
 LOCATION_INTERNE = "/apk-pilotage-interne/"
@@ -51,7 +51,7 @@ def publication(request):
 class VersionApplicationPilotageView(APIView):
     """GET applications/pilotage/ : version publiée (page d'administration, et l'APK elle-même
     pour proposer sa mise à jour)."""
-    permission_classes = [IsInstitutionalActor]
+    permission_classes = [IsInstitutionalActorOrBureau]   # le bureau d une association aussi (16/12/2026)
 
     def get(self, request):
         donnees, entree = publication(request)
@@ -63,7 +63,7 @@ class VersionApplicationPilotageView(APIView):
 
 class TelechargerApplicationPilotageView(APIView):
     """GET applications/pilotage/telecharger/ : l'APK de la marque, envoyée par le proxy."""
-    permission_classes = [IsInstitutionalActor]
+    permission_classes = [IsInstitutionalActorOrBureau]   # le bureau d une association aussi (16/12/2026)
 
     def get(self, request):
         donnees, entree = publication(request)

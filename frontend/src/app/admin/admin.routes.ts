@@ -111,10 +111,10 @@ export const ADMIN_ROUTES: Routes = [
   // Toute la carte du reseau radio. Separee de /admin/carte, qui ne garde du mesh que les
   // positions des intervenants en mission (demande du 10/11/2026).
   // APK « Pilotage » (01/12/2026) : jamais publique, téléchargée ici par les institutions.
-  { path: 'plan-emplacements', loadComponent: () => import('./plan-emplacements/plan-emplacements.component').then(m => m.PlanEmplacementsComponent), canActivate: [institutionalEffectiveGuard] },
-  { path: 'application-pilotage', loadComponent: () => import('./application-pilotage/application-pilotage.component').then(m => m.ApplicationPilotageComponent), canActivate: [institutionalEffectiveGuard] },
+  { path: 'plan-emplacements', loadComponent: () => import('./plan-emplacements/plan-emplacements.component').then(m => m.PlanEmplacementsComponent), canActivate: [institutionnelOuBureauGuard] },
+  { path: 'application-pilotage', loadComponent: () => import('./application-pilotage/application-pilotage.component').then(m => m.ApplicationPilotageComponent), canActivate: [institutionnelOuBureauGuard] },
   { path: 'activations-pcs', loadComponent: () => import('./activations-pcs/activations-pcs.component').then(m => m.ActivationsPcsComponent), canActivate: [institutionalEffectiveGuard] },
-  { path: 'tablettes-pilotage', loadComponent: () => import('./tablettes-pilotage/tablettes-pilotage.component').then(m => m.TablettesPilotageComponent), canActivate: [institutionalEffectiveGuard] },
+  { path: 'tablettes-pilotage', loadComponent: () => import('./tablettes-pilotage/tablettes-pilotage.component').then(m => m.TablettesPilotageComponent), canActivate: [institutionnelOuBureauGuard] },
   { path: 'carte-radio', loadComponent: () => import('./carte-radio/carte-radio.component').then(m => m.CarteRadioComponent), canActivate: [radioGuard] },
   // Les pages ci-dessous passent de `institutionalEffectiveGuard` a `radioGuard` : le critere
   // n'est plus « etre une institution » mais « avoir affaire a de la radio ». Une commune sans
@@ -147,10 +147,10 @@ export const ADMIN_ROUTES: Routes = [
   { path: 'couverture-radio', loadComponent: () => import('./couverture-radio/couverture-radio.component').then(m => m.CouvertureRadioComponent), canActivate: [radioGuard] },
   // Un satellite est une machine, pas un poste radio : il heberge aussi la synchronisation et
   // les sauvegardes. Garde institutionnelle, comme avant.
-  { path: 'satellites', loadComponent: () => import('./satellites/satellites.component').then(m => m.SatellitesComponent), canActivate: [institutionalEffectiveGuard] },
+  { path: 'satellites', loadComponent: () => import('./satellites/satellites.component').then(m => m.SatellitesComponent), canActivate: [institutionnelOuBureauGuard] },
 
   // ── Administration ──
-  { path: 'institutions', loadComponent: () => import('./institutions/institutions.component').then(m => m.InstitutionsComponent), canActivate: [institutionalEffectiveGuard] },
+  { path: 'institutions', loadComponent: () => import('./institutions/institutions.component').then(m => m.InstitutionsComponent), canActivate: [institutionnelOuBureauGuard] },
   { path: 'rattachements', loadComponent: () => import('./rattachements/rattachements.component').then(m => m.RattachementsComponent), canActivate: [institutionalEffectiveGuard] },
   { path: 'suivi-departement', loadComponent: () => import('./suivi-departement/suivi-departement.component').then(m => m.SuiviDepartementComponent), canActivate: [institutionalEffectiveGuard] },
   { path: 'delegations-gestion', loadComponent: () => import('./delegations-gestion/delegations-gestion.component').then(m => m.DelegationsGestionComponent), canActivate: [institutionalEffectiveGuard] },
