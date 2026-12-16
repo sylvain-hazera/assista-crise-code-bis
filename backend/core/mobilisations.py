@@ -292,6 +292,55 @@ def retirer_materiel(ligne):
     _synchroniser_implication(mobilisation)
 
 
+def ajouter_vehicule(mobilisation, vehicule, equipe):
+    """Un véhicule du parc part avec une équipe. Rend (ligne, équipage manquant).
+
+    L'équipage manquant est SIGNALÉ, pas bloquant : le bureau sait peut-être qu'un titre est en
+    cours de saisie. Un véhicule déjà parti avec une autre mobilisation, en revanche, ne peut
+    pas être à deux endroits."""
+    from .models import StatutMobilisation, VehiculeMobilise
+    from .prevision_dispositifs import equipage_manquant
+
+    _modifiable(mobilisation)
+    if vehicule.institution_id != mobilisation.institution_id or not vehicule.actif:
+        raise RefusMobilisation("Ce véhicule n'est pas dans le parc de l'association.")
+    if not mobilisation.equipes.filter(pk=equipe.pk).exists():
+        raise RefusMobilisation("Liez le véhicule à une équipe de la mobilisation.")
+    ailleurs = VehiculeMobilise.objects.filter(vehicule=vehicule, rendu_le__isnull=True).exclude(
+        mobilisation__statut__in=[StatutMobilisation.ANNULEE, StatutMobilisation.DEMOBILISEE])
+    if ailleurs.exists():
+        raise RefusMobilisation(f"{vehicule.indicatif} est déjà prévu sur une mobilisation.")
+    ligne = VehiculeMobilise.objects.create(mobilisation=mobilisation, vehicule=vehicule, equipe=equipe,
+                                            environment=mobilisation.environment)
+    _synchroniser_implication(mobilisation)
+    membres = list(equipe.members.values_list("id", flat=True))
+    return ligne, equipage_manquant(vehicule.modele, membres, mobilisation.environment)
+
+
+def retirer_vehicule(ligne):
+    _modifiable(ligne.mobilisation)
+    mobilisation = ligne.mobilisation
+    ligne.delete()
+    _synchroniser_implication(mobilisation)
+
+
+def vehicules(mobilisation) -> list:
+    """Les véhicules de la mobilisation, avec ce qui manque à l'équipage de chacun."""
+    from .prevision_dispositifs import equipage_manquant
+
+    lignes = []
+    for ligne in mobilisation.vehicules.select_related("vehicule__modele", "equipe"):
+        membres = list(ligne.equipe.members.values_list("id", flat=True))
+        lignes.append({
+            "id": str(ligne.id), "vehicule": str(ligne.vehicule_id), "indicatif": ligne.vehicule.indicatif,
+            "modele": ligne.vehicule.modele.nom, "equipe": str(ligne.equipe_id), "equipe_nom": ligne.equipe.name,
+            "rendu_le": ligne.rendu_le,
+            "equipage_manquant": ([] if ligne.rendu_le else
+                                  equipage_manquant(ligne.vehicule.modele, membres, mobilisation.environment)),
+        })
+    return lignes
+
+
 def resume_materiel(mobilisation) -> list:
     """Le matériel tel que la mairie le lit sur la proposition (ImplicationInstitution.materiel_engage)."""
     lignes = []
@@ -301,6 +350,12 @@ def resume_materiel(mobilisation) -> list:
             "quantite": float(ligne.quantite),
             "unite": ligne.article.unite,
             "commentaire": f"lié à l'équipe {ligne.equipe.name}" if ligne.equipe_id else "mis à disposition",
+        })
+    for ligne in mobilisation.vehicules.select_related("vehicule__modele", "equipe"):
+        lignes.append({
+            "designation": f"{ligne.vehicule.modele.nom} — {ligne.vehicule.indicatif}",
+            "quantite": 1, "unite": "véhicule",
+            "commentaire": f"lié à l'équipe {ligne.equipe.name}",
         })
     return lignes
 
@@ -418,6 +473,15 @@ def valider(request, mobilisation, *, point=None, lieu=""):
         ligne.sorti_le = timezone.now()
         ligne.save(update_fields=["sorti_le"])
 
+    # 2 bis. Les véhicules du parc passent « engagés » jusqu'au retour.
+    from .models import IndisponibiliteVehicule, MotifIndisponibiliteVehicule
+    for ligne in mobilisation.vehicules.select_related("vehicule"):
+        IndisponibiliteVehicule.objects.create(
+            vehicule=ligne.vehicule, debut=timezone.now(), motif=MotifIndisponibiliteVehicule.ENGAGE,
+            commentaire=f"{crise.name} — équipe {ligne.equipe.name}"[:255], mobilisation=mobilisation,
+            cree_par=request.user, environment=mobilisation.environment,
+        )
+
     # 3. Un ordre de départ par bénévole.
     mobilisation.point_rendez_vous = point
     mobilisation.lieu_rendez_vous = (lieu or "").strip()[:255]
@@ -451,7 +515,8 @@ def valider(request, mobilisation, *, point=None, lieu=""):
     # 5. Les collectivités qui l'ont acceptée sont prévenues.
     _prevenir_collectivites(mobilisation)
     return {"equipes": mobilisation.equipes.count(), "ordres": ordres,
-            "materiel": mobilisation.materiel.count(), "suggestions": suggestions}
+            "materiel": mobilisation.materiel.count(), "vehicules": mobilisation.vehicules.count(),
+            "suggestions": suggestions}
 
 
 def _envoyer_attestation(request, demande):
@@ -549,6 +614,7 @@ def pool(mobilisations) -> list:
     resultat = []
     for m in mobilisations:
         materiel = list(m.materiel.select_related("article", "equipe", "affecte_equipe", "affecte_point"))
+        vehicules_engages = list(m.vehicules.filter(rendu_le__isnull=True).select_related("vehicule__modele"))
         equipes = []
         for e in m.equipes.select_related("leader", "equipe_parente", "mission_active").prefetch_related("competences"):
             equipes.append({
@@ -561,6 +627,8 @@ def pool(mobilisations) -> list:
                             if e.equipe_parente_id and e.equipe_parente.institution_id != m.institution_id else None),
                 "mission": getattr(e.mission_active, "titre", None) if e.mission_active_id else None,
                 "materiel": [_ligne(l) for l in materiel if l.equipe_id == e.id],
+                "vehicules": [{"indicatif": v.vehicule.indicatif, "modele": v.vehicule.modele.nom}
+                              for v in vehicules_engages if v.equipe_id == e.id],
             })
         resultat.append({
             "id": str(m.id), "association": m.institution.nom, "statut": m.statut,
@@ -616,6 +684,8 @@ def demobiliser(request, mobilisation, equipe=None):
         ligne.affecte_equipe = ligne.affecte_point = None
         ligne.save(update_fields=["rendu_le", "affecte_equipe", "affecte_point"])
 
+    _liberer_vehicules(mobilisation, equipes)
+
     if equipe is not None:
         mobilisation.equipes.remove(equipe)
     if equipe is None or not mobilisation.equipes.exists():
@@ -632,6 +702,19 @@ def demobiliser(request, mobilisation, equipe=None):
         from .views import rebrasser
         rebrasser(crise)
     return mobilisation
+
+
+def _liberer_vehicules(mobilisation, equipes):
+    """Les véhicules des équipes qui rentrent : l'engagement se clôt, le véhicule est libre."""
+    from .models import IndisponibiliteVehicule
+
+    maintenant = timezone.now()
+    for ligne in mobilisation.vehicules.filter(equipe__in=equipes, rendu_le__isnull=True):
+        IndisponibiliteVehicule.objects.filter(
+            vehicule_id=ligne.vehicule_id, mobilisation=mobilisation, fin__isnull=True,
+        ).update(fin=maintenant)
+        ligne.rendu_le = maintenant
+        ligne.save(update_fields=["rendu_le"])
 
 
 def annuler(mobilisation):

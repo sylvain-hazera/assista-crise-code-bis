@@ -351,6 +351,7 @@
                               @if (e.accueil) { <small>En renfort de « {{ e.accueil.nom }} »</small> } @else { <small>Séparée</small> }
                               @if (e.mission) { <small>Mission : {{ e.mission }}</small> }
                               @for (m of e.materiel; track m.id) { <small class="lie"><span class="material-icons icone-lie" aria-hidden="true">lock</span> {{ m.designation }} · {{ m.quantite }} {{ m.unite }} (lié à l'équipe)</small> }
+                              @for (v of e.vehicules ?? []; track v.indicatif) { <small class="lie"><span class="material-icons icone-lie" aria-hidden="true">local_shipping</span> {{ v.indicatif }} · {{ v.modele }} (lié à l'équipe)</small> }
                             </div>
                             <div class="renfort-actions">
                               <span class="geste">

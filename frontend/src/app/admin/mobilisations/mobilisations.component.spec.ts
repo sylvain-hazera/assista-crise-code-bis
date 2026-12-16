@@ -18,7 +18,7 @@ describe('MobilisationsComponent', () => {
       id: 'm1', institution: 'a1', institution_nom: 'Casques', crise: 'c1', crise_nom: 'Crue',
       statut, statut_libelle: statut, campagne: null, campagne_bilan: null, implication: null,
       implication_statut: null, reponses_communes: { acceptees: [], refusees: [] }, equipes: [],
-      materiel: [], point_rendez_vous: null, point_rendez_vous_nom: null, lieu_rendez_vous: '',
+      materiel: [], vehicules: [], point_rendez_vous: null, point_rendez_vous_nom: null, lieu_rendez_vous: '',
       validee_le: null, demobilisee_le: null, date_creation: '2026-12-15T20:00:00Z',
       hors_perimetre: false, motif_hors_perimetre: '', ...extra,
     };
@@ -85,5 +85,22 @@ describe('MobilisationsComponent', () => {
     composant.chef = 'u1';
     composant.basculerMembre('u1');
     expect(composant.chef).toBeNull();
+  });
+
+  it('un véhicule du parc part avec une équipe, l\'équipage manquant est signalé (16/12/2026)', () => {
+    composant.courante = mobilisation('PREPARATION', { equipes: [{ id: 'e1', nom: 'Équipe 1', chef: null, chef_nom: null, membres: [] }] });
+    composant.parc = [
+      { id: 'v1', indicatif: 'VPSP 1', modele: 'VPSP', prevu: false, indisponible: null },
+      { id: 'v2', indicatif: 'VPSP 2', modele: 'VPSP', prevu: true, indisponible: null },
+      { id: 'v3', indicatif: 'VL 1', modele: 'VL', prevu: false, indisponible: 'Maintenance, réparation' },
+    ];
+    expect(composant.parcLibre.map(v => v.id)).toEqual(['v1']);
+    composant.vehiculeChoisi = 'v1';
+    composant.equipeDuVehicule = 'e1';
+    composant.ajouterVehicule();
+    const requete = http.expectOne(r => r.method === 'POST' && r.url.endsWith('/mobilisations/m1/vehicule/'));
+    expect(requete.request.body).toEqual({ vehicule: 'v1', equipe: 'e1' });
+    requete.flush({ ...mobilisation('PREPARATION'), equipage_manquant: [{ role: 'Conducteur', qualifications: ['Permis de conduire B'], manque: 1 }] });
+    expect(composant.erreur).toContain('1 Conducteur (Permis de conduire B)');
   });
 });

@@ -43,6 +43,8 @@ export interface Mobilisation {
   reponses_communes: { acceptees: ReglageAccord[]; refusees: string[] };
   equipes: EquipeMobilisee[];
   materiel: LigneMaterielMobilise[];
+  /** Véhicules du parc partis avec une équipe (16/12/2026). */
+  vehicules: VehiculeMobilise[];
   point_rendez_vous: string | null;
   point_rendez_vous_nom: string | null;
   lieu_rendez_vous: string;
@@ -53,6 +55,31 @@ export interface Mobilisation {
   hors_perimetre: boolean;
   motif_hors_perimetre: string;
   bilan?: Record<string, number>;
+  /** Rendu à l'ajout d'un véhicule : ce qui manque à l'équipe pour l'armer. */
+  equipage_manquant?: EquipageManquant[];
+}
+
+export interface EquipageManquant { role: string; qualifications: string[]; manque: number; }
+
+export interface VehiculeMobilise {
+  id: string;
+  vehicule: string;
+  indicatif: string;
+  modele: string;
+  equipe: string;
+  equipe_nom: string;
+  rendu_le: string | null;
+  equipage_manquant: EquipageManquant[];
+}
+
+export interface VehiculeDuParc {
+  id: string;
+  indicatif: string;
+  modele: string;
+  /** Déjà prévu sur une mobilisation en cours. */
+  prevu: boolean;
+  /** Motif d'une indisponibilité en cours (maintenance…), sinon null. */
+  indisponible: string | null;
 }
 
 export interface Present {
@@ -97,6 +124,7 @@ export interface MoyensMobilises {
   equipes: {
     id: string; nom: string; chef: string | null; effectif: number; membres: string[]; competences: string[];
     accueil: { id: string; nom: string } | null; mission: string | null; materiel: LignePool[];
+    vehicules?: { indicatif: string; modele: string }[];
   }[];
   materiel_disponible: LignePool[];
 }
@@ -122,6 +150,13 @@ export class MobilisationService {
   }
   presents(id: string): Observable<Presents> { return this.http.get<Presents>(`${this.url}/${id}/presents/`); }
   stock(id: string): Observable<LigneStockLibre[]> { return this.http.get<LigneStockLibre[]>(`${this.url}/${id}/stock/`); }
+  parc(id: string): Observable<VehiculeDuParc[]> { return this.http.get<VehiculeDuParc[]>(`${this.url}/${id}/parc/`); }
+  ajouterVehicule(id: string, vehicule: string, equipe: string): Observable<Mobilisation> {
+    return this.http.post<Mobilisation>(`${this.url}/${id}/vehicule/`, { vehicule, equipe });
+  }
+  retirerVehicule(id: string, ligne: string): Observable<Mobilisation> {
+    return this.http.post<Mobilisation>(`${this.url}/${id}/retirer-vehicule/`, { ligne });
+  }
   ajouterEquipe(id: string, equipe: string, chef: string | null): Observable<Mobilisation> {
     return this.http.post<Mobilisation>(`${this.url}/${id}/equipe/`, { equipe, chef });
   }

@@ -403,3 +403,68 @@ class TestLeBureauSuffit:
         r = association[2].post("/api/contacts-institutions/inviter/",
                                 {"institution": str(mairie[0].id), "email": "x@mobil.fr"}, format="json")
         assert r.status_code == 403
+
+    def test_le_bureau_classe_un_titre_et_dit_ce_qu_il_vaut(self, association):
+        """Depuis l'onglet Catalogue de la page Membres, avec un compte simple (16/12/2026)."""
+        from core.models import Qualification
+        pse2 = Qualification.objects.create(nom="M-PSE2")
+        pse1 = Qualification.objects.create(nom="M-PSE1")
+        client = association[2]
+        r = client.patch(f"/api/qualifications/{pse2.id}/", {"categorie_piece": "SECOURISME"}, format="json")
+        assert r.status_code == 200, r.data
+        r = client.patch(f"/api/qualifications/{pse2.id}/", {"inclut": [str(pse1.id)]}, format="json")
+        assert r.status_code == 200, r.data
+        assert list(pse2.inclut.all()) == [pse1]
+        assert client.patch(f"/api/qualifications/{pse2.id}/", {"nom": "Autre"}, format="json").status_code == 403
+
+
+@pytest.mark.django_db
+class TestVehiculesDuParc:
+    """Un véhicule du parc part avec une équipe (16/12/2026) : équipage signalé, engagé au
+    départ, libéré au retour, jamais sur deux mobilisations à la fois."""
+
+    @pytest.fixture
+    def vpsp(self, association):
+        from core.models import ModeleVehicule, Qualification, Vehicule
+        permis = Qualification.objects.create(nom="V-Permis B")
+        modele = ModeleVehicule.objects.create(institution=association[0], nom="VPSP", environment="PROD")
+        modele.equipage.create(role="Conducteur", nombre=1).qualifications.set([permis])
+        vehicule = Vehicule.objects.create(institution=association[0], modele=modele, indicatif="VPSP 1",
+                                           environment="PROD")
+        return vehicule, permis
+
+    def test_l_equipage_manquant_est_signale(self, association, crise, stock, hebergement, vpsp):
+        mobilisation, equipe = _preparer(association, crise, stock, hebergement)
+        data = _post(association[2], "vehicule", mobilisation, {"vehicule": str(vpsp[0].id), "equipe": str(equipe.id)})
+        assert data["equipage_manquant"] == [{"role": "Conducteur", "qualifications": ["V-Permis B"], "manque": 1}]
+        from core.models import QualificationMembre
+        QualificationMembre.objects.create(utilisateur=association[3][0], qualification=vpsp[1], statut="VERIFIEE",
+                                           environment="PROD")
+        lu = association[2].get(_url("detail", mobilisation)).data
+        assert lu["vehicules"][0]["equipage_manquant"] == []
+        assert any(l["unite"] == "véhicule" for l in Mobilisation.objects.get(pk=mobilisation.pk).implication.materiel_engage)
+
+    def test_engage_au_depart_libre_au_retour(self, association, crise, stock, hebergement, mairie, vpsp):
+        from core.models import IndisponibiliteVehicule
+        mobilisation, equipe = _preparer(association, crise, stock, hebergement)
+        _post(association[2], "vehicule", mobilisation, {"vehicule": str(vpsp[0].id), "equipe": str(equipe.id)})
+        _accepter(mairie, mobilisation)
+        _post(association[2], "valider", mobilisation)
+        engagement = IndisponibiliteVehicule.objects.get(vehicule=vpsp[0])
+        assert engagement.motif == "ENGAGE" and engagement.fin is None
+        pool = mairie[2].get(_url("pool"), {"crise": str(crise.id)}).data
+        assert pool[0]["equipes"][0]["vehicules"] == [{"indicatif": "VPSP 1", "modele": "VPSP"}]
+        _post(association[2], "demobiliser", mobilisation)
+        engagement.refresh_from_db()
+        assert engagement.fin is not None
+
+    def test_pas_sur_deux_mobilisations(self, association, crise, stock, hebergement, vpsp):
+        mobilisation, equipe = _preparer(association, crise, stock, hebergement)
+        _post(association[2], "vehicule", mobilisation, {"vehicule": str(vpsp[0].id), "equipe": str(equipe.id)})
+        autre_crise = Crisis.objects.create(name="Autre", type="INONDATION", location="POINT (-3.8 48.2)",
+                                            zone_communes=[A])
+        autre = _post(association[2], "list", None, {"institution": str(association[0].id),
+                                                      "crise": str(autre_crise.id)}, 201)
+        equipe2 = Team.objects.create(name="Équipe 2", institution=association[0])
+        _post(association[2], "equipe", autre["id"], {"equipe": str(equipe2.id)})
+        _post(association[2], "vehicule", autre["id"], {"vehicule": str(vpsp[0].id), "equipe": str(equipe2.id)}, 400)

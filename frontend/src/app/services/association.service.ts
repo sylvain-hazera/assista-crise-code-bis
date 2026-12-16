@@ -152,6 +152,11 @@ export class AssociationService {
                                           { categorie_piece: categorie });
   }
 
+  /** Ce que ce titre vaut aussi (16/12/2026) : un PSE2 vaut un PSE1. Liste complète. */
+  definirInclusions(id: string, inclut: string[]): Observable<Qualification> {
+    return this.http.patch<Qualification>(`${this.qualifications}/${id}/`, { inclut });
+  }
+
   verifierQualification(id: string): Observable<QualificationMembre> {
     return this.http.post<QualificationMembre>(`${this.qualificationsMembres}/${id}/verifier/`, {});
   }

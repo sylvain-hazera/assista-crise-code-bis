@@ -22,7 +22,7 @@ from . import mobilisations
 from .mobilisations import RefusMobilisation
 from .models import (
     ArticleStock, ContactInstitution, Crisis, DepotStock, Institution, MaterielMobilise,
-    Mobilisation, PointOperationnel, StatutMobilisation, Team, User,
+    Mobilisation, PointOperationnel, StatutMobilisation, Team, User, Vehicule, VehiculeMobilise,
 )
 from .permissions import get_active_environment
 
@@ -33,6 +33,7 @@ class MobilisationSerializer(serializers.ModelSerializer):
     statut_libelle = serializers.CharField(source="get_statut_display", read_only=True)
     equipes = serializers.SerializerMethodField()
     materiel = serializers.SerializerMethodField()
+    vehicules = serializers.SerializerMethodField()
     campagne_bilan = serializers.SerializerMethodField()
     reponses_communes = serializers.SerializerMethodField()
     implication_statut = serializers.CharField(source="implication.statut", read_only=True, default=None)
@@ -43,7 +44,7 @@ class MobilisationSerializer(serializers.ModelSerializer):
         fields = [
             "id", "institution", "institution_nom", "crise", "crise_nom", "statut", "statut_libelle",
             "campagne", "campagne_bilan", "implication", "implication_statut", "reponses_communes",
-            "equipes", "materiel", "point_rendez_vous", "point_rendez_vous_nom", "lieu_rendez_vous",
+            "equipes", "materiel", "vehicules", "point_rendez_vous", "point_rendez_vous_nom", "lieu_rendez_vous",
             "validee_le", "demobilisee_le", "date_creation", "hors_perimetre", "motif_hors_perimetre",
         ]
         read_only_fields = fields
@@ -65,6 +66,9 @@ class MobilisationSerializer(serializers.ModelSerializer):
             "equipe_nom": l.equipe.name if l.equipe_id else None,
             "sorti_le": l.sorti_le, "rendu_le": l.rendu_le,
         } for l in obj.materiel.select_related("article", "depot", "equipe")]
+
+    def get_vehicules(self, obj):
+        return mobilisations.vehicules(obj)
 
     def get_campagne_bilan(self, obj):
         if obj.campagne_id is None:
@@ -252,6 +256,49 @@ class MobilisationViewSet(viewsets.ReadOnlyModelViewSet):
         ligne = _objet(MaterielMobilise, request.data.get("ligne"), "Ligne inconnue.", mobilisation=mobilisation)
         try:
             mobilisations.retirer_materiel(ligne)
+        except RefusMobilisation as refus:
+            return Response({"error": str(refus)}, status=status.HTTP_400_BAD_REQUEST)
+        return self._rendu(mobilisation)
+
+    @action(detail=True, methods=["get"], url_path="parc")
+    def parc(self, request, pk=None):
+        """Les véhicules de l'association, et s'ils sont libres maintenant."""
+        from django.utils import timezone
+        mobilisation = self.get_object()
+        self._bureau(mobilisation)
+        maintenant = timezone.now()
+        pris = set(VehiculeMobilise.objects.filter(rendu_le__isnull=True).exclude(
+            mobilisation__statut__in=[StatutMobilisation.ANNULEE, StatutMobilisation.DEMOBILISEE],
+        ).values_list("vehicule_id", flat=True))
+        lignes = []
+        for v in Vehicule.objects.filter(institution=mobilisation.institution, actif=True,
+                                         environment=mobilisation.environment).select_related("modele"):
+            indispo = v.indisponibilites.filter(debut__lte=maintenant).filter(
+                Q(fin__isnull=True) | Q(fin__gt=maintenant)).first()
+            lignes.append({"id": str(v.id), "indicatif": v.indicatif, "modele": v.modele.nom,
+                           "prevu": v.id in pris,
+                           "indisponible": indispo.get_motif_display() if indispo else None})
+        return Response(lignes)
+
+    @action(detail=True, methods=["post"], url_path="vehicule")
+    def vehicule(self, request, pk=None):
+        mobilisation = self.get_object()
+        self._bureau(mobilisation)
+        vehicule = _objet(Vehicule, request.data.get("vehicule"), "Véhicule inconnu.")
+        equipe = _objet(Team, request.data.get("equipe"), "Choisissez l'équipe qui part avec le véhicule.")
+        try:
+            _, manque = mobilisations.ajouter_vehicule(mobilisation, vehicule, equipe)
+        except RefusMobilisation as refus:
+            return Response({"error": str(refus)}, status=status.HTTP_400_BAD_REQUEST)
+        return self._rendu(mobilisation, equipage_manquant=manque)
+
+    @action(detail=True, methods=["post"], url_path="retirer-vehicule")
+    def retirer_vehicule(self, request, pk=None):
+        mobilisation = self.get_object()
+        self._bureau(mobilisation)
+        ligne = _objet(VehiculeMobilise, request.data.get("ligne"), "Ligne inconnue.", mobilisation=mobilisation)
+        try:
+            mobilisations.retirer_vehicule(ligne)
         except RefusMobilisation as refus:
             return Response({"error": str(refus)}, status=status.HTTP_400_BAD_REQUEST)
         return self._rendu(mobilisation)

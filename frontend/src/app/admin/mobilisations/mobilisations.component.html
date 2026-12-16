@@ -200,6 +200,47 @@
         <p class="aide">Le matériel lié à une équipe (un véhicule) la suit et n'est utilisé que par ses membres ;
           le matériel mis à disposition est affecté par la mairie.</p>
       }
+
+      <h4 class="sous-titre">Véhicules du parc</h4>
+      <table class="data-table sm">
+        <tbody>
+          @for (v of courante.vehicules; track v.id) {
+            <tr>
+              <td><strong>{{ v.indicatif }}</strong> <small>{{ v.modele }}</small></td>
+              <td>Avec {{ v.equipe_nom }}</td>
+              <td>
+                @if (v.rendu_le) { <small>rentré</small> }
+                @else if (v.equipage_manquant.length) {
+                  <span class="pastille non">Équipage incomplet : {{ texteManque(v.equipage_manquant) }}</span>
+                } @else { <span class="pastille ok">Équipage complet</span> }
+              </td>
+              <td>@if (modifiable) { <button type="button" class="btn-lien" (click)="retirerVehicule(v.id)">Retirer</button> }</td>
+            </tr>
+          } @empty {
+            <tr><td class="vide">Aucun véhicule du parc.</td></tr>
+          }
+        </tbody>
+      </table>
+      @if (modifiable) {
+        @if (parc.length) {
+          <div class="ligne-champs">
+            <select [(ngModel)]="vehiculeChoisi" aria-label="Véhicule">
+              <option [ngValue]="null">— Véhicule —</option>
+              @for (v of parcLibre; track v.id) { <option [ngValue]="v.id">{{ v.indicatif }} ({{ v.modele }})</option> }
+            </select>
+            <select [(ngModel)]="equipeDuVehicule" aria-label="Équipe">
+              <option [ngValue]="null">— Avec l'équipe —</option>
+              @for (e of courante.equipes; track e.id) { <option [ngValue]="e.id">{{ e.nom }}</option> }
+            </select>
+            <button type="button" class="btn-secondary sm" [disabled]="!vehiculeChoisi || !equipeDuVehicule || enCours"
+                    (click)="ajouterVehicule()">Prendre</button>
+          </div>
+          <p class="aide">Un véhicule part avec une équipe : ses membres seuls le conduisent et l'arment.
+            Il passe « engagé » au départ et redevient libre au retour.</p>
+        } @else {
+          <p class="aide">Vos véhicules se déclarent dans <a routerLink="/admin/dispositifs" [queryParams]="{ onglet: 'vehicules' }">Dispositifs et véhicules</a>.</p>
+        }
+      }
     </section>
 
     <!-- 4. Proposer -->

@@ -1,0 +1,364 @@
+<div class="dispositifs">
+  <div class="page-header">
+    <h2>Dispositifs et véhicules</h2>
+    <p class="page-hint">Décrivez une fois ce qu'il faut pour tenir un dispositif, et l'appli vous dit
+      combien vous pouvez en armer, d'après les disponibilités et les titres de vos membres.</p>
+  </div>
+
+  @if (institutions.length > 1) {
+    <label class="choix-institution">Institution
+      <select [ngModel]="institution?.id" (ngModelChange)="choisirInstitution($event)" name="institution">
+        @for (i of institutions; track i.id) { <option [value]="i.id">{{ i.nom }}</option> }
+      </select>
+    </label>
+  }
+  @if (!institution) {
+    <p class="vide">Votre compte n'est rattaché à aucune institution.</p>
+  } @else if (!peutGerer) {
+    <p class="aide">Vous consultez les modèles de {{ institution.nom }}. Les modifier et faire une
+      prévision est réservé au bureau.</p>
+  }
+
+  @if (erreur) { <div class="toast toast-err"><span class="material-icons">error_outline</span> {{ erreur }}</div> }
+  @if (succes) { <div class="toast toast-ok"><span class="material-icons">check_circle</span> {{ succes }}</div> }
+
+  <nav class="onglets" aria-label="Sections">
+    <button type="button" [class.actif]="onglet === 'prevision'" (click)="onglet = 'prevision'">Prévision</button>
+    <button type="button" [class.actif]="onglet === 'dispositifs'" (click)="onglet = 'dispositifs'">
+      Dispositifs <span class="compte">{{ dispositifs.length }}</span></button>
+    <button type="button" [class.actif]="onglet === 'vehicules'" (click)="onglet = 'vehicules'">
+      Véhicules <span class="compte">{{ parc.length }}</span></button>
+  </nav>
+
+  <!-- ═══ Prévision ═══ -->
+  @if (onglet === 'prevision') {
+    <section class="bloc">
+      <h3><span class="material-icons">insights</span> Combien puis-je en armer ?</h3>
+      @if (!dispositifs.length) {
+        <p class="vide">Commencez par décrire un dispositif dans l'onglet « Dispositifs ».</p>
+      } @else {
+        <div class="grille-form">
+          <label>Dispositif
+            <select [(ngModel)]="dispositifPrevu" name="dispositifPrevu">
+              @for (d of dispositifs; track d.id) {
+                <option [value]="d.id">{{ d.nom }} — {{ d.resume.personnes }} pers., {{ plageDuModele(d) }}</option>
+              }
+            </select>
+          </label>
+          <fieldset class="bascule">
+            <label><input type="radio" name="mode" value="dates" [(ngModel)]="modePeriode"> Sur une période</label>
+            <label><input type="radio" name="mode" value="manifestation" [(ngModel)]="modePeriode"
+                          [disabled]="!manifestations.length"> Pour une manifestation</label>
+          </fieldset>
+          @if (modePeriode === 'dates') {
+            <label>Du <input type="date" [(ngModel)]="debut" name="debut"></label>
+            <label>Au <input type="date" [(ngModel)]="fin" name="fin"></label>
+            <label class="case"><input type="checkbox" [(ngModel)]="plageAutre" name="plageAutre">
+              Autre plage d'ouverture que {{ plageDuModele(dispositifPrevuObjet) }}</label>
+            @if (plageAutre) {
+              <label>Ouverture <input type="time" [(ngModel)]="heureOuverture" name="ho"></label>
+              <label>Fermeture <input type="time" [(ngModel)]="heureFermeture" name="hf"></label>
+            }
+          } @else {
+            <label>Manifestation
+              <select [(ngModel)]="manifestationChoisie" name="manifestation">
+                <option value="">— choisir —</option>
+                @for (m of manifestations; track m.id) {
+                  <option [value]="m.id">{{ m.titre }} — {{ m.debut | date:'dd/MM HH:mm' }} → {{ m.fin | date:'HH:mm' }}</option>
+                }
+              </select>
+            </label>
+          }
+        </div>
+        <div>
+          <button type="button" class="btn-primary" (click)="prevoir()"
+                  [disabled]="enCours || !peutGerer || (modePeriode === 'manifestation' && !manifestationChoisie)">
+            <span class="material-icons">calculate</span> Calculer
+          </button>
+        </div>
+      }
+    </section>
+
+    @if (prevision; as p) {
+      <section class="bloc">
+        <h3>{{ p.modele.nom }}</h3>
+        <p class="aide">Par dispositif : {{ p.par_dispositif.personnes }} personne(s)
+          @for (v of p.par_dispositif.vehicules; track v.modele) { · {{ v.nombre }} {{ v.modele }} }.
+          Les disponibilités sont celles que vos membres ont déclarées (matin, midi, soir, nuit).</p>
+        @if (p.tronquee) { <p class="aide">Période coupée à 31 jours.</p> }
+        <div class="table-wrapper">
+          <table class="data-table prevision">
+            <thead>
+              <tr>
+                <th>Ouverture</th>
+                <th class="nombre">Complets</th>
+                <th class="nombre">Si titres déclarés confirmés</th>
+                @if (p.duree_minimale_heures) { <th class="nombre">Avec relèves</th> }
+                <th class="nombre">Présents</th>
+                <th>Pour un de plus, il manque</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (o of p.ouvertures; track o.debut) {
+                <tr>
+                  <th scope="row">{{ o.debut | date:'EEE dd/MM HH:mm' }} → {{ o.fin | date:'HH:mm' }}</th>
+                  <td class="nombre"><span class="grand" [class.zero]="!o.complets">{{ o.complets }}</span></td>
+                  <td class="nombre">{{ o.complets_si_titres_declares }}</td>
+                  @if (p.duree_minimale_heures) { <td class="nombre">{{ o.avec_releves }}</td> }
+                  <td class="nombre">{{ o.presents_toute_l_ouverture }}
+                    @if (o.presents_en_partie) { <small>+ {{ o.presents_en_partie }} en partie</small> }</td>
+                  <td>
+                    @for (m of o.manque; track $index) {
+                      <span class="puce" [class.vehicule]="m.vehicule">
+                        {{ m.manque }} × {{ m.roles.join(' / ') }}
+                        @if (m.qualifications.length) { <small>({{ m.qualifications.map(titreCourt).join(' + ') }})</small> }
+                      </span>
+                    } @empty { <span class="vide">—</span> }
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+        @if (p.duree_minimale_heures) {
+          <p class="aide">« Avec relèves » compte aussi ceux qui ne sont là qu'une partie de l'ouverture,
+            au moins {{ p.duree_minimale_heures }} h : c'est une estimation, les relèves restent à organiser.</p>
+        }
+      </section>
+    }
+  }
+
+  <!-- ═══ Dispositifs ═══ -->
+  @if (onglet === 'dispositifs') {
+    @if (!brouillon) {
+      <section class="bloc">
+        <h3><span class="material-icons">assignment</span> Modèles de dispositif</h3>
+        <ul class="liste">
+          @for (d of dispositifs; track d.id) {
+            <li>
+              <div>
+                <strong>{{ d.nom }}</strong>
+                <small>{{ d.resume.personnes }} personne(s)
+                  @for (v of d.resume.vehicules; track v.modele) { · {{ v.nombre }} {{ v.modele }} }
+                  · {{ plageDuModele(d) }}</small>
+                <small>@for (p of d.postes_detail; track p.id) {
+                  <span class="poste-resume">{{ p.nom }} × {{ p.multiplicateur }}</span> }</small>
+              </div>
+              @if (peutGerer) {
+                <div class="actions">
+                  <button type="button" class="btn-secondary sm" (click)="modifierDispositif(d)">Modifier</button>
+                  <button type="button" class="btn-link sm" (click)="supprimerDispositif(d)">Supprimer</button>
+                </div>
+              }
+            </li>
+          } @empty {
+            <li class="vide">Aucun modèle. Exemple : « Poste de secours » = 1 chef de poste + 2 binômes de secours, ouvert de 14 h à 23 h.</li>
+          }
+        </ul>
+        @if (peutGerer) {
+          <div><button type="button" class="btn-primary" (click)="nouveauDispositif()">
+            <span class="material-icons">add</span> Nouveau dispositif</button></div>
+        }
+      </section>
+    } @else {
+      <section class="bloc important">
+        <h3>{{ brouillon.id ? 'Modifier' : 'Nouveau' }} dispositif</h3>
+        <div class="grille-form">
+          <label>Nom <input [(ngModel)]="brouillon.nom" name="nom" placeholder="Poste de secours de manifestation"></label>
+          <label class="large">Description <input [(ngModel)]="brouillon.description" name="description"></label>
+          <label class="case"><input type="checkbox" [(ngModel)]="brouillon.h24" name="h24"> Ouvert H24</label>
+          @if (!brouillon.h24) {
+            <label>Ouvre à <input type="time" [(ngModel)]="brouillon.heure_ouverture" name="ouv"></label>
+            <label>Ferme à <input type="time" [(ngModel)]="brouillon.heure_fermeture" name="ferm"></label>
+          }
+          <label>Présence minimale pour une relève (h)
+            <input type="number" min="1" max="24" [(ngModel)]="brouillon.duree_minimale_heures" name="duree"></label>
+        </div>
+
+        @for (p of brouillon.postes; track $index; let i = $index) {
+          <fieldset class="poste">
+            <legend>Poste {{ i + 1 }}</legend>
+            <div class="grille-form">
+              <label>Nom <input [(ngModel)]="p.nom" [name]="'pnom' + i" placeholder="Binôme de secours"></label>
+              <label>Type de point
+                <select [(ngModel)]="p.type_point" [name]="'ptype' + i">
+                  <option [ngValue]="null">—</option>
+                  @for (t of typesPoints; track t.id) { <option [ngValue]="t.id">{{ t.libelle }}</option> }
+                </select>
+              </label>
+              <label>Nombre de postes <input type="number" min="1" max="100" [(ngModel)]="p.multiplicateur" [name]="'pmul' + i"></label>
+            </div>
+            <h4>Personnel <small>en plus de l'équipage des véhicules</small></h4>
+            @for (b of p.besoins; track $index; let j = $index) {
+              <div class="role">
+                <input [(ngModel)]="b.role" [name]="'brole' + i + '-' + j" placeholder="Chef de binôme" aria-label="Rôle">
+                <input type="number" min="1" max="50" [(ngModel)]="b.nombre" [name]="'bnb' + i + '-' + j" aria-label="Nombre" class="nb">
+                <div class="titres">
+                  @for (q of b.qualifications; track q.id) {
+                    <span class="puce">{{ titreCourt(q.nom) }}
+                      <button type="button" (click)="retirerTitre(b, q.id)" [attr.aria-label]="'Retirer ' + q.nom">×</button></span>
+                  }
+                  <select [ngModel]="''" (ngModelChange)="ajouterTitre(b, $event)" [name]="'btitre' + i + '-' + j" aria-label="Titre exigé">
+                    <option value="">+ titre exigé</option>
+                    @for (t of titresAjoutables(b); track t.id) { <option [value]="t.id">{{ t.nom }}</option> }
+                  </select>
+                </div>
+                <button type="button" class="btn-link sm" (click)="p.besoins.splice(j, 1)">Retirer</button>
+              </div>
+            }
+            <button type="button" class="btn-link sm" (click)="ajouterBesoin(p)">+ un rôle</button>
+            <h4>Véhicules</h4>
+            @for (v of p.vehicules; track $index; let j = $index) {
+              <div class="role">
+                <select [(ngModel)]="v.modele" [name]="'vmod' + i + '-' + j" aria-label="Modèle de véhicule">
+                  @for (m of modelesVehicule; track m.id) { <option [value]="m.id">{{ m.nom }}</option> }
+                </select>
+                <input type="number" min="1" max="20" [(ngModel)]="v.nombre" [name]="'vnb' + i + '-' + j" aria-label="Nombre" class="nb">
+                <button type="button" class="btn-link sm" (click)="p.vehicules.splice(j, 1)">Retirer</button>
+              </div>
+            }
+            @if (modelesVehicule.length) {
+              <button type="button" class="btn-link sm" (click)="ajouterVehiculePoste(p)">+ un véhicule</button>
+            } @else {
+              <p class="aide">Pour ajouter un véhicule, décrivez d'abord son modèle dans l'onglet « Véhicules ».</p>
+            }
+            @if (brouillon.postes.length > 1) {
+              <button type="button" class="btn-link sm retirer-poste" (click)="retirerPoste(i)">Retirer ce poste</button>
+            }
+          </fieldset>
+        }
+        <button type="button" class="btn-secondary sm" (click)="ajouterPoste()">+ un poste</button>
+        <p class="aide">Par dispositif : <strong>{{ effectifBrouillon }} personne(s)</strong>, équipages compris.</p>
+        <div class="actions">
+          <button type="button" class="btn-primary" [disabled]="enCours" (click)="enregistrerDispositif()">Enregistrer</button>
+          <button type="button" class="btn-secondary" (click)="brouillon = null">Annuler</button>
+        </div>
+      </section>
+    }
+  }
+
+  <!-- ═══ Véhicules ═══ -->
+  @if (onglet === 'vehicules') {
+    @if (!brouillonVehicule) {
+      <section class="bloc">
+        <h3><span class="material-icons">local_shipping</span> Modèles de véhicule</h3>
+        <ul class="liste">
+          @for (m of modelesVehicule; track m.id) {
+            <li [class.retire]="!m.actif">
+              <div>
+                <strong>{{ m.nom }}</strong>@if (!m.actif) { <small>retiré</small> }
+                <small>{{ equipageResume(m) }}@if (m.places) { · {{ m.places }} places }
+                  @if (m.caracteristiques.length) { · {{ m.caracteristiques.join(', ') }} }</small>
+              </div>
+              @if (peutGerer) {
+                <div class="actions">
+                  <button type="button" class="btn-secondary sm" (click)="modifierModeleVehicule(m)">Modifier</button>
+                  <button type="button" class="btn-link sm" (click)="supprimerModeleVehicule(m)">Retirer</button>
+                </div>
+              }
+            </li>
+          } @empty {
+            <li class="vide">Aucun modèle. Exemple : « VPSP » = 1 conducteur (permis B + PSE1) et 2 équipiers (PSE2).</li>
+          }
+        </ul>
+        @if (peutGerer) {
+          <div><button type="button" class="btn-primary" (click)="nouveauModeleVehicule()">
+            <span class="material-icons">add</span> Nouveau modèle</button></div>
+        }
+      </section>
+    } @else {
+      <section class="bloc important">
+        <h3>{{ brouillonVehicule.id ? 'Modifier' : 'Nouveau' }} modèle de véhicule</h3>
+        <div class="grille-form">
+          <label>Nom <input [(ngModel)]="brouillonVehicule.nom" name="vnom" placeholder="VPSP"></label>
+          <label>Places <input type="number" min="1" [(ngModel)]="brouillonVehicule.places" name="vplaces"></label>
+          <label class="large">Caractéristiques <input [(ngModel)]="brouillonVehicule.caracteristiques" name="vcar"
+                 placeholder="4x4, brancard, treuil"></label>
+        </div>
+        <h4>Équipage <small>chaque personne doit avoir tous les titres de son rôle</small></h4>
+        @for (r of brouillonVehicule.equipage; track $index; let j = $index) {
+          <div class="role">
+            <input [(ngModel)]="r.role" [name]="'erole' + j" placeholder="Conducteur" aria-label="Rôle">
+            <input type="number" min="1" max="50" [(ngModel)]="r.nombre" [name]="'enb' + j" aria-label="Nombre" class="nb">
+            <div class="titres">
+              @for (q of r.qualifications; track q.id) {
+                <span class="puce">{{ titreCourt(q.nom) }}
+                  <button type="button" (click)="retirerTitre(r, q.id)" [attr.aria-label]="'Retirer ' + q.nom">×</button></span>
+              }
+              <select [ngModel]="''" (ngModelChange)="ajouterTitre(r, $event)" [name]="'etitre' + j" aria-label="Titre exigé">
+                <option value="">+ titre exigé</option>
+                @for (t of titresAjoutables(r); track t.id) { <option [value]="t.id">{{ t.nom }}</option> }
+              </select>
+            </div>
+            <button type="button" class="btn-link sm" (click)="brouillonVehicule.equipage.splice(j, 1)">Retirer</button>
+          </div>
+        }
+        <button type="button" class="btn-link sm" (click)="brouillonVehicule.equipage.push({ role: '', nombre: 1, qualifications: [] })">+ un rôle</button>
+        <div class="actions">
+          <button type="button" class="btn-primary" [disabled]="enCours" (click)="enregistrerModeleVehicule()">Enregistrer</button>
+          <button type="button" class="btn-secondary" (click)="brouillonVehicule = null">Annuler</button>
+        </div>
+      </section>
+    }
+
+    <section class="bloc">
+      <h3><span class="material-icons">garage</span> Le parc</h3>
+      <ul class="liste">
+        @for (v of parc; track v.id) {
+          <li class="vehicule-ligne" [class.retire]="!v.actif">
+            <div>
+              <strong>{{ v.indicatif }}</strong> <small class="inline">{{ v.modele_nom }}
+                @if (v.immatriculation) { · {{ v.immatriculation }} }</small>
+              <span class="etat" [attr.data-etat]="v.etat.code">{{ v.etat.libelle }}
+                @if (v.etat.jusqu_au) { jusqu'au {{ v.etat.jusqu_au | date:'dd/MM HH:mm' }} }</span>
+              @for (i of v.indisponibilites; track i.id) {
+                <small>{{ i.motif_libelle }} : {{ i.debut | date:'dd/MM HH:mm' }} →
+                  {{ i.fin ? (i.fin | date:'dd/MM HH:mm') : 'jusqu\'à nouvel ordre' }}
+                  @if (i.commentaire) { — {{ i.commentaire }} }
+                  @if (peutGerer && !i.mobilisation) {
+                    <button type="button" class="btn-link sm" (click)="retirerIndispo(v, i.id)">retirer</button> }
+                </small>
+              }
+              @if (indispoPour === v.id) {
+                <div class="grille-form indispo">
+                  <label>Du <input type="datetime-local" [(ngModel)]="indispo.debut" name="idebut"></label>
+                  <label>Au <input type="datetime-local" [(ngModel)]="indispo.fin" name="ifin"></label>
+                  <label>Motif
+                    <select [(ngModel)]="indispo.motif" name="imotif">
+                      <option value="MAINTENANCE">Maintenance, réparation</option>
+                      <option value="AUTRE">Autre</option>
+                    </select>
+                  </label>
+                  <label>Commentaire <input [(ngModel)]="indispo.commentaire" name="icom"></label>
+                  <button type="button" class="btn-primary sm" [disabled]="!indispo.debut" (click)="enregistrerIndispo(v)">Enregistrer</button>
+                </div>
+              }
+            </div>
+            @if (peutGerer && v.actif) {
+              <div class="actions">
+                <button type="button" class="btn-secondary sm" (click)="ouvrirIndispo(v)">Indisponibilité</button>
+                <button type="button" class="btn-link sm" (click)="retirerVehicule(v)">Retirer</button>
+              </div>
+            }
+          </li>
+        } @empty {
+          <li class="vide">Aucun véhicule au parc.</li>
+        }
+      </ul>
+      @if (peutGerer && modelesVehicule.length) {
+        <div class="grille-form ajout">
+          <label>Modèle
+            <select [(ngModel)]="nouveauVehicule.modele" name="nvmod">
+              <option value="">— choisir —</option>
+              @for (m of modelesVehicule; track m.id) { @if (m.actif) { <option [value]="m.id">{{ m.nom }}</option> } }
+            </select>
+          </label>
+          <label>Indicatif <input [(ngModel)]="nouveauVehicule.indicatif" name="nvind" placeholder="VPSP 2"></label>
+          <label>Immatriculation <input [(ngModel)]="nouveauVehicule.immatriculation" name="nvimm"></label>
+          <button type="button" class="btn-primary sm" [disabled]="enCours || !nouveauVehicule.modele || !nouveauVehicule.indicatif.trim()"
+                  (click)="ajouterVehicule()">Ajouter au parc</button>
+        </div>
+      }
+    </section>
+  }
+</div>

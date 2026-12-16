@@ -1330,3 +1330,33 @@ table.grille {
 }
 
 tr.a-regler { background: var(--ac-surface-2, #fffbeb); }
+
+// Ce qu'un titre vaut aussi (16/12/2026).
+.inclusions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
+
+  select { max-width: 11rem; }
+}
+
+.puce-inclusion {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  background: var(--bg-muted, #eef2f6);
+  font-size: 0.85rem;
+}
+
+.retirer-inclusion {
+  border: none;
+  background: none;
+  cursor: pointer;
+  font-size: 1rem;
+  line-height: 1;
+  padding: 0 0.1rem;
+  color: inherit;
+}

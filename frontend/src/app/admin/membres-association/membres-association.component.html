@@ -1334,7 +1334,9 @@
           Ce catalogue est partagé par toutes les associations de la plateforme : « PSE1 »,
           « permis C », « CACES » sont un vocabulaire commun. Ce qui se règle ici, c'est
           <strong>ce que devient la pièce déposée sous chaque titre</strong> — vérifiée puis
-          détruite, ou conservée, et combien de temps.
+          détruite, ou conservée, et combien de temps. Et <strong>ce que chaque titre vaut
+          aussi</strong> : un PSE2 vaut un PSE1, un permis C vaut un permis B. Les appels aux
+          membres et les prévisions de dispositifs en tiennent compte.
         </p>
 
         @if (titresARegler.length) {
@@ -1360,6 +1362,7 @@
                 <th>Titre</th>
                 <th>Catégorie de conservation</th>
                 <th>Ce qu'il advient de la pièce</th>
+                <th>Vaut aussi</th>
               </tr>
             </thead>
             <tbody>
@@ -1385,9 +1388,25 @@
                       <span class="vide">—</span>
                     }
                   </td>
+                  <td class="inclusions">
+                    @for (i of inclusDans(t); track i.id) {
+                      <span class="puce-inclusion">
+                        {{ i.nom }}
+                        <button type="button" class="retirer-inclusion" (click)="changerInclusion(t, i.id, false)"
+                                [attr.aria-label]="'Retirer ' + i.nom">×</button>
+                      </span>
+                    }
+                    <select [ngModel]="''" [name]="'inc-' + t.id" (ngModelChange)="changerInclusion(t, $event, true)"
+                            [attr.aria-label]="'Ce que ' + t.nom + ' vaut aussi'">
+                      <option value="">+ ajouter…</option>
+                      @for (o of inclusionsPossibles(t); track o.id) {
+                        <option [value]="o.id">{{ o.nom }}</option>
+                      }
+                    </select>
+                  </td>
                 </tr>
               } @empty {
-                <tr><td colspan="3" class="empty">Catalogue vide.</td></tr>
+                <tr><td colspan="4" class="empty">Catalogue vide.</td></tr>
               }
             </tbody>
           </table>

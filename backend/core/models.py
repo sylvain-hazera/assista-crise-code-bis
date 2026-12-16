@@ -9290,6 +9290,14 @@ class Qualification(models.Model):
 
     actif = models.BooleanField(default=True)
 
+    #: Ce que ce titre vaut aussi (16/12/2026) : un PSE2 vaut un PSE1, un permis C vaut un
+    #: permis B. Transitif (PSE2 ⊃ PSE1 ⊃ PSC1), lu par core/qualifications_incluses.py. Un titre
+    #: périmé n'inclut plus rien : l'inclusion suit les dates du titre détenu.
+    inclut = models.ManyToManyField(
+        "self", symmetrical=False, blank=True, related_name="inclus_dans",
+        help_text="Les titres que celui-ci vaut aussi.",
+    )
+
     class Meta:
         ordering = ["nom"]
 
@@ -15404,3 +15412,184 @@ class MaterielMobilise(EnvironmentScopedModel):
     @property
     def lie_a_une_equipe(self) -> bool:
         return self.equipe_id is not None
+
+
+# ── Dispositifs, véhicules et prévision (16/12/2026) ────────────────────────────────────────
+#
+# Demande de Sylvain après la lecture de ResOp (Croix-Rouge, 2020) : savoir « combien de
+# dispositifs puis-je armer samedi de 14 h à 23 h ? » avant de lancer un appel ou de proposer
+# son aide. Trois briques, toutes propres à une institution :
+#   - le modèle de véhicule et son équipage (un VPSP exige un conducteur et deux équipiers
+#     qualifiés), puis le parc, véhicule par véhicule, avec ses indisponibilités ;
+#   - le modèle de dispositif : des postes, chacun avec un multiplicateur (« binôme de secours
+#     × 3 »), son personnel et ses véhicules ; une plage d'ouverture (H24 ou horaires du jour) ;
+#   - la prévision, calculée à la demande (core/prevision_dispositifs.py) : rien n'est stocké.
+
+
+class ModeleVehicule(EnvironmentScopedModel):
+    """Un type de véhicule d'une institution : « VPSP », « VL de liaison », « Quad ».
+
+    Propre à chaque institution : deux associations n'arment pas leur VPSP de la même façon."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    institution = models.ForeignKey("Institution", on_delete=models.CASCADE, related_name="modeles_vehicule")
+    nom = models.CharField(max_length=80)
+    places = models.PositiveSmallIntegerField(null=True, blank=True,
+                                              help_text="Places assises, équipage compris.")
+    #: Ce qui le distingue sur le terrain : « 4x4 », « brancard », « treuil ».
+    caracteristiques = models.JSONField(default=list, blank=True)
+    description = models.TextField(blank=True, default="")
+    actif = models.BooleanField(default=True)
+    date_creation = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["nom"]
+        constraints = [models.UniqueConstraint(fields=["institution", "environment", "nom"],
+                                               name="uq_modele_vehicule_nom")]
+
+    def __str__(self) -> str:
+        return self.nom
+
+
+class EquipageVehicule(models.Model):
+    """Un rôle de l'équipage d'un modèle de véhicule : « Conducteur ×1 : permis B + PSE1 ».
+
+    Les qualifications d'une ligne sont TOUTES exigées de la même personne ; un rôle sans
+    qualification se tient par n'importe quel membre."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    modele = models.ForeignKey(ModeleVehicule, on_delete=models.CASCADE, related_name="equipage")
+    role = models.CharField(max_length=80)
+    nombre = models.PositiveSmallIntegerField(default=1, validators=[MinValueValidator(1), MaxValueValidator(50)])
+    qualifications = models.ManyToManyField(Qualification, blank=True, related_name="+")
+    ordre = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        ordering = ["ordre", "role"]
+
+
+class Vehicule(EnvironmentScopedModel):
+    """Un véhicule du parc : « VPSP 2 ». Sa disponibilité se lit par ses indisponibilités."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    institution = models.ForeignKey("Institution", on_delete=models.CASCADE, related_name="vehicules")
+    modele = models.ForeignKey(ModeleVehicule, on_delete=models.PROTECT, related_name="vehicules")
+    indicatif = models.CharField(max_length=60, help_text="Le nom d'usage : « VPSP 2 », « Alpha 1 ».")
+    #: Chiffrée : une immatriculation désigne un propriétaire.
+    immatriculation = EncryptedTextField(max_length=20, blank=True, default="")
+    remarque = models.TextField(blank=True, default="")
+    actif = models.BooleanField(default=True)
+    date_creation = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["indicatif"]
+
+    def __str__(self) -> str:
+        return self.indicatif
+
+
+class MotifIndisponibiliteVehicule(models.TextChoices):
+    MAINTENANCE = "MAINTENANCE", "Maintenance, réparation"
+    ENGAGE = "ENGAGE", "Engagé"
+    AUTRE = "AUTRE", "Autre"
+
+
+class IndisponibiliteVehicule(EnvironmentScopedModel):
+    """Une période où le véhicule n'est pas disponible. `fin` vide : jusqu'à nouvel ordre
+    (un engagement sur une crise se clôt au retour de l'équipe)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    vehicule = models.ForeignKey(Vehicule, on_delete=models.CASCADE, related_name="indisponibilites")
+    debut = models.DateTimeField()
+    fin = models.DateTimeField(null=True, blank=True)
+    motif = models.CharField(max_length=12, choices=MotifIndisponibiliteVehicule.choices,
+                             default=MotifIndisponibiliteVehicule.MAINTENANCE)
+    commentaire = models.CharField(max_length=255, blank=True, default="")
+    mobilisation = models.ForeignKey(Mobilisation, on_delete=models.CASCADE, null=True, blank=True,
+                                     related_name="indisponibilites_vehicules")
+    cree_par = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    date_creation = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["debut"]
+
+
+class ModeleDispositif(EnvironmentScopedModel):
+    """Ce qu'il faut pour tenir un dispositif type : « Poste de secours de manifestation »."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    institution = models.ForeignKey("Institution", on_delete=models.CASCADE, related_name="modeles_dispositif")
+    nom = models.CharField(max_length=120)
+    description = models.TextField(blank=True, default="")
+    #: Ouvert en continu, ou sur une plage chaque jour (une manifestation de 14 h à 23 h). Une
+    #: plage qui finit avant de commencer passe minuit (20 h → 2 h).
+    h24 = models.BooleanField(default=True)
+    heure_ouverture = models.TimeField(null=True, blank=True)
+    heure_fermeture = models.TimeField(null=True, blank=True)
+    #: Présence minimale d'une personne pour compter avec des relèves. Vide : seuls comptent
+    #: ceux qui couvrent toute l'ouverture.
+    duree_minimale_heures = models.PositiveSmallIntegerField(null=True, blank=True,
+                                                             validators=[MinValueValidator(1), MaxValueValidator(24)])
+    actif = models.BooleanField(default=True)
+    date_creation = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["nom"]
+
+    def __str__(self) -> str:
+        return self.nom
+
+
+class PosteDispositif(models.Model):
+    """Un poste du dispositif, répété `multiplicateur` fois : « Binôme de secours × 3 »."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    dispositif = models.ForeignKey(ModeleDispositif, on_delete=models.CASCADE, related_name="postes")
+    nom = models.CharField(max_length=120)
+    #: Le type de point qu'il tient, pris dans le catalogue des points (poste de secours, PC…).
+    type_point = models.ForeignKey("PointType", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    multiplicateur = models.PositiveSmallIntegerField(default=1, validators=[MinValueValidator(1), MaxValueValidator(100)])
+    ordre = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        ordering = ["ordre", "nom"]
+
+
+class BesoinPoste(models.Model):
+    """Le personnel d'un poste, EN PLUS de l'équipage de ses véhicules : « Chef de binôme ×1 :
+    PSE2 ». Comme pour l'équipage, les qualifications d'une ligne sont toutes exigées."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    poste = models.ForeignKey(PosteDispositif, on_delete=models.CASCADE, related_name="besoins")
+    role = models.CharField(max_length=80)
+    nombre = models.PositiveSmallIntegerField(default=1, validators=[MinValueValidator(1), MaxValueValidator(50)])
+    qualifications = models.ManyToManyField(Qualification, blank=True, related_name="+")
+    ordre = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        ordering = ["ordre", "role"]
+
+
+class VehiculePoste(models.Model):
+    """Les véhicules d'un poste : « VPSP ×1 ». Leur équipage s'ajoute au personnel du poste."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    poste = models.ForeignKey(PosteDispositif, on_delete=models.CASCADE, related_name="vehicules")
+    modele = models.ForeignKey(ModeleVehicule, on_delete=models.PROTECT, related_name="+")
+    nombre = models.PositiveSmallIntegerField(default=1, validators=[MinValueValidator(1), MaxValueValidator(20)])
+
+
+class VehiculeMobilise(EnvironmentScopedModel):
+    """Un véhicule du parc parti avec une équipe d'une mobilisation. Toujours lié à l'équipe :
+    seuls ses membres le conduisent et l'arment (règle du 15/12/2026 pour le matériel lié).
+    Engagé à la validation, libéré au retour."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    mobilisation = models.ForeignKey(Mobilisation, on_delete=models.CASCADE, related_name="vehicules")
+    vehicule = models.ForeignKey(Vehicule, on_delete=models.PROTECT, related_name="mobilisations")
+    equipe = models.ForeignKey("Team", on_delete=models.CASCADE, related_name="vehicules_mobilises")
+    rendu_le = models.DateTimeField(null=True, blank=True)
+    date_creation = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["date_creation"]

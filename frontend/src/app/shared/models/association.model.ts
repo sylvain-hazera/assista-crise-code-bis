@@ -79,6 +79,8 @@ export interface Qualification {
   /** La règle applicable, servie avec le titre pour qu'on puisse l'annoncer AU MOMENT du
    * choix, et pas dans une page d'aide que personne n'ouvre. */
   conservation?: PieceConservation;
+  /** Les titres que celui-ci vaut aussi (un PSE2 vaut un PSE1), de proche en proche. */
+  inclut?: string[];
 }
 
 export interface QualificationMembre {

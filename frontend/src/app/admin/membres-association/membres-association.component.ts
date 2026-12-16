@@ -976,6 +976,35 @@ export class MembresAssociationComponent implements OnInit {
     });
   }
 
+  /** Les titres que `titre` vaut aussi, par leur nom. */
+  inclusDans(titre: Qualification): Qualification[] {
+    return (titre.inclut ?? []).map(id => this.catalogue.find(t => t.id === id))
+      .filter((t): t is Qualification => !!t);
+  }
+
+  /** Ce qu'on peut encore ajouter : ni lui-même, ni ce qu'il vaut déjà. */
+  inclusionsPossibles(titre: Qualification): Qualification[] {
+    const deja = new Set(titre.inclut ?? []);
+    return this.catalogue.filter(t => t.id !== titre.id && !deja.has(t.id));
+  }
+
+  changerInclusion(titre: Qualification, autre: string, ajouter: boolean): void {
+    if (!autre) { return; }
+    const actuels = new Set(titre.inclut ?? []);
+    if (ajouter) { actuels.add(autre); } else { actuels.delete(autre); }
+    this.associationService.definirInclusions(titre.id, [...actuels]).subscribe({
+      next: (maj) => {
+        this.catalogue = this.catalogue.map(t => (t.id === maj.id ? maj : t));
+        const nom = this.catalogue.find(t => t.id === autre)?.nom ?? '';
+        this.message = ajouter ? `« ${maj.nom} » vaut désormais aussi « ${nom} ».`
+                               : `« ${maj.nom} » ne vaut plus « ${nom} ».`;
+        this.erreur = '';
+      },
+      error: (err) => this.erreur = err?.error?.inclut?.[0] || err?.error?.error
+        || err?.error?.detail || 'Impossible de modifier ce titre.',
+    });
+  }
+
   /** Les titres dont la catégorie n'a jamais été réglée restent sur le défaut prudent
    * (conservation). Les nommer est le seul moyen que quelqu'un s'en occupe : sinon un permis
    * reste conservé cinq ans sans que personne ne s'en aperçoive. */

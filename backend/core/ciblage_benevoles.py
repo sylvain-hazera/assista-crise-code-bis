@@ -28,7 +28,7 @@ renvoyer tout le monde : on écrirait à 400 personnes en croyant en viser 30.
 """
 from django.contrib.gis.db.models.functions import Distance
 from django.contrib.gis.measure import D
-from django.db.models import Count, Q
+from django.db.models import Q
 from django.utils import timezone
 
 
@@ -142,7 +142,7 @@ def _filtre_competences(queryset, competences):
 def _filtre_qualifications(queryset, qualifications, a_jour, environnement):
     """TOUS les titres demandés, et « à jour » si demandé.
 
-    Le cumul se vérifie par un compte et non par des `filter()` enchaînés : deux `filter()` sur
+    Le cumul se vérifie titre par titre, en Python, et non par des `filter()` enchaînés : deux `filter()` sur
     la même relation inverse se satisfont de DEUX lignes différentes, donc quelqu'un qui a le
     permis deux fois passerait pour quelqu'un qui a le permis et le PSE1. Erreur classique de
     l'ORM, et ici elle enverrait des gens sur le terrain sans le titre requis."""
@@ -151,11 +151,16 @@ def _filtre_qualifications(queryset, qualifications, a_jour, environnement):
     if not qualifications:
         return queryset
 
-    ids = [q.id for q in qualifications]
+    from .qualifications_incluses import equivalents, graphe
+
+    ids = list({q.id for q in qualifications})
     aujourdhui = timezone.localdate()
+    # Un titre qui en inclut un autre le vaut (16/12/2026) : un PSE2 répond à « PSE1 exigé ».
+    liens = graphe()
+    acceptables = {qid: equivalents(qid, liens) for qid in ids}
 
     titres = QualificationMembre.objects.filter(
-        qualification_id__in=ids, environment=environnement,
+        qualification_id__in=set().union(*acceptables.values()), environment=environnement,
     )
     if a_jour:
         titres = titres.filter(
@@ -165,13 +170,12 @@ def _filtre_qualifications(queryset, qualifications, a_jour, environnement):
             Q(date_expiration__isnull=True) | Q(date_expiration__gte=aujourdhui)
         )
 
-    porteurs = (
-        titres.values("utilisateur_id")
-        .annotate(combien=Count("qualification_id", distinct=True))
-        .filter(combien=len(set(ids)))
-        .values_list("utilisateur_id", flat=True)
-    )
-    return queryset.filter(author_id__in=list(porteurs))
+    detenus = {}
+    for utilisateur_id, qualification_id in titres.values_list("utilisateur_id", "qualification_id"):
+        detenus.setdefault(utilisateur_id, set()).add(qualification_id)
+    porteurs = [u for u, siens in detenus.items()
+                if all(siens & acceptables[qid] for qid in ids)]
+    return queryset.filter(author_id__in=porteurs)
 
 
 def _filtre_aptitude(queryset, institution, a_jour):

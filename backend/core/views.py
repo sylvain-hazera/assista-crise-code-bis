@@ -21057,9 +21057,10 @@ class QualificationViewSet(TagLikeViewSetMixin, viewsets.ModelViewSet):
         """
         if self.request.method in permissions.SAFE_METHODS:
             return [permissions.IsAuthenticated()]
-        # Classer un titre (sa catégorie), depuis la page Membres : aussi le bureau d'une
-        # association (16/12/2026). Créer ou supprimer un titre du catalogue, non.
-        if self.action == 'partial_update' and set(self.request.data.keys()) <= {'categorie'}:
+        # Classer un titre (sa catégorie de conservation) et dire ce qu'il vaut aussi (un PSE2
+        # vaut un PSE1), depuis la page Membres : aussi le bureau d'une association
+        # (16/12/2026). Créer ou supprimer un titre du catalogue, non.
+        if self.action == 'partial_update' and set(self.request.data.keys()) <= {'categorie_piece', 'inclut'}:
             return [IsInstitutionalActorOrBureau()]
         return super().get_permissions()
 

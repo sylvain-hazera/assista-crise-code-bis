@@ -8,7 +8,8 @@ import { BesoinService } from '../../services/besoin.service';
 import { TeamService } from '../../services/team.service';
 import { PointOperationnelService } from '../../services/point-operationnel.service';
 import {
-  LigneStockLibre, Mobilisation, MobilisationService, Presents, StatutMobilisation,
+  EquipageManquant, LigneStockLibre, Mobilisation, MobilisationService, Presents, StatutMobilisation,
+  VehiculeDuParc,
 } from '../../services/mobilisation.service';
 import { CriseACandidater } from '../../shared/models/crisis.model';
 import { Besoin } from '../../shared/models/besoin.model';
@@ -52,6 +53,10 @@ export class MobilisationsComponent implements OnInit {
   ligneStock: LigneStockLibre | null = null;
   quantite = 1;
   equipeDuMateriel: string | null = null;
+  // Véhicules du parc (16/12/2026)
+  parc: VehiculeDuParc[] = [];
+  vehiculeChoisi: string | null = null;
+  equipeDuVehicule: string | null = null;
   // Proposition
   themesCoches = new Set<string>();
   messageProposition = '';
@@ -151,6 +156,7 @@ export class MobilisationsComponent implements OnInit {
     }
     if (this.modifiable) {
       this.mobilisationService.stock(m.id).subscribe({ next: s => this.stock = s, error: () => this.stock = [] });
+      this.mobilisationService.parc(m.id).subscribe({ next: p => this.parc = p, error: () => this.parc = [] });
     }
     if (m.statut === 'ACCEPTEE') {
       this.pointService.getByCrise(m.crise).subscribe({
@@ -231,6 +237,36 @@ export class MobilisationsComponent implements OnInit {
 
   retirerMateriel(ligne: string): void {
     if (this.courante) this.executer(this.mobilisationService.retirerMateriel(this.courante.id, ligne));
+  }
+
+  // ── Véhicules du parc ──
+  /** Les véhicules qu'on peut encore prendre : ni déjà prévus, ni en maintenance. */
+  get parcLibre(): VehiculeDuParc[] {
+    return this.parc.filter(v => !v.prevu && !v.indisponible);
+  }
+
+  ajouterVehicule(): void {
+    const m = this.courante;
+    if (!m || !this.vehiculeChoisi || !this.equipeDuVehicule) return;
+    this.executer(this.mobilisationService.ajouterVehicule(m.id, this.vehiculeChoisi, this.equipeDuVehicule), r => {
+      this.vehiculeChoisi = null;
+      this.mobilisationService.parc(r.id).subscribe({ next: p => this.parc = p, error: () => {} });
+      if (r.equipage_manquant?.length) {
+        this.erreur = "Attention, l'équipe n'a pas tout l'équipage : " + this.texteManque(r.equipage_manquant) + '.';
+      }
+    });
+  }
+
+  retirerVehicule(ligne: string): void {
+    const m = this.courante;
+    if (!m) return;
+    this.executer(this.mobilisationService.retirerVehicule(m.id, ligne), r =>
+      this.mobilisationService.parc(r.id).subscribe({ next: p => this.parc = p, error: () => {} }));
+  }
+
+  texteManque(manque: EquipageManquant[]): string {
+    return manque.map(x => `${x.manque} ${x.role}` + (x.qualifications.length
+      ? ` (${x.qualifications.map(q => q.split(' — ')[0]).join(' + ')})` : '')).join(', ');
   }
 
   // ── Proposition ──

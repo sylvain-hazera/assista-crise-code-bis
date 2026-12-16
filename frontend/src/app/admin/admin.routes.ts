@@ -91,6 +91,8 @@ export const ADMIN_ROUTES: Routes = [
   // Mobilisation de l'association sur une crise, de l'appel au retour (15/12/2026).
   { path: 'mobilisations', loadComponent: () => import('./mobilisations/mobilisations.component').then(m => m.MobilisationsComponent), canActivate: [institutionnelOuBureauGuard, membresAssociationGuard] },
   { path: 'mobilisations/:id', loadComponent: () => import('./mobilisations/mobilisations.component').then(m => m.MobilisationsComponent), canActivate: [institutionnelOuBureauGuard, membresAssociationGuard] },
+  // Dispositifs, véhicules et prévision (16/12/2026) : bureau d'association ou institutionnel.
+  { path: 'dispositifs', loadComponent: () => import('./dispositifs/dispositifs.component').then(m => m.DispositifsComponent), canActivate: [institutionnelOuBureauGuard, membresAssociationGuard] },
   { path: 'membres-association', loadComponent: () => import('./membres-association/membres-association.component').then(m => m.MembresAssociationComponent), canActivate: [institutionnelOuBureauGuard, membresAssociationGuard] },
   { path: 'personnes-vulnerables', loadComponent: () => import('./personnes-vulnerables/personnes-vulnerables.component').then(m => m.PersonnesVulnerablesComponent), canActivate: [institutionalEffectiveGuard, vulnerabilitesGuard] },
   // Designation nominative (art. R. 121-7 du CASF) : garde `autoriteLocaleGuard` et non

@@ -234,6 +234,9 @@ export const NAV_ITEMS: NavItem[] = [
   // Se mobiliser sur une crise (15/12/2026) : appel aux membres, équipes, matériel du stock,
   // proposition, ordres de départ (core/mobilisations.py). Réservé au bureau, comme Membres.
   { icon: 'emoji_people', label: 'Mobilisations', route: '/admin/mobilisations', groupe: 'association', visibilite: 'membres-association' },
+  // Dispositifs et véhicules (16/12/2026) : modèles de dispositif (postes × n, plage
+  // d'ouverture), parc de véhicules avec équipage, et prévision « combien puis-je en armer ? ».
+  { icon: 'local_shipping', label: 'Dispositifs et véhicules', route: '/admin/dispositifs', groupe: 'association', visibilite: 'membres-association' },
   // Manifestations de mes associations (core/manifestations.py, 26/11/2026) : le bureau les
   // déclare et les organise (postes, publication, pointage), les membres s'y inscrivent. Rangée
   // ici et non dans « Mon activité » (14/12/2026) : c'est là qu'une association la cherche.
