@@ -98,6 +98,22 @@ export const autoriteLocaleGuard: CanActivateFn = (route, state) => {
   );
 };
 
+/** Gérer son association (Membres, Mobilisations) : un compte institutionnel, ou le bureau
+ * d'une association quel que soit le type de son compte (décision du 16/12/2026). */
+export const institutionnelOuBureauGuard: CanActivateFn = (route, state) => {
+  const authService = inject(AuthService);
+  const router = inject(Router);
+
+  if (!authService.getToken()) {
+    return router.parseUrl('/accueil');
+  }
+  return authService.fetchMe().pipe(
+    map(() => authService.isInstitutionalEffective() || authService.getCurrentUser()?.bureau_association
+      ? true : router.parseUrl('/admin/acces-refuse')),
+    catchError(() => of(router.parseUrl('/admin/acces-refuse'))),
+  );
+};
+
 /** Membres association : champ serveur `acces_membres_association`.
  *
  * Les trois critères (administrateur, compte rattaché à une AASC, membre du bureau d'une AASC

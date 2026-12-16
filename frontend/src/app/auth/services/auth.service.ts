@@ -420,6 +420,8 @@ export class AuthService {
   canEnterAdminArea(): boolean {
     if (this.isAdmin()) return true;
     if (this.getCurrentUser()?.acces_radio) return true;
+    // Le bureau d'une association, même avec un compte simple (16/12/2026).
+    if (this.getCurrentUser()?.bureau_association) return true;
     return this.canAccessDemo() && this.getEnvironment() === 'DEMO';
   }
 

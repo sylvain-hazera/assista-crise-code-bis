@@ -161,7 +161,9 @@ class TestChaqueMairieChezElle:
 
     def test_une_mairie_etrangere_a_la_crise_ne_decide_rien(self, create_user, type_mairie, crise, declaration):
         _, _, client = _mairie(create_user, type_mairie, crise, "42999", impliquee=False)
-        assert client.post(_url('valider', declaration)).status_code == 403
+        # (15/12/2026 : droits resserrés) la liste des implications est filtrée : une mairie
+        # étrangère à la crise ne voit même plus la déclaration (404), ou se la voit refuser (403).
+        assert client.post(_url('valider', declaration)).status_code in (403, 404)
 
     def test_repondre_deux_fois_la_meme_chose_est_refuse(self, mairie_a, declaration):
         mairie_a[2].post(_url('valider', declaration))

@@ -48,3 +48,32 @@ def nettoyer(codes) -> list:
 
 def libelles(codes) -> list:
     return [LIBELLES[c] for c in (codes or []) if c in LIBELLES]
+
+
+def nettoyer_materiel(lignes) -> list:
+    """Le matériel qu'une association engage sur une crise (15/12/2026) : une liste de
+    {designation, quantite, unite, commentaire}, décrite par elle et lue par la mairie. Lève
+    ValueError sur une ligne sans désignation ou une quantité qui n'est pas un nombre."""
+    if lignes in (None, ""):
+        return []
+    if not isinstance(lignes, list):
+        raise ValueError("Liste de matériel attendue.")
+    propres = []
+    for ligne in lignes[:100]:
+        if not isinstance(ligne, dict):
+            raise ValueError("Chaque matériel est décrit par une désignation et une quantité.")
+        designation = str(ligne.get("designation") or "").strip()[:120]
+        if not designation:
+            raise ValueError("Chaque matériel doit être nommé.")
+        quantite = ligne.get("quantite")
+        if quantite in (None, ""):
+            quantite = None
+        else:
+            try:
+                quantite = max(0, int(quantite))
+            except (TypeError, ValueError):
+                raise ValueError(f"Quantité illisible pour « {designation} ».")
+        propres.append({"designation": designation, "quantite": quantite,
+                        "unite": str(ligne.get("unite") or "").strip()[:30],
+                        "commentaire": str(ligne.get("commentaire") or "").strip()[:300]})
+    return propres

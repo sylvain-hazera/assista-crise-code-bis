@@ -5,6 +5,7 @@ import { CelluleCriseComponent } from './cellule-crise.component';
 import { fournisseursDeTest } from '../../testing/test-providers';
 import { TeamService } from '../../services/team.service';
 import { DossierService } from '../../services/dossier.service';
+import { MobilisationService } from '../../services/mobilisation.service';
 
 describe('CelluleCriseComponent', () => {
   let component: CelluleCriseComponent;
@@ -52,6 +53,27 @@ describe('CelluleCriseComponent', () => {
     expect(creer).toHaveBeenCalledWith(jasmine.objectContaining({ crise: 'crise-1', offres: ['b1', 'b2'] }));
     expect(component.offresDisponibles.map(o => o.id)).toEqual(['m1']);
     expect(component.equipeBenevoles).toBeNull();
+  });
+
+  // ── 16/12/2026 : les équipes d'une association acceptée, comme les siennes ──
+  it("envoie une équipe de renfort à un point, avec ou sans titre de mission", () => {
+    const mobilisations = TestBed.inject(MobilisationService);
+    const envoyer = spyOn(mobilisations, 'envoyer').and.returnValue(of({}));
+    spyOn(component, 'chargerRenforts');
+    const renfort = { id: 'm1', equipes: [{ id: 't1', membres: ['u1', 'u2'] }] } as any;
+    component.pointChoisi['t1'] = 'p1';
+    component.envoyerRenfort(renfort, 't1');
+    expect(envoyer).toHaveBeenCalledWith('m1', 't1', '', 'p1');
+    envoyer.calls.reset();
+    component.envoyerRenfort(renfort, 't1');
+    expect(envoyer).not.toHaveBeenCalled();
+  });
+
+  it("loge une équipe de renfort : le choix du logement porte sur tous ses membres", () => {
+    component.logerRenfort(['u1', 'u2']);
+    expect(component.logementPour).toEqual(['u1', 'u2']);
+    component.logementAffecte();
+    expect(component.logementPour).toEqual([]);
   });
 
   // ── 29/11/2026 : trois postes, tri, « à traiter », retrait sur place ──

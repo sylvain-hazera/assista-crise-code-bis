@@ -52,6 +52,60 @@
           </p>
         }
 
+        @if ((selection.size || touteLaCrise) && zone?.communes?.length) {
+          @if (themesProposes.length) {
+            <fieldset class="communes">
+              <legend>Thèmes acceptés chez vous
+                <small>Les demandes de ces thèmes pourront lui être orientées. Décochez ceux que vous gardez.</small>
+              </legend>
+              @for (theme of themesProposes; track theme.id) {
+                <label class="ligne">
+                  <input type="checkbox" [checked]="themesCoches.has(theme.id)" (change)="basculerTheme(theme.id)"/>
+                  <span>{{ theme.nom }}
+                    @if (themesEnAttente.has(theme.id)) { <small class="deja">ajouté depuis, attend votre accord</small> }
+                  </span>
+                </label>
+              }
+            </fieldset>
+          }
+
+          <fieldset class="communes">
+            <legend>Qui affecte les dossiers ?</legend>
+            <label class="ligne">
+              <input type="radio" name="mode" [checked]="mode === 'AFFECTATION'" (change)="mode = 'AFFECTATION'"/>
+              <span><strong>Nous régulons</strong>
+                <small>Ses équipes vous sont suggérées sur les dossiers ; vous confirmez dans la cellule de crise.</small></span>
+            </label>
+            <label class="ligne">
+              <input type="radio" name="mode" [checked]="mode === 'GESTION'" (change)="mode = 'GESTION'"/>
+              <span><strong>Nous lui confions la gestion du secteur</strong>
+                <small>Elle affecte elle-même à ses équipes les dossiers de ses thèmes. Vous voyez tout
+                  et reprenez la main quand vous voulez.</small></span>
+            </label>
+          </fieldset>
+
+          <label class="secteur">
+            Secteur
+            <select [(ngModel)]="secteur" name="secteur">
+              <option [ngValue]="null">Toute la commune</option>
+              @for (z of secteurs; track z.id) { <option [ngValue]="z.id">{{ z.nom }}</option> }
+            </select>
+            <small>Vos zones nommées (menu Zones). Ses équipes ne lui sont suggérées que dans ce secteur.</small>
+          </label>
+
+          @if (implication.equipes_engagees_noms?.length || implication.materiel_engage?.length) {
+            <div class="engage">
+              <strong>Ce qu'elle engage</strong>
+              <ul>
+                @for (e of implication.equipes_engagees_noms; track e.id) { <li>Équipe {{ e.nom }}</li> }
+                @for (m of implication.materiel_engage; track $index) {
+                  <li>{{ m.designation }}@if (m.quantite != null) { · {{ m.quantite }} {{ m.unite }} }</li>
+                }
+              </ul>
+            </div>
+          }
+        }
+
         @if (errorMessage) {
           <div class="toast toast-err">
             <span class="material-icons">error_outline</span> {{ errorMessage }}
@@ -65,7 +119,7 @@
       <div class="actions">
         <button type="button" class="btn-secondary" (click)="fermee.emit()">Annuler</button>
         <button type="button" class="btn-primary" [disabled]="!peutValider" (click)="accepter()">
-          {{ enregistrement ? 'Enregistrement…' : (selection.size || touteLaCrise ? 'Accepter' : 'Retirer mon accord') }}
+          {{ enregistrement ? 'Enregistrement…' : (reglageSeul ? 'Enregistrer' : (selection.size || touteLaCrise ? 'Accepter' : 'Retirer mon accord')) }}
         </button>
       </div>
     </footer>

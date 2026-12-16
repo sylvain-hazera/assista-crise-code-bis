@@ -26,7 +26,9 @@ def crisis(db):
 
 @pytest.fixture
 def institution(db):
-    itype = InstitutionType.objects.create(code="MAIRIE_EXPORT_TEST", libelle="Mairie")
+    # (15/12/2026 : droits resserrés) l'export revient à la collectivité qui pilote : une mairie
+    # est publique.
+    itype = InstitutionType.objects.create(code="MAIRIE_EXPORT_TEST", libelle="Mairie", est_public=True)
     return Institution.objects.create(nom="Mairie export test", type=itype)
 
 

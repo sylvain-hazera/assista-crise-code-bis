@@ -210,6 +210,7 @@
               @case ('LOGISTIQUE') {
                 <div class="onglets" role="tablist">
                   <button type="button" role="tab" [class.actif]="ongletLogistique === 'equipes'" (click)="ongletLogistique = 'equipes'">Équipes <span class="badge-onglet">{{ equipes.length }}</span></button>
+                  <button type="button" role="tab" [class.actif]="ongletLogistique === 'renforts'" (click)="ongletLogistique = 'renforts'">Renforts d'associations <span class="badge-onglet">{{ nombreEquipesRenfort }}</span></button>
                   <button type="button" role="tab" [class.actif]="ongletLogistique === 'materiel'" (click)="ongletLogistique = 'materiel'">Matériel <span class="badge-onglet">{{ demandesMateriel.length }}</span></button>
                   <button type="button" role="tab" [class.actif]="ongletLogistique === 'offres'" (click)="ongletLogistique = 'offres'">Offres et bénévoles <span class="badge-onglet">{{ offresDisponibles.length }}</span></button>
                   <button type="button" role="tab" [class.actif]="ongletLogistique === 'disponibilites'" (click)="ongletLogistique = 'disponibilites'">Disponibilités <span class="badge-onglet">{{ disponibilites.length }}</span></button>
@@ -335,6 +336,75 @@
                         } @empty { <tr><td colspan="3" class="hint">Aucune disponibilité déclarée.</td></tr> }
                       </tbody>
                     </table>
+                  }
+                  @case ('renforts') {
+                    <!-- Moyens mis à disposition par les associations acceptées chez vous (15/12/2026). -->
+                    @if (messageRenforts) { <p class="hint">{{ messageRenforts }}</p> }
+                    @for (r of renforts; track r.id) {
+                      <div class="renfort">
+                        <h4>{{ r.association }} <small>engagée le {{ r.validee_le | date:'dd/MM HH:mm' }}</small></h4>
+                        @for (e of r.equipes; track e.id) {
+                          <div class="renfort-equipe">
+                            <div>
+                              <strong>{{ e.nom }}</strong>
+                              <small>Chef : {{ e.chef || '—' }} · {{ e.effectif }} membre(s)@if (e.competences.length) { · {{ e.competences.join(', ') }} }</small>
+                              @if (e.accueil) { <small>En renfort de « {{ e.accueil.nom }} »</small> } @else { <small>Séparée</small> }
+                              @if (e.mission) { <small>Mission : {{ e.mission }}</small> }
+                              @for (m of e.materiel; track m.id) { <small class="lie"><span class="material-icons icone-lie" aria-hidden="true">lock</span> {{ m.designation }} · {{ m.quantite }} {{ m.unite }} (lié à l'équipe)</small> }
+                            </div>
+                            <div class="renfort-actions">
+                              <span class="geste">
+                                <input type="text" [(ngModel)]="missionSaisie[e.id]" placeholder="Mission" aria-label="Mission">
+                                <select [(ngModel)]="pointChoisi[e.id]" aria-label="Point où envoyer l'équipe">
+                                  <option value="">Point…</option>
+                                  @for (p of pointsCrise; track p.id) { <option [value]="p.id">{{ p.nom }}</option> }
+                                </select>
+                                <button type="button" class="lien" [disabled]="!missionSaisie[e.id] && !pointChoisi[e.id]" (click)="envoyerRenfort(r, e.id)">Envoyer</button>
+                              </span>
+                              <span class="geste">
+                                <button type="button" class="lien" [disabled]="!e.membres.length" (click)="logerRenfort(e.membres)">Loger l'équipe</button>
+                                <a class="lien" [routerLink]="['/admin/equipes']" [queryParams]="{ openTeam: e.id }">Fiche de l'équipe →</a>
+                              </span>
+                              @if (e.accueil) {
+                                <button type="button" class="lien" (click)="detacherRenfort(r, e.id)">Laisser séparée</button>
+                              } @else {
+                                <span class="geste">
+                                  <select [(ngModel)]="accueilChoisi[e.id]" aria-label="Équipe d'accueil">
+                                    <option [ngValue]="undefined">Rattacher à…</option>
+                                    @for (a of equipesAccueil(r); track a.id) { <option [ngValue]="a.id">{{ a.nom }}</option> }
+                                  </select>
+                                  <button type="button" class="lien" [disabled]="!accueilChoisi[e.id]" (click)="rattacherRenfort(r, e.id)">Rattacher</button>
+                                </span>
+                              }
+                            </div>
+                          </div>
+                        }
+                        @if (r.materiel_disponible.length) {
+                          <table class="table-dense">
+                            <thead><tr><th>Matériel mis à disposition</th><th>Affecté à</th><th></th></tr></thead>
+                            <tbody>
+                              @for (m of r.materiel_disponible; track m.id) {
+                                <tr>
+                                  <td>{{ m.designation }} · {{ m.quantite }} {{ m.unite }}</td>
+                                  <td>{{ m.affecte_equipe?.nom || m.affecte_point?.nom || '—' }}</td>
+                                  <td>
+                                    <select [(ngModel)]="cibleMateriel[m.id]" aria-label="Affecter à">
+                                      <option [ngValue]="undefined">Affecter à…</option>
+                                      @for (t of equipes; track t.team.id) { <option [ngValue]="'e:' + t.team.id">Équipe {{ t.team.name }}</option> }
+                                      @for (p of pointsCrise; track p.id) { <option [ngValue]="'p:' + p.id">Point {{ p.nom }}</option> }
+                                    </select>
+                                    <button type="button" class="lien" [disabled]="!cibleMateriel[m.id]" (click)="affecterMaterielRenfort(r, m.id)">OK</button>
+                                  </td>
+                                </tr>
+                              }
+                            </tbody>
+                          </table>
+                        }
+                      </div>
+                    } @empty {
+                      <p class="hint">Aucune association engagée chez vous. Quand une association que vous avez acceptée
+                        valide sa mobilisation, ses équipes et son matériel apparaissent ici.</p>
+                    }
                   }
                   @case ('retours') {
                     <table class="table-dense">
@@ -523,4 +593,9 @@
       </button>
     </div>
   </div>
+}
+
+@if (logementPour.length && criseId) {
+  <app-logement-picker-modal [criseId]="criseId" [intervenantIds]="logementPour"
+    (affecte)="logementAffecte()" (closed)="logementPour = []"></app-logement-picker-modal>
 }

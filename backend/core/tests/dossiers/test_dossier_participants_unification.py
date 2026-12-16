@@ -19,6 +19,7 @@ from core.models import (
     RoleOperationnel,
     Team,
 )
+from core.tests.outils_droits import rendre_gestionnaire
 
 
 def _declare_responsable(crisis, create_user):
@@ -194,6 +195,8 @@ class TestManualPathParticipants:
         )
         demande.crisis = Crisis.objects.create(name="Crise unif manuel", type="INCENDIE", location="POINT (5.72 45.18)")
         demande.save()
+        # (15/12/2026 : droits resserrés) affecter revient à la collectivité qui pilote la crise.
+        rendre_gestionnaire(local_authority_client[1], demande.crisis)
 
         team = Team.objects.create(name="Equipe unif manuel", description="", color="#3b82f6")
         membre = create_user(username="membre-unif-manuel@test.fr", email="membre-unif-manuel@test.fr", type="UTIL_SIMPLE")
@@ -217,6 +220,8 @@ class TestManualPathParticipants:
         from core.models import Request
 
         crisis = Crisis.objects.create(name="Crise unif manuel regul", type="INCENDIE", location="POINT (5.72 45.18)")
+        # (15/12/2026 : droits resserrés) affecter revient à la collectivité qui pilote la crise.
+        rendre_gestionnaire(local_authority_client[1], crisis)
         author = create_user(username="demandeur-unif-regul@test.fr", email="demandeur-unif-regul@test.fr", type="UTIL_SIMPLE")
         demande = Request.objects.create(
             request_type=request_type, crisis=crisis, author=author,

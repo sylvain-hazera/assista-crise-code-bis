@@ -381,6 +381,7 @@ class UserSerializer(serializers.ModelSerializer):
     reserve_a_verifier = serializers.SerializerMethodField()
     acces_registre_vulnerables = serializers.SerializerMethodField()
     acces_membres_association = serializers.SerializerMethodField()
+    bureau_association = serializers.SerializerMethodField()
     acces_revue_droits = serializers.SerializerMethodField()
     acces_campagnes = serializers.SerializerMethodField()
     acces_manifestations = serializers.SerializerMethodField()
@@ -459,6 +460,13 @@ class UserSerializer(serializers.ModelSerializer):
     def get_reserve_a_verifier(self, obj):
         # Candidature à la réserve non encore traitée : bannière « à vérifier ».
         return bool(obj.souhaite_rejoindre_reserve and not obj.reserve_verifiee)
+
+    def get_bureau_association(self, obj):
+        """Au bureau d'une association active (16/12/2026) : ouvre l'espace d'administration
+        (pages Membres et Mobilisations) même à un compte simple. Voir
+        permissions.est_bureau_association."""
+        from .permissions import est_bureau_association
+        return est_bureau_association(obj)
 
     def get_acces_membres_association(self, obj):
         """Qui voit la page « Membres association » -- affichage du menu et garde de route.
@@ -653,7 +661,7 @@ class UserSerializer(serializers.ModelSerializer):
                   'institution_nom', 'institution_id', 'institution_type_code',
                   'needs_institution_setup', 'ma_zone',
                   'souhaite_rejoindre_reserve', 'reserve_verifiee', 'reserve_a_verifier',
-                  'acces_registre_vulnerables', 'acces_membres_association', 'acces_revue_droits', 'acces_campagnes', 'acces_manifestations', 'acces_benevolat', 'second_facteur', 'conventions_a_renouveler',
+                  'acces_registre_vulnerables', 'acces_membres_association', 'bureau_association', 'acces_revue_droits', 'acces_campagnes', 'acces_manifestations', 'acces_benevolat', 'second_facteur', 'conventions_a_renouveler',
                   'est_benevole_association',
                   'acces_radio', 'niveau_acces_radio']
         extra_kwargs = {
@@ -2169,9 +2177,14 @@ class TeamSerializer(serializers.ModelSerializer):
         mes_institutions = self.context['mes_institutions_equipe']
         if mes_institutions is None:
             return True
-        return obj.institution_id in mes_institutions or (
+        if obj.institution_id in mes_institutions or (
             obj.institution_delegataire_id is not None and obj.institution_delegataire_id in mes_institutions
-        )
+        ):
+            return True
+        # L'équipe d'une association acceptée chez lui (15/12/2026) : il en dispose comme des
+        # siennes pour le travail opérationnel (core/mobilisations.equipes_regulees).
+        from .mobilisations import equipes_regulees
+        return obj.pk in equipes_regulees(request)
 
     # Peut-il en modifier la STRUCTURE (composition, encadrement, mission, place dans l'arbre) ?
     # Plus étroit que `peut_gerer` dans une association : seuls le bureau et les cadres de
@@ -3935,6 +3948,11 @@ class ImplicationInstitutionSerializer(
     # La commune n'entre dans la zone de la crise que par les zones qu'elle dessinera, au lieu
     # d'y faire entrer tout son territoire (voir core/zones_crise.py). Lu à la création seule.
     territoire_partiel = serializers.BooleanField(write_only=True, required=False, default=False)
+    # Posés par les mairies seulement (accepter, regler), jamais par l'association (15/12/2026).
+    accords = serializers.JSONField(read_only=True)
+    reglages = serializers.SerializerMethodField()
+    themes_detail = serializers.SerializerMethodField()
+    equipes_engagees_noms = serializers.SerializerMethodField()
 
     class Meta:
 
@@ -3945,6 +3963,32 @@ class ImplicationInstitutionSerializer(
     def get_aides_libelles(self, obj):
         from .aides_renfort import libelles
         return libelles(obj.aides_proposees)
+
+    def get_reglages(self, obj):
+        """Ce que chaque mairie a accordé : thèmes, thèmes en attente, mode, secteur."""
+        from . import accords_communes
+        return accords_communes.lisible(obj) if obj.accords else []
+
+    def get_themes_detail(self, obj):
+        return [{"id": str(t.id), "nom": t.nom} for t in obj.themes.all()]
+
+    def get_equipes_engagees_noms(self, obj):
+        return [{"id": str(t.id), "nom": t.name} for t in obj.equipes_engagees.all()]
+
+    def validate_equipes_engagees(self, equipes):
+        """Seulement des équipes de l'institution qui se propose (ou qu'elle gère par délégation)."""
+        institution = self.initial_data.get("institution") or (self.instance.institution_id if self.instance else None)
+        for team in equipes:
+            if str(institution) not in (str(team.institution_id), str(team.institution_delegataire_id)):
+                raise serializers.ValidationError(f"L'équipe « {team.name} » n'est pas une équipe de votre institution.")
+        return equipes
+
+    def validate_materiel_engage(self, materiel):
+        from .aides_renfort import nettoyer_materiel
+        try:
+            return nettoyer_materiel(materiel)
+        except ValueError as erreur:
+            raise serializers.ValidationError(str(erreur))
 
     def get_accord(self, obj):
         """Où en est l'accord commune par commune, et ce que l'APPELANT peut encore y décider.
@@ -6593,6 +6637,13 @@ class CampagneDisponibiliteSerializer(serializers.ModelSerializer):
         echelon = attrs.get('echelon', getattr(self.instance, 'echelon', None))
         crise = attrs.get('crise', getattr(self.instance, 'crise', None))
         rayon = attrs.get('rayon_km', getattr(self.instance, 'rayon_km', None))
+        # Une campagne qui nomme une crise reste dans l'étendue d'intervention de l'association
+        # (15/12/2026) : c'est le même contrôle que pour proposer son aide.
+        if crise is not None and institution is not None and 'crise' in attrs:
+            from . import adhesion_association
+            if not adhesion_association.crise_dans_etendue(institution, crise):
+                raise serializers.ValidationError(
+                    {"crise": adhesion_association.message_hors_etendue(institution)})
         # Refusé à la saisie plutôt que découvert à l'envoi : un rayon sans crise ne filtre
         # rien, donc la campagne partirait à toute l'association en croyant viser trente
         # personnes.

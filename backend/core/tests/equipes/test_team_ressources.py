@@ -10,7 +10,9 @@ from core.models import ContactInstitution, Crisis, Institution, InstitutionType
 
 
 def _make_institution(**kwargs):
-    itype, _ = InstitutionType.objects.get_or_create(code='TEST_TYPE_RESSOURCES', defaults={'libelle': 'Test'})
+    # (15/12/2026 : droits resserrés) une mairie est publique : l'équipe d'une institution privée
+    # ne reçoit une mission de crise qu'une fois acceptée (_refus_equipe_privee_sur_crise).
+    itype, _ = InstitutionType.objects.get_or_create(code='TEST_TYPE_RESSOURCES', defaults={'libelle': 'Test', 'est_public': True})
     defaults = {'nom': 'Mairie test ressources', 'type': itype}
     defaults.update(kwargs)
     return Institution.objects.create(**defaults)

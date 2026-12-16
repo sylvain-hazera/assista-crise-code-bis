@@ -2,7 +2,7 @@ import { Injectable } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import { environment } from '../../environments/environment';
-import { ImplicationInstitution, ImplicationInstitutionPayload } from '../shared/models/implication.model';
+import { ImplicationInstitution, ImplicationInstitutionPayload, ReglageEnvoye } from '../shared/models/implication.model';
 
 @Injectable({ providedIn: 'root' })
 export class ImplicationService {
@@ -39,9 +39,16 @@ export class ImplicationService {
   /** `communes` limite l'acceptation à une partie de la zone de la crise. Omis = toute la
    * zone. Le serveur refuse toute commune hors du périmètre du donneur : on ne donne pas de
    * droits sur une commune dont on n'a pas soi-même les droits. */
-  valider(id: string, communes?: string[]): Observable<ImplicationInstitution> {
-    const corps = communes ? { communes } : {};
+  valider(id: string, communes?: string[], reglage: ReglageEnvoye = {}): Observable<ImplicationInstitution> {
+    const corps = communes ? { communes, ...reglage } : { ...reglage };
     return this.http.post<ImplicationInstitution>(`${this.apiUrl}/${id}/valider/`, corps);
+  }
+
+  /** Change, après coup, ce que la mairie accorde sur ses communes acceptées : thèmes (dont
+   * ceux ajoutés depuis par l'association), « nous régulons » ou « gestion déléguée », secteur. */
+  regler(id: string, reglage: ReglageEnvoye, communes?: string[]): Observable<ImplicationInstitution> {
+    return this.http.post<ImplicationInstitution>(`${this.apiUrl}/${id}/regler/`,
+      communes ? { communes, ...reglage } : reglage);
   }
 
   /** Ce que l'appelant a le droit d'accorder sur cette crise — calculé par le serveur et
@@ -56,8 +63,8 @@ export class ImplicationService {
   }
 
   /** Accords et retraits en un seul envoi, chacun limité aux communes de l'appelant. */
-  decider(id: string, acceptees: string[], refusees: string[]): Observable<ImplicationInstitution> {
-    return this.http.post<ImplicationInstitution>(`${this.apiUrl}/${id}/decider/`, { acceptees, refusees });
+  decider(id: string, acceptees: string[], refusees: string[], reglage: ReglageEnvoye = {}): Observable<ImplicationInstitution> {
+    return this.http.post<ImplicationInstitution>(`${this.apiUrl}/${id}/decider/`, { acceptees, refusees, ...reglage });
   }
 }
 

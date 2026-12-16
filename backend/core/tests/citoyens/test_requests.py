@@ -1,4 +1,5 @@
 from core.tests.outils_chiffre import filtrer_chiffre
+from core.tests.outils_droits import rendre_gestionnaire
 import pytest
 from django.core import mail
 from django.urls import reverse
@@ -47,8 +48,11 @@ def team(db):
 
 
 @pytest.fixture
-def local_authority_client(create_user):
+def local_authority_client(create_user, crisis):
     user = create_user(username="autorite-requests@test.fr", email="autorite-requests@test.fr", type="AUT_LOCALE")
+    # (15/12/2026 : droits resserrés, core/role_crise.peut_reguler) : affecter une demande de
+    # crise revient à la collectivité qui pilote la crise, plus à tout compte institutionnel.
+    rendre_gestionnaire(user, crisis)
     client = APIClient()
     client.force_authenticate(user=user)
     return client, user

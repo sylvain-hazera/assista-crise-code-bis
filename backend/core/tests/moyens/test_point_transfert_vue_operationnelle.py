@@ -46,8 +46,13 @@ def materiel_point(db, point_source):
 
 
 @pytest.fixture
-def institutional_client(create_user):
+def institutional_client(create_user, crisis):
     user = create_user(username="acteur-transfert@test.fr", email="acteur-transfert@test.fr", type="AUT_LOCALE")
+    # (15/12/2026 : droits resserrés) stocks, vue opérationnelle et modification des points sont
+    # réservés aux membres de la crise / à la collectivité qui la pilote : ce compte est l'auteur
+    # de la crise (core/role_crise.py).
+    crisis.author = user
+    crisis.save(update_fields=["author"])
     client = APIClient()
     client.force_authenticate(user=user)
     return client, user

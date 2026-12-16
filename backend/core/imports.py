@@ -249,7 +249,12 @@ def importer_personnel_communal(request, institution, lignes, mapping, cle_invit
     from .models import AffectationRoleOperationnel, ContactInstitution, RoleOperationnel, User, UserRole
     from .views import send_institution_account_email
 
-    role_referent = RoleOperationnel.objects.filter(code="REFERENT").first()
+    from .institution_attachment import est_type_associatif
+    # Les membres d'une association restent des comptes simples, sans rôle de référent
+    # (règle du 11/11/2026, voir importer_benevoles_association) : la page Membres passe par
+    # cet import (16/12/2026).
+    associatif = est_type_associatif(getattr(getattr(institution, "type", None), "code", None))
+    role_referent = None if associatif else RoleOperationnel.objects.filter(code="REFERENT").first()
 
     crees, rattaches, erreurs = [], [], []
     for numero, ligne in enumerate(lignes, start=premiere_ligne):
@@ -271,7 +276,8 @@ def importer_personnel_communal(request, institution, lignes, mapping, cle_invit
             user = User.objects.create_user(
                 username=email, email=email, password=None,
                 first_name=prenom, last_name=nom, phone_number=telephone or None,
-                type=UserRole.LOCAL_AUTHORITY, enabled=True, is_active=False,
+                type=UserRole.SIMPLE_USER if associatif else UserRole.LOCAL_AUTHORITY,
+                enabled=True, is_active=False,
             )
             crees.append(email)
             if inviter:
@@ -281,7 +287,7 @@ def importer_personnel_communal(request, institution, lignes, mapping, cle_invit
                     pass
         else:
             rattaches.append(email)
-            if user.type == UserRole.SIMPLE_USER:
+            if user.type == UserRole.SIMPLE_USER and not associatif:
                 # Compte déjà existant, inscrit en simple utilisateur (ex: élu avec son adresse
                 # personnelle, une mairie ne pouvant pas toujours payer des boîtes pro -- demande
                 # utilisateur du 08/10) : promu AUT_LOCALE comme pour une création, sinon le

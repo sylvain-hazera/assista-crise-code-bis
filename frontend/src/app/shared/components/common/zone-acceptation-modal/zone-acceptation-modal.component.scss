@@ -160,3 +160,9 @@
   font-style: italic;
   opacity: 0.8;
 }
+
+legend small { display: block; font-weight: 400; color: var(--ac-text-muted, #5b6275); }
+.secteur { display: flex; flex-direction: column; gap: .25rem; margin-top: .75rem;
+  small { color: var(--ac-text-muted, #5b6275); } select { max-width: 22rem; } }
+.engage { margin-top: .75rem; padding: .6rem .8rem; border-radius: 8px; background: var(--ac-surface-2, #f8fafc);
+  ul { margin: .3rem 0 0; padding-left: 1.1rem; } }

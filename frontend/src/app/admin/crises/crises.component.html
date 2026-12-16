@@ -118,7 +118,7 @@
                 <span class="material-icons">lock</span> Clôturer tout de suite
               </button>
             }
-            @if (selectedCrisis.is_open !== false) {
+            @if (droits?.demarrage && selectedCrisis.is_open !== false) {
               <a class="btn-secondary sm" [routerLink]="['/admin/crises', selectedCrisis.id, 'demarrage']">
                 <span class="material-icons">rocket_launch</span> Configurer les éléments stratégiques
               </a>
@@ -181,6 +181,7 @@
             }
           </section>
 
+          @if (gere) {
           <!-- Crise d'essai -->
           <section class="section-block">
             <label class="checkbox-row" title="Une crise d'essai reste ouverte et utilisable, mais le monitoring l'ignore (aucune alerte).">
@@ -324,6 +325,7 @@
               </div>
             }
           </section>
+          }
 
           <!-- Impliqués -->
           <section class="section-block">
@@ -334,6 +336,7 @@
                 info
               </span>
             </h3>
+            @if (membre) {
             <table class="data-table sm">
               <thead><tr><th>Institution</th><th>Type</th><th>Statut</th><th>Thèmes</th><th>Responsable</th><th>Commentaire</th><th></th></tr></thead>
               <tbody>
@@ -358,6 +361,19 @@
                         }
                         @if (resumeAccord(implication); as resume) {
                           <small class="hint-petit">{{ resume }}</small>
+                        }
+                        @for (r of implication.reglages || []; track r.commune) {
+                          <small class="hint-petit reglage">
+                            {{ r.commune }} :
+                            {{ r.mode === 'GESTION' ? 'gère le secteur' : 'affectée par la mairie' }}@if (r.zone) { · {{ r.zone.nom }} }
+                            @if (r.themes_en_attente.length) {
+                              · <strong>{{ r.themes_en_attente.length }} thème(s) en attente de votre accord</strong>
+                            }
+                          </small>
+                        }
+                        @if (implication.equipes_engagees_noms?.length || implication.materiel_engage?.length) {
+                          <small class="hint-petit">Engage :
+                            {{ engagementResume(implication) }}</small>
                         }
                       } @else {
                         —
@@ -432,8 +448,25 @@
                 }
               </tbody>
             </table>
+            } @else {
+              <div class="proposer-aide">
+                @if (droits?.role === 'EN_ATTENTE') {
+                  <p class="crisis-meta"><span class="material-icons">hourglass_top</span>
+                    Votre proposition d'aide attend l'accord des communes concernées. Vous la retrouvez,
+                    commune par commune, sur votre tableau de bord.</p>
+                } @else {
+                  <p class="crisis-meta">Cette crise est pilotée par les collectivités de son territoire.
+                    Votre institution n'y est pas engagée : vous voyez son résumé et à qui vous adresser.</p>
+                }
+                @if (droits?.proposer_aide && selectedCrisis.is_open !== false) {
+                  <button class="btn-primary sm" type="button" (click)="ouvrirPropositionAide()">
+                    <span class="material-icons">volunteer_activism</span> Proposer notre aide
+                  </button>
+                }
+              </div>
+            }
 
-            @if (selectableInstitutions.length > 0 && selectedCrisis.is_open !== false) {
+            @if (gere && selectableInstitutions.length > 0 && selectedCrisis.is_open !== false) {
               @if (!showImpliqueForm) {
                 <button class="btn-secondary sm" (click)="showImpliqueForm = true">
                   <span class="material-icons">add</span> {{ isAdminEffectif ? 'Déclarer une institution impliquée' : 'Je suis impliqué' }}
@@ -508,7 +541,7 @@
               </section>
             }
 
-            @if (selectableInstitutions.length > 0 && selectedCrisis.is_open !== false) {
+            @if (gere && selectableInstitutions.length > 0 && selectedCrisis.is_open !== false) {
               @if (!showActeurDirectForm) {
                 <button class="btn-secondary sm" (click)="showActeurDirectForm = true">
                   <span class="material-icons">group_add</span> Déclarer une institution actrice
@@ -616,6 +649,7 @@
             }
           </section>
 
+          @if (droits?.points || gere) {
           <!-- Acteurs / points opérationnels -->
           <section class="section-block">
             <h3><span class="material-icons">volunteer_activism</span> Acteurs opérationnels</h3>
@@ -643,13 +677,15 @@
               </tbody>
             </table>
 
-            @if (selectableInstitutions.length > 0 && selectedCrisis.is_open !== false) {
+            @if (membre && selectableInstitutions.length > 0 && selectedCrisis.is_open !== false) {
               <button class="btn-secondary sm" (click)="openPointModal(null)">
                 <span class="material-icons">add_location_alt</span> {{ isAdminEffectif ? 'Déclarer un point opérationnel' : 'Je suis acteur' }}
               </button>
             }
           </section>
+          }
 
+          @if (gere) {
           <!-- Délégations de compétence -->
           <section class="section-block">
             <h3><span class="material-icons">handshake</span> Délégations de compétence</h3>
@@ -772,6 +808,7 @@
               }
             }
           </section>
+          }
 
         </div>
       </div>
@@ -792,6 +829,16 @@
   }
 
 </div>
+
+@if (propositionAide && propositionInstitution) {
+  <app-candidature-crise-modal
+    [crise]="propositionAide"
+    [institution]="propositionInstitution"
+    [aides]="propositionAides"
+    (envoyee)="onPropositionEnvoyee()"
+    (fermee)="propositionAide = null">
+  </app-candidature-crise-modal>
+}
 
 @if (implicationAAccepter) {
   <app-zone-acceptation-modal

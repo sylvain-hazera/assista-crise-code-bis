@@ -1,0 +1,372 @@
+"""Une association se mobilise sur une crise, de l'appel au retour (15/12/2026).
+
+« Il y a telle crise, que pouvons-nous faire ? Qui est là ? » : l'appel part, le bureau
+compose ses équipes et prend son matériel dans le stock, se propose, une commune accepte, le
+bureau valide (ordres de départ), la mairie dispose des moyens, puis tout revient.
+"""
+import datetime
+from decimal import Decimal
+
+import pytest
+from django.urls import reverse
+from rest_framework.test import APIClient
+
+from core import stocks
+from core.models import (
+    ArticleStock, Besoin, Commune, ContactInstitution, Crisis, DemandeMobilisation, DepotStock,
+    ImplicationInstitution, Institution, InstitutionType, Mobilisation, Notification,
+    PointOperationnel, PointType, Team, TypeMouvementStock,
+)
+
+A, B = "29027", "29111"
+
+
+def _type(code, public=False):
+    t, _ = InstitutionType.objects.get_or_create(code=code, defaults={"libelle": code, "est_public": public})
+    return t
+
+
+def _client(user):
+    c = APIClient()
+    c.force_authenticate(user=user)
+    return c
+
+
+@pytest.fixture
+def crise(db):
+    for code in (A, B):
+        Commune.objects.update_or_create(code=code, defaults={"nom": f"Commune {code}", "departement_code": "29"})
+    return Crisis.objects.create(name="Crue d'essai", type="INONDATION", location="POINT (-3.8 48.2)",
+                                 zone_communes=[A, B])
+
+
+@pytest.fixture
+def mairie(create_user, crise):
+    m = Institution.objects.create(nom="Mairie A", type=_type("MAIRIE", True), commune_code=A)
+    user = create_user(username="maire@mobil.fr", email="maire@mobil.fr", type="AUT_LOCALE")
+    user.institution = m
+    user.save()
+    ContactInstitution.objects.create(institution=m, utilisateur=user, actif=True)
+    ImplicationInstitution.objects.create(crise=crise, institution=m, type_implication="IMPLIQUE",
+                                          utilisateur=user, actif=True)
+    return m, user, _client(user)
+
+
+@pytest.fixture
+def autre_mairie(create_user, crise):
+    m = Institution.objects.create(nom="Mairie B", type=_type("MAIRIE", True), commune_code=B)
+    user = create_user(username="maire-b@mobil.fr", email="maire-b@mobil.fr", type="AUT_LOCALE")
+    user.institution = m
+    user.save()
+    ContactInstitution.objects.create(institution=m, utilisateur=user, actif=True)
+    ImplicationInstitution.objects.create(crise=crise, institution=m, type_implication="IMPLIQUE",
+                                          utilisateur=user, actif=True)
+    return m, user, _client(user)
+
+
+@pytest.fixture
+def association(create_user):
+    a = Institution.objects.create(nom="Casques d'essai", type=_type("aasc"), commune_code=A,
+                                   echelon_intervention="NATIONAL")
+    president = create_user(username="president@mobil.fr", email="president@mobil.fr", type="UTIL_SIMPLE")
+    ContactInstitution.objects.create(institution=a, utilisateur=president, actif=True, membre_bureau=True)
+    benevoles = []
+    for i in range(2):
+        u = create_user(username=f"benevole{i}@mobil.fr", email=f"benevole{i}@mobil.fr", type="UTIL_SIMPLE")
+        ContactInstitution.objects.create(institution=a, utilisateur=u, actif=True)
+        benevoles.append(u)
+    return a, president, _client(president), benevoles
+
+
+@pytest.fixture
+def stock(association):
+    a = association[0]
+    depot = DepotStock.objects.create(institution=a, nom="Local")
+    vehicule = ArticleStock.objects.create(institution=a, reference="VTU", designation="Véhicule tout usage", unite="u")
+    sacs = ArticleStock.objects.create(institution=a, reference="SAC", designation="Sacs de sable", unite="u")
+    stocks.enregistrer(article=vehicule, depot=depot, type_mouvement=TypeMouvementStock.ENTREE, quantite=1)
+    stocks.enregistrer(article=sacs, depot=depot, type_mouvement=TypeMouvementStock.ENTREE, quantite=200)
+    return depot, vehicule, sacs
+
+
+@pytest.fixture
+def hebergement(db):
+    return Besoin.objects.create(nom="Hébergement (mobilisation)")
+
+
+def _url(nom, mobilisation=None):
+    if mobilisation is None:
+        return reverse(f"mobilisation-{nom}")
+    return reverse(f"mobilisation-{nom}", args=[mobilisation.id if hasattr(mobilisation, "id") else mobilisation])
+
+
+def _post(client, nom, mobilisation, data=None, attendu=200):
+    reponse = client.post(_url(nom, mobilisation), data or {}, format="json")
+    assert reponse.status_code == attendu, reponse.data
+    return reponse.data
+
+
+def _preparer(association, crise, stock, hebergement):
+    """Mobilisation créée, une équipe avec son chef, un véhicule lié et des sacs à disposition, proposée."""
+    asso, president, client, benevoles = association
+    depot, vehicule, sacs = stock
+    data = _post(client, "list", None, {"institution": str(asso.id), "crise": str(crise.id)}, 201)
+    mobilisation = Mobilisation.objects.get(pk=data["id"])
+    equipe = Team.objects.create(name="Équipe 1", institution=asso)
+    equipe.members.set(benevoles)
+    _post(client, "equipe", mobilisation, {"equipe": str(equipe.id), "chef": str(benevoles[0].id)})
+    _post(client, "materiel", mobilisation, {"article": str(vehicule.id), "depot": str(depot.id), "quantite": 1,
+                                             "equipe": str(equipe.id)})
+    _post(client, "materiel", mobilisation, {"article": str(sacs.id), "depot": str(depot.id), "quantite": 50})
+    _post(client, "proposer", mobilisation, {"themes": [str(hebergement.id)]})
+    mobilisation.refresh_from_db()
+    return mobilisation, equipe
+
+
+def _accepter(mairie, mobilisation):
+    reponse = mairie[2].post(reverse("implicationinstitution-valider", args=[mobilisation.implication_id]), {},
+                             format="json")
+    assert reponse.status_code == 200, reponse.data
+    mobilisation.refresh_from_db()
+
+
+@pytest.mark.django_db
+class TestPreparer:
+
+    def test_hors_etendue_refuse(self, association, crise):
+        asso, _, client, _ = association
+        asso.echelon_intervention = "COMMUNE"
+        asso.commune_code = "75056"
+        asso.save()
+        reponse = client.post(_url("list"), {"institution": str(asso.id), "crise": str(crise.id)}, format="json")
+        assert reponse.status_code == 400
+
+    def test_seul_le_bureau_mobilise(self, association, crise):
+        benevole = association[3][0]
+        reponse = _client(benevole).post(_url("list"), {"institution": str(association[0].id),
+                                                         "crise": str(crise.id)}, format="json")
+        assert reponse.status_code == 403
+
+    def test_l_appel_est_une_campagne_liee_a_la_crise(self, association, crise):
+        asso, _, client, benevoles = association
+        data = _post(client, "list", None, {"institution": str(asso.id), "crise": str(crise.id)}, 201)
+        debut = datetime.date.today()
+        data = _post(client, "appel", data["id"], {"periode_debut": debut.isoformat(),
+                                                   "periode_fin": (debut + datetime.timedelta(days=2)).isoformat()})
+        mobilisation = Mobilisation.objects.get(pk=data["id"])
+        assert mobilisation.campagne.crise_id == crise.id
+        assert mobilisation.campagne.motif == "CRISE_EN_COURS"
+        assert "bilan" in data
+        # Les destinataires sont les bénévoles inscrits (fiches d'offre) : ici, aucun.
+        presents = client.get(_url("presents", mobilisation)).data
+        assert set(presents) == {"disponibles", "indisponibles", "sans_reponse"}
+
+    def test_rien_n_est_engage_avant_la_proposition(self, association, crise, stock, hebergement):
+        mobilisation, equipe = _preparer(association, crise, stock, hebergement)
+        assert mobilisation.statut == "PROPOSEE"
+        assert not equipe.assigned_crises.exists()
+        depot, vehicule, sacs = stock
+        assert stocks.quantite_en_stock(sacs, depot) == Decimal(200)   # réservé, pas sorti
+        assert mobilisation.implication.statut == "EN_ATTENTE"
+        assert list(mobilisation.implication.equipes_engagees.all()) == [equipe]
+
+
+@pytest.mark.django_db
+class TestAccepterPuisValider:
+
+    def test_l_acceptation_previent_le_bureau_sans_faire_partir(self, association, crise, stock, hebergement, mairie):
+        mobilisation, equipe = _preparer(association, crise, stock, hebergement)
+        _accepter(mairie, mobilisation)
+        assert mobilisation.statut == "ACCEPTEE"
+        assert not equipe.assigned_crises.exists()
+        assert any("acceptée" in n.titre for n in Notification.objects.filter(utilisateur=association[1]))
+
+    def test_seul_le_bureau_valide(self, association, crise, stock, hebergement, mairie):
+        mobilisation, _ = _preparer(association, crise, stock, hebergement)
+        _accepter(mairie, mobilisation)
+        reponse = _client(association[3][1]).post(_url("valider", mobilisation), {}, format="json")
+        assert reponse.status_code in (403, 404)
+        _post(mairie[2], "valider", mobilisation, attendu=403)
+
+    def test_valider_envoie_les_ordres_et_sort_le_materiel(self, association, crise, stock, hebergement, mairie):
+        mobilisation, equipe = _preparer(association, crise, stock, hebergement)
+        _accepter(mairie, mobilisation)
+        point = PointOperationnel.objects.create(
+            nom="Gymnase", crise=crise, type=PointType.objects.create(code="PRM_MOB", libelle="PRM"))
+        data = _post(association[2], "valider", mobilisation, {"point": str(point.id)})
+        assert data["statut"] == "ENGAGEE"
+        assert data["bilan"]["ordres"] == 2
+        assert equipe.assigned_crises.filter(pk=crise.pk).exists()
+        assert DemandeMobilisation.objects.filter(crise=crise, institution_emettrice=association[0],
+                                                  point_operationnel=point).count() == 2
+        depot, vehicule, sacs = stock
+        assert stocks.quantite_en_stock(sacs, depot) == Decimal(150)
+        assert stocks.quantite_en_stock(vehicule, depot) == Decimal(0)
+
+
+@pytest.mark.django_db
+class TestPoolEtRetour:
+
+    @pytest.fixture
+    def engagee(self, association, crise, stock, hebergement, mairie):
+        mobilisation, equipe = _preparer(association, crise, stock, hebergement)
+        _accepter(mairie, mobilisation)
+        _post(association[2], "valider", mobilisation)
+        mobilisation.refresh_from_db()
+        return mobilisation, equipe
+
+    def test_le_pool_est_a_la_mairie_qui_a_accepte(self, engagee, mairie, autre_mairie, crise):
+        pool = mairie[2].get(_url("pool"), {"crise": str(crise.id)}).data
+        assert len(pool) == 1 and pool[0]["equipes"][0]["nom"] == "Équipe 1"
+        assert pool[0]["equipes"][0]["materiel"][0]["designation"] == "Véhicule tout usage"
+        assert pool[0]["materiel_disponible"][0]["designation"] == "Sacs de sable"
+        assert autre_mairie[2].get(_url("pool"), {"crise": str(crise.id)}).data == []
+
+    def test_rattacher_garde_le_chef(self, engagee, mairie, association):
+        mobilisation, equipe = engagee
+        accueil = Team.objects.create(name="Équipe secteur nord", institution=mairie[0])
+        _post(mairie[2], "rattacher", mobilisation, {"equipe": str(equipe.id), "accueil": str(accueil.id)})
+        equipe.refresh_from_db()
+        assert equipe.equipe_parente_id == accueil.id
+        assert equipe.leader_id == association[3][0].id
+        assert equipe.institution_id == association[0].id
+
+    def test_une_autre_mairie_ne_dispose_de_rien(self, engagee, autre_mairie):
+        mobilisation, equipe = engagee
+        accueil = Team.objects.create(name="Équipe B", institution=autre_mairie[0])
+        _post(autre_mairie[2], "rattacher", mobilisation, {"equipe": str(equipe.id), "accueil": str(accueil.id)},
+              attendu=403)
+
+    def test_le_materiel_lie_ne_se_reaffecte_pas(self, engagee, mairie, crise):
+        mobilisation, _ = engagee
+        point = PointOperationnel.objects.create(
+            nom="Digue", crise=crise, type=PointType.objects.create(code="DIG_MOB", libelle="Digue"))
+        vehicule = mobilisation.materiel.get(equipe__isnull=False)
+        sacs = mobilisation.materiel.get(equipe__isnull=True)
+        _post(mairie[2], "affecter-materiel", mobilisation, {"ligne": str(vehicule.id), "point": str(point.id)},
+              attendu=400)
+        _post(mairie[2], "affecter-materiel", mobilisation, {"ligne": str(sacs.id), "point": str(point.id)})
+        sacs.refresh_from_db()
+        assert sacs.affecte_point_id == point.id
+
+    def test_envoyer_une_equipe_en_mission(self, engagee, mairie):
+        mobilisation, equipe = engagee
+        _post(mairie[2], "mission", mobilisation, {"equipe": str(equipe.id), "titre": "Évacuer le quartier bas"})
+        equipe.refresh_from_db()
+        assert equipe.mission_active_id is not None
+
+    def test_demobiliser_rend_tout(self, engagee, mairie, association, crise, stock):
+        mobilisation, equipe = engagee
+        accueil = Team.objects.create(name="Équipe secteur sud", institution=mairie[0])
+        _post(mairie[2], "rattacher", mobilisation, {"equipe": str(equipe.id), "accueil": str(accueil.id)})
+        data = _post(association[2], "demobiliser", mobilisation)
+        assert data["statut"] == "DEMOBILISEE"
+        equipe.refresh_from_db()
+        assert equipe.equipe_parente_id is None
+        assert not equipe.assigned_crises.filter(pk=crise.pk).exists()
+        assert not DemandeMobilisation.objects.filter(crise=crise, statut="ACTIVE").exists()
+        depot, vehicule, sacs = stock
+        assert stocks.quantite_en_stock(sacs, depot) == Decimal(200)
+        assert stocks.quantite_en_stock(vehicule, depot) == Decimal(1)
+
+
+@pytest.mark.django_db
+class TestCommeSesEquipes:
+    """Sylvain, 15/12/2026 : « ses équipes doivent avoir les mêmes possibilités que toutes les
+    autres, avec un hébergement d'équipe si nécessaire ». La mairie qui a accepté l'association
+    en dispose comme des siennes pour le travail de terrain ; la composition reste à l'asso."""
+
+    @pytest.fixture
+    def engagee(self, association, crise, stock, hebergement, mairie):
+        mobilisation, equipe = _preparer(association, crise, stock, hebergement)
+        _accepter(mairie, mobilisation)
+        _post(association[2], "valider", mobilisation)
+        return mobilisation, equipe
+
+    def _point(self, crise, code="HEB_MOB"):
+        return PointOperationnel.objects.create(
+            nom="Gymnase", crise=crise, type=PointType.objects.create(code=code, libelle="Hébergement"))
+
+    def test_mission_et_point_comme_une_equipe_de_la_mairie(self, engagee, mairie, crise):
+        _, equipe = engagee
+        client = mairie[2]
+        r = client.post(f"/api/teams/{equipe.id}/definir-mission/", {"titre": "Distribution d'eau"}, format="json")
+        assert r.status_code == 200, r.data
+        point = self._point(crise)
+        r = client.post(f"/api/teams/{equipe.id}/lier-point/", {"point_id": str(point.id)}, format="json")
+        assert r.status_code == 200, r.data
+        point.refresh_from_db()
+        assert point.equipe_id == equipe.id
+
+    def test_visible_dans_la_liste_et_les_ressources_mobilisees(self, engagee, mairie):
+        _, equipe = engagee
+        client = mairie[2]
+        ids = {t["id"] for t in client.get("/api/teams/").data}
+        assert str(equipe.id) in ids
+        ligne = next(t for t in client.get("/api/teams/").data if t["id"] == str(equipe.id))
+        assert ligne["peut_gerer"] is True and ligne["peut_administrer"] is False
+        r = client.get("/api/teams/ressources-mobilisees/")
+        assert r.status_code == 200
+        assert str(equipe.id) in str(r.data)
+
+    def test_la_composition_reste_a_l_association(self, engagee, mairie, create_user):
+        _, equipe = engagee
+        autre = create_user(username="intrus@mobil.fr", email="intrus@mobil.fr")
+        r = mairie[2].post(f"/api/teams/{equipe.id}/ajouter-membres/", {"user_ids": [str(autre.id)]}, format="json")
+        assert r.status_code in (400, 403)
+        assert not equipe.members.filter(pk=autre.pk).exists()
+
+    def test_une_autre_mairie_ne_peut_rien(self, engagee, autre_mairie):
+        _, equipe = engagee
+        r = autre_mairie[2].post(f"/api/teams/{equipe.id}/definir-mission/", {"titre": "X"}, format="json")
+        assert r.status_code in (403, 404)
+
+    def test_rien_avant_l_ordre_de_depart(self, association, crise, stock, hebergement, mairie):
+        mobilisation, equipe = _preparer(association, crise, stock, hebergement)
+        _accepter(mairie, mobilisation)
+        r = mairie[2].post(f"/api/teams/{equipe.id}/definir-mission/", {"titre": "Trop tôt"}, format="json")
+        assert r.status_code in (403, 404)
+
+
+@pytest.mark.django_db
+class TestLeBureauSuffit:
+    """Décision du 16/12/2026 (option A) : un membre du bureau dont le compte est un simple
+    compte bénévole gère son association (Membres, Mobilisations) sans compte institutionnel."""
+
+    def test_le_profil_le_dit(self, association):
+        from core.serializers import UserSerializer
+        _, president, _, benevoles = association
+        assert UserSerializer(president).data["bureau_association"] is True
+        assert UserSerializer(benevoles[0]).data["bureau_association"] is False
+
+    def test_les_crises_ou_se_proposer(self, association, crise):
+        r = association[2].get("/api/crises/candidatures/")
+        assert r.status_code == 200, r.data
+
+    def test_un_simple_membre_n_a_rien(self, association):
+        client = _client(association[3][0])
+        assert client.get("/api/crises/candidatures/").status_code == 403
+        assert client.get("/api/teams/").status_code == 403
+
+    def test_ses_equipes_et_ses_liens_d_invitation(self, association):
+        asso, president, client, _ = association
+        equipe = Team.objects.create(name="Équipe du bureau", institution=asso)
+        r = client.get("/api/teams/")
+        assert r.status_code == 200
+        assert str(equipe.id) in {t["id"] for t in r.data}
+        assert client.get("/api/invitations-association/").status_code == 200
+
+    def test_inviter_un_membre_cree_un_compte_simple(self, association):
+        from core.models import User
+        from core.crypto_fields import blind_index
+        asso, _, client, _ = association
+        r = client.post("/api/contacts-institutions/inviter/",
+                        {"institution": str(asso.id), "email": "nouveau@mobil.fr"}, format="json")
+        assert r.status_code in (200, 201), r.data
+        nouveau = User.objects.get(email_bidx=blind_index("nouveau@mobil.fr"))
+        assert nouveau.type == "UTIL_SIMPLE"
+
+    def test_pas_d_invitation_chez_une_autre(self, association, mairie):
+        r = association[2].post("/api/contacts-institutions/inviter/",
+                                {"institution": str(mairie[0].id), "email": "x@mobil.fr"}, format="json")
+        assert r.status_code == 403

@@ -110,7 +110,11 @@ class TestExtensionAutomatiqueZone:
         crisis.refresh_from_db()
         assert "33390" not in crisis.zone_communes
 
-    def test_validation_dune_declaration_en_attente_etend_la_zone(self, create_user, crisis, user_mairie_a, mairie_a):
+    def test_validation_dune_association_n_etend_pas_la_zone(self, create_user, crisis, user_mairie_a, mairie_a):
+        """(15/12/2026 : droits resserrés) seule une collectivité publique étend la zone : une
+        association acceptée vient aider, le territoire de son siège n'est pas sinistré pour
+        autant. Seules les déclarations d'associations passent par « en attente » : leur
+        validation n'étend donc plus la zone."""
         # user_mairie_a devient régulateur AUT_LOCALE de la crise via son implication.
         ImplicationInstitution.objects.create(
             crise=crisis, institution=mairie_a, type_implication="IMPLIQUE", utilisateur=user_mairie_a, actif=True,
@@ -126,9 +130,13 @@ class TestExtensionAutomatiqueZone:
         response = client.post(reverse('implicationinstitution-valider', args=[implication.id]))
         assert response.status_code == status.HTTP_200_OK, response.data
         crisis.refresh_from_db()
-        assert "33200" in crisis.zone_communes
+        assert "33200" not in crisis.zone_communes
 
-    def test_changement_de_type_via_patch_etend_la_zone(self, user_mairie_a, mairie_a, crisis):
+    def test_le_type_ne_change_pas_par_patch(self, user_mairie_a, mairie_a, crisis):
+        """(15/12/2026 : droits resserrés) le type d'une déclaration est figé : passer d'ACTEUR à
+        IMPLIQUE par PATCH étendait la zone, c'était aussi la porte par laquelle une association
+        acceptée se faisait « impliquée ». On retire la déclaration et on en fait une nouvelle
+        (test_declaration_impliquee_etend_la_zone)."""
         implication = ImplicationInstitution.objects.create(
             crise=crisis, institution=mairie_a, type_implication="ACTEUR", utilisateur=user_mairie_a, actif=True,
         )
@@ -140,9 +148,12 @@ class TestExtensionAutomatiqueZone:
             reverse('implicationinstitution-detail', args=[implication.id]),
             {"type_implication": "IMPLIQUE"}, format='json',
         )
-        assert response.status_code == status.HTTP_200_OK, response.data
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "type_implication" in response.data
+        implication.refresh_from_db()
+        assert implication.type_implication == "ACTEUR"
         crisis.refresh_from_db()
-        assert "33390" in crisis.zone_communes
+        assert "33390" not in crisis.zone_communes
 
 
 @pytest.mark.django_db
@@ -216,10 +227,12 @@ class TestProtectionRetraitZone:
 
 @pytest.mark.django_db
 class TestFusionnerZone:
+    # (15/12/2026 : droits resserrés) fusionner la zone revient à une collectivité qui pilote la
+    # crise : la mairie y est impliquée (mairie_a_impliquee).
     def _url(self, crisis):
         return reverse('crisis-fusionner-zone', args=[crisis.id])
 
-    def test_sans_zone_existante_adopte_le_nouveau_trace(self, user_mairie_a, crisis):
+    def test_sans_zone_existante_adopte_le_nouveau_trace(self, user_mairie_a, mairie_a_impliquee, crisis):
         client = APIClient()
         client.force_authenticate(user=user_mairie_a)
         wkt = "POLYGON ((0 0, 0 2, 2 2, 2 0, 0 0))"
@@ -228,7 +241,7 @@ class TestFusionnerZone:
         crisis.refresh_from_db()
         assert crisis.zone is not None
 
-    def test_trace_chevauchant_fusionne_en_un_seul_polygone(self, user_mairie_a, crisis):
+    def test_trace_chevauchant_fusionne_en_un_seul_polygone(self, user_mairie_a, mairie_a_impliquee, crisis):
         crisis.zone = "POLYGON ((0 0, 0 2, 2 2, 2 0, 0 0))"
         crisis.save(update_fields=['zone'])
         client = APIClient()
@@ -244,7 +257,7 @@ class TestFusionnerZone:
         assert crisis.zone.contains(Point(0.5, 0.5))
         assert crisis.zone.contains(Point(2.5, 2.5))
 
-    def test_trace_disjoint_refuse_avec_un_message_clair(self, user_mairie_a, crisis):
+    def test_trace_disjoint_refuse_avec_un_message_clair(self, user_mairie_a, mairie_a_impliquee, crisis):
         crisis.zone = "POLYGON ((0 0, 0 2, 2 2, 2 0, 0 0))"
         crisis.save(update_fields=['zone'])
         client = APIClient()
@@ -258,7 +271,7 @@ class TestFusionnerZone:
         from django.contrib.gis.geos import Point
         assert crisis.zone.contains(Point(0.5, 0.5))
 
-    def test_wkt_invalide_refuse(self, user_mairie_a, crisis):
+    def test_wkt_invalide_refuse(self, user_mairie_a, mairie_a_impliquee, crisis):
         client = APIClient()
         client.force_authenticate(user=user_mairie_a)
         response = client.post(self._url(crisis), {"wkt": "PAS_DU_WKT"}, format='json')

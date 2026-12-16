@@ -321,7 +321,8 @@ class TestCrisisClotureAutoPurge:
 
     def test_purges_only_deactivated_content_on_cloture(self, create_user, offer_type, request_type, information_type):
         institution2 = Institution.objects.create(
-            nom="Mairie purge test", type=InstitutionType.objects.create(code="MAIRIE_PURGE_TEST", libelle="Mairie"),
+            # (15/12/2026 : droits resserrés) clôturer revient à une collectivité publique qui pilote.
+            nom="Mairie purge test", type=InstitutionType.objects.create(code="MAIRIE_PURGE_TEST", libelle="Mairie", est_public=True),
         )
         crisis = Crisis.objects.create(name="Crise purge test", type="INCENDIE", location="POINT (5.72 45.18)")
         responsable = create_user(username="resp-purge@test.fr", email="resp-purge@test.fr", type="AUT_LOCALE")

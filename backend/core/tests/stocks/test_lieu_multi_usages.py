@@ -88,6 +88,9 @@ class TestChoisirLeLieuParLApi:
 
     def test_la_mairie_installe_son_point_dans_son_gymnase(self, gymnase):
         centre = _point("Centre d'accueil")
+        # (15/12/2026 : droits resserrés) on modifie un point qu'on tient : l'agent en est responsable.
+        centre.responsable = gymnase["agent"]
+        centre.save(update_fields=["responsable"])
         reponse = gymnase["client"].patch(f"/api/points-operationnels/{centre.id}/", {"lieu_de_stock": str(gymnase["lieu"].id)}, format="json")
         assert reponse.status_code == 200, reponse.data
         assert reponse.data["lieu_de_stock_nom"] == "Gymnase municipal"

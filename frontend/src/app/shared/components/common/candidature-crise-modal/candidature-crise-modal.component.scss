@@ -180,3 +180,8 @@ textarea {
   min-height: 4.5rem;
   margin-top: 0.5rem;
 }
+
+.ligne-materiel { display: grid; grid-template-columns: 1fr 5rem 6rem auto; gap: .4rem; align-items: center; margin-bottom: .35rem;
+  input { min-width: 0; } }
+.btn-lien { background: none; border: none; color: var(--ac-primary, #1d4ed8); cursor: pointer; padding: .2rem .3rem; justify-self: start; }
+legend small { display: block; font-weight: 400; color: var(--ac-text-muted, #5b6275); }

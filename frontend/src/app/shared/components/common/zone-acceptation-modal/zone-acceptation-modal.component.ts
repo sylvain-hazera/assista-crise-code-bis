@@ -3,7 +3,8 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 
 import { ImplicationService, ZoneDelegable } from '../../../../services/implication.service';
-import { ImplicationInstitution } from '../../../models/implication.model';
+import { ZoneService } from '../../../../services/zone.service';
+import { ImplicationInstitution, ReglageEnvoye } from '../../../models/implication.model';
 
 /**
  * Accepter une institution comme acteur d'une crise, **en choisissant la zone**.
@@ -23,6 +24,15 @@ import { ImplicationInstitution } from '../../../models/implication.model';
  * Cas limite assumé : quand une seule commune est accordable, on la coche d'emblée. Demander
  * de cocher l'unique case possible est une formalité vide, et en pleine crise chaque geste
  * compte.
+ *
+ * 15/12/2026, demande de Sylvain : la mairie règle aussi ce qu'elle accepte chez elle.
+ * - **les thèmes** : elle peut en retirer, jamais en ajouter à la place de l'association.
+ *   Un thème que l'association ajoute ensuite reste en attente jusqu'à son accord ;
+ * - **le mode** : elle régule elle-même les dossiers (les équipes de l'association lui sont
+ *   suggérées), ou elle confie la gestion du secteur à l'association, qui affecte alors
+ *   elle-même les dossiers de ses thèmes. Elle voit tout et reprend la main quand elle veut ;
+ * - **le secteur** : une de ses zones nommées, ou toute la commune.
+ * Une association déjà acceptée chez elle ouvre la même fenêtre pour changer ces réglages.
  */
 @Component({
   selector: 'app-zone-acceptation-modal',
@@ -49,9 +59,55 @@ export class ZoneAcceptationModalComponent implements OnInit {
    * s'étend après coup. */
   touteLaCrise = false;
 
-  constructor(private implicationService: ImplicationService) {}
+  /** Thèmes acceptés (cochés), parmi ceux que l'association propose. */
+  themesCoches = new Set<string>();
+  mode: 'AFFECTATION' | 'GESTION' = 'AFFECTATION';
+  secteur: string | null = null;
+  secteurs: { id: string; nom: string }[] = [];
+
+  constructor(private implicationService: ImplicationService, private zoneService: ZoneService) {}
+
+  get themesProposes(): { id: string; nom: string }[] {
+    return this.implication.themes_detail ?? [];
+  }
+
+  /** Les thèmes que l'association a ajoutés après mon accord, sur lesquels je n'ai pas répondu. */
+  get themesEnAttente(): Set<string> {
+    return new Set((this.implication.reglages ?? []).flatMap(r => r.themes_en_attente.map(t => t.id)));
+  }
+
+  basculerTheme(id: string): void {
+    if (this.themesCoches.has(id)) this.themesCoches.delete(id); else this.themesCoches.add(id);
+  }
+
+  /** Déjà acceptée chez moi, sans changement de communes : seuls les réglages changent. */
+  get reglageSeul(): boolean {
+    const deja = this.zone?.deja_accordees ?? [];
+    return deja.length > 0 && !this.touteLaCrise && this.retraits.length === 0
+      && this.selection.size === deja.length && deja.every(c => this.selection.has(c));
+  }
+
+  private get reglage(): ReglageEnvoye {
+    const reglage: ReglageEnvoye = { mode: this.mode, zone: this.secteur };
+    if (this.themesProposes.length) reglage.themes = Array.from(this.themesCoches);
+    return reglage;
+  }
 
   ngOnInit(): void {
+    // Réglages déjà posés chez moi (le premier suffit : une mairie règle ses communes ensemble).
+    const existant = this.implication.reglages?.[0];
+    const acceptes = new Set((existant?.themes ?? []).map(t => t.id));
+    this.themesProposes.forEach(t => {
+      if (!existant || acceptes.has(t.id)) this.themesCoches.add(t.id);
+    });
+    if (existant) {
+      this.mode = existant.mode;
+      this.secteur = existant.zone?.id ?? null;
+    }
+    this.zoneService.getAll().subscribe({
+      next: zones => this.secteurs = zones.filter(z => z.actif !== false).map(z => ({ id: z.id!, nom: z.nom })),
+      error: () => this.secteurs = [],
+    });
     this.implicationService.zoneDelegable(this.implication.id).subscribe({
       next: (zone) => {
         this.zone = zone;
@@ -105,8 +161,11 @@ export class ZoneAcceptationModalComponent implements OnInit {
   }
 
   get peutValider(): boolean {
-    return !this.enregistrement
-      && (this.touteLaCrise || this.selection.size > 0 || this.retraits.length > 0);
+    if (this.enregistrement) return false;
+    if ((this.touteLaCrise || this.selection.size > 0) && this.themesProposes.length && !this.themesCoches.size) {
+      return false;   // accepter sans aucun thème : rien ne lui serait orienté
+    }
+    return this.touteLaCrise || this.selection.size > 0 || this.retraits.length > 0;
   }
 
   get resume(): string {
@@ -124,9 +183,11 @@ export class ZoneAcceptationModalComponent implements OnInit {
     this.errorMessage = '';
     const communes = this.touteLaCrise ? undefined : Array.from(this.selection);
     const retraits = this.retraits;
-    const envoi = retraits.length
-      ? this.implicationService.decider(this.implication.id, communes ?? [], retraits)
-      : this.implicationService.valider(this.implication.id, communes);
+    const envoi = this.reglageSeul
+      ? this.implicationService.regler(this.implication.id, this.reglage)
+      : retraits.length
+        ? this.implicationService.decider(this.implication.id, communes ?? [], retraits, this.reglage)
+        : this.implicationService.valider(this.implication.id, communes, this.reglage);
     envoi.subscribe({
       next: () => {
         this.enregistrement = false;

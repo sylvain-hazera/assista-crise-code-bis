@@ -4,6 +4,11 @@
     <p class="page-hint">Pose rapidement les éléments stratégiques de cette crise. Chaque étape peut être passée si elle ne s'applique pas.</p>
   </div>
 
+  @if (nonPilote) {
+    <p class="page-hint">Le démarrage d'une crise revient aux collectivités qui la pilotent. Votre
+      institution peut proposer son aide depuis la fiche de la crise.</p>
+  } @else {
+
   <!-- Un plan incomplet n'empêche pas d'ouvrir la crise : on le dit, sans s'imposer. -->
   <app-rappel-plan-incomplet></app-rappel-plan-incomplet>
 
@@ -463,5 +468,6 @@
         <button type="button" class="btn-primary" (click)="terminer()">Terminer</button>
       </div>
     </div>
+  }
   }
 </div>

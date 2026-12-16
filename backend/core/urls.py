@@ -21,6 +21,7 @@ from .views_application import (
     MesMobilisationsView, MesNotificationsView, MonAppareilView, MonCoffreView, RadioParInternetView, RepondreIndisponibleView,
 )
 from .views_adresses import GeocodageInverseView, RechercheAdresseView, ZoneAtteignableView
+from .views_mobilisations import MobilisationViewSet
 from .views_stocks import ArticleStockViewSet, DepotStockViewSet, EtatStockView, ImportStockView, InventaireStockView, MouvementStockViewSet, StockPointView
 from .views_dons import AppelAuxDonsViewSet, AvisDonsPublicsView, CatalogueDonsView, FoyerSinistreViewSet
 from .views_formulaires import FormulaireTerrainViewSet, TypesQuestionView
@@ -426,6 +427,8 @@ router.register(r'invitations-association', InvitationAssociationViewSet)
 # Campagnes de disponibilite : solliciter en masse ses benevoles sur une periode (voir
 # CampagneDisponibiliteViewSet).
 router.register(r'campagnes-disponibilite', CampagneDisponibiliteViewSet)
+# Mobilisation d'une association sur une crise, de l'appel au retour (15/12/2026).
+router.register(r'mobilisations', MobilisationViewSet, basename='mobilisation')
 # Suivi du relogement des familles sinistrées (voir core/relogement.py).
 router.register(r'dossiers-relogement', DossierRelogementViewSet)
 # Planning d'équipe : qui tient quel créneau (voir core/planning_equipe.py).

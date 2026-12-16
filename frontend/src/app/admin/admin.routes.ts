@@ -1,5 +1,5 @@
 import { Routes } from '@angular/router';
-import { sysAdminGuard, adminPlateformeGuard, institutionalEffectiveGuard, accountValidationGuard, autoriteLocaleGuard, vulnerabilitesGuard, membresAssociationGuard, revueDroitsGuard, campagnesGuard, radioGuard } from '../core/guards/admin.guard';
+import { sysAdminGuard, adminPlateformeGuard, institutionalEffectiveGuard, accountValidationGuard, autoriteLocaleGuard, vulnerabilitesGuard, membresAssociationGuard, institutionnelOuBureauGuard, revueDroitsGuard, campagnesGuard, radioGuard } from '../core/guards/admin.guard';
 import { AccesRefuseComponent } from './acces-refuse/acces-refuse.component';
 
 export const ADMIN_ROUTES: Routes = [
@@ -88,7 +88,10 @@ export const ADMIN_ROUTES: Routes = [
   { path: 'campagnes-disponibilite', loadComponent: () => import('./campagnes-disponibilite/campagnes-disponibilite.component').then(m => m.CampagnesDisponibiliteComponent), canActivate: [institutionalEffectiveGuard, campagnesGuard] },
   // Revue des droits des contacts d'une institution et de ses filles (23/11/2026).
   { path: 'revue-droits', loadComponent: () => import('./revue-droits/revue-droits.component').then(m => m.RevueDroitsComponent), canActivate: [institutionalEffectiveGuard, revueDroitsGuard] },
-  { path: 'membres-association', loadComponent: () => import('./membres-association/membres-association.component').then(m => m.MembresAssociationComponent), canActivate: [institutionalEffectiveGuard, membresAssociationGuard] },
+  // Mobilisation de l'association sur une crise, de l'appel au retour (15/12/2026).
+  { path: 'mobilisations', loadComponent: () => import('./mobilisations/mobilisations.component').then(m => m.MobilisationsComponent), canActivate: [institutionnelOuBureauGuard, membresAssociationGuard] },
+  { path: 'mobilisations/:id', loadComponent: () => import('./mobilisations/mobilisations.component').then(m => m.MobilisationsComponent), canActivate: [institutionnelOuBureauGuard, membresAssociationGuard] },
+  { path: 'membres-association', loadComponent: () => import('./membres-association/membres-association.component').then(m => m.MembresAssociationComponent), canActivate: [institutionnelOuBureauGuard, membresAssociationGuard] },
   { path: 'personnes-vulnerables', loadComponent: () => import('./personnes-vulnerables/personnes-vulnerables.component').then(m => m.PersonnesVulnerablesComponent), canActivate: [institutionalEffectiveGuard, vulnerabilitesGuard] },
   // Designation nominative (art. R. 121-7 du CASF) : garde `autoriteLocaleGuard` et non
   // `vulnerabilitesGuard` -- designer n'est pas acceder. Un maire dont personne n'est encore

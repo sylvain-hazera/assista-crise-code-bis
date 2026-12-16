@@ -5,6 +5,7 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from core.models import Crisis, MaterielCatalogue, MaterielPoint, PointOperationnel, PointType, Team
+from core.tests.outils_droits import rendre_acteur
 
 
 @pytest.fixture
@@ -201,7 +202,9 @@ class TestPointStocksAction:
     def test_new_item_appears_nul_on_other_point(self, responsable_client, point, crisis):
         """Un item ajouté par un centre doit apparaître, à niveau nul, dans la liste d'un AUTRE
         centre — sans qu'aucune action manuelle n'ait été faite sur cet autre centre."""
-        client, _ = responsable_client
+        client, responsable = responsable_client
+        # (15/12/2026 : droits resserrés) le stock d'un autre point se lit comme membre de la crise.
+        rendre_acteur(responsable, crisis)
         point_type = PointType.objects.create(code="AUTRE_CENTRE_TEST", libelle="Autre centre test")
         autre_point = PointOperationnel.objects.create(nom="Autre centre", type=point_type, crise=crisis)
 
@@ -217,7 +220,9 @@ class TestPointStocksAction:
 class TestCrisisStocksComparaison:
 
     def test_comparaison_shape(self, responsable_client, point, crisis, item):
-        client, _ = responsable_client
+        client, responsable = responsable_client
+        # (15/12/2026 : droits resserrés) la comparaison des stocks est réservée aux membres de la crise.
+        rendre_acteur(responsable, crisis)
         MaterielPoint.objects.create(point=point, item=item, niveau_stock="EN_TROP")
 
         response = client.get(reverse('crisis-stocks-comparaison', args=[crisis.id]))

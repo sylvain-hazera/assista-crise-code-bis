@@ -41,6 +41,30 @@ def _commune_dans_zone_crise(crise, commune_code: str) -> bool:
     return commune_code_from_point(crise.location) == commune_code
 
 
+def themes_ecoutes(implication, commune_code=None) -> set:
+    """Les thèmes qu'une implication écoute réellement (15/12/2026) : une association acceptée
+    sur une commune n'écoute que là, et seulement les thèmes que la mairie a acceptés. Sans
+    commune (offres d'aide, venues de partout) : ce qu'elle a fait accepter quelque part."""
+    import uuid as _uuid
+
+    from . import accords_communes
+    tous = set(implication.themes.values_list("id", flat=True))
+    if not accords_communes.soumise_a_accord(implication):
+        return tous
+    if commune_code is not None:
+        if not accords_communes.commune_acceptee(implication, commune_code):
+            return set()
+        acceptes = accords_communes.themes_acceptes(implication, commune_code)
+        return tous if acceptes is None else {_uuid.UUID(t) for t in acceptes}
+    retenus = set()
+    codes = list(implication.accords or {}) or (["*"] if accords_communes.toute_la_crise(implication)
+                                                 else list(implication.communes or []))
+    for code in codes:
+        acceptes = accords_communes.themes_acceptes(implication, code)
+        retenus |= tous if acceptes is None else {_uuid.UUID(t) for t in acceptes}
+    return retenus
+
+
 def besoins_a_lecoute(crise, commune_code: str | None = None):
     """Besoins qu'au moins une institution ACTEUR (validée, active) écoute pour `crise` --
     IMPLIQUE n'y figure jamais (une institution seulement concernée par la crise ne fournit pas
@@ -60,7 +84,7 @@ def besoins_a_lecoute(crise, commune_code: str | None = None):
 
     besoin_ids = set()
     for implication in implications:
-        besoin_ids.update(implication.themes.values_list("id", flat=True))
+        besoin_ids.update(themes_ecoutes(implication, commune_code))
 
     # Écouter une FAMILLE, c'est écouter ce qu'elle contient (26/10/2026). Les thèmes proposés à
     # une institution sont les besoins racine (« Accueil & alimentation », « Secours & soins »,
@@ -92,7 +116,7 @@ def restrictions_par_besoin(crise, commune_code: str | None = None):
     ).prefetch_related("themes")
     resultat = {}
     for implication in implications:
-        ids = set(implication.themes.values_list("id", flat=True))
+        ids = set(themes_ecoutes(implication, commune_code))
         ids |= set(Besoin.objects.filter(parent_id__in=ids).values_list("id", flat=True))
         bens = set(implication.beneficiaires_ecoutes or []) or None
         cats = set(implication.categories_animaux_ecoutees or []) or None

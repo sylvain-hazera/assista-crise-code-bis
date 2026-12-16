@@ -73,9 +73,30 @@ describe('CandidatureCriseModalComponent', () => {
     composant.envoyer();
 
     const requete = http.expectOne(r => r.url.endsWith('/crises/c1/proposer-aide/'));
-    expect(requete.request.body).toEqual({ themes: [], message: '4 agents demain', aides: ['PERSONNEL'] });
+    expect(requete.request.body).toEqual({ themes: [], message: '4 agents demain', aides: ['PERSONNEL'],
+                                           equipes: [], materiel: [] });
     requete.flush({});
     expect(envoyees.length).toBe(1);
+  });
+
+  it('une association ne se dit pas touchée et engage thèmes, équipes et matériel', () => {
+    composant.institution = { id: 'a1', nom: 'Casques', publique: false };
+    expect(composant.peutSeDireTouchee).toBeFalse();
+    composant.situation = 'aide';
+    composant.basculerAide('PERSONNEL');
+    expect(composant.peutEnvoyer).toBeFalse();   // sans thème, rien ne lui serait orienté
+    composant.basculer(composant.themesCoches, 'b1');
+    composant.basculer(composant.equipesCochees, 't1');
+    composant.ajouterMateriel();
+    composant.materiel[0].designation = ' Motopompe ';
+    composant.ajouterMateriel();                 // ligne vide : ignorée
+    composant.envoyer();
+
+    const requete = http.expectOne(r => r.url.endsWith('/crises/c1/proposer-aide/'));
+    expect(requete.request.body).toEqual(jasmine.objectContaining({
+      themes: ['b1'], equipes: ['t1'], materiel: [{ designation: 'Motopompe', quantite: 1, unite: '' }],
+    }));
+    requete.flush({});
   });
 
   it('ne propose pas de se redéclarer', () => {

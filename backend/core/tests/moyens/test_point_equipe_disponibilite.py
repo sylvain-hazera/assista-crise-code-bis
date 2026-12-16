@@ -11,6 +11,7 @@ from core.models import (
     PointType,
     Team,
 )
+from core.tests.outils_droits import rendre_acteur
 
 
 @pytest.fixture
@@ -57,6 +58,8 @@ class TestPointEquipeAction:
     def test_equipe_action_empty_when_no_team(self, crisis, point_type, create_user):
         point = PointOperationnel.objects.create(nom="Point sans equipe", type=point_type, crise=crisis)
         user = create_user(username="qq-point-eq@test.fr", email="qq-point-eq@test.fr", type="UTIL_SIMPLE")
+        # (15/12/2026 : droits resserrés) l'équipe d'un point se lit comme membre de sa crise.
+        rendre_acteur(user, crisis)
         client = APIClient()
         client.force_authenticate(user=user)
 

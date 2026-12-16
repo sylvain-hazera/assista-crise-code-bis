@@ -1,0 +1,220 @@
+<div class="mobilisations">
+  <div class="page-header">
+    <h2>Mobilisations</h2>
+    <p class="page-hint">Appeler vos membres sur une crise, composer vos équipes et votre matériel,
+      proposer votre aide, puis valider le départ une fois l'aide acceptée.</p>
+  </div>
+
+  @if (erreur) { <div class="toast toast-err"><span class="material-icons">error_outline</span> {{ erreur }}</div> }
+  @if (succes) { <div class="toast toast-ok"><span class="material-icons">check_circle</span> {{ succes }}</div> }
+
+  @if (!courante) {
+    <section class="bloc">
+      <h3>Crises en cours</h3>
+      @if (!institution) {
+        <p class="vide">Votre compte n'est rattaché à aucune association.</p>
+      }
+      <ul class="liste">
+        @for (crise of crises; track crise.id) {
+          <li>
+            <div>
+              <strong>{{ crise.name }}</strong>
+              <small>{{ crise.type_display }}@if (crise.commune) { · {{ crise.commune }} } · {{ crise.nb_communes }} commune(s)</small>
+            </div>
+            @if (mobilisationDe(crise); as m) {
+              <a class="btn-secondary sm" [routerLink]="['/admin/mobilisations', m.id]">{{ m.statut_libelle }}</a>
+            } @else if (institution) {
+              <button type="button" class="btn-primary sm" [disabled]="enCours" (click)="mobiliser(crise)">
+                <span class="material-icons">campaign</span> Mobiliser
+              </button>
+            }
+          </li>
+        } @empty {
+          <li class="vide">Aucune crise en cours dans votre étendue d'intervention.</li>
+        }
+      </ul>
+    </section>
+
+    @if (mobilisations.length) {
+      <section class="bloc">
+        <h3>Vos mobilisations</h3>
+        <ul class="liste">
+          @for (m of mobilisations; track m.id) {
+            <li>
+              <div><strong>{{ m.crise_nom }}</strong> <small>{{ m.equipes.length }} équipe(s) · {{ m.date_creation | date:'dd/MM/yyyy' }}</small></div>
+              <a class="btn-secondary sm" [routerLink]="['/admin/mobilisations', m.id]">{{ m.statut_libelle }}</a>
+            </li>
+          }
+        </ul>
+      </section>
+    }
+  } @else {
+    <a class="retour" routerLink="/admin/mobilisations"><span class="material-icons">arrow_back</span> Toutes les mobilisations</a>
+    <h3 class="titre-crise">{{ courante.crise_nom }} <small>{{ courante.institution_nom }}</small></h3>
+
+    <ol class="etapes">
+      @for (e of etapes; track e.nom) { <li [class]="e.etat">{{ e.nom }}</li> }
+    </ol>
+
+    <!-- 1. L'appel -->
+    <section class="bloc">
+      <h3><span class="material-icons">campaign</span> Appel à vos membres</h3>
+      @if (courante.campagne_bilan; as b) {
+        <p class="chiffres">
+          <span class="pastille ok">{{ b.disponibles }} disponible(s)</span>
+          <span class="pastille non">{{ b.indisponibles }} indisponible(s)</span>
+          <span class="pastille">{{ b.sans_reponse }} sans réponse</span>
+        </p>
+      } @else {
+        <p class="aide">« Il y a telle crise, que pouvons-nous faire ? » Le message part par l'appli, le mail
+          et le SMS ; chacun répond depuis sa fiche de disponibilités.</p>
+      }
+      @if (modifiable && !courante.campagne) {
+        <label>Message <textarea [(ngModel)]="texteAppel" maxlength="1000"
+          placeholder="Une crise est en cours : « {{ courante.crise_nom }} ». Dites-nous si vous êtes disponible, et quand."></textarea></label>
+        <div class="ligne-champs">
+          <label>Du <input type="date" [(ngModel)]="periodeDebut"/></label>
+          <label>au <input type="date" [(ngModel)]="periodeFin"/></label>
+          <button type="button" class="btn-primary sm" [disabled]="enCours" (click)="lancerAppel()">Envoyer l'appel</button>
+        </div>
+      }
+    </section>
+
+    <!-- 2. Qui est là, et les équipes -->
+    <section class="bloc">
+      <h3><span class="material-icons">groups</span> Équipes</h3>
+      @for (e of courante.equipes; track e.id) {
+        <div class="equipe">
+          <div>
+            <strong>{{ e.nom }}</strong>
+            <small>Chef : {{ e.chef_nom || 'à désigner' }} · {{ e.membres.length }} membre(s)</small>
+            <small class="membres">{{ noms(e.membres) }}</small>
+          </div>
+          @if (modifiable) {
+            <button type="button" class="btn-lien" (click)="retirerEquipe(e.id)">Retirer</button>
+          } @else if (statut === 'ENGAGEE') {
+            <button type="button" class="btn-lien" (click)="demobiliser(e.id)">Faire revenir</button>
+          }
+        </div>
+      } @empty {
+        <p class="vide">Aucune équipe pour l'instant.</p>
+      }
+
+      @if (modifiable && presents) {
+        <fieldset class="composer">
+          <legend>Composer une équipe parmi les disponibles</legend>
+          @for (p of presents.disponibles; track p.utilisateur) {
+            <label class="ligne" [class.pris]="p.dans_une_equipe">
+              <input type="checkbox" [checked]="selectionMembres.has(p.utilisateur)" [disabled]="p.dans_une_equipe"
+                     (change)="basculerMembre(p.utilisateur)"/>
+              <span>{{ p.nom }} <small>{{ p.creneaux_declares }} créneau(x)@if (p.dans_une_equipe) { · déjà dans une équipe }</small></span>
+              @if (selectionMembres.has(p.utilisateur)) {
+                <label class="chef"><input type="radio" name="chef" [checked]="chef === p.utilisateur" (change)="chef = p.utilisateur"/> chef</label>
+              }
+            </label>
+          } @empty {
+            <p class="vide">Personne n'a encore répondu disponible.</p>
+          }
+          <div class="ligne-champs">
+            <input type="text" [(ngModel)]="nomEquipe" placeholder="Nom de l'équipe" maxlength="100"/>
+            <button type="button" class="btn-primary sm" [disabled]="!peutComposer" (click)="composerEquipe()">Composer</button>
+          </div>
+        </fieldset>
+      }
+    </section>
+
+    <!-- 3. Le matériel -->
+    <section class="bloc">
+      <h3><span class="material-icons">local_shipping</span> Matériel</h3>
+      <table class="data-table sm">
+        <tbody>
+          @for (l of courante.materiel; track l.id) {
+            <tr>
+              <td>{{ l.designation }}</td>
+              <td class="num">{{ l.quantite }} {{ l.unite }}</td>
+              <td>{{ l.equipe_nom ? 'Lié à ' + l.equipe_nom : 'Mis à disposition' }}</td>
+              <td><small>{{ l.rendu_le ? 'rendu' : l.sorti_le ? 'sorti' : 'réservé' }}</small></td>
+              <td>@if (modifiable) { <button type="button" class="btn-lien" (click)="retirerMateriel(l.id)">Retirer</button> }</td>
+            </tr>
+          } @empty {
+            <tr><td class="vide">Aucun matériel.</td></tr>
+          }
+        </tbody>
+      </table>
+      @if (modifiable) {
+        <div class="ligne-champs">
+          <select [(ngModel)]="ligneStock" aria-label="Article du stock">
+            <option [ngValue]="null">— Dans votre stock —</option>
+            @for (s of stock; track s.article + s.depot) {
+              <option [ngValue]="s">{{ s.designation }} ({{ s.libre }} {{ s.unite }} · {{ s.depot_nom }})</option>
+            }
+          </select>
+          <input type="number" min="1" [(ngModel)]="quantite" aria-label="Quantité"/>
+          <select [(ngModel)]="equipeDuMateriel" aria-label="Usage">
+            <option [ngValue]="null">Mis à disposition de la mairie</option>
+            @for (e of courante.equipes; track e.id) { <option [ngValue]="e.id">Lié à {{ e.nom }} (ses membres seuls)</option> }
+          </select>
+          <button type="button" class="btn-secondary sm" [disabled]="!ligneStock || enCours" (click)="ajouterMateriel()">Réserver</button>
+        </div>
+        <p class="aide">Le matériel lié à une équipe (un véhicule) la suit et n'est utilisé que par ses membres ;
+          le matériel mis à disposition est affecté par la mairie.</p>
+      }
+    </section>
+
+    <!-- 4. Proposer -->
+    @if (statut === 'PREPARATION') {
+      <section class="bloc">
+        <h3><span class="material-icons">volunteer_activism</span> Proposer votre aide</h3>
+        <fieldset class="themes">
+          <legend>Sur quels besoins intervenez-vous ?</legend>
+          @for (t of themes; track t.id) {
+            <label class="ligne"><input type="checkbox" [checked]="themesCoches.has(t.id)" (change)="basculerTheme(t.id)"/> {{ t.nom }}</label>
+          }
+        </fieldset>
+        <label>Précisions <textarea [(ngModel)]="messageProposition" maxlength="1000"></textarea></label>
+        <button type="button" class="btn-primary" [disabled]="!peutProposer" (click)="proposer()">Proposer notre aide</button>
+        @if (!courante.equipes.length) { <p class="aide">Composez au moins une équipe avant de vous proposer.</p> }
+      </section>
+    }
+
+    <!-- 5. Les réponses des communes -->
+    @if (courante.implication) {
+      <section class="bloc">
+        <h3><span class="material-icons">how_to_reg</span> Réponses des communes</h3>
+        @for (r of courante.reponses_communes.acceptees; track r.commune) {
+          <p class="reponse ok">
+            <strong>{{ r.commune }}</strong> accepte :
+            {{ r.themes.length ? noms(r.themes) : 'tous vos thèmes' }}
+            · {{ r.mode === 'GESTION' ? 'vous gérez le secteur' : 'la mairie affecte' }}@if (r.zone) { · secteur {{ r.zone.nom }} }
+          </p>
+        }
+        @for (c of courante.reponses_communes.refusees; track c) { <p class="reponse non"><strong>{{ c }}</strong> décline.</p> }
+        @if (!courante.reponses_communes.acceptees.length && !courante.reponses_communes.refusees.length) {
+          <p class="vide">En attente de la réponse des communes.</p>
+        }
+      </section>
+    }
+
+    <!-- 6. Valider -->
+    @if (statut === 'ACCEPTEE') {
+      <section class="bloc important">
+        <h3><span class="material-icons">flag</span> Valider la mobilisation</h3>
+        <p class="aide">Chaque bénévole de vos équipes reçoit son ordre de départ (appli et attestation par mail),
+          le matériel sort du stock, et vos équipes passent dans les moyens de la mairie.</p>
+        <div class="ligne-champs">
+          <select [(ngModel)]="pointRendezVous" aria-label="Point de rendez-vous">
+            <option [ngValue]="null">— Point de rendez-vous sur la crise —</option>
+            @for (p of points; track p.id) { <option [ngValue]="p.id">{{ p.nom }}</option> }
+          </select>
+          <input type="text" [(ngModel)]="lieuRendezVous" placeholder="ou un lieu en clair" maxlength="255"/>
+        </div>
+        <button type="button" class="btn-primary" [disabled]="enCours" (click)="valider()">Envoyer les ordres de départ</button>
+      </section>
+    }
+
+    <div class="actions-fin">
+      @if (modifiable) { <button type="button" class="btn-secondary sm" (click)="annuler()">Abandonner</button> }
+      @if (statut === 'ENGAGEE') { <button type="button" class="btn-danger sm" (click)="demobiliser()">Démobiliser</button> }
+    </div>
+  }
+</div>

@@ -48,15 +48,56 @@
             </span>
           </label>
           @if (situation === 'aide') {
-            <fieldset class="communes sous-choix">
-              <legend>Sur quoi pouvez-vous aider ?</legend>
-              @for (aide of aides; track aide.code) {
+            <fieldset class="communes sous-choix themes">
+              <legend>Sur quels besoins des sinistrés intervenez-vous ?
+                @if (institution.publique === false) { <small>Au moins un : les demandes vous seront orientées.</small> }
+              </legend>
+              @for (theme of themes; track theme.id) {
                 <label class="ligne">
-                  <input type="checkbox" [checked]="aidesCochees.has(aide.code)" (change)="basculerAide(aide.code)"/>
-                  <span>{{ aide.libelle }} <small>{{ aide.description }}</small></span>
+                  <input type="checkbox" [checked]="themesCoches.has(theme.id)" (change)="basculer(themesCoches, theme.id)"/>
+                  <span>{{ theme.nom }}</span>
                 </label>
               }
             </fieldset>
+
+            @if (equipes.length) {
+              <fieldset class="communes sous-choix">
+                <legend>Les équipes que vous engagez
+                  <small>Rattachées à la crise dès qu'une commune vous accepte.</small></legend>
+                @for (equipe of equipes; track equipe.id) {
+                  <label class="ligne">
+                    <input type="checkbox" [checked]="equipesCochees.has(equipe.id)" (change)="basculer(equipesCochees, equipe.id)"/>
+                    <span>{{ equipe.name }}</span>
+                  </label>
+                }
+              </fieldset>
+            }
+
+            <fieldset class="communes sous-choix materiel">
+              <legend>Le matériel que vous apportez <small>Facultatif.</small></legend>
+              @for (ligne of materiel; track $index) {
+                <div class="ligne-materiel">
+                  <input type="text" [(ngModel)]="ligne.designation" placeholder="Motopompe, groupe électrogène…"
+                         aria-label="Matériel" maxlength="120"/>
+                  <input type="number" min="0" [(ngModel)]="ligne.quantite" aria-label="Quantité"/>
+                  <input type="text" [(ngModel)]="ligne.unite" placeholder="unité" aria-label="Unité" maxlength="30"/>
+                  <button type="button" class="btn-lien" (click)="retirerMateriel($index)" aria-label="Retirer ce matériel">×</button>
+                </div>
+              }
+              <button type="button" class="btn-lien" (click)="ajouterMateriel()">+ Ajouter du matériel</button>
+            </fieldset>
+
+            @if (aides.length) {
+              <fieldset class="communes sous-choix">
+                <legend>Ce que vous mettez à disposition</legend>
+                @for (aide of aides; track aide.code) {
+                  <label class="ligne">
+                    <input type="checkbox" [checked]="aidesCochees.has(aide.code)" (change)="basculerAide(aide.code)"/>
+                    <span>{{ aide.libelle }} <small>{{ aide.description }}</small></span>
+                  </label>
+                }
+              </fieldset>
+            }
           }
         }
 

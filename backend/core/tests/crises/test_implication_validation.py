@@ -79,7 +79,10 @@ class TestDeclarationActeurNonAutLocale:
         assert implication.statut == "EN_ATTENTE"
         assert filtrer_chiffre(Notification.objects.filter(utilisateur=regulateur_mairie), titre__icontains=association.nom).exists()
 
-    def test_association_declarant_implique_est_validee_immediatement(self, membre_association, association, crisis):
+    def test_association_ne_peut_pas_se_declarer_impliquee(self, membre_association, association, crisis):
+        """(15/12/2026 : droits resserrés) une association se déclarant « impliquée » était validée
+        d'office, sans l'accord d'aucune mairie, puis tenait la crise. Elle propose désormais son
+        aide (ACTEUR, en attente) : la déclaration IMPLIQUE est refusée."""
         client = APIClient()
         client.force_authenticate(user=membre_association)
 
@@ -89,8 +92,9 @@ class TestDeclarationActeurNonAutLocale:
             format='json',
         )
 
-        assert response.status_code == status.HTTP_201_CREATED
-        assert response.data["statut"] == "VALIDEE"
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "type_implication" in response.data
+        assert not ImplicationInstitution.objects.filter(crise=crisis, institution=association).exists()
 
     def test_mairie_declarant_acteur_est_validee_immediatement(self, create_user, mairie, crisis):
         user = create_user(username="regul-mairie2@test.fr", email="regul-mairie2@test.fr", type="AUT_LOCALE")
@@ -202,7 +206,11 @@ class TestValiderRefuserImplication:
             reverse('implicationinstitution-valider', args=[implication_en_attente.id])
         )
 
-        assert response.status_code == status.HTTP_403_FORBIDDEN
+        # (15/12/2026 : droits resserrés) la liste est filtrée : la déclaration d'une crise où
+        # l'on n'est pas n'est même plus visible (404), ou bien refusée (403).
+        assert response.status_code in (status.HTTP_403_FORBIDDEN, status.HTTP_404_NOT_FOUND)
+        implication_en_attente.refresh_from_db()
+        assert implication_en_attente.statut == "EN_ATTENTE"
 
     def test_ne_peut_pas_revalider_une_implication_deja_traitee(self, regulateur_mairie, implication_en_attente):
         client = APIClient()

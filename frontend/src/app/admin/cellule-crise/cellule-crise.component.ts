@@ -35,11 +35,14 @@ import { ZoneAcceptationModalComponent } from '../../shared/components/common/zo
 import { SaisieMainCouranteComponent } from '../../shared/components/common/saisie-main-courante/saisie-main-courante.component';
 import { ActionCellule, CellulePilotageService, EtatCellule, EtatPostes, StatutAction } from '../../services/cellule-pilotage.service';
 import { PilotageService } from '../../pilotage/pilotage.service';
+import { MobilisationService, MoyensMobilises } from '../../services/mobilisation.service';
+import { PointOperationnelService } from '../../services/point-operationnel.service';
+import { LogementPickerModalComponent } from '../../shared/components/common/logement-picker-modal/logement-picker-modal.component';
 
 /** Code couleur et libellés de la page Signalements (reporting.component.scss). */
 export type GenreFiche = 'demande' | 'signalement' | 'offre';
 
-type OngletLogistique = 'equipes' | 'materiel' | 'offres' | 'disponibilites' | 'retours';
+type OngletLogistique = 'equipes' | 'renforts' | 'materiel' | 'offres' | 'disponibilites' | 'retours';
 
 interface EquipeAvecResume {
   team: Team;
@@ -70,7 +73,7 @@ const RAFRAICHISSEMENT_MS = 60_000;
 @Component({
   selector: 'app-cellule-crise',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, MinimapComponent, MatrixSalonChatComponent, ZoneAcceptationModalComponent,
+  imports: [CommonModule, FormsModule, RouterLink, LogementPickerModalComponent, MinimapComponent, MatrixSalonChatComponent, ZoneAcceptationModalComponent,
             SaisieMainCouranteComponent],
   templateUrl: './cellule-crise.component.html',
   styleUrl: './cellule-crise.component.scss',
@@ -82,6 +85,80 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
   private readonly pilotage = inject(PilotageService);
   private readonly cellulePilotage = inject(CellulePilotageService);
   private readonly router = inject(Router);
+  private readonly mobilisationService = inject(MobilisationService);
+  private readonly pointService = inject(PointOperationnelService);
+
+  // ── Renforts d'associations (15/12/2026) ──
+  /** Ce que les associations acceptées chez moi ont mis à disposition : équipes (avec leur
+   * matériel lié) et matériel à affecter. Backend : core/mobilisations.py. */
+  renforts: MoyensMobilises[] = [];
+  pointsCrise: { id: string; nom: string }[] = [];
+  accueilChoisi: Record<string, string> = {};
+  missionSaisie: Record<string, string> = {};
+  pointChoisi: Record<string, string> = {};
+  /** Loger une équipe de renfort : les mêmes logements que pour les autres intervenants. */
+  logementPour: string[] = [];
+  cibleMateriel: Record<string, string> = {};
+  messageRenforts = '';
+
+  get nombreEquipesRenfort(): number { return this.renforts.reduce((n, r) => n + r.equipes.length, 0); }
+
+  /** Les équipes de la crise qui peuvent accueillir un renfort : pas celles des associations. */
+  equipesAccueil(renfort: MoyensMobilises): { id: string; nom: string }[] {
+    const siennes = new Set(renfort.equipes.map(e => e.id));
+    return this.equipes.map(e => e.team).filter(t => !siennes.has(t.id!) && !this.renforts.some(r => r.equipes.some(e => e.id === t.id)))
+      .map(t => ({ id: t.id!, nom: t.name }));
+  }
+
+  chargerRenforts(): void {
+    if (!this.criseId) return;
+    this.mobilisationService.pool(this.criseId).pipe(catchError(() => of([] as MoyensMobilises[])))
+      .subscribe(r => this.renforts = r);
+    this.pointService.getByCrise(this.criseId).pipe(catchError(() => of([])))
+      .subscribe(pts => this.pointsCrise = pts.map(p => ({ id: p.id!, nom: p.nom })));
+  }
+
+  private gesteRenfort(appel: ReturnType<MobilisationService['detacher']>, ok: string): void {
+    this.messageRenforts = '';
+    appel.subscribe({
+      next: () => { this.messageRenforts = ok; this.chargerRenforts(); },
+      error: e => this.messageRenforts = e?.error?.error || e?.error?.detail || "L'opération n'a pas abouti.",
+    });
+  }
+
+  rattacherRenfort(r: MoyensMobilises, equipe: string): void {
+    const accueil = this.accueilChoisi[equipe];
+    if (accueil) this.gesteRenfort(this.mobilisationService.rattacher(r.id, equipe, accueil), 'Équipe rattachée en renfort.');
+  }
+
+  detacherRenfort(r: MoyensMobilises, equipe: string): void {
+    this.gesteRenfort(this.mobilisationService.detacher(r.id, equipe), 'Équipe de nouveau séparée.');
+  }
+
+  envoyerRenfort(r: MoyensMobilises, equipe: string): void {
+    const titre = (this.missionSaisie[equipe] || '').trim();
+    const point = this.pointChoisi[equipe] || null;
+    if (!titre && !point) return;
+    this.gesteRenfort(this.mobilisationService.envoyer(r.id, equipe, titre, point),
+      point ? 'Équipe envoyée au point.' : 'Mission donnée.');
+    this.missionSaisie[equipe] = '';
+    this.pointChoisi[equipe] = '';
+  }
+
+  logerRenfort(membres: string[]): void { this.logementPour = membres; }
+
+  logementAffecte(): void {
+    this.logementPour = [];
+    this.messageRenforts = 'Logement affecté à l\'équipe.';
+  }
+
+  affecterMaterielRenfort(r: MoyensMobilises, ligne: string): void {
+    const cible = this.cibleMateriel[ligne];
+    if (!cible) return;
+    const [genre, id] = cible.split(':');
+    this.gesteRenfort(this.mobilisationService.affecterMateriel(r.id, ligne, genre === 'p' ? { point: id } : { equipe: id }),
+      'Matériel affecté.');
+  }
   /** Dans /pilotage, la crise vient de la barre du haut : pas de second menu. */
   readonly dansPilotage = (this.router.url || '').startsWith('/pilotage');
 
@@ -229,6 +306,7 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
     this.chargerDossiers();
     this.chargerLogistique();
     this.chargerCoordination();
+    this.chargerRenforts();
   }
 
   /** Toutes les 60 s quand la page est visible : les compteurs, et les nouvelles arrivées

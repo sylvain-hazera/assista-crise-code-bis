@@ -6,6 +6,7 @@ from core.models import (
     Besoin, Competence, ContactInstitution, Crisis, Institution, InstitutionType,
     PointOperationnel, PointType, RoleOperationnel, User,
 )
+from core.tests.outils_droits import rendre_gestionnaire
 
 
 @pytest.mark.django_db
@@ -31,6 +32,9 @@ class TestWizardEquipeFlow:
         crise = Crisis.objects.create(name="Crise wizard", location=Point(1.0, 1.0, srid=4326))
         ptype = PointType.objects.filter(code="CELLULE_CRISE").first()
         point = PointOperationnel.objects.create(nom="Mairie", type=ptype, crise=crise)
+        # (15/12/2026 : droits resserrés) la mairie qui démarre la crise la pilote : publique et
+        # impliquée.
+        rendre_gestionnaire(user, crise, institution=inst)
 
         client = APIClient()
         client.force_authenticate(user=user)

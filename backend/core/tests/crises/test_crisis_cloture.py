@@ -24,7 +24,9 @@ def crisis(db):
 
 @pytest.fixture
 def institution(db):
-    itype = InstitutionType.objects.create(code="MAIRIE_CLOTURE_CRISE_TEST", libelle="Mairie")
+    # (15/12/2026 : droits resserrés) une mairie est publique : seul ce caractère donne le pilotage
+    # de la crise (clôture) et permet de se déclarer « impliquée ».
+    itype = InstitutionType.objects.create(code="MAIRIE_CLOTURE_CRISE_TEST", libelle="Mairie", est_public=True)
     return Institution.objects.create(nom="Mairie cloture crise test", type=itype)
 
 

@@ -12,6 +12,7 @@ from django.urls import reverse
 from rest_framework.test import APIClient
 
 from core import classement
+from core.tests.outils_droits import rendre_gestionnaire
 from core import messages_terrain as mt
 from core.models import (
     AffectationCompetence, Besoin, BesoinCompetence, Competence, Crisis, Dossier, ImplicationInstitution,
@@ -293,6 +294,8 @@ class TestRequalifier:
 
     def test_le_pilotage_requalifie_et_le_dossier_va_a_l_equipe_specialisee(self, crise, evac, create_user):
         agent = create_user(username="requalif@test.fr", email="requalif@test.fr", type="AUT_LOCALE")
+        # (15/12/2026 : droits resserrés) requalifier revient à la collectivité qui pilote la crise.
+        rendre_gestionnaire(agent, crise)
         client = APIClient()
         client.force_authenticate(user=agent)
         chevaux = _equipe("Équipe chevaux requalif", crise, evac["equides"])
@@ -309,6 +312,8 @@ class TestRequalifier:
 
     def test_un_pour_qui_hors_famille_est_refuse(self, crise, create_user):
         agent = create_user(username="requalif2@test.fr", email="requalif2@test.fr", type="AUT_LOCALE")
+        # (15/12/2026 : droits resserrés) requalifier revient à la collectivité qui pilote la crise.
+        rendre_gestionnaire(agent, crise)
         client = APIClient()
         client.force_authenticate(user=agent)
         nett = RequestType.objects.create(type="Nettoyage requalif", code="NETT")

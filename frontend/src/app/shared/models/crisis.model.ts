@@ -81,6 +81,27 @@ export interface AideRenfort {
 }
 
 /** Une crise en cours, vue par une institution qui peut y candidater. */
+/** Le rôle de l'appelant sur une crise et ce qu'il permet (backend/core/role_crise.py). */
+export interface DroitsCrise {
+  role: 'GESTIONNAIRE' | 'ACTEUR' | 'EN_ATTENTE' | 'AUCUN';
+  modifier: boolean;
+  cloturer: boolean;
+  exporter: boolean;
+  zone: boolean;
+  demarrage: boolean;
+  voir_acteurs: boolean;
+  points: boolean;
+  proposer_aide: boolean;
+}
+
+/** Une ligne du matériel qu'une association engage sur une crise. */
+export interface MaterielEngage {
+  designation: string;
+  quantite: number | null;
+  unite?: string;
+  commentaire?: string;
+}
+
 export interface CriseACandidater {
   id: string;
   name: string;
@@ -99,8 +120,9 @@ export interface CriseACandidater {
 }
 
 export interface CandidaturesCrises {
-  /** L'institution au nom de laquelle on candidate ; null si le compte n'en a pas. */
-  institution: { id: string; nom: string } | null;
+  /** L'institution au nom de laquelle on candidate ; null si le compte n'en a pas.
+   * `publique` : une collectivité (une association ne se dit pas « touchée », elle aide). */
+  institution: { id: string; nom: string; publique?: boolean } | null;
   aides: AideRenfort[];
   crises: CriseACandidater[];
 }

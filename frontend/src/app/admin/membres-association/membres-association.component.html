@@ -102,7 +102,7 @@
         [urlExemple]="urlExemplePersonnel"
         nomFichierExemple="modele-membres-association.csv"
         [urlImport]="urlImportPersonnel"
-        routeAssistant="/admin/import-personnel"
+        [champsImportSupplementaires]="{ institution: institutionChoisie || '' }"
         [urlInvitation]="urlInvitationContact"
         [champsInvitation]="champsInvitationMembre"
         [champsInvitationSupplementaires]="{ institution: institutionChoisie || '' }"

@@ -518,3 +518,11 @@
 
 /* Un bloc atteint par une pastille s'arrête sous la barre « à traiter », qui reste collée en haut. */
 .panneau, h3.sous-bloc { scroll-margin-top: 4.5rem; }
+
+.renfort { display: flex; flex-direction: column; gap: .5rem; padding: .6rem 0; border-bottom: 1px solid var(--ac-border, #e2e6ee);
+  h4 { margin: 0; small { font-weight: 400; color: var(--ac-text-muted, #5b6275); } } }
+.renfort-equipe { display: flex; justify-content: space-between; gap: .75rem; flex-wrap: wrap;
+  small { display: block; color: var(--ac-text-muted, #5b6275); } .lie { color: inherit; } }
+.renfort-actions { display: flex; flex-direction: column; gap: .3rem; align-items: flex-end;
+  .geste { display: inline-flex; gap: .3rem; align-items: center; } input { width: 11rem; } }
+.icone-lie { font-size: .9rem; vertical-align: -2px; }

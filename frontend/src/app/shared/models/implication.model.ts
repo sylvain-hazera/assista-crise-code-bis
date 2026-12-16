@@ -26,6 +26,13 @@ export interface ImplicationInstitution {
   date_creation: string;
   themes?: string[];
   themes_libelles?: string[];
+  themes_detail?: { id: string; nom: string }[];
+  /** Ce que l'association engage (15/12/2026). */
+  equipes_engagees?: string[];
+  equipes_engagees_noms?: { id: string; nom: string }[];
+  materiel_engage?: { designation: string; quantite: number | null; unite?: string; commentaire?: string }[];
+  /** Ce que chaque mairie a accordé : thèmes, thèmes en attente, mode, secteur. */
+  reglages?: ReglageAccord[];
   /** Restrictions facultatives de l'écoute (27/11/2026) : vide = tous. */
   beneficiaires_ecoutes?: string[];
   categories_animaux_ecoutees?: string[];
@@ -57,4 +64,21 @@ export interface ImplicationInstitutionPayload {
   renfort?: boolean;
   /** La commune n'entre dans la zone que par les zones qu'elle dessinera. */
   territoire_partiel?: boolean;
+}
+
+/** Les réglages d'une mairie sur une commune acceptée (backend/core/accords_communes.lisible). */
+export interface ReglageAccord {
+  commune: string;
+  themes: { id: string; nom: string }[];
+  themes_en_attente: { id: string; nom: string }[];
+  mode: 'AFFECTATION' | 'GESTION';
+  zone: { id: string; nom: string } | null;
+  le?: string;
+}
+
+/** Ce qu'une mairie règle en acceptant (ou après coup). */
+export interface ReglageEnvoye {
+  themes?: string[];
+  mode?: 'AFFECTATION' | 'GESTION';
+  zone?: string | null;
 }

@@ -201,8 +201,15 @@ export class CriseDemarrageComponent implements OnInit {
     private dossierPcs: DossierPcsService,
   ) {}
 
+  /** Le démarrage revient aux collectivités qui pilotent la crise (15/12/2026). */
+  nonPilote = false;
+
   ngOnInit(): void {
     this.criseId = this.route.snapshot.paramMap.get('id')!;
+    this.crisisService.mesDroits(this.criseId).subscribe({
+      next: droits => this.nonPilote = !droits.demarrage,
+      error: () => {},
+    });
     // L'organigramme du plan de sauvegarde dit quelle équipe tient chaque point : on la propose.
     // Une erreur est tue : sans plan, l'assistant fonctionne comme avant.
     this.dossierPcs.lire().subscribe({

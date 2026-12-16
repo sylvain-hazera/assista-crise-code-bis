@@ -75,7 +75,7 @@ from .permissions import (
     PeutAgirPourCompagnon,
     PeutEcrireMessageMesh, PeutEcrireMessageCanal,
     PeutAccederRadio,
-    IsInstitutionalActor, IsAdministrator, IsOwnDeclarationOrInstitutional, IsOwnerOrInstitutional,
+    IsInstitutionalActor, IsInstitutionalActorOrBureau, IsAdministrator, IsOwnDeclarationOrInstitutional, IsOwnerOrInstitutional,
     IsSelfOrInstitutional, IsInstitutionMemberOrAdministrator, IsOfferOwnerOrInstitutional,
     INSTITUTIONAL_TYPES, user_can_view_photo, DenyInDemo,
     get_active_environment, get_effective_role, effective_role_or_none, mask_email, mask_phone,
@@ -1283,6 +1283,32 @@ def _reponse_pdf(pdf: bytes, nom: str):
     return reponse
 
 
+def _comme_dossier(demande=None, information=None):
+    """Une demande ou un signalement pas encore (ou déjà) en dossier, vu comme un dossier pour
+    core/role_crise.peut_reguler : son dossier s'il existe, sinon un équivalent léger."""
+    from types import SimpleNamespace
+    existant = Dossier.objects.filter(demande=demande).first() if demande is not None else \
+        Dossier.objects.filter(information=information).first()
+    if existant is not None:
+        return existant
+    objet = demande or information
+    crise = getattr(objet, 'crisis', None)
+    return SimpleNamespace(crise=crise, crise_id=getattr(crise, 'pk', None), demande=demande,
+                           information=information, demande_id=getattr(demande, 'pk', None),
+                           information_id=getattr(information, 'pk', None), besoin_id=None)
+
+
+def _exiger_regulation(request, dossier, equipe=None):
+    """Affecter, transmettre ou requalifier un dossier : la collectivité qui pilote la crise, ou
+    l'association à qui elle a confié la gestion du secteur, vers ses propres équipes
+    (core/role_crise.peut_reguler, 15/12/2026)."""
+    from . import role_crise
+    if not role_crise.peut_reguler(request, dossier, equipe):
+        if equipe is not None and role_crise.implications_en_gestion(request, dossier):
+            raise PermissionDenied("Dans le secteur qui vous est confié, vous affectez vos propres équipes.")
+        raise PermissionDenied("Ce dossier est régulé par la collectivité qui pilote la crise.")
+
+
 class DossierViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
     # DossierSerializer déréférence crise/competence/equipe/mission/information/demande (FK)
     # pour chaque dossier — sans select_related, ~6 requêtes SQL par dossier rien que pour ça
@@ -1363,6 +1389,7 @@ class DossierViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         from .main_courante_cellule import ecrire as ecrire_main_courante
         from .models import PosteCellule
         dossier = self.get_object()
+        _exiger_regulation(request, dossier)
         poste = request.data.get('poste')
         if poste not in PosteCellule.values:
             return Response({"error": "Poste inconnu."}, status=status.HTTP_400_BAD_REQUEST)
@@ -1379,6 +1406,45 @@ class DossierViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
                                  categorie="ACTION", origine=nom_affichable(request.user, request) or request.user.username,
                                  lien=dossier, environment=get_active_environment(request))
         return Response(self.get_serializer(dossier).data)
+
+    def _dans_la_zone(self, environment):
+        """Les dossiers de la zone de l'appelant : même union que vue_mairie (demande,
+        signalement, équipe rattachée), à tous les niveaux de secteur."""
+        def dossier_zone_resolver(niveau, code):
+            champ = SECTEUR_CHAMP_PAR_NIVEAU[niveau]
+            # Information n'a, contrairement à Request/Team.institution, que
+            # commune_code (pas epci_code/departement_code/region_code dénormalisés) —
+            # un filtre direct information__{champ} lève une FieldError dès que niveau
+            # != "commune" (reproduit avec un compte scopé à la région : Mairie de
+            # Tests, secteur_override="region" — la liste des DOSSIERS plante alors que
+            # la liste des SIGNALEMENTS elle-même fonctionne, déjà protégée par
+            # _information_zone_resolver). Même résolution via le référentiel Commune
+            # que cette fonction, appliquée ici au sous-queryset Information joint.
+            return (
+                Q(**{f"demande__{champ}": code})
+                | Q(information__in=Information.objects.filter(_information_zone_resolver(niveau, code)))
+                | Q(**{f"equipe__institution__{champ}": code})
+            )
+        from .requetes import sans_doublons_de
+        qs = self.queryset.filter(environment=environment)
+        return sans_doublons_de(qs, filter_queryset_to_viewer_zone(
+            self.request, Dossier._base_manager.filter(environment=environment),
+            resolver=dossier_zone_resolver,
+        ))
+
+    def get_object(self):
+        """Ouvrir un dossier par son identifiant (15/12/2026) : n'importe quel compte
+        institutionnel le pouvait, et l'affecter. Désormais seulement qui y a un rôle
+        (core/role_crise.peut_voir_dossier)."""
+        dossier = super().get_object()
+        if get_effective_role(self.request) in INSTITUTIONAL_TYPES:
+            from . import role_crise
+            environment = get_active_environment(self.request)
+            if not role_crise.peut_voir_dossier(
+                    self.request, dossier,
+                    lambda: self._dans_la_zone(environment).filter(pk=dossier.pk).exists()):
+                raise PermissionDenied("Ce dossier ne relève ni de votre zone ni d'une crise où vous intervenez.")
+        return dossier
 
     def _queryset_visible(self):
         # Reconstruit depuis self.queryset (pas Dossier.objects.* directement) pour conserver
@@ -1401,26 +1467,7 @@ class DossierViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
             # non-lié = 403) — "mon institution doit être ACTEUR sur la crise", hors scope ici.
             qs = base.filter(environment=environment)
             if self.action == 'list':
-                def dossier_zone_resolver(niveau, code):
-                    champ = SECTEUR_CHAMP_PAR_NIVEAU[niveau]
-                    # Information n'a, contrairement à Request/Team.institution, que
-                    # commune_code (pas epci_code/departement_code/region_code dénormalisés) —
-                    # un filtre direct information__{champ} lève une FieldError dès que niveau
-                    # != "commune" (reproduit avec un compte scopé à la région : Mairie de
-                    # Tests, secteur_override="region" — la liste des DOSSIERS plante alors que
-                    # la liste des SIGNALEMENTS elle-même fonctionne, déjà protégée par
-                    # _information_zone_resolver). Même résolution via le référentiel Commune
-                    # que cette fonction, appliquée ici au sous-queryset Information joint.
-                    return (
-                        Q(**{f"demande__{champ}": code})
-                        | Q(information__in=Information.objects.filter(_information_zone_resolver(niveau, code)))
-                        | Q(**{f"equipe__institution__{champ}": code})
-                    )
-                from .requetes import sans_doublons_de
-                return sans_doublons_de(qs, filter_queryset_to_viewer_zone(
-                    self.request, Dossier._base_manager.filter(environment=environment),
-                    resolver=dossier_zone_resolver,
-                ))
+                return self._dans_la_zone(environment)
             return qs
         # Un chef d'équipe de terrain (leader/régulateur d'une équipe) doit voir TOUS les
         # dossiers de cette équipe, pas seulement ceux où il est lui-même participant — sinon
@@ -1582,6 +1629,7 @@ class DossierViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         affecte l'équipe, fait passer le statut à AFFECTE s'il n'était qu'en attente (sert aussi
         de validation d'une affectation auto-suggérée, voir RequestViewSet/InformationViewSet
         .perform_create), historise, notifie, journalise."""
+        _exiger_regulation(request, dossier, team)
         ancien_statut = dossier.statut
         dossier.equipe = team
         if dossier.statut in (
@@ -1637,6 +1685,7 @@ class DossierViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         from .classement import choisir, competences_pour_demande, normaliser
 
         dossier = self.get_object()
+        _exiger_regulation(request, dossier)
         demande = dossier.demande
         if demande is None:
             return Response({"error": "Ce dossier ne vient pas d'une demande."}, status=status.HTTP_400_BAD_REQUEST)
@@ -1689,6 +1738,8 @@ class DossierViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         team = get_object_or_404(Team, pk=team_id)
 
         dossiers = list(self.get_queryset().filter(pk__in=dossier_ids))
+        for dossier in dossiers:  # tout ou rien : vérifié avant la première affectation
+            _exiger_regulation(request, dossier, team)
         apprentissages = []
         for dossier in dossiers:
             self._affecter_equipe_un_dossier(dossier, team, request)
@@ -2824,11 +2875,29 @@ class ImportPersonnelCommunalView(APIView):
     """Étape 2 : import réel du personnel communal/élus de l'institution de l'utilisateur
     appelant, en comptes complets (voir imports.importer_personnel_communal) — jamais une
     donnée de santé : seuls prénom/nom/email/téléphone/fonction sont lus, quelle que soit la
-    colonne du fichier source qui leur est associée."""
-    permission_classes = [IsInstitutionalActor]
+    colonne du fichier source qui leur est associée.
+
+    16/12/2026 : le bureau d'une association importe ses membres depuis la page Membres en
+    nommant l'association (`institution`) ; il n'a pas besoin d'un compte institutionnel."""
+    permission_classes = [IsInstitutionalActorOrBureau]
 
     def post(self, request):
+        from .recrutement_association import peut_instruire
         institution = getattr(request.user, 'institution', None)
+        demandee = request.data.get('institution')
+        if demandee:
+            try:
+                choisie = Institution.objects.filter(pk=demandee).first()
+            except (ValueError, DjangoValidationError):
+                choisie = None
+            if choisie is None:
+                return Response({"error": "Institution introuvable."}, status=status.HTTP_400_BAD_REQUEST)
+            if choisie != institution and not peut_instruire(request.user, choisie):
+                return Response({"error": "Seul le bureau de l'association peut y importer des membres."},
+                                status=status.HTTP_403_FORBIDDEN)
+            institution = choisie
+        elif not IsInstitutionalActor().has_permission(request, self):
+            return Response({"error": "Indiquez l'association."}, status=status.HTTP_400_BAD_REQUEST)
         if institution is None:
             return Response(
                 {"error": "Aucune institution associée à votre compte."},
@@ -2890,7 +2959,7 @@ class SaisiePersonnelCommunalView(APIView):
 class ImportPersonnelCommunalExempleView(APIView):
     """Fichier CSV d'exemple téléchargeable juste à côté du formulaire d'import, pour que la
     mairie prépare son propre fichier dans le bon format avant de l'envoyer."""
-    permission_classes = [IsInstitutionalActor]
+    permission_classes = [IsInstitutionalActorOrBureau]
 
     def get(self, request):
         response = HttpResponse(exemple_csv_personnel_communal(), content_type="text/csv; charset=utf-8")
@@ -3347,10 +3416,14 @@ class CrisisViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
             return [permissions.IsAuthenticated()]
         if self.action == "stocks_comparaison":
             return [permissions.IsAuthenticated()]
-        if self.action == "commune":
+        if self.action in ("commune", "mes_droits"):
             return [permissions.IsAuthenticated()]
         # Une crise est publique ; savoir QUI la gère et comment le joindre, non.
-        if self.action in ("referents", "proposer_aide", "candidatures"):
+        # Les crises où se proposer : aussi le bureau d'une association (16/12/2026), qui
+        # mobilise les siens depuis la page Mobilisations.
+        if self.action == "candidatures":
+            return [IsInstitutionalActorOrBureau()]
+        if self.action in ("referents", "proposer_aide"):
             return [IsInstitutionalActor()]
         # Tablette de pilotage autonome (03/12/2026, core/crises_radio.py).
         if self.action == "proximite":
@@ -3360,6 +3433,13 @@ class CrisisViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         if self.action == "declaration_radio":
             return [IsInstitutionalActor()]
         return [AllowAny()]
+
+    @action(detail=True, methods=["get"], url_path="mes-droits")
+    def mes_droits(self, request, pk=None):
+        """Ce que l'appelant peut voir et faire sur cette crise (core/role_crise.py) : l'écran du
+        détail s'en sert pour n'afficher que ce qui lui revient."""
+        from . import role_crise
+        return Response(role_crise.pouvoirs(request, self.get_object()))
 
     @action(detail=True, methods=["get"], url_path="referents")
     def referents(self, request, pk=None):
@@ -3416,76 +3496,8 @@ class CrisisViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
             return Response({"error": adhesion_association.message_hors_etendue(institution)},
                             status=status.HTTP_400_BAD_REQUEST)
 
-        existante = ImplicationInstitution.objects.filter(
-            crise=crise, institution=institution, actif=True,
-            type_implication=TypeImplication.ACTEUR,
-        ).first()
-        if existante is not None:
-            etats = {
-                StatutImplication.EN_ATTENTE: "Votre proposition a déjà été transmise et "
-                                              "attend la réponse de la collectivité.",
-                StatutImplication.VALIDEE: "Votre institution est déjà acteur sur cette crise.",
-                StatutImplication.REFUSEE: "Une proposition précédente a été refusée pour "
-                                           "cette crise. Prenez contact avec la collectivité "
-                                           "avant d'en déposer une nouvelle.",
-            }
-            return Response({"error": etats.get(existante.statut, "Proposition déjà déposée."),
-                             "statut": existante.statut},
-                            status=status.HTTP_409_CONFLICT)
-
-        from . import aides_renfort
-        try:
-            aides = aides_renfort.nettoyer(request.data.get("aides"))
-        except ValueError as erreur:
-            return Response({"error": str(erreur)}, status=status.HTTP_400_BAD_REQUEST)
-
-        themes = request.data.get("themes") or []
-        if not themes and not aides:
-            return Response(
-                {"error": "Indiquez au moins un besoin sur lequel vous pouvez intervenir : "
-                          "c'est ce qui permet à la collectivité de savoir ce que vous "
-                          "apportez."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        statut = (StatutImplication.VALIDEE if _institution_est_publique(institution)
-                  else StatutImplication.EN_ATTENTE)
-        # Une commune qui dit AVEC QUOI elle aide vient en renfort (17/11/2026) : elle n'est
-        # pas sinistrée, sa commune n'entre pas dans la zone, et chaque commune d'accueil donne
-        # son accord. Sans aides nommées, l'ancien geste garde son sens d'origine.
-        type_code = (getattr(institution.type, "code", "") or "").upper()
-        renfort = bool(aides) and type_code in ("MAIRIE", "EPCI")
-        communes = []
-        if renfort:
-            statut = StatutImplication.EN_ATTENTE
-            if institution.commune_code and institution.commune_code in (crise.zone_communes or []):
-                statut, communes = StatutImplication.VALIDEE, [institution.commune_code]
-        implication = ImplicationInstitution.objects.create(
-            crise=crise, institution=institution, utilisateur=request.user,
-            type_implication=TypeImplication.ACTEUR, statut=statut,
-            commentaire=(request.data.get("message") or "").strip() or None,
-            environment=get_active_environment(request),
-            renfort=renfort, communes=communes, aides_proposees=aides,
-        )
-        implication.themes.set(Besoin.objects.filter(pk__in=themes))
-        _etendre_zone_crise_pour_implication(implication)
-        # Dans les deux cas : une collectivité qui engage ses moyens est l'information la
-        # plus utile de la journée pour celles qui pilotent, même si aucune validation n'est
-        # requise (demande du 12/11/2026).
-        _notifier_demande_validation_implication(request, implication)
-
-        audit_log(
-            request=request, action_code="CREATION",
-            objet_type="ImplicationInstitution", objet_id=implication.id, crise=crise,
-            commentaire=(f"{institution.nom} propose son aide sur « {crise.name} »"
-                         + (" (en attente de validation)"
-                            if statut == StatutImplication.EN_ATTENTE else "")),
-        )
-        return Response(
-            ImplicationInstitutionSerializer(
-                implication, context=self.get_serializer_context()).data,
-            status=status.HTTP_201_CREATED,
-        )
+        return proposer_aide_pour(request, crise, institution, request.data,
+                                  contexte=self.get_serializer_context())
 
     @action(detail=False, methods=["get"])
     def candidatures(self, request):
@@ -3502,6 +3514,10 @@ class CrisisViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         from .zone_scoping import _institution_regardee
 
         institution = _institution_regardee(request) or getattr(request.user, "institution", None)
+        if not IsInstitutionalActor().has_permission(request, self):
+            # Le bureau d'une association avec un compte simple : son association.
+            gouvernee = Institution.objects.filter(pk__in=_institutions_gouvernees(request.user)).first()
+            institution = gouvernee or institution
         crises = list(
             Crisis.objects.filter(end_date__isnull=True, environment=get_active_environment(request))
             .order_by("-start_date")
@@ -3515,7 +3531,9 @@ class CrisisViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
                 par_crise.setdefault(crise_id, {})[type_implication] = statut
         commune_code = getattr(institution, "commune_code", None)
         return Response({
-            "institution": {"id": str(institution.id), "nom": institution.nom} if institution else None,
+            # Une association ne se dit pas « touchée » : elle propose son aide (15/12/2026).
+            "institution": {"id": str(institution.id), "nom": institution.nom,
+                            "publique": _institution_est_publique(institution)} if institution else None,
             "aides": aides_renfort.catalogue(),
             "crises": [
                 {
@@ -3560,6 +3578,8 @@ class CrisisViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         produirait un MultiPolygon impossible à stocker ici — refusé explicitement (400) plutôt
         que de corrompre silencieusement la donnée ou de la tronquer."""
         crise = self.get_object()
+        if not self._peut_modifier(request, crise):
+            raise PermissionDenied("Seule une collectivité qui pilote cette crise peut en modifier la zone.")
         wkt = request.data.get('wkt')
         if not wkt:
             return Response({'detail': "wkt requis."}, status=status.HTTP_400_BAD_REQUEST)
@@ -3603,9 +3623,9 @@ class CrisisViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
 
         crise = self.get_object()
         self._crise_ouverte_ou_400(crise)
-        if not zones_crise.peut_contribuer(request, crise):
+        if not self._peut_modifier(request, crise):
             raise PermissionDenied(
-                "Seule une institution impliquée sur cette crise peut y ajouter une zone."
+                "Seule une collectivité qui pilote cette crise peut y ajouter une zone."
             )
         wkt = request.data.get('wkt')
         if not wkt:
@@ -3693,8 +3713,9 @@ class CrisisViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         maitre = (
             get_effective_role(request) == UserRole.ADMINISTRATOR
             or crise.author_id == request.user.id
-            or contribution.institution_id is None
             or contribution.institution_id in zones_crise.institutions_de(request.user)
+            # Une commune inscrite sans institution (zone initiale) : à qui pilote la crise.
+            or (contribution.institution_id is None and self._peut_modifier(request, crise))
         )
         if not maitre:
             raise PermissionDenied(
@@ -3955,22 +3976,15 @@ class CrisisViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         pouvait, y compris une institution étrangère à la crise. Désormais l'administrateur,
         l'auteur, le responsable d'une implication, ou un membre d'une institution impliquée
         (acteur ou concernée) dont l'implication est validée."""
-        if get_effective_role(request) == UserRole.ADMINISTRATOR:
-            return True
-        user = request.user
-        if crise.author_id and crise.author_id == user.id:
-            return True
-        implications = crise.implications.filter(actif=True)
-        if implications.filter(responsable=user).exists():
-            return True
-        for implication in implications.filter(statut=StatutImplication.VALIDEE).select_related("institution"):
-            if _appartient_a_institution(request, implication.institution):
-                return True
-        return False
+        # 15/12/2026 : le responsable d'une déclaration en attente (ou refusée) et une
+        # association validée n'ont plus ce droit. Seule la collectivité qui pilote
+        # (core/role_crise.py).
+        from . import role_crise
+        return role_crise.est_gestionnaire(request, crise)
 
     def _peut_cloturer(self, request, crise) -> bool:
-        return (crise.implications.filter(responsable=request.user, actif=True).exists()
-                or get_effective_role(request) == UserRole.ADMINISTRATOR)
+        from . import role_crise
+        return role_crise.est_gestionnaire(request, crise)
 
     @action(detail=True, methods=["post"], url_path="proposer-fermeture")
     def proposer_fermeture(self, request, pk=None):
@@ -3983,7 +3997,7 @@ class CrisisViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
 
         crise = self.get_object()
         if not self._peut_cloturer(request, crise):
-            return Response({"error": "Seul le responsable d'une institution impliquée sur cette crise peut en proposer la clôture."},
+            return Response({"error": "Seule une collectivité qui pilote cette crise peut en proposer la clôture."},
                             status=status.HTTP_403_FORBIDDEN)
         try:
             bilan = cloture_crise.proposer(crise, request, institution=institution_regardee(request))
@@ -4006,7 +4020,7 @@ class CrisisViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
 
         crise = self.get_object()
         if not self._peut_cloturer(request, crise):
-            return Response({"error": "Seul le responsable d'une institution impliquée sur cette crise peut annuler sa clôture."},
+            return Response({"error": "Seule une collectivité qui pilote cette crise peut annuler sa clôture."},
                             status=status.HTTP_403_FORBIDDEN)
         try:
             cloture_crise.annuler(crise)
@@ -4027,6 +4041,8 @@ class CrisisViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         from .perimetre_admin import institution_regardee
 
         crise = self.get_object()
+        if not self._peut_cloturer(request, crise):
+            raise PermissionDenied("Le rapport de crise est réservé aux collectivités qui la pilotent.")
         institution = institution_regardee(request)
         if institution is None:
             raise PermissionDenied("Aucune collectivité n'est rattachée à votre compte : il n'y a pas de rapport à éditer.")
@@ -4046,10 +4062,9 @@ class CrisisViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         crise = self.get_object()
         user = request.user
 
-        est_responsable_crise = crise.implications.filter(responsable=user, actif=True).exists()
-        if not (est_responsable_crise or get_effective_role(request) == UserRole.ADMINISTRATOR):
+        if not self._peut_cloturer(request, crise):
             return Response(
-                {"error": "Seul le responsable d'une institution impliquée sur cette crise peut la clôturer."},
+                {"error": "Seule une collectivité qui pilote cette crise peut la clôturer."},
                 status=status.HTTP_403_FORBIDDEN,
             )
 
@@ -4125,10 +4140,9 @@ class CrisisViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         crise = self.get_object()
         user = request.user
 
-        est_responsable_crise = crise.implications.filter(responsable=user, actif=True).exists()
-        if not (est_responsable_crise or get_effective_role(request) == UserRole.ADMINISTRATOR):
+        if not self._peut_cloturer(request, crise):
             return Response(
-                {"error": "Seul le responsable d'une institution impliquée sur cette crise peut exporter sa main courante."},
+                {"error": "Seule une collectivité qui pilote cette crise peut exporter sa main courante."},
                 status=status.HTTP_403_FORBIDDEN,
             )
 
@@ -4157,6 +4171,9 @@ class CrisisViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         — de quoi construire directement un tableau comparatif côté frontend (lignes = items,
         colonnes = points) pour organiser une navette entre deux centres."""
         crise = self.get_object()
+        from . import role_crise
+        if not role_crise.est_membre(request, crise):
+            raise PermissionDenied("Les stocks des points sont réservés aux acteurs acceptés sur cette crise.")
         points = list(crise.points_operationnels.select_related("type").order_by("nom"))
         materiels = MaterielPoint.objects.filter(point__in=points).select_related("item", "point")
         # Ce que le journal de stock dit de chaque point (core/stocks_points.py) : la quantité
@@ -4582,6 +4599,18 @@ def resuggerer_dossiers(crise_id, competence_id):
     return modifies
 
 
+def rebrasser(crise):
+    """Recalcule la suggestion de tous les dossiers en attente de la crise (15/12/2026) : quand
+    une mairie accepte une association, règle ses thèmes ou son secteur, ou la retire. Rien n'est
+    affecté : la mairie confirme dans la cellule de crise. Rend le nombre de suggestions changées."""
+    if crise is None:
+        return 0
+    competences = set(Dossier.objects.filter(
+        crise=crise, statut__in=STATUTS_DOSSIER_EN_ATTENTE, competence__isnull=False,
+    ).values_list('competence_id', flat=True))
+    return sum(resuggerer_dossiers(crise.id, c) for c in competences)
+
+
 def requalifier_dossiers_en_attente():
     """Dossiers encore en attente SANS compétence (créés quand leur type de demande ou de
     signalement n'était relié à aucune compétence) : compétence et besoin recalculés d'après les
@@ -4760,6 +4789,46 @@ def resolve_besoin_for_information(signalement):
 STATUTS_DOSSIER_CHARGE_ACTIVE = [Dossier.Statut.NOUVEAU, Dossier.Statut.AFFECTE, Dossier.Statut.EN_COURS]
 
 
+def _equipe_acceptee_pour(crise, objet_localise):
+    """Rend un test « cette équipe peut-elle être suggérée sur cet objet ? » (15/12/2026).
+
+    Une équipe d'association n'est suggérée que là où une mairie a accepté son association :
+    commune acceptée, thème accepté (le besoin de la demande ou du signalement) et point dans le
+    secteur choisi (core/accords_communes.couvre). Avant, le routage ignorait l'acceptation : une
+    équipe d'une association refusée par le maire pouvait être suggérée chez lui. Les équipes
+    des collectivités publiques ne sont pas concernées."""
+    from . import accords_communes
+
+    commune = (getattr(objet_localise, 'commune_code', None) or '').strip()
+    point = getattr(objet_localise, 'location', None)
+    if isinstance(objet_localise, Request):
+        besoin = resolve_besoin_for_request(objet_localise)
+    elif isinstance(objet_localise, Information):
+        besoin = resolve_besoin_for_information(objet_localise)
+    else:
+        besoin = None
+    besoin_id = besoin.id if besoin else None
+    implications = {}
+    for implication in ImplicationInstitution.objects.filter(
+            crise=crise, actif=True, statut=StatutImplication.VALIDEE,
+            type_implication=TypeImplication.ACTEUR).select_related('institution__type'):
+        implications.setdefault(implication.institution_id, []).append(implication)
+    publiques = {}
+
+    def est_publique(institution):
+        if institution.pk not in publiques:
+            publiques[institution.pk] = _institution_est_publique(institution)
+        return publiques[institution.pk]
+
+    def acceptee(team):
+        institutions = [i for i in (team.institution, team.institution_delegataire) if i is not None]
+        if not institutions or any(est_publique(i) for i in institutions):
+            return True
+        return any(accords_communes.couvre(impl, commune, besoin_id, point)
+                   for i in institutions for impl in implications.get(i.pk, []))
+    return acceptee
+
+
 def meilleure_equipe_pour_competence(crise, competence, objet_localise):
     """Équipe la mieux placée pour prendre en charge `objet_localise` (Request ou Information --
     doit exposer .crisis/.location/.commune_code, voir team_zone_specificity) parmi les équipes
@@ -4770,11 +4839,14 @@ def meilleure_equipe_pour_competence(crise, competence, objet_localise):
     du 26/09, ne jamais trancher arbitrairement, laisser le régulateur choisir à la main."""
     affectations = (
         AffectationCompetence.objects.filter(crise=crise, competence=competence, active=True)
-        .select_related('equipe')
+        .select_related('equipe__institution__type', 'equipe__institution_delegataire__type')
     )
 
     candidats_par_score: dict = {}
+    acceptee = _equipe_acceptee_pour(crise, objet_localise)
     for affectation in affectations:
+        if not acceptee(affectation.equipe):
+            continue
         score = team_zone_specificity(affectation.equipe, objet_localise)
         if score is not None:
             candidats_par_score.setdefault(score, []).append(affectation.equipe)
@@ -4827,6 +4899,7 @@ def _assign_request_to_team(demande, team, request, mission=None):
     (plusieurs) : crée le dossier de suivi, notifie le·s régulateur·s, informe le demandeur
     par email, journalise. Retourne (outcome, dossier, regulateurs) où outcome vaut
     "already_assigned" (no-op, dossier=None), "no_crisis" (dossier=None) ou "created"."""
+    _exiger_regulation(request, _comme_dossier(demande=demande), team)
     if team.assigned_requests.filter(pk=demande.pk).exists():
         return "already_assigned", None, None
 
@@ -4913,6 +4986,7 @@ def _assign_information_to_team(signalement, team, request):
     au signalant peut échouer silencieusement (souvent une adresse de repli/anonyme, voir
     other-declaration-form) : ce n'est jamais bloquant. Retourne (outcome, dossier) où outcome
     vaut "already_assigned" (no-op), "no_crisis" ou "created"."""
+    _exiger_regulation(request, _comme_dossier(information=signalement), team)
     if team.assigned_informations.filter(pk=signalement.pk).exists():
         return "already_assigned", None
 
@@ -5522,6 +5596,8 @@ class RequestViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         crisis_id = crisis_ids.pop()
 
         team = get_object_or_404(Team, pk=request.data.get("team"))
+        for demande in demandes:  # tout ou rien, avant de créer la mission
+            _exiger_regulation(request, _comme_dossier(demande=demande), team)
 
         mission_id = request.data.get("mission")
         new_mission = request.data.get("new_mission")
@@ -6090,6 +6166,14 @@ def _appartient_a_equipe(request, team) -> bool:
     )
 
 
+def _peut_operer_equipe(request, team) -> bool:
+    """Le travail opérationnel sur une équipe (mission, points, hébergement, ressources,
+    dossiers, canaux, planning) : son institution, ou la collectivité qui a accepté chez elle
+    l'association qui l'a engagée (core/mobilisations.equipes_regulees, 15/12/2026)."""
+    from .mobilisations import regule_equipe
+    return _appartient_a_equipe(request, team) or regule_equipe(request, team)
+
+
 def _affecter_ressource(request, team, offer):
     """Ajoute une offre aux ressources de l'équipe, rattachée à sa mission active s'il y en a
     une : commun à TeamViewSet.assigner_ressource (une offre) et assigner_ressources
@@ -6380,6 +6464,10 @@ def _confirmer_tours_de_garde(request, campagne, creneaux):
 def _definir_mission(request, team, titre, crise=None):
     """Définit (ou remplace) la mission active de l'équipe : TeamViewSet.definir_mission et
     création d'équipe depuis la page Signalements (OfferViewSet.bulk_create_team)."""
+    if crise:
+        refus = _refus_equipe_privee_sur_crise(team, crise)
+        if refus:
+            raise PermissionDenied(refus)
     mission = Mission.objects.create(titre=titre, crise=crise, environment=get_active_environment(request))
     mission.equipes.add(team)
     team.mission_active = mission
@@ -6415,6 +6503,21 @@ def _definir_mission(request, team, titre, crise=None):
     return mission
 
 
+def _refus_equipe_privee_sur_crise(team, crise):
+    """Une équipe d'association (ou de son institution délégataire) ne se rattache à une crise
+    qu'une fois son institution acceptée comme acteur par une mairie (15/12/2026). Rend le
+    message de refus, ou None."""
+    institutions = [i for i in (team.institution, team.institution_delegataire) if i is not None]
+    if not institutions or any(_institution_est_publique(i) for i in institutions):
+        return None
+    if ImplicationInstitution.objects.filter(
+            crise=crise, institution__in=institutions, type_implication=TypeImplication.ACTEUR,
+            statut=StatutImplication.VALIDEE, actif=True).exists():
+        return None
+    return ("Votre association n'est pas encore acceptée sur cette crise : proposez votre aide, "
+            "l'équipe y sera rattachée quand une mairie l'acceptera.")
+
+
 def _assurer_implication_impliquee(request, institution_id, crise):
     """Garantit qu'une institution assignée à une crise (équipe rattachée via
     assigner_crise/definir_mission) y a au moins un statut officiel — IMPLIQUE, toujours
@@ -6425,6 +6528,11 @@ def _assurer_implication_impliquee(request, institution_id, crise):
     if not institution_id:
         return
     if ImplicationInstitution.objects.filter(crise=crise, institution_id=institution_id).exists():
+        return
+    # Jamais pour une institution privée (15/12/2026) : ce serait une implication validée sans
+    # l'accord d'aucune mairie. Elle passe par « Proposer notre aide ».
+    institution = Institution.objects.filter(pk=institution_id).select_related("type").first()
+    if institution is None or not _institution_est_publique(institution):
         return
     ImplicationInstitution.objects.create(
         crise=crise, institution_id=institution_id, type_implication=TypeImplication.IMPLIQUE,
@@ -8257,6 +8365,11 @@ class NotificationAlertePCSViewSet(EnvironmentScopedViewSetMixin, viewsets.ReadO
 
     def get_queryset(self):
         qs = super().get_queryset()
+        # 15/12/2026 : toute association lisait (et pouvait déclencher) la liste d'alerte PCS de
+        # n'importe quelle commune. Seules les institutions qui portent l'annuaire la voient.
+        if get_effective_role(self.request) != UserRole.ADMINISTRATOR:
+            from . import role_crise
+            qs = qs.filter(interlocuteur__institutions__in=role_crise.institutions_de(self.request)).distinct()
         crise_id = self.request.query_params.get('crise')
         if crise_id:
             qs = qs.filter(crise_id=crise_id)
@@ -9994,8 +10107,12 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         # retrieve reste ouvert à tout authentifié : un bénévole doit pouvoir consulter SA
         # propre équipe (voir "vue équipe"), déjà distribuée par ID via mes-equipes/l'email
         # d'association, jamais par une liste publique.
+        # La liste, aussi au bureau d'une association (16/12/2026) : il compose ses équipes
+        # depuis la page Membres, quel que soit le type de son compte.
+        if self.action == 'list':
+            return [IsInstitutionalActorOrBureau()]
         if self.action in (
-            'list', 'create', 'update', 'partial_update', 'destroy',
+            'create', 'update', 'partial_update', 'destroy',
             'inviter_membre', 'definir_mission', 'assigner_ressource', 'retirer_ressource',
             'definir_delegation', 'retirer_delegation', 'creer_dossier',
             'lier_point', 'delier_point',
@@ -10029,11 +10146,20 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
             # coordination (national, zones, régions, départements) ni ses équipes de terrain.
             # Celle dont l'appelant adopte le point de vue : pour un administrateur placé dans
             # une autre institution, celle-là et non la sienne (core/perimetre_admin.py).
+            # Les équipes qu'une association a engagées sur une crise que l'appelant pilote
+            # (15/12/2026) : la mairie les régule même si l'association vient d'ailleurs.
+            engagees = Q(pk__in=self._equipes_engagees_chez_moi().values('pk'))
+            # Et celles des associations dont il est au bureau (16/12/2026).
+            engagees |= Q(institution_id__in=_institutions_gouvernees(self.request.user))
             institution = institution_regardee(self.request)
             if institution is not None:
-                return qs.filter(Q(pk__in=dans_la_zone.values('pk')) | Q(institution=institution))
-            return dans_la_zone
+                return qs.filter(Q(pk__in=dans_la_zone.values('pk')) | Q(institution=institution) | engagees)
+            return qs.filter(Q(pk__in=dans_la_zone.values('pk')) | engagees)
         return qs
+
+    def _equipes_engagees_chez_moi(self):
+        from .mobilisations import equipes_regulees
+        return Team.objects.filter(pk__in=equipes_regulees(self.request))
 
     @action(detail=True, methods=["post"], permission_classes=[IsInstitutionalActor])
     def reactiver(self, request, pk=None):
@@ -10391,9 +10517,11 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         if team is None:
             raise NotFound()
         membre = team.members.filter(pk=request.user.pk).exists() or request.user.pk in (team.leader_id, team.regulateur_id)
-        if gestion and not peut_gerer_equipe(request, team):
+        from .mobilisations import regule_equipe
+        gere = peut_gerer_equipe(request, team) or regule_equipe(request, team)
+        if gestion and not gere:
             raise PermissionDenied(MESSAGE_REFUS)
-        if not gestion and not (membre or peut_gerer_equipe(request, team)):
+        if not gestion and not (membre or gere):
             raise PermissionDenied("Réservé aux membres de l'équipe.")
         return team
 
@@ -10603,7 +10731,7 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         utilisé pour le sélecteur "institution délégataire", plus étroit que le périmètre par
         défaut (recrutement de membres, IMPLIQUE compris)."""
         team = self.get_object()
-        if team.institution_id and not _appartient_a_equipe(request, team) and get_effective_role(request) != UserRole.ADMINISTRATOR:
+        if team.institution_id and not _peut_operer_equipe(request, team) and get_effective_role(request) != UserRole.ADMINISTRATOR:
             raise PermissionDenied("Réservé aux gestionnaires de cette équipe.")
         if not team.institution_id:
             return Response([])
@@ -10646,8 +10774,12 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
             # dénormalisée, posée à l'inscription) reste synchronisée avec les rattachements
             # ultérieurs. Pour un administrateur, l'institution qu'il regarde.
             mes_institutions_ids = institutions_visibles(request)
+            # Plus les équipes d'association qu'il régule sur sa crise (15/12/2026) : il les
+            # loge, les équipe et les envoie comme les siennes.
+            from .mobilisations import equipes_regulees
             teams = teams.filter(
                 Q(institution_id__in=mes_institutions_ids) | Q(institution_delegataire_id__in=mes_institutions_ids)
+                | Q(pk__in=equipes_regulees(request))
             )
 
         teams = list(teams)
@@ -10872,13 +11004,14 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         redéfinir n'efface pas l'historique (voir AuditLog), elle change simplement ce sur quoi
         portent les prochaines ressources affectées."""
         team = self.get_object()
-        if not _appartient_a_equipe(request, team):
+        if not _peut_operer_equipe(request, team):
             return Response(
                 {"error": "Vous ne pouvez définir la mission que pour les équipes de votre institution (ou de l'institution déléguée)."},
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        if not peut_gerer_equipe(request, team):
+        from .mobilisations import regule_equipe
+        if not peut_gerer_equipe(request, team) and not regule_equipe(request, team):
             return Response({"error": MESSAGE_REFUS}, status=status.HTTP_403_FORBIDDEN)
 
         titre = (request.data.get('titre') or '').strip()
@@ -11305,7 +11438,7 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         aussi l'auteur de l'offre comme membre de l'équipe, comme le faisait déjà l'ancien
         mécanisme de "missions" assignées."""
         team = self.get_object()
-        if not _appartient_a_equipe(request, team):
+        if not _peut_operer_equipe(request, team):
             return Response(
                 {"error": "Vous ne pouvez affecter des ressources qu'aux équipes de votre institution (ou de l'institution déléguée)."},
                 status=status.HTTP_403_FORBIDDEN,
@@ -11379,7 +11512,7 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         qu'assigner_ressource, offre par offre, mission comprise (facultative). Les offres déjà affectées à l'équipe
         sont ignorées (pas de second email de confirmation)."""
         team = self.get_object()
-        if not _appartient_a_equipe(request, team):
+        if not _peut_operer_equipe(request, team):
             return Response(
                 {"error": "Vous ne pouvez affecter des ressources qu'aux équipes de votre institution (ou de l'institution déléguée)."},
                 status=status.HTTP_403_FORBIDDEN,
@@ -11447,7 +11580,7 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         pointait bien vers la mission active de CETTE équipe (une offre déjà réaffectée
         ailleurs entre-temps ne doit pas se faire couper son lien par erreur)."""
         team = self.get_object()
-        if not _appartient_a_equipe(request, team):
+        if not _peut_operer_equipe(request, team):
             return Response(
                 {"error": "Vous ne pouvez retirer des ressources que pour les équipes de votre institution (ou de l'institution déléguée)."},
                 status=status.HTTP_403_FORBIDDEN,
@@ -11481,7 +11614,7 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         contrairement au canal public (EngagementRessourcePublicView) : l'équipe peut sauter
         directement à "arrivé" si elle l'apprend par un autre biais."""
         team = self.get_object()
-        if not _appartient_a_equipe(request, team):
+        if not _peut_operer_equipe(request, team):
             return Response(
                 {"error": "Vous ne pouvez modifier le statut des ressources que pour les équipes de votre institution (ou de l'institution déléguée)."},
                 status=status.HTTP_403_FORBIDDEN,
@@ -11551,7 +11684,7 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         populate_dossier_participants_and_notify), pour que Suivi/commentaires/photos
         fonctionnent identiquement."""
         team = self.get_object()
-        if not _appartient_a_equipe(request, team):
+        if not _peut_operer_equipe(request, team):
             return Response(
                 {"error": "Vous ne pouvez créer un dossier que pour les équipes de votre institution (ou de l'institution déléguée)."},
                 status=status.HTTP_403_FORBIDDEN,
@@ -11612,7 +11745,7 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         équipe : reprendre le point de quelqu'un d'autre depuis ce raccourci serait surprenant,
         la réaffectation manuelle reste possible depuis la fiche du point elle-même."""
         team = self.get_object()
-        if not _appartient_a_equipe(request, team):
+        if not _peut_operer_equipe(request, team):
             return Response(
                 {"error": "Vous ne pouvez lier un point qu'aux équipes de votre institution (ou de l'institution déléguée)."},
                 status=status.HTTP_403_FORBIDDEN,
@@ -11629,6 +11762,10 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        if point.crise_id:
+            refus = _refus_equipe_privee_sur_crise(team, point.crise)
+            if refus:
+                return Response({"error": refus}, status=status.HTTP_403_FORBIDDEN)
         point.equipe = team
         point.save(update_fields=['equipe'])
         if point.crise_id:
@@ -11672,6 +11809,9 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
             crise = Crisis.objects.get(id=crise_id)
         except (Crisis.DoesNotExist, ValueError, TypeError):
             return Response({"error": "Crise introuvable."}, status=status.HTTP_400_BAD_REQUEST)
+        refus = _refus_equipe_privee_sur_crise(team, crise)
+        if refus:
+            return Response({"error": refus}, status=status.HTTP_403_FORBIDDEN)
 
         team.assigned_crises.add(crise)
         # Les spécialités de la fiche équipe doivent exister comme AffectationCompetence SUR
@@ -11717,7 +11857,7 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         companion partagé (voir CompagnonMeshCoreViewSet.canaux_a_provisionner et
         boucle_provisionnement_canaux côté pont), pour pouvoir y envoyer/recevoir en son nom."""
         team = self.get_object()
-        if not _appartient_a_equipe(request, team):
+        if not _peut_operer_equipe(request, team):
             return Response(
                 {"error": "Vous ne pouvez provisionner un canal MeshCore que pour les équipes de votre institution (ou de l'institution déléguée)."},
                 status=status.HTTP_403_FORBIDDEN,
@@ -11806,7 +11946,7 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         cette action sur un salon déjà provisionné ne fait rien de plus (le pont resynchronise
         déjà les membres en continu, pas besoin d'un second déclenchement manuel)."""
         team = self.get_object()
-        if not _appartient_a_equipe(request, team):
+        if not _peut_operer_equipe(request, team):
             return Response(
                 {"error": "Vous ne pouvez provisionner un salon Matrix que pour les équipes de votre institution (ou de l'institution déléguée)."},
                 status=status.HTTP_403_FORBIDDEN,
@@ -11987,7 +12127,7 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
 
         team = self.get_object()
         est_membre = team.members.filter(id=request.user.id).exists()
-        if not est_membre and not _appartient_a_equipe(request, team):
+        if not est_membre and not _peut_operer_equipe(request, team):
             return Response(
                 {"error": "Vous devez appartenir à cette équipe (ou à son institution) pour accéder à son salon Matrix."},
                 status=status.HTTP_403_FORBIDDEN,
@@ -12082,7 +12222,7 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         from .routage_canaux import attribuer_indicatif
         team = self.get_object()
         est_membre = team.members.filter(id=request.user.id).exists()
-        if not est_membre and not _appartient_a_equipe(request, team) and not conv.dans_equipe(request.user, team):
+        if not est_membre and not _peut_operer_equipe(request, team) and not conv.dans_equipe(request.user, team):
             return Response(
                 {"error": "Vous devez appartenir à cette équipe (ou à son institution) pour accéder à sa messagerie."},
                 status=status.HTTP_403_FORBIDDEN,
@@ -12195,7 +12335,7 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         donc toujours configurer ce canal lui-même sur son propre appareil, exactement comme
         pour MeshCore (voir docstring de CanalMeshtastic)."""
         team = self.get_object()
-        if not _appartient_a_equipe(request, team):
+        if not _peut_operer_equipe(request, team):
             return Response(
                 {"error": "Vous ne pouvez provisionner un canal Meshtastic que pour les équipes de votre institution (ou de l'institution déléguée)."},
                 status=status.HTTP_403_FORBIDDEN,
@@ -12263,7 +12403,7 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         """Détache un point de l'équipe — ne touche jamais un point déjà repris par une autre
         équipe entre-temps."""
         team = self.get_object()
-        if not _appartient_a_equipe(request, team):
+        if not _peut_operer_equipe(request, team):
             return Response(
                 {"error": "Vous ne pouvez délier un point que pour les équipes de votre institution (ou de l'institution déléguée)."},
                 status=status.HTTP_403_FORBIDDEN,
@@ -12518,7 +12658,7 @@ class MissionViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         equipes = list(mission.equipes.filter(actif=True))
         # Qui peut ouvrir : l'institution qui commande la mission, ou celle d'une de ses équipes.
         autorise = (mission.institution is not None and _appartient_a_institution(request, mission.institution)) \
-            or any(_appartient_a_equipe(request, equipe) for equipe in equipes)
+            or any(_peut_operer_equipe(request, equipe) for equipe in equipes)
         if not autorise:
             return Response(
                 {"error": "Seule l'institution qui commande cette mission, ou celle d'une de ses "
@@ -15647,7 +15787,7 @@ class AuditLogViewSet(EnvironmentScopedViewSetMixin, viewsets.ReadOnlyModelViewS
 
         if objet_type == 'Team':
             team = Team.objects.filter(id=objet_id).first()
-            if not team or not _appartient_a_equipe(self.request, team):
+            if not team or not _peut_operer_equipe(self.request, team):
                 return AuditLog.objects.none()
             return queryset
 
@@ -16959,6 +17099,10 @@ class InstitutionViewSet(
         regardee = institution_regardee(self.request)
         own_institution_id = regardee.id if regardee is not None else None
         condition = Q(pk=own_institution_id) if own_institution_id else Q(pk=None)
+        # Plus celles où il est membre actif (16/12/2026) : un bureau d'association dont le
+        # compte est rattaché ailleurs retrouve la sienne sur la page Membres.
+        condition |= Q(pk__in=ContactInstitution.objects.filter(
+            utilisateur=self.request.user, actif=True).values('institution_id'))
         zone = viewer_zone_code(self.request)
         if zone is not None:
             niveau, code = zone
@@ -18173,7 +18317,41 @@ class PointOperationnelViewSet(
                 "responsable de ce point ou de son institution déléguée."
             })
 
+    def _peut_modifier_point(self, point) -> bool:
+        """Qui modifie ou supprime un point (15/12/2026) : n'importe quel compte institutionnel
+        le pouvait, y compris une association étrangère à la crise. Désormais : qui le gère
+        (responsable, équipe, institution qui le tient), ou la collectivité qui pilote sa crise."""
+        from . import role_crise
+        from .pilotage_centres import institutions_du_point
+        if _peut_gerer_stock_point(self.request, point):
+            return True
+        if set(institutions_du_point(point)) & set(role_crise.institutions_de(self.request)):
+            return True
+        return bool(point.crise_id) and role_crise.est_gestionnaire(self.request, point.crise)
+
+    def _peut_voir_point(self, point) -> bool:
+        """Le détail opérationnel d'un point (équipe, stocks, vue opérationnelle) : ceux qui le
+        gèrent, et les membres de sa crise."""
+        from . import role_crise
+        if self._peut_modifier_point(point):
+            return True
+        return bool(point.crise_id) and role_crise.est_membre(self.request, point.crise)
+
+    def _exiger_vue(self, point):
+        if not self._peut_voir_point(point):
+            raise PermissionDenied("Le détail de ce point est réservé aux acteurs acceptés sur sa crise.")
+
+    def perform_destroy(self, instance):
+        if not self._peut_modifier_point(instance):
+            raise PermissionDenied("Seuls ceux qui tiennent ce point, ou la collectivité qui pilote la crise, peuvent le supprimer.")
+        audit_log(request=self.request, action_code="SUPPRESSION", objet_type="PointOperationnel",
+                  objet_id=instance.id, crise=instance.crise,
+                  commentaire=f"Suppression point opérationnel : {instance.nom}")
+        instance.delete()
+
     def perform_update(self, serializer):
+        if not self._peut_modifier_point(serializer.instance):
+            raise PermissionDenied("Seuls ceux qui tiennent ce point, ou la collectivité qui pilote la crise, peuvent le modifier.")
         self._valider_responsable(serializer)
         point = serializer.save()
         from . import stocks_points
@@ -18328,6 +18506,7 @@ class PointOperationnelViewSet(
         offre d'aide (avec leur statut de confirmation) et le temps cumulé par membre sur CE
         point (nombre de créneaux déclarés × durée conventionnelle d'un créneau)."""
         point = self.get_object()
+        self._exiger_vue(point)
         disponibilites = DisponibilitePointEquipe.objects.filter(point=point).select_related("membre", "affectation")
         affectations = point.affectations_benevoles.select_related("benevole", "offer", "point_transit")
 
@@ -18602,6 +18781,7 @@ class PointOperationnelViewSet(
         écrire en base) — c'est ce mécanisme qui fait qu'un item ajouté sur un centre apparaît
         immédiatement, à niveau nul, dans la liste de tous les autres centres."""
         point = self.get_object()
+        self._exiger_vue(point)
         existants = {m.item_id: m for m in point.materiels.select_related("item", "responsable")}
 
         resultats = []
@@ -18637,6 +18817,7 @@ class PointOperationnelViewSet(
         PointOperationnel.responsables_effectifs). Ne modifie aucun stock : reste une simple
         demande, à charge des responsables du point source de l'honorer sur place."""
         point_source = self.get_object()
+        self._exiger_vue(point_source)
         destination_id = request.data.get("destination_point_id")
         destination = get_object_or_404(PointOperationnel, pk=destination_id)
         items = request.data.get("items") or []
@@ -18688,6 +18869,7 @@ class PointOperationnelViewSet(
         effectif et matériel (offres de type Matériel qui lui ont été affectées comme
         ressources, seule source de "leur matériel" existante à ce jour)."""
         point = self.get_object()
+        self._exiger_vue(point)
 
         def equipe_info(team):
             materiel_offres = team.assigned_offers.filter(offer_type__type="Matériel")
@@ -19843,6 +20025,10 @@ def _etendre_zone_crise_pour_implication(implication, partielle=False):
     # et l'ajouter à la zone de la crise la déclarerait sinistrée (17/11/2026).
     if implication.renfort:
         return
+    # Une association acceptée vient aider : le siège de l'association n'est pas sinistré pour
+    # autant (15/12/2026). Seules les collectivités publiques étendent la zone.
+    if not _institution_est_publique(implication.institution):
+        return
     commune_code = implication.institution.commune_code
     if not commune_code:
         return
@@ -19855,6 +20041,136 @@ def _etendre_zone_crise_pour_implication(implication, partielle=False):
         implication.crise, commune_code, implication.institution, implication.environment,
         partielle=partielle,
     )
+
+
+def _resume_reglage(implication, code) -> str:
+    """« thèmes : Évacuation, Hébergement ; gestion déléguée ; secteur : Bourg »."""
+    from . import accords_communes
+    acceptes = accords_communes.themes_acceptes(implication, code)
+    noms = sorted(Besoin.objects.filter(id__in=acceptes).values_list("nom", flat=True)) if acceptes else []
+    morceaux = [f"thèmes : {', '.join(noms)}" if noms else ""]
+    if accords_communes.mode(implication, code) == accords_communes.GESTION:
+        morceaux.append("gestion du secteur déléguée")
+    secteur = accords_communes.zone(implication, code)
+    if secteur is not None:
+        morceaux.append(f"secteur : {secteur.nom}")
+    return " ; ".join(m for m in morceaux if m)
+
+
+def proposer_aide_pour(request, crise, institution, data, *, contexte=None, apres=None):
+    """« Nous proposons notre aide sur cette crise », une fois l'appelant reconnu (droits et
+    étendue vérifiés par l'appelant). Partagé par `CrisisViewSet.proposer_aide` et la
+    mobilisation d'une association (core/views_mobilisations.py), qui passe ses équipes et son
+    matériel dans `data` et se rattache la proposition par `apres`."""
+    existante = ImplicationInstitution.objects.filter(
+        crise=crise, institution=institution, actif=True,
+        type_implication=TypeImplication.ACTEUR,
+    ).first()
+    if existante is not None:
+        etats = {
+            StatutImplication.EN_ATTENTE: "Votre proposition a déjà été transmise et "
+                                          "attend la réponse de la collectivité.",
+            StatutImplication.VALIDEE: "Votre institution est déjà acteur sur cette crise.",
+            StatutImplication.REFUSEE: "Une proposition précédente a été refusée pour "
+                                       "cette crise. Prenez contact avec la collectivité "
+                                       "avant d'en déposer une nouvelle.",
+        }
+        return Response({"error": etats.get(existante.statut, "Proposition déjà déposée."),
+                         "statut": existante.statut},
+                        status=status.HTTP_409_CONFLICT)
+
+    from . import aides_renfort
+    try:
+        aides = aides_renfort.nettoyer(data.get("aides"))
+    except ValueError as erreur:
+        return Response({"error": str(erreur)}, status=status.HTTP_400_BAD_REQUEST)
+
+    try:
+        materiel = aides_renfort.nettoyer_materiel(data.get("materiel"))
+    except ValueError as erreur:
+        return Response({"error": str(erreur)}, status=status.HTTP_400_BAD_REQUEST)
+    # Les équipes que l'association engage : rattachées à la crise quand une mairie l'accepte.
+    equipes = list(Team.objects.filter(pk__in=[e for e in (data.get("equipes") or []) if e])
+                   .filter(Q(institution=institution) | Q(institution_delegataire=institution)))
+    if len(equipes) != len(set(e for e in (data.get("equipes") or []) if e)):
+        return Response({"error": "Seules les équipes de votre institution peuvent être engagées."},
+                        status=status.HTTP_400_BAD_REQUEST)
+
+    themes = data.get("themes") or []
+    if not themes and not aides:
+        return Response(
+            {"error": "Indiquez au moins un besoin sur lequel vous pouvez intervenir : "
+                      "c'est ce qui permet à la collectivité de savoir ce que vous "
+                      "apportez."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    statut = (StatutImplication.VALIDEE if _institution_est_publique(institution)
+              else StatutImplication.EN_ATTENTE)
+    # Une commune qui dit AVEC QUOI elle aide vient en renfort (17/11/2026) : elle n'est
+    # pas sinistrée, sa commune n'entre pas dans la zone, et chaque commune d'accueil donne
+    # son accord. Sans aides nommées, l'ancien geste garde son sens d'origine.
+    type_code = (getattr(institution.type, "code", "") or "").upper()
+    renfort = bool(aides) and type_code in ("MAIRIE", "EPCI")
+    communes = []
+    if renfort:
+        statut = StatutImplication.EN_ATTENTE
+        if institution.commune_code and institution.commune_code in (crise.zone_communes or []):
+            statut, communes = StatutImplication.VALIDEE, [institution.commune_code]
+    implication = ImplicationInstitution.objects.create(
+        crise=crise, institution=institution, utilisateur=request.user,
+        type_implication=TypeImplication.ACTEUR, statut=statut,
+        commentaire=(data.get("message") or "").strip() or None,
+        environment=get_active_environment(request),
+        renfort=renfort, communes=communes, aides_proposees=aides, materiel_engage=materiel,
+    )
+    implication.themes.set(Besoin.objects.filter(pk__in=themes))
+    implication.equipes_engagees.set(equipes)
+    _etendre_zone_crise_pour_implication(implication)
+    # Dans les deux cas : une collectivité qui engage ses moyens est l'information la
+    # plus utile de la journée pour celles qui pilotent, même si aucune validation n'est
+    # requise (demande du 12/11/2026).
+    _notifier_demande_validation_implication(request, implication)
+
+    audit_log(
+        request=request, action_code="CREATION",
+        objet_type="ImplicationInstitution", objet_id=implication.id, crise=crise,
+        commentaire=(f"{institution.nom} propose son aide sur « {crise.name} »"
+                     + (" (en attente de validation)"
+                        if statut == StatutImplication.EN_ATTENTE else "")),
+    )
+    if apres is not None:
+        apres(implication)
+    return Response(
+        ImplicationInstitutionSerializer(implication, context=contexte or {"request": request}).data,
+        status=status.HTTP_201_CREATED,
+    )
+
+
+def _engager_equipes(request, implication):
+    """Une fois l'association acceptée, ses équipes engagées sont rattachées à la crise, avec
+    leurs spécialités (AffectationCompetence) : c'est ce qui les fait suggérer sur les dossiers."""
+    if implication.statut != StatutImplication.VALIDEE:
+        return 0
+    # Issue d'une mobilisation : rien ne part avant la validation par le bureau (15/12/2026).
+    from .mobilisations import doit_attendre_le_bureau
+    if doit_attendre_le_bureau(implication):
+        return 0
+    crise = implication.crise
+    rattachees = 0
+    for team in implication.equipes_engagees.all():
+        if implication.institution_id not in (team.institution_id, team.institution_delegataire_id):
+            continue
+        if team.assigned_crises.filter(pk=crise.pk).exists():
+            continue
+        team.assigned_crises.add(crise)
+        affecter_competences_aux_crises(team, request)
+        _notifier_membres_equipe(
+            request, team, "Équipe engagée sur une crise",
+            f"Votre association a été acceptée sur la crise « {crise.name} » : votre équipe y est rattachée.",
+        )
+        rattachees += 1
+    return rattachees
 
 
 class ImplicationInstitutionViewSet(
@@ -19871,9 +20187,46 @@ class ImplicationInstitutionViewSet(
     filterset_fields = ["crise", "institution", "type_implication", "actif"]
 
     def get_permissions(self):
-        if self.action in ("create", "valider", "refuser", "decider"):
+        if self.action in ("create", "valider", "refuser", "decider", "regler"):
             return [IsInstitutionalActor()]
         return [permissions.IsAuthenticated()]
+
+    def get_queryset(self):
+        """15/12/2026 : toutes les implications de toutes les crises étaient lisibles par tout
+        compte connecté (responsables, commentaires, aides). On voit désormais celles de ses
+        institutions, et toutes celles d'une crise dont on est membre (core/role_crise.py)."""
+        from . import role_crise
+        qs = super().get_queryset()
+        if get_effective_role(self.request) == UserRole.ADMINISTRATOR:
+            return qs
+        miennes = role_crise.institutions_de(self.request)
+        filtre = Q(institution_id__in=miennes)
+        # Une déclaration précise (valider, refuser, décider, régler…) : lisible par tout membre
+        # de sa crise, dont la mairie touchée qui ne s'est pas déclarée (règle du 17/11/2026 :
+        # elle décide chez elle sans s'être déclarée). Chaque action vérifie ensuite ses droits.
+        pk = self.kwargs.get(self.lookup_url_kwarg or self.lookup_field)
+        if pk:
+            try:
+                objet = ImplicationInstitution.objects.select_related("crise").filter(pk=uuid.UUID(str(pk))).first()
+            except ValueError:
+                objet = None
+            if objet is not None and role_crise.est_membre(self.request, objet.crise):
+                return qs
+        crise_id = self.request.query_params.get("crise")
+        if crise_id:
+            try:
+                crise = Crisis.objects.filter(pk=uuid.UUID(str(crise_id))).first()
+            except ValueError:
+                crise = None
+            if crise is not None and role_crise.est_membre(self.request, crise):
+                return qs
+        else:
+            crises = set(ImplicationInstitution.objects.filter(
+                institution_id__in=miennes, actif=True, statut=StatutImplication.VALIDEE,
+            ).values_list("crise_id", flat=True)) | set(Crisis.objects.filter(
+                author=self.request.user).values_list("id", flat=True))
+            filtre |= Q(crise_id__in=crises)
+        return qs.filter(filtre)
 
     def perform_create(self, serializer):
         institution = serializer.validated_data.get("institution")
@@ -19890,11 +20243,14 @@ class ImplicationInstitutionViewSet(
         responsable = serializer.validated_data.get("responsable")
         responsable_id = responsable.pk if responsable else None
 
-        resolved_responsable, invited = None, False
-        if responsable_id or responsable_email:
-            resolved_responsable, invited = resolve_or_invite_responsable(
-                responsable_id, responsable_email, institution, self.request
-            )
+        # Une institution privée n'est jamais « impliquée » d'office (15/12/2026) : c'était la
+        # porte d'une implication validée sans l'accord de personne, qui donnait ensuite la main
+        # sur la crise. Elle propose son aide, et les mairies acceptent.
+        if serializer.validated_data.get("type_implication") == TypeImplication.IMPLIQUE \
+                and not _institution_est_publique(institution):
+            raise ValidationError({"type_implication": (
+                "Une association ou une entreprise n'est pas « impliquée » sur une crise : "
+                "proposez votre aide, et chaque commune concernée l'acceptera.")})
 
         # Une institution privée (association, entreprise, AASC — voir InstitutionType.est_public)
         # qui se déclare acteur opérationnel reste en attente jusqu'à validation par un
@@ -19919,6 +20275,14 @@ class ImplicationInstitutionViewSet(
             chez_elle = institution.commune_code if renfort else None
             if chez_elle and chez_elle in (crise.zone_communes or []):
                 statut, communes = StatutImplication.VALIDEE, [chez_elle]
+
+        # Le responsable n'est désigné que pour une déclaration acquise : nommé sur une
+        # proposition en attente, il recevait des droits avant l'accord des mairies.
+        resolved_responsable, invited = None, False
+        if statut == StatutImplication.VALIDEE and (responsable_id or responsable_email):
+            resolved_responsable, invited = resolve_or_invite_responsable(
+                responsable_id, responsable_email, institution, self.request
+            )
 
         implication = serializer.save(
             utilisateur=self.request.user, responsable=resolved_responsable,
@@ -20063,6 +20427,19 @@ class ImplicationInstitutionViewSet(
             ):
                 raise ValidationError({"statut": "Cette déclaration a déjà reçu cette réponse."})
 
+        # Réglages de la mairie sur ce qu'elle accepte (15/12/2026) : thèmes, mode, secteur.
+        reglage = self._lire_reglage(request)
+        nouvelles = ["*"] if effet["tout"] else list(effet["acceptees"])
+        if nouvelles:
+            accords_communes.regler(implication, nouvelles, par=request.user, **reglage)
+        accords_communes.oublier(implication, list(effet["retirees"]) + list(effet.get("refus") or []))
+        _engager_equipes(request, implication)
+        from . import mobilisations
+        if not mobilisations.doit_attendre_le_bureau(implication):
+            rebrasser(implication.crise)
+        mobilisations.apres_decision(request, implication, list(effet["acceptees"]) or (
+            list(implication.communes or []) if effet["tout"] else []))
+
         _etendre_zone_crise_pour_implication(implication)
         noms = {c["code"]: c["nom"] for c in _nommer_communes(
             set(effet["acceptees"]) | set(effet["retirees"]) | set(effet.get("refus") or [])
@@ -20077,7 +20454,9 @@ class ImplicationInstitutionViewSet(
             morceaux.append(f"accord retiré sur {lisible(effet['retirees'])}")
         if effet.get("refus"):
             morceaux.append(f"refusée sur {lisible(effet['refus'])}")
-        resume = " ; ".join(morceaux)
+        if nouvelles:
+            morceaux.append(_resume_reglage(implication, nouvelles[0]))
+        resume = " ; ".join(m for m in morceaux if m)
         audit_log(
             request=request,
             action_code="MODIFICATION",
@@ -20094,6 +20473,56 @@ class ImplicationInstitutionViewSet(
         _notifier_verdict_implication(
             request, implication, valide=bool(effet["tout"] or effet["acceptees"]), resume=resume,
         )
+        return Response(self.get_serializer(implication).data)
+
+    def _lire_reglage(self, request) -> dict:
+        """Thèmes acceptés, mode et secteur envoyés avec une décision. Rien d'envoyé : tous les
+        thèmes proposés, la mairie régule, toute la commune."""
+        from . import accords_communes, role_crise
+        reglage = {}
+        themes = request.data.get("themes")
+        if themes is not None:
+            if not isinstance(themes, list):
+                raise ValidationError({"themes": "Liste de thèmes attendue."})
+            reglage["themes"] = [str(t) for t in themes]
+        mode = request.data.get("mode")
+        if mode is not None:
+            if mode not in accords_communes.MODES:
+                raise ValidationError({"mode": "AFFECTATION ou GESTION."})
+            reglage["mode_choisi"] = mode
+        if "zone" in request.data:
+            zone_id = request.data.get("zone") or None
+            if zone_id and not Zone.objects.filter(
+                    pk=zone_id, institution_id__in=role_crise.institutions_de(request)).exists():
+                raise ValidationError({"zone": "Ce secteur n'est pas une zone de votre collectivité."})
+            reglage["zone_id"] = zone_id
+        return reglage
+
+    @action(detail=True, methods=['post'])
+    def regler(self, request, pk=None):
+        """Change, après coup, ce que la mairie accorde sur ses communes déjà acceptées : thèmes
+        (dont les thèmes que l'association a ajoutés depuis), mode (« nous régulons » ou
+        « gestion déléguée ») et secteur. `communes` facultatif : toutes les siennes acceptées."""
+        from . import accords_communes
+
+        implication = self.get_object()
+        siennes = self._autorite_sur(request, implication)
+        demandees = self._lire_communes(request, 'communes', siennes)
+        codes = [c for c in (demandees if demandees is not None else siennes)
+                 if accords_communes.commune_acceptee(implication, c)]
+        if accords_communes.toute_la_crise(implication) and "*" in (implication.accords or {}) and (
+                set(siennes) >= set(accords_communes.communes_de_la_crise(implication.crise))
+                or get_effective_role(request) == UserRole.ADMINISTRATOR):
+            codes = ["*"]
+        if not codes:
+            raise ValidationError({"communes": "Aucune de vos communes n'a accepté cette association."})
+        accords_communes.regler(implication, codes, par=request.user, **self._lire_reglage(request))
+        rebrasser(implication.crise)
+        resume = _resume_reglage(implication, codes[0])
+        audit_log(request=request, action_code="MODIFICATION", objet_type="ImplicationInstitution",
+                  objet_id=implication.id, crise=implication.crise,
+                  commentaire=f"Accord de {implication.institution.nom} réglé ({', '.join(codes)}) : {resume}.")
+        _notifier_verdict_implication(request, implication, valide=True, resume=resume)
         return Response(self.get_serializer(implication).data)
 
     @action(detail=True, methods=['post'])
@@ -20136,7 +20565,9 @@ class ImplicationInstitutionViewSet(
     def perform_destroy(self, instance):
         if not self._can_manage(instance):
             raise PermissionDenied("Seul l'auteur de cette déclaration, un contact de l'institution ou un administrateur peut la retirer.")
+        crise = instance.crise
         instance.delete()
+        rebrasser(crise)
 
     def perform_update(self, serializer):
         # Avant ce correctif, seul `create` était restreint : n'importe quel compte
@@ -20149,19 +20580,39 @@ class ImplicationInstitutionViewSet(
         # est requis.
         serializer.validated_data.pop("renfort", None)
         serializer.validated_data.pop("territoire_partiel", None)
+        # Figés après la déclaration (15/12/2026) : changer le type d'une implication validée
+        # d'office en « acteur » donnait un mandat sur toute la crise sans accord, et changer la
+        # crise ou l'institution la déplaçait ailleurs.
+        for champ in ("type_implication", "crise", "institution"):
+            valeur = serializer.validated_data.get(champ)
+            if valeur is not None and valeur != getattr(serializer.instance, champ):
+                raise ValidationError({champ: "Ne se modifie pas : retirez cette déclaration et faites-en une nouvelle."})
+            serializer.validated_data.pop(champ, None)
+        if serializer.instance.statut != StatutImplication.VALIDEE and serializer.validated_data.get("responsable"):
+            raise ValidationError({"responsable": "Un responsable se désigne une fois la déclaration acceptée."})
 
-        type_implication = serializer.validated_data.get("type_implication", serializer.instance.type_implication)
+        type_implication = serializer.instance.type_implication
         if type_implication == TypeImplication.ACTEUR:
             themes = serializer.validated_data.get("themes")
             a_des_themes = bool(themes) if themes is not None else serializer.instance.themes.exists()
             if not a_des_themes:
                 raise ValidationError({"themes": "Déclarez au moins un thème à l'écoute pour rester acteur opérationnel sur cette crise."})
 
+        from . import accords_communes
+        en_attente_avant = {c: set(accords_communes.themes_en_attente(serializer.instance, c))
+                            for c in (serializer.instance.accords or {})}
         implication = serializer.save()
-        # Couvre le cas d'une institution ACTEUR modifiée en IMPLIQUE (ou l'inverse) via un
-        # simple PATCH de type_implication — décision utilisateur du 2026-09-18, voir la
-        # docstring de _etendre_zone_crise_pour_implication.
         _etendre_zone_crise_pour_implication(implication)
+        # Thèmes, équipes ou matériel changés par l'association (15/12/2026) : ses nouvelles
+        # équipes rejoignent la crise si elle est acceptée, et les suggestions se recalculent.
+        # Un thème ajouté reste en attente chez chaque mairie qui l'avait acceptée : elle est
+        # prévenue.
+        _engager_equipes(self.request, implication)
+        rebrasser(implication.crise)
+        nouveaux = {c for c in (implication.accords or {})
+                    if set(accords_communes.themes_en_attente(implication, c)) - en_attente_avant.get(c, set())}
+        if nouveaux:
+            _notifier_demande_validation_implication(self.request, implication)
         audit_log(
             request=self.request,
             action_code="MODIFICATION",
@@ -20464,7 +20915,7 @@ class ContactInstitutionViewSet(
         return Response(annuaire(institution, request))
 
     @action(detail=False, methods=['post'], url_path='inviter',
-            permission_classes=[IsInstitutionalActor])
+            permission_classes=[IsInstitutionalActorOrBureau])
     def inviter(self, request):
         """Invite une personne à rejoindre l'annuaire d'une institution, par son seul email.
 
@@ -20496,6 +20947,14 @@ class ContactInstitutionViewSet(
         # ...ou chez une institution FILLE de la sienne : la mairie qui a créé la médiathèque
         # y invite ses membres, sinon son équipe naîtrait vide (voir creation_institution).
         from .creation_institution import gere_institution
+        from .institution_attachment import est_type_associatif
+        from .recrutement_association import peut_instruire
+        if not IsInstitutionalActor().has_permission(request, self) and not peut_instruire(request.user, institution):
+            return Response({"error": "Seul le bureau de l'association peut y inviter."},
+                            status=status.HTTP_403_FORBIDDEN)
+        # Un bénévole d'association reste un compte simple (règle du 11/11/2026, voir
+        # imports.importer_benevoles_association) : l'appartenance vit dans ContactInstitution.
+        associatif = est_type_associatif(getattr(institution.type, 'code', None))
         if not gere_institution(request.user, institution,
                                 get_effective_role(request) == UserRole.ADMINISTRATOR):
             return Response(
@@ -20526,11 +20985,11 @@ class ContactInstitutionViewSet(
             user = User.objects.create_user(
                 username=email, email=email, password=None,
                 first_name=first_name, last_name=last_name,
-                type=UserRole.LOCAL_AUTHORITY, institution=institution,
-                enabled=False, is_active=False,
+                type=UserRole.SIMPLE_USER if associatif else UserRole.LOCAL_AUTHORITY,
+                institution=institution, enabled=False, is_active=False,
             )
             invite = True
-        elif user.type == UserRole.SIMPLE_USER:
+        elif user.type == UserRole.SIMPLE_USER and not associatif:
             user.type = UserRole.LOCAL_AUTHORITY
             user.save(update_fields=['type'])
 
@@ -20586,6 +21045,10 @@ class QualificationViewSet(TagLikeViewSetMixin, viewsets.ModelViewSet):
         """
         if self.request.method in permissions.SAFE_METHODS:
             return [permissions.IsAuthenticated()]
+        # Classer un titre (sa catégorie), depuis la page Membres : aussi le bureau d'une
+        # association (16/12/2026). Créer ou supprimer un titre du catalogue, non.
+        if self.action == 'partial_update' and set(self.request.data.keys()) <= {'categorie'}:
+            return [IsInstitutionalActorOrBureau()]
         return super().get_permissions()
 
 
@@ -21248,7 +21711,7 @@ class InvitationAssociationViewSet(EnvironmentScopedViewSetMixin, viewsets.Model
 
     queryset = InvitationAssociation.objects.select_related("institution", "cree_par")
     serializer_class = InvitationAssociationSerializer
-    permission_classes = [IsInstitutionalActor]
+    permission_classes = [IsInstitutionalActorOrBureau]   # le bureau, quel que soit son compte (16/12/2026)
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -28805,7 +29268,7 @@ class CreneauEquipeViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet)
         ).distinct()
 
     def _equipe_geree(self, equipe):
-        return _appartient_a_equipe(self.request, equipe) or \
+        return _peut_operer_equipe(self.request, equipe) or \
             get_effective_role(self.request) == UserRole.ADMINISTRATOR
 
     def perform_create(self, serializer):
@@ -28989,7 +29452,7 @@ class CreneauEquipeViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet)
             return True
         if equipe.members.filter(pk=self.request.user.pk).exists():
             return True
-        return _appartient_a_equipe(self.request, equipe)
+        return _peut_operer_equipe(self.request, equipe)
 
 
 

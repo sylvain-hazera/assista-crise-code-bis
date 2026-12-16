@@ -1,8 +1,8 @@
 import { QrCanauxRadioComponent } from '../../shared/components/common/qr-canaux-radio/qr-canaux-radio.component';
 import { Beneficiaire, CATEGORIES_ANIMAUX, LIBELLES_BENEFICIAIRE } from '../../shared/utils/classement';
-import { Component, OnInit } from '@angular/core';
+import { Component, OnInit, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { FormsModule, ReactiveFormsModule, FormBuilder, FormGroup, Validators } from '@angular/forms';
 import { forkJoin, map, of } from 'rxjs';
 
@@ -22,7 +22,8 @@ import { AuthService } from '../../auth/services/auth.service';
 
 import type { MultiPolygon, Polygon } from 'geojson';
 
-import { Crisis, ZoneAjoutee } from '../../shared/models/crisis.model';
+import { AideRenfort, CriseACandidater, Crisis, DroitsCrise, ZoneAjoutee } from '../../shared/models/crisis.model';
+import { CandidatureCriseModalComponent } from '../../shared/components/common/candidature-crise-modal/candidature-crise-modal.component';
 import { ImplicationInstitution, ImplicationInstitutionPayload } from '../../shared/models/implication.model';
 import { PointOperationnel, PointType } from '../../shared/models/point-operationnel.model';
 import { ContactInstitution, Institution, InstitutionType } from '../../shared/models/institution.model';
@@ -48,7 +49,7 @@ import { BoutonRapportComponent } from '../../shared/components/common/bouton-ra
 @Component({
   selector: 'app-crises',
   standalone: true,
-  imports: [BoutonRapportComponent, TelephonePipe, CommonModule, FormsModule, ReactiveFormsModule, RouterLink, ZoneMapComponent, MinimapComponent, TagSearchInputComponent, PointModalComponent, ZoneAcceptationModalComponent, QrCanauxRadioComponent],
+  imports: [BoutonRapportComponent, TelephonePipe, CommonModule, FormsModule, ReactiveFormsModule, RouterLink, ZoneMapComponent, MinimapComponent, TagSearchInputComponent, PointModalComponent, ZoneAcceptationModalComponent, CandidatureCriseModalComponent, QrCanauxRadioComponent],
   templateUrl: './crises.component.html',
   styleUrls: ['./crises.component.scss']
 })
@@ -300,6 +301,7 @@ export class CrisesComponent implements OnInit {
   // ── Détail ───────────────────────────────────────────────────
   openDetail(crisis: Crisis): void {
     this.selectedCrisis = crisis;
+    this.chargerDroits(crisis);
     this.showImpliqueForm = false;
     this.showActeurDirectForm = false;
     this.showZoneEditor = false;
@@ -620,23 +622,88 @@ export class CrisesComponent implements OnInit {
     return this.authService.getEffectiveRole() === UserRole.ADMIN;
   }
 
+  // ── Ce que l'appelant peut faire sur la crise (15/12/2026) ────
+  /** Servi par le serveur (`GET /crises/{id}/mes-droits/`, core/role_crise.py) : une
+   * association qui n'est pas engagée sur la crise n'en voit que le résumé et « Proposer notre
+   * aide » ; seule une collectivité qui pilote la crise la modifie, la clôture ou l'exporte.
+   * Tant que la réponse n'est pas arrivée, rien de la gestion n'est affiché. */
+  droits: DroitsCrise | null = null;
+
+  private chargerDroits(crisis: Crisis): void {
+    this.droits = null;
+    this.crisisService.mesDroits(crisis.id).subscribe({
+      next: droits => { if (this.selectedCrisis?.id === crisis.id) this.droits = droits; },
+      error: () => this.droits = null,
+    });
+  }
+
+  /** Pilote la crise : zone, secteurs, déclarations, délégations, démarrage. */
+  get gere(): boolean {
+    return this.isAdmin || this.droits?.role === 'GESTIONNAIRE';
+  }
+
+  /** Engagée sur la crise (pilote, ou association / commune en renfort acceptée). */
+  get membre(): boolean {
+    return this.gere || this.droits?.role === 'ACTEUR';
+  }
+
+  // ── Proposer son aide depuis le détail ─────────────────────────
+  private readonly router = inject(Router);
+  propositionAide: CriseACandidater | null = null;
+  propositionInstitution: { id: string; nom: string; publique?: boolean } | null = null;
+  propositionAides: AideRenfort[] = [];
+
+  ouvrirPropositionAide(): void {
+    const crise = this.selectedCrisis;
+    if (!crise) return;
+    this.crisisService.candidatures().subscribe({
+      next: reponse => {
+        if (!reponse.institution) {
+          this.showError("Votre compte n'est rattaché à aucune institution : rien à proposer en son nom.");
+          return;
+        }
+        // Une association passe par sa mobilisation : appel aux membres, équipes, matériel,
+        // puis la proposition (page Mobilisations, réservée à son bureau). 15/12/2026.
+        if (reponse.institution.publique === false && this.authService.getCurrentUser()?.acces_membres_association) {
+          this.router.navigate(['/admin/mobilisations']);
+          return;
+        }
+        const ligne = reponse.crises?.find(c => c.id === crise.id);
+        this.propositionInstitution = reponse.institution;
+        this.propositionAides = reponse.aides ?? [];
+        this.propositionAide = ligne ?? {
+          id: crise.id, name: crise.name, type_display: crise.type_display ?? crise.type,
+          commune: null, start_date: crise.start_date ?? '', nb_communes: crise.zone_communes?.length ?? 0,
+          situation: { impliquee: false, acteur: null, dans_la_zone: false },
+        };
+      },
+      error: () => this.showError("Impossible de préparer la proposition d'aide."),
+    });
+  }
+
+  onPropositionEnvoyee(): void {
+    this.propositionAide = null;
+    this.showSuccess("Proposition envoyée : chaque commune concernée donne son accord.");
+    if (this.selectedCrisis) this.chargerDroits(this.selectedCrisis);
+  }
+
+  /** « Équipe Bleue, Motopompe ×2 » : ce qu'une association engage, en une ligne. */
+  engagementResume(implication: ImplicationInstitution): string {
+    const equipes = (implication.equipes_engagees_noms ?? []).map(e => e.nom);
+    const materiel = (implication.materiel_engage ?? [])
+      .map(m => m.quantite != null ? `${m.designation} ×${m.quantite}` : m.designation);
+    return [...equipes, ...materiel].join(', ');
+  }
+
   // ── Clôture de crise ─────────────────────────────────────────
   get canCloturerCrisis(): boolean {
     if (!this.selectedCrisis || this.selectedCrisis.is_open === false) return false;
-    if (this.isAdmin) return true;
-    const me = this.authService.getCurrentUser();
-    if (!me) return false;
-    return this.implicationsFor(this.selectedCrisis.id)
-      .some(i => i.responsable === me.id && i.actif);
+    return this.isAdmin || !!this.droits?.cloturer;
   }
 
   get canExportCrisis(): boolean {
     if (!this.selectedCrisis) return false;
-    if (this.isAdmin) return true;
-    const me = this.authService.getCurrentUser();
-    if (!me) return false;
-    return this.implicationsFor(this.selectedCrisis.id)
-      .some(i => i.responsable === me.id && i.actif);
+    return this.isAdmin || !!this.droits?.exporter;
   }
 
   /** Proposer la clôture : la crise sera close sept jours plus tard, le temps que chacun
@@ -994,7 +1061,7 @@ export class CrisesComponent implements OnInit {
 
   /** Le backend autorise tout acteur institutionnel : « admin ou moi-même » suffit ici. */
   canManagePoint(point: PointOperationnel): boolean {
-    return this.isAdmin || this.isMine(point);
+    return this.isAdmin || this.isMine(point) || this.gere;
   }
 
   // ── Délégation de compétence par secteur ───────────────────────

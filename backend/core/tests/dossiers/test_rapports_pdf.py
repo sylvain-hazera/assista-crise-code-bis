@@ -12,7 +12,7 @@ from rest_framework.test import APIClient
 from core import rapports_pdf
 from core.models import (
     AuditLog, ContactInstitution, Crisis, Document, Dossier, DossierCommentaire, DossierHistorique, Habitation,
-    Institution, InstitutionType, JournalCollectivite, Mission, Request, RequestType, StatutEvaluationHabitation, Team,
+    ImplicationInstitution, Institution, InstitutionType, JournalCollectivite, Mission, Request, RequestType, StatutEvaluationHabitation, Team,
 )
 
 COMMUNE = "42207"
@@ -181,6 +181,10 @@ class TestRapportDeCrise:
 
     def test_la_consultation_publique_dune_crise_ne_donne_pas_le_rapport(self, monde, create_user):
         url = f"/api/crises/{monde['crise'].id}/rapport/"
+        # (15/12/2026 : droits resserrés) le rapport revient à la collectivité qui pilote la crise :
+        # la mairie y est impliquée.
+        ImplicationInstitution.objects.create(crise=monde["crise"], institution=monde["mairie"],
+                                              type_implication="IMPLIQUE", statut="VALIDEE", actif=True)
 
         reponse = monde["client"].get(url)
         assert reponse.status_code == 200 and reponse.content.startswith(b"%PDF")

@@ -634,3 +634,30 @@ class PeutAccederRadio(BasePermission):
         if get_effective_role(request) in INSTITUTIONAL_TYPES:
             return True
         return a_acces_radio(user)
+
+
+def est_bureau_association(user) -> bool:
+    """Membre actif du bureau d'une association active (AASC, réserve communale).
+
+    Décision de Sylvain du 16/12/2026 : pour gérer son association (membres, mobilisations), le
+    bureau suffit, quel que soit le type de son compte. Un président inscrit en simple bénévole
+    n'a pas à devenir « acteur institutionnel » de la plateforme pour cela. Le périmètre reste
+    celui de SES associations (peut_instruire, querysets).
+    """
+    if not getattr(user, "is_authenticated", False):
+        return False
+    from .institution_attachment import filtre_associatif
+    from .models import ContactInstitution
+    return ContactInstitution.objects.filter(
+        filtre_associatif(), utilisateur=user, actif=True, membre_bureau=True, institution__actif=True,
+    ).exists()
+
+
+class IsInstitutionalActorOrBureau(BasePermission):
+    """Acteur institutionnel, ou membre du bureau d'une association (voir est_bureau_association).
+    Chaque vue garde son propre cloisonnement par institution."""
+
+    message = "Cette action est réservée aux acteurs institutionnels et au bureau d'une association."
+
+    def has_permission(self, request, view):
+        return IsInstitutionalActor().has_permission(request, view) or est_bureau_association(request.user)

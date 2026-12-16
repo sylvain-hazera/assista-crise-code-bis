@@ -95,6 +95,8 @@ class TestImplicationUpdatePermission:
             format='json',
         )
 
-        assert response.status_code == status.HTTP_403_FORBIDDEN
+        # (15/12/2026 : droits resserrés) la liste est filtrée : un tiers ne voit plus
+        # l'implication (404) au lieu de se la voir refuser (403).
+        assert response.status_code in (status.HTTP_403_FORBIDDEN, status.HTTP_404_NOT_FOUND)
         implication.refresh_from_db()
         assert implication.commentaire != "hack"

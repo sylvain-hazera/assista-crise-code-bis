@@ -12,6 +12,7 @@ from PIL import Image
 
 from core.models import Commune, Crisis, Dossier, DossierParticipant, Document, Information, InstitutionType, Institution, InformationType, Request, Team
 from core.serializers import DocumentSerializer
+from core.tests.outils_droits import rendre_gestionnaire
 from core.views import build_magic_link, extract_exif_metadata, resolve_or_invite_demandeur
 
 User = get_user_model()
@@ -118,7 +119,9 @@ class TestResolveOrInviteDemandeur:
 class TestAssignTeamCreatesTrackingAccess:
 
     def test_anonymous_request_gets_demandeur_account_and_link(self, local_authority_client, anonymous_request, team):
-        client, _ = local_authority_client
+        client, autorite = local_authority_client
+        # (15/12/2026 : droits resserrés) affecter revient à la collectivité qui pilote la crise.
+        rendre_gestionnaire(autorite, anonymous_request.crisis)
 
         response = client.post(
             reverse('request-assign-team', args=[anonymous_request.id]), {"team": str(team.id)}, format='json'

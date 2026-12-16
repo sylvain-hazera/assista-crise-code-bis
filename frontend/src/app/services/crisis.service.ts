@@ -2,7 +2,7 @@ import { Injectable } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { map, Observable } from 'rxjs';
 import { environment } from '../../environments/environment';
-import { CandidaturesCrises, Crisis, CrisisPayload } from '../shared/models/crisis.model';
+import { CandidaturesCrises, Crisis, CrisisPayload, DroitsCrise, MaterielEngage } from '../shared/models/crisis.model';
 import { StatsResponse, PageResponse } from '../shared/models/api.model';
 import { StocksComparaison } from '../shared/models/materiel-point.model';
 import { geoPointToLatLng, latLngToGeoJson } from '../shared/models/geopoint.model';
@@ -65,8 +65,15 @@ export class CrisisService {
    * jusqu'à ce qu'un régulateur de la collectivité l'accepte : c'est le mandat exigé d'une
    * association qui n'intervient pas sur délégation. Proposer deux fois renvoie 409 avec
    * l'état de la première. */
-  proposerAide(id: string, themes: string[], message?: string, aides?: string[]): Observable<unknown> {
-    return this.http.post(`${this.apiUrl}/${id}/proposer-aide/`, { themes, message, aides });
+  proposerAide(id: string, themes: string[], message?: string, aides?: string[],
+               equipes?: string[], materiel?: MaterielEngage[]): Observable<unknown> {
+    return this.http.post(`${this.apiUrl}/${id}/proposer-aide/`, { themes, message, aides, equipes, materiel });
+  }
+
+  /** GET /api/crises/<id>/mes-droits/ — ce que l'appelant voit et peut faire sur la crise
+   * (backend/core/role_crise.py) : l'écran du détail n'affiche que ce qui lui revient. */
+  mesDroits(id: string): Observable<DroitsCrise> {
+    return this.http.get<DroitsCrise>(`${this.apiUrl}/${id}/mes-droits/`);
   }
 
   /** GET /api/crises/candidatures/ — toutes les crises en cours en France, avec la situation

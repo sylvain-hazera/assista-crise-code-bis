@@ -231,6 +231,9 @@ export const NAV_ITEMS: NavItem[] = [
 
   // ── Mon association ──────────────────────────────────────────────────
   { icon: 'badge', label: 'Membres', route: '/admin/membres-association', groupe: 'association', visibilite: 'membres-association' },
+  // Se mobiliser sur une crise (15/12/2026) : appel aux membres, équipes, matériel du stock,
+  // proposition, ordres de départ (core/mobilisations.py). Réservé au bureau, comme Membres.
+  { icon: 'emoji_people', label: 'Mobilisations', route: '/admin/mobilisations', groupe: 'association', visibilite: 'membres-association' },
   // Manifestations de mes associations (core/manifestations.py, 26/11/2026) : le bureau les
   // déclare et les organise (postes, publication, pointage), les membres s'y inscrivent. Rangée
   // ici et non dans « Mon activité » (14/12/2026) : c'est là qu'une association la cherche.

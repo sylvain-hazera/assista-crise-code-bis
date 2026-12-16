@@ -483,3 +483,7 @@
   .declaration-code { margin-left: 8px; font-family: monospace; font-size: 0.9em; }
   .declaration-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 }
+
+.hint-petit.reglage { display: block; }
+.proposer-aide { display: flex; flex-direction: column; gap: .5rem; align-items: flex-start;
+  .crisis-meta { display: flex; gap: .4rem; align-items: flex-start; margin: 0; } }

@@ -13,6 +13,7 @@ from rest_framework.test import APIClient
 from core.models import (
     ContactInstitution, Crisis, Institution, InstitutionType, PointOperationnel, PointType, Team, User,
 )
+from core.tests.outils_droits import impliquer
 
 
 @pytest.fixture
@@ -33,7 +34,12 @@ def _point(type_code, crise):
 
 
 def _crise(nom):
-    return Crisis.objects.create(name=nom, location=Point(5.7, 45.2, srid=4326))
+    crise = Crisis.objects.create(name=nom, location=Point(5.7, 45.2, srid=4326))
+    # (15/12/2026 : droits resserrés) modifier un point revient à qui le tient ou à la
+    # collectivité qui pilote la crise : la mairie qui lance l'assistant y est impliquée.
+    for inst in Institution.objects.filter(nom="Mairie homonymes"):
+        impliquer(inst, crise)
+    return crise
 
 
 @pytest.mark.django_db

@@ -37,8 +37,12 @@ def institution(db):
 
 
 @pytest.fixture
-def institutional_client(create_user):
+def institutional_client(create_user, crisis):
     user = create_user(username="acteur-point@test.fr", email="acteur-point@test.fr", type="AUT_LOCALE")
+    # (15/12/2026 : droits resserrés) modifier un point revient à qui le tient ou à la collectivité
+    # qui pilote sa crise : ce compte est l'auteur de la crise (core/role_crise.py).
+    crisis.author = user
+    crisis.save(update_fields=["author"])
     client = APIClient()
     client.force_authenticate(user=user)
     return client, user

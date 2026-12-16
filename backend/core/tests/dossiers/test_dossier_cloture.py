@@ -16,6 +16,7 @@ from core.models import (
     InstitutionType,
     Request,
 )
+from core.tests.outils_droits import rendre_gestionnaire
 
 
 @pytest.fixture
@@ -32,7 +33,9 @@ def dossier(db, crisis):
 
 @pytest.fixture
 def institution(db):
-    itype = InstitutionType.objects.create(code="MAIRIE_CLOTURE_TEST", libelle="Mairie")
+    # (15/12/2026 : droits resserrés) une mairie est publique : c'est ce qui en fait la
+    # collectivité qui pilote la crise (core/role_crise.py).
+    itype = InstitutionType.objects.create(code="MAIRIE_CLOTURE_TEST", libelle="Mairie", est_public=True)
     return Institution.objects.create(nom="Mairie cloture test", type=itype)
 
 
@@ -216,6 +219,9 @@ class TestDossierWritePermission:
 
     def test_institutional_user_can_patch_dossier(self, create_user, dossier):
         autorite = create_user(username="autorite-patch@test.fr", email="autorite-patch@test.fr", type="AUT_LOCALE")
+        # (15/12/2026 : droits resserrés) le dossier d'une crise n'est plus ouvert à tout compte
+        # institutionnel : l'autorité pilote la crise.
+        rendre_gestionnaire(autorite, dossier.crise)
         client = APIClient()
         client.force_authenticate(user=autorite)
 

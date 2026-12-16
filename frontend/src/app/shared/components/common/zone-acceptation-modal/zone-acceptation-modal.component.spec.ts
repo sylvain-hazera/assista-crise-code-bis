@@ -85,7 +85,7 @@ describe('ZoneAcceptationModalComponent', () => {
     composant.accepter();
 
     const requete = http.expectOne(r => r.url.includes('/valider/'));
-    expect(requete.request.body).toEqual({});
+    expect(requete.request.body).toEqual({ mode: 'AFFECTATION', zone: null });
     requete.flush({});
   });
 
@@ -128,7 +128,7 @@ describe('ZoneAcceptationModalComponent', () => {
     composant.accepter();
 
     const requete = http.expectOne(r => r.url.includes('/decider/'));
-    expect(requete.request.body).toEqual({ acceptees: ['29026'], refusees: ['29027'] });
+    expect(requete.request.body).toEqual({ acceptees: ['29026'], refusees: ['29027'], mode: 'AFFECTATION', zone: null });
     requete.flush({});
   });
 
@@ -147,5 +147,40 @@ describe('ZoneAcceptationModalComponent', () => {
 
     expect(composant.peutValider).toBeFalse();
     expect(composant.resume).toBe('aucune commune');
+  });
+
+  it('règle les thèmes acceptés, le mode et le secteur', () => {
+    composant.implication = { ...IMPLICATION, themes_detail: [{ id: 'b1', nom: 'Hébergement' }, { id: 'b2', nom: 'Nettoyage' }] };
+    composant.ngOnInit();
+    repondre({ communes: [{ code: '29027', nom: 'Châteauneuf' }] });
+    expect(composant.themesCoches.size).toBe(2);   // tout coché par défaut
+    composant.basculerTheme('b2');
+    composant.mode = 'GESTION';
+    composant.secteur = 'z1';
+    composant.accepter();
+
+    const requete = http.expectOne(r => r.url.endsWith('/implications-crises/i1/valider/'));
+    expect(requete.request.body).toEqual({ communes: ['29027'], themes: ['b1'], mode: 'GESTION', zone: 'z1' });
+  });
+
+  it('sans aucun thème coché, on n\'accepte pas', () => {
+    composant.implication = { ...IMPLICATION, themes_detail: [{ id: 'b1', nom: 'Hébergement' }] };
+    composant.ngOnInit();
+    repondre({ communes: [{ code: '29027', nom: 'Châteauneuf' }] });
+    composant.basculerTheme('b1');
+    expect(composant.peutValider).toBeFalse();
+  });
+
+  it('déjà acceptée chez moi : seuls les réglages changent', () => {
+    composant.implication = { ...IMPLICATION, themes_detail: [{ id: 'b1', nom: 'Hébergement' }],
+      reglages: [{ commune: '29027', themes: [{ id: 'b1', nom: 'Hébergement' }], themes_en_attente: [],
+                   mode: 'GESTION', zone: null }] };
+    composant.ngOnInit();
+    repondre({ communes: [{ code: '29027', nom: 'Châteauneuf' }], deja_accordees: ['29027'] });
+    expect(composant.mode).toBe('GESTION');
+    composant.mode = 'AFFECTATION';
+    composant.accepter();
+    const requete = http.expectOne(r => r.url.endsWith('/implications-crises/i1/regler/'));
+    expect(requete.request.body).toEqual({ themes: ['b1'], mode: 'AFFECTATION', zone: null });
   });
 });
