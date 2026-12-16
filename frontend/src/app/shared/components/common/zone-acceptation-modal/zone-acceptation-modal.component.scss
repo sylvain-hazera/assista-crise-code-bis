@@ -166,3 +166,6 @@ legend small { display: block; font-weight: 400; color: var(--ac-text-muted, #5b
   small { color: var(--ac-text-muted, #5b6275); } select { max-width: 22rem; } }
 .engage { margin-top: .75rem; padding: .6rem .8rem; border-radius: 8px; background: var(--ac-surface-2, #f8fafc);
   ul { margin: .3rem 0 0; padding-left: 1.1rem; } }
+
+.hors-perimetre { margin: 0; padding: .5rem .75rem; border-radius: 6px;
+  background: var(--ac-warning-bg, #fff4e0); color: var(--ac-warning-text, #7a4a00); }

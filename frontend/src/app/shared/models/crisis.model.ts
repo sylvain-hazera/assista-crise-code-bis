@@ -116,6 +116,9 @@ export interface CriseACandidater {
     acteur: 'EN_ATTENTE' | 'VALIDEE' | 'REFUSEE' | null;
     /** Sa commune est dans la zone de la crise. */
     dans_la_zone: boolean;
+    /** Dans le périmètre d'intervention de l'association ; hors de lui, seulement à titre
+     * exceptionnel, avec un motif (16/12/2026). Absent = pas de périmètre. */
+    dans_perimetre?: boolean;
   };
 }
 

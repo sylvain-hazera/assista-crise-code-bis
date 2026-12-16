@@ -19,7 +19,8 @@ describe('MobilisationsComponent', () => {
       statut, statut_libelle: statut, campagne: null, campagne_bilan: null, implication: null,
       implication_statut: null, reponses_communes: { acceptees: [], refusees: [] }, equipes: [],
       materiel: [], point_rendez_vous: null, point_rendez_vous_nom: null, lieu_rendez_vous: '',
-      validee_le: null, demobilisee_le: null, date_creation: '2026-12-15T20:00:00Z', ...extra,
+      validee_le: null, demobilisee_le: null, date_creation: '2026-12-15T20:00:00Z',
+      hors_perimetre: false, motif_hors_perimetre: '', ...extra,
     };
   }
 
@@ -40,6 +41,22 @@ describe('MobilisationsComponent', () => {
     expect(composant.modifiable).toBeTrue();
     composant.courante = mobilisation('ENGAGEE');
     expect(composant.modifiable).toBeFalse();
+  });
+
+  it('hors périmètre : à part, et seulement avec un motif (16/12/2026)', () => {
+    const crise = (id: string, dans: boolean) => ({ id, name: id, situation: { dans_perimetre: dans } }) as any;
+    composant.crises = [crise('proche', true), crise('loin', false)];
+    composant.institution = { id: 'a1' } as any;
+    expect(composant.crisesDansPerimetre.map(c => c.id)).toEqual(['proche']);
+    expect(composant.crisesHorsPerimetre.map(c => c.id)).toEqual(['loin']);
+    composant.ouvrirException(composant.crises[1]);
+    composant.motifException = 'svp';
+    composant.mobiliserException(composant.crises[1]);
+    http.expectNone(r => r.url.endsWith('/mobilisations/'));
+    composant.motifException = 'Renfort demandé par la coordination';
+    composant.mobiliserException(composant.crises[1]);
+    const requete = http.expectOne(r => r.method === 'POST' && r.url.endsWith('/mobilisations/'));
+    expect(requete.request.body).toEqual({ institution: 'a1', crise: 'loin', motif_hors_perimetre: 'Renfort demandé par la coordination' });
   });
 
   it('on ne se propose pas sans équipe ni thème', () => {

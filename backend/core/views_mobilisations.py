@@ -44,7 +44,7 @@ class MobilisationSerializer(serializers.ModelSerializer):
             "id", "institution", "institution_nom", "crise", "crise_nom", "statut", "statut_libelle",
             "campagne", "campagne_bilan", "implication", "implication_statut", "reponses_communes",
             "equipes", "materiel", "point_rendez_vous", "point_rendez_vous_nom", "lieu_rendez_vous",
-            "validee_le", "demobilisee_le", "date_creation",
+            "validee_le", "demobilisee_le", "date_creation", "hors_perimetre", "motif_hors_perimetre",
         ]
         read_only_fields = fields
 
@@ -139,7 +139,10 @@ class MobilisationViewSet(viewsets.ReadOnlyModelViewSet):
             raise PermissionDenied("Seul le bureau de l'association peut la mobiliser.")
         crise = _objet(Crisis, request.data.get("crise"), "Crise inconnue.")
         try:
-            mobilisation, creee = mobilisations.creer(request, institution, crise)
+            mobilisation, creee = mobilisations.creer(request, institution, crise,
+                                                      request.data.get("motif_hors_perimetre") or "")
+        except mobilisations.HorsPerimetre as refus:
+            return Response({"error": str(refus), "hors_perimetre": True}, status=status.HTTP_400_BAD_REQUEST)
         except RefusMobilisation as refus:
             return Response({"error": str(refus)}, status=status.HTTP_400_BAD_REQUEST)
         return self._rendu(mobilisation, status.HTTP_201_CREATED if creee else status.HTTP_200_OK)

@@ -51,7 +51,8 @@ class TestToutesLesCrises:
         assert reponse.data["institution"]["nom"] == "Mairie de Brest"
         (ligne,) = reponse.data["crises"]                      # la crise close n'y est pas
         assert ligne["name"] == "Crue de l'Ondaine"
-        assert ligne["situation"] == {"impliquee": False, "acteur": None, "dans_la_zone": False}
+        assert ligne["situation"] == {"impliquee": False, "acteur": None, "dans_la_zone": False,
+                                       "dans_perimetre": True}
         assert {a["code"] for a in reponse.data["aides"]} >= {
             "CENTRE_ACCUEIL", "POINT_REGROUPEMENT", "PERSONNEL"}
 
@@ -60,7 +61,8 @@ class TestToutesLesCrises:
         ImplicationInstitution.objects.create(
             crise=crise, institution=mairie, type_implication="IMPLIQUE", utilisateur=user, actif=True)
         ligne = client.get(reverse("crisis-candidatures")).data["crises"][0]
-        assert ligne["situation"] == {"impliquee": True, "acteur": None, "dans_la_zone": True}
+        assert ligne["situation"] == {"impliquee": True, "acteur": None, "dans_la_zone": True,
+                                       "dans_perimetre": True}
 
     def test_reserve_aux_comptes_institutionnels(self, create_user, crise):
         citoyen = create_user(username="c@cand.fr", email="c@cand.fr", type="UTIL_SIMPLE")

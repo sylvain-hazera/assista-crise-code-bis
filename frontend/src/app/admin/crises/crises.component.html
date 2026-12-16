@@ -371,6 +371,10 @@
                             }
                           </small>
                         }
+                        @if (implication.hors_perimetre) {
+                          <small class="hint-petit hors-perimetre">Hors de son périmètre habituel, à titre exceptionnel :
+                            {{ implication.motif_hors_perimetre }}</small>
+                        }
                         @if (implication.equipes_engagees_noms?.length || implication.materiel_engage?.length) {
                           <small class="hint-petit">Engage :
                             {{ engagementResume(implication) }}</small>

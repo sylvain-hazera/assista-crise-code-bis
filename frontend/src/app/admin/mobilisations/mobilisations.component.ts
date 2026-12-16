@@ -103,12 +103,38 @@ export class MobilisationsComponent implements OnInit {
       && ['PREPARATION', 'PROPOSEE', 'ACCEPTEE', 'ENGAGEE'].includes(m.statut));
   }
 
-  mobiliser(crise: CriseACandidater): void {
+  mobiliser(crise: CriseACandidater, motifHorsPerimetre = ''): void {
     if (!this.institution) return;
-    this.executer(this.mobilisationService.creer(this.institution.id, crise.id), m => {
+    this.executer(this.mobilisationService.creer(this.institution.id, crise.id, motifHorsPerimetre), m => {
+      this.exceptionPour = null;
+      this.motifException = '';
       this.rafraichirListe();
       this.router.navigate(['/admin/mobilisations', m.id]);
     });
+  }
+
+  // ── Hors périmètre, à titre exceptionnel (16/12/2026) ──
+  /** La crise dont on saisit le motif d'une intervention exceptionnelle. */
+  exceptionPour: string | null = null;
+  motifException = '';
+  readonly motifMinimum = 10;
+
+  get crisesDansPerimetre(): CriseACandidater[] {
+    return this.crises.filter(c => c.situation?.dans_perimetre !== false);
+  }
+
+  get crisesHorsPerimetre(): CriseACandidater[] {
+    return this.crises.filter(c => c.situation?.dans_perimetre === false);
+  }
+
+  ouvrirException(crise: CriseACandidater): void {
+    this.exceptionPour = this.exceptionPour === crise.id ? null : crise.id;
+    this.motifException = '';
+  }
+
+  mobiliserException(crise: CriseACandidater): void {
+    const motif = this.motifException.trim();
+    if (motif.length >= this.motifMinimum) this.mobiliser(crise, motif);
   }
 
   ouvrir(id: string): void {

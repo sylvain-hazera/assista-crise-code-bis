@@ -140,6 +140,39 @@ class TestPreparer:
         asso.save()
         reponse = client.post(_url("list"), {"institution": str(asso.id), "crise": str(crise.id)}, format="json")
         assert reponse.status_code == 400
+        assert reponse.data["hors_perimetre"] is True
+
+    def test_hors_perimetre_a_titre_exceptionnel_avec_un_motif(self, association, crise, stock, hebergement, mairie):
+        """Sylvain, 16/12/2026 : « de manière exceptionnelle on devrait pouvoir proposer son aide
+        sur des crises hors périmètre ». Le motif est exigé, tracé, et la commune le voit."""
+        asso, _, client, _ = association
+        asso.echelon_intervention = "COMMUNE"
+        asso.commune_code = "75056"
+        asso.save()
+        trop_court = client.post(_url("list"), {"institution": str(asso.id), "crise": str(crise.id),
+                                                "motif_hors_perimetre": "svp"}, format="json")
+        assert trop_court.status_code == 400
+        situation = next(c for c in client.get("/api/crises/candidatures/").data["crises"]
+                         if c["id"] == str(crise.id))["situation"]
+        assert situation["dans_perimetre"] is False
+        motif = "Renfort demandé par la coordination départementale"
+        r = client.post(_url("list"), {"institution": str(asso.id), "crise": str(crise.id),
+                                       "motif_hors_perimetre": motif}, format="json")
+        assert r.status_code == 201, r.data
+        assert r.data["hors_perimetre"] is True and r.data["motif_hors_perimetre"] == motif
+        mobilisation = Mobilisation.objects.get(pk=r.data["id"])
+        equipe = Team.objects.create(name="Équipe exceptionnelle", institution=asso)
+        equipe.members.set(association[3])
+        _post(client, "equipe", mobilisation, {"equipe": str(equipe.id), "chef": str(association[3][0].id)})
+        _post(client, "proposer", mobilisation, {"themes": [str(hebergement.id)]})
+        mobilisation.refresh_from_db()
+        vue = mairie[2].get(f"/api/implications-crises/{mobilisation.implication_id}/").data
+        assert vue["hors_perimetre"] is True and vue["motif_hors_perimetre"] == motif
+
+    def test_dans_le_perimetre_rien_ne_change(self, association, crise):
+        r = association[2].post(_url("list"), {"institution": str(association[0].id), "crise": str(crise.id)},
+                                format="json")
+        assert r.status_code == 201 and r.data["hors_perimetre"] is False
 
     def test_seul_le_bureau_mobilise(self, association, crise):
         benevole = association[3][0]

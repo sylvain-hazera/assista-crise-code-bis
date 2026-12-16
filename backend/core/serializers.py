@@ -3951,6 +3951,25 @@ class ImplicationInstitutionSerializer(
     # Posés par les mairies seulement (accepter, regler), jamais par l'association (15/12/2026).
     accords = serializers.JSONField(read_only=True)
     reglages = serializers.SerializerMethodField()
+    # Une association venue hors de son périmètre, à titre exceptionnel (16/12/2026) : la
+    # commune le voit, avec le motif, avant d'accepter.
+    hors_perimetre = serializers.SerializerMethodField()
+    motif_hors_perimetre = serializers.SerializerMethodField()
+
+    def _mobilisation(self, obj):
+        try:
+            return obj.mobilisation
+        except Exception:  # noqa: BLE001 -- RelatedObjectDoesNotExist
+            return None
+
+    def get_hors_perimetre(self, obj):
+        m = self._mobilisation(obj)
+        return bool(m and m.hors_perimetre)
+
+    def get_motif_hors_perimetre(self, obj):
+        m = self._mobilisation(obj)
+        return m.motif_hors_perimetre if m and m.hors_perimetre else ""
+
     themes_detail = serializers.SerializerMethodField()
     equipes_engagees_noms = serializers.SerializerMethodField()
 

@@ -128,23 +128,43 @@ TEXTE_APPEL = ("Une crise est en cours : « {crise} ». Notre association peut y
                "Dites-nous si vous êtes disponible, et quand.")
 
 
-def creer(request, institution, crise):
+MOTIF_MINIMUM = 10
+
+
+class HorsPerimetre(RefusMobilisation):
+    """La crise est hors du périmètre : possible à titre exceptionnel, avec un motif."""
+
+
+def creer(request, institution, crise, motif_hors_perimetre=""):
+    """Ouvre la mobilisation. Hors du périmètre d'intervention, seulement à titre exceptionnel
+    (Sylvain, 16/12/2026) : le bureau donne un motif, tracé, que la commune lira avant
+    d'accepter. Sans motif, HorsPerimetre dit à l'écran de le demander."""
     from . import adhesion_association
+    from .audit import audit_log
     from .permissions import get_active_environment
     from .models import Mobilisation, STATUTS_MOBILISATION_OUVERTS
 
     if crise.end_date is not None:
         raise RefusMobilisation("Cette crise est close.")
-    if not adhesion_association.crise_dans_etendue(institution, crise):
-        raise RefusMobilisation(adhesion_association.message_hors_etendue(institution))
     existante = Mobilisation.objects.filter(institution=institution, crise=crise,
                                             statut__in=STATUTS_MOBILISATION_OUVERTS).first()
     if existante is not None:
         return existante, False
-    return Mobilisation.objects.create(
+    hors = not adhesion_association.crise_dans_etendue(institution, crise)
+    motif = (motif_hors_perimetre or "").strip()
+    if hors and len(motif) < MOTIF_MINIMUM:
+        raise HorsPerimetre(adhesion_association.message_hors_etendue(institution)
+                            + " Pour intervenir quand même, à titre exceptionnel, indiquez pourquoi.")
+    mobilisation = Mobilisation.objects.create(
         institution=institution, crise=crise, cree_par=request.user,
+        hors_perimetre=hors, motif_hors_perimetre=motif if hors else "",
         environment=get_active_environment(request),
-    ), True
+    )
+    if hors:
+        audit_log(request=request, action_code="CREATION", objet_type="Mobilisation", objet_id=mobilisation.id,
+                  crise=crise, commentaire=f"Mobilisation hors périmètre de {institution.nom}, à titre "
+                                           f"exceptionnel. Motif : {motif}")
+    return mobilisation, True
 
 
 def lancer_appel(request, mobilisation, *, texte="", periode_debut, periode_fin, creneaux=None,

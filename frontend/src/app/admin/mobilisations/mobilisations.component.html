@@ -15,7 +15,7 @@
         <p class="vide">Votre compte n'est rattaché à aucune association.</p>
       }
       <ul class="liste">
-        @for (crise of crises; track crise.id) {
+        @for (crise of crisesDansPerimetre; track crise.id) {
           <li>
             <div>
               <strong>{{ crise.name }}</strong>
@@ -30,9 +30,46 @@
             }
           </li>
         } @empty {
-          <li class="vide">Aucune crise en cours dans votre étendue d'intervention.</li>
+          <li class="vide">Aucune crise en cours dans votre périmètre d'intervention.</li>
         }
       </ul>
+      @if (crisesHorsPerimetre.length) {
+        <details class="hors-perimetre">
+          <summary>Hors de votre périmètre ({{ crisesHorsPerimetre.length }})</summary>
+          <p class="aide">Votre association n'intervient pas d'habitude sur ces crises. À titre exceptionnel,
+            vous pouvez quand même vous mobiliser en disant pourquoi : la commune lira ce motif avant
+            d'accepter votre aide.</p>
+          <ul class="liste">
+            @for (crise of crisesHorsPerimetre; track crise.id) {
+              <li class="hors">
+                <div>
+                  <strong>{{ crise.name }}</strong>
+                  <small>{{ crise.type_display }}@if (crise.commune) { · {{ crise.commune }} } · {{ crise.nb_communes }} commune(s)</small>
+                </div>
+                @if (mobilisationDe(crise); as m) {
+                  <a class="btn-secondary sm" [routerLink]="['/admin/mobilisations', m.id]">{{ m.statut_libelle }}</a>
+                } @else if (institution) {
+                  <button type="button" class="btn-secondary sm" [disabled]="enCours" (click)="ouvrirException(crise)">
+                    Mobiliser à titre exceptionnel
+                  </button>
+                }
+                @if (exceptionPour === crise.id) {
+                  <div class="motif-exception">
+                    <label>Pourquoi intervenir hors de votre périmètre ?
+                      <textarea [(ngModel)]="motifException" maxlength="500"
+                        placeholder="Ex. : renfort demandé par la coordination départementale ; moyens spécialisés absents sur place"></textarea>
+                    </label>
+                    <button type="button" class="btn-primary sm" [disabled]="enCours || motifException.trim().length < motifMinimum"
+                      (click)="mobiliserException(crise)">
+                      <span class="material-icons">campaign</span> Mobiliser
+                    </button>
+                  </div>
+                }
+              </li>
+            }
+          </ul>
+        </details>
+      }
     </section>
 
     @if (mobilisations.length) {
@@ -51,6 +88,10 @@
   } @else {
     <a class="retour" routerLink="/admin/mobilisations"><span class="material-icons">arrow_back</span> Toutes les mobilisations</a>
     <h3 class="titre-crise">{{ courante.crise_nom }} <small>{{ courante.institution_nom }}</small></h3>
+    @if (courante.hors_perimetre) {
+      <p class="bandeau-exception"><span class="material-icons" aria-hidden="true">travel_explore</span>
+        Hors de votre périmètre, à titre exceptionnel. Motif : {{ courante.motif_hors_perimetre }}</p>
+    }
 
     <ol class="etapes">
       @for (e of etapes; track e.nom) { <li [class]="e.etat">{{ e.nom }}</li> }

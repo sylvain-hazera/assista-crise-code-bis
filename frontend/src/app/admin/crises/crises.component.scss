@@ -487,3 +487,5 @@
 .hint-petit.reglage { display: block; }
 .proposer-aide { display: flex; flex-direction: column; gap: .5rem; align-items: flex-start;
   .crisis-meta { display: flex; gap: .4rem; align-items: flex-start; margin: 0; } }
+
+.hors-perimetre { color: var(--ac-warning-text, #7a4a00); }

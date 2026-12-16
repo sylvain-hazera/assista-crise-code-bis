@@ -93,6 +93,10 @@
             <small>Vos zones nommées (menu Zones). Ses équipes ne lui sont suggérées que dans ce secteur.</small>
           </label>
 
+          @if (implication.hors_perimetre) {
+            <p class="hors-perimetre"><strong>Hors de son périmètre habituel</strong>, à titre exceptionnel.
+              Motif : {{ implication.motif_hors_perimetre }}</p>
+          }
           @if (implication.equipes_engagees_noms?.length || implication.materiel_engage?.length) {
             <div class="engage">
               <strong>Ce qu'elle engage</strong>

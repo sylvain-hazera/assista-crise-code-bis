@@ -27,6 +27,9 @@ export interface ImplicationInstitution {
   themes?: string[];
   themes_libelles?: string[];
   themes_detail?: { id: string; nom: string }[];
+  /** Association venue hors de son périmètre d'intervention, à titre exceptionnel (16/12/2026). */
+  hors_perimetre?: boolean;
+  motif_hors_perimetre?: string;
   /** Ce que l'association engage (15/12/2026). */
   equipes_engagees?: string[];
   equipes_engagees_noms?: { id: string; nom: string }[];

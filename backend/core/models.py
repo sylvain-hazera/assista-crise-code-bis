@@ -15346,6 +15346,10 @@ class Mobilisation(EnvironmentScopedModel):
                                           related_name="mobilisations")
     lieu_rendez_vous = EncryptedTextField(blank=True, default="")
     message = EncryptedTextField(blank=True, default="")
+    # Hors du périmètre d'intervention de l'association, à titre exceptionnel (16/12/2026) :
+    # le bureau le décide et dit pourquoi ; la commune le voit avant d'accepter.
+    hors_perimetre = models.BooleanField(default=False)
+    motif_hors_perimetre = EncryptedTextField(blank=True, default="")
     cree_par = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
     validee_par = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
     validee_le = models.DateTimeField(null=True, blank=True)

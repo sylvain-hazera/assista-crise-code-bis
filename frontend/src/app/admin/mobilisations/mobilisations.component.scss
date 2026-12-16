@@ -55,3 +55,12 @@ textarea { min-height: 4rem; }
 .reponse { margin: 0; &.ok strong { color: var(--ac-green-text, #15803d); } &.non strong { color: var(--ac-red-text, #b91c1c); } }
 .btn-lien { background: none; border: none; color: var(--ac-primary, #1d4ed8); cursor: pointer; padding: .2rem .3rem; }
 .actions-fin { display: flex; gap: .5rem; justify-content: flex-end; }
+
+.hors-perimetre { margin-top: .75rem;
+  summary { cursor: pointer; font-weight: 600; color: var(--ac-text-muted, #5b6275); }
+  li.hors { flex-wrap: wrap; } }
+.motif-exception { flex-basis: 100%; display: flex; gap: .5rem; align-items: flex-end; flex-wrap: wrap;
+  label { flex: 1 1 20rem; display: flex; flex-direction: column; gap: .25rem; }
+  textarea { min-height: 3.5rem; } }
+.bandeau-exception { display: flex; gap: .4rem; align-items: center; padding: .5rem .75rem; border-radius: 6px;
+  background: var(--ac-warning-bg, #fff4e0); color: var(--ac-warning-text, #7a4a00); }

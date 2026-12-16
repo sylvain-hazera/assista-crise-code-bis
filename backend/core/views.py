@@ -3509,7 +3509,7 @@ class CrisisViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
 
         Une ligne légère, sans géométrie ni géocodage réseau : le tableau de bord se rafraîchit
         toutes les trente secondes."""
-        from . import aides_renfort
+        from . import adhesion_association, aides_renfort
         from .geo_lookup import commune_from_point_cached
         from .zone_scoping import _institution_regardee
 
@@ -3545,6 +3545,10 @@ class CrisisViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
                         "impliquee": TypeImplication.IMPLIQUE in par_crise.get(c.id, {}),
                         "acteur": par_crise.get(c.id, {}).get(TypeImplication.ACTEUR),
                         "dans_la_zone": bool(commune_code and commune_code in (c.zone_communes or [])),
+                        # Dans le périmètre d'intervention d'une association (16/12/2026) : hors de
+                        # lui, elle ne se mobilise qu'à titre exceptionnel, motif à l'appui.
+                        "dans_perimetre": (adhesion_association.crise_dans_etendue(institution, c)
+                                           if institution is not None else True),
                     },
                 }
                 for c in crises
@@ -19939,6 +19943,14 @@ def _notifier_demande_validation_implication(request, implication):
                    or "Aucune coordonnée renseignée"},
         {"libelle": "Ce qui est attendu de vous", "valeur": attendu},
     ]
+    # Venue hors de son périmètre d'intervention, à titre exceptionnel (16/12/2026).
+    from .models import Mobilisation, STATUTS_MOBILISATION_OUVERTS
+    exceptionnelle = Mobilisation.objects.filter(
+        institution=institution, crise=implication.crise, statut__in=STATUTS_MOBILISATION_OUVERTS,
+        hors_perimetre=True).first()
+    if exceptionnelle is not None:
+        details.insert(1, {"libelle": "Hors de son périmètre habituel",
+                           "valeur": f"À titre exceptionnel. Motif : {exceptionnelle.motif_hors_perimetre}"})
     if implication.commentaire:
         details.insert(5, {"libelle": "Ce qu'ils proposent", "valeur": implication.commentaire})
     if implication.aides_proposees:
