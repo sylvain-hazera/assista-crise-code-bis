@@ -47,6 +47,17 @@ describe('AdminSidebarComponent', () => {
     expect(component).toBeTruthy();
   });
 
+  it('le bureau d\'une association trouve le stock dans « Mon association » (16/12/2026)', () => {
+    auth.isInstitutionalEffective.and.returnValue(false);
+    auth.getCurrentUser.and.returnValue({ bureau_association: true, acces_membres_association: true } as any);
+    expect(component.itemsDuGroupe('association').map(i => i.route)).toContain('/admin/stocks');
+    expect(component.itemsDuGroupe('preparation').map(i => i.route)).not.toContain('/admin/stocks');
+    // Une mairie le garde dans « Préparation ».
+    auth.isInstitutionalEffective.and.returnValue(true);
+    auth.getCurrentUser.and.returnValue({ institution_type_code: 'MAIRIE' } as any);
+    expect(component.itemsDuGroupe('preparation').map(i => i.route)).toContain('/admin/stocks');
+  });
+
   it('chaque route du menu est unique', () => {
     const routes = NAV_ITEMS.map(i => i.route);
     expect(new Set(routes).size).toBe(routes.length);

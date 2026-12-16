@@ -1,7 +1,7 @@
 import { Component, OnInit, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { forkJoin } from 'rxjs';
 
 import { AssociationService } from '../../services/association.service';
@@ -106,7 +106,7 @@ import {
   selector: 'app-membres-association',
   standalone: true,
   imports: [TelephonePipe, CommonModule, FormsModule, BlocAjoutComponent, EtendueInterventionComponent,
-            ConservationPiecesComponent],
+            ConservationPiecesComponent, RouterLink],
   templateUrl: './membres-association.component.html',
   styleUrl: './membres-association.component.scss',
 })
@@ -695,6 +695,7 @@ export class MembresAssociationComponent implements OnInit {
     this.chargerSpecialites();
     this.rechercheMembreForm = '';
     this.formEquipe = { nom: '', parente, competences: [], membres: [], chef: '', cadres: [] };
+    setTimeout(() => document.getElementById('form-equipe')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }));
   }
 
   modifierEquipe(equipe: Team): void {
@@ -703,6 +704,18 @@ export class MembresAssociationComponent implements OnInit {
       id: equipe.id, nom: equipe.name, parente: equipe.equipe_parente ?? '',
       competences: [...(equipe.competence_ids ?? [])], membres: [], chef: equipe.leader ?? '', cadres: [],
     };
+    // Le formulaire est en haut de la liste : on y emmène, sinon sur téléphone rien ne bouge à l'écran.
+    setTimeout(() => document.getElementById('form-equipe')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }));
+  }
+
+  /** Désactiver (réversible côté serveur) : l'équipe disparaît des listes, son historique reste. */
+  archiverEquipe(equipe: Team): void {
+    if (!equipe.id || !confirm(`Désactiver l'équipe « ${equipe.name} » ? Ses membres restent dans l'association.`)) { return; }
+    this.teamService.delete(equipe.id).subscribe({
+      next: () => { this.message = `Équipe « ${equipe.name} » désactivée.`; this.erreur = ''; this.chargerInstitution(); },
+      error: (err: { error?: { error?: string; detail?: string } }) =>
+        this.erreur = err?.error?.error || err?.error?.detail || 'Cette équipe n’a pas pu être désactivée.',
+    });
   }
 
   basculerDans(liste: string[], id: string): void {

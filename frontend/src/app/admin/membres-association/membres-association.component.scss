@@ -1376,3 +1376,7 @@ tr.a-regler { background: var(--ac-surface-2, #fffbeb); }
 .case-membre { min-width: 12rem; }
 .gestion-equipe { margin-top: .7rem; padding-top: .7rem; border-top: 1px solid var(--ac-border); .nom { flex: 1 1 10rem; font-weight: 600; } }
 .form-equipe-actions, .gestion-actions, .ajout-membre { display: flex; gap: .5rem; flex-wrap: wrap; }
+
+// « Gérer » : visible sur la ligne de l'équipe (16/12/2026), l'œil seul ne disait pas qu'on pouvait modifier.
+.btn-gerer { display: inline-flex; align-items: center; gap: .25rem; padding: .2rem .6rem; font-size: .85rem; white-space: nowrap;
+  .material-icons { font-size: 1.05rem; } }

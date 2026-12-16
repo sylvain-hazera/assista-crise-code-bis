@@ -117,7 +117,7 @@
         }
 
         <p class="note espace-haut">L'étendue d'intervention de l'association se règle désormais dans
-          <a routerLink="/admin/membres-association">Mon association › Membres</a>, onglet « Étendue d'intervention ».</p>
+          <a routerLink="/admin/membres-association" [queryParams]="{ onglet: 'etendue' }">Mon association › Membres</a>, onglet « Étendue d'intervention ».</p>
 
         <h2 class="espace-haut">Renonciations au remboursement de frais</h2>
         <p class="note">Un bénévole qui renonce au remboursement de ses frais fait un don à l'association : elle lui délivre un

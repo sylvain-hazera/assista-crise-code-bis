@@ -86,7 +86,7 @@ export const ADMIN_ROUTES: Routes = [
   // Campagnes de disponibilite : solliciter en masse ses benevoles sur une periode. Memes
   // gardes que « Membres » -- c'est la meme rubrique et le meme public, et le serveur tranche
   // ensuite qui peut LANCER (bureau, ou encadrement sur sa branche).
-  { path: 'campagnes-disponibilite', loadComponent: () => import('./campagnes-disponibilite/campagnes-disponibilite.component').then(m => m.CampagnesDisponibiliteComponent), canActivate: [institutionalEffectiveGuard, campagnesGuard] },
+  { path: 'campagnes-disponibilite', loadComponent: () => import('./campagnes-disponibilite/campagnes-disponibilite.component').then(m => m.CampagnesDisponibiliteComponent), canActivate: [campagnesGuard] },   // le bureau d'une association aussi (16/12/2026) : le serveur filtre par périmètre de pilotage
   // Revue des droits des contacts d'une institution et de ses filles (23/11/2026).
   { path: 'revue-droits', loadComponent: () => import('./revue-droits/revue-droits.component').then(m => m.RevueDroitsComponent), canActivate: [institutionalEffectiveGuard, revueDroitsGuard] },
   // Mobilisation de l'association sur une crise, de l'appel au retour (15/12/2026).

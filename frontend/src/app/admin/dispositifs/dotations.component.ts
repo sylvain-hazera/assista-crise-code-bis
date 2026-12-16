@@ -34,6 +34,7 @@ import { DispositifService, Dotation, TYPES_DOTATION } from '../../services/disp
                   @for (m of motifsListe; track m.code) { <option [value]="m.code">{{ m.libelle }}</option> }
                 </select>
                 <button type="button" class="btn-link sm" (click)="reprendre(d, motif.value)">Reprendre</button>
+                <button type="button" class="btn-link sm" (click)="corriger(d)">Corriger</button>
               }</td>
             </tr>
           } @empty { <tr><td colspan="5" class="vide">Aucune dotation enregistrée.</td></tr> }
@@ -42,7 +43,7 @@ import { DispositifService, Dotation, TYPES_DOTATION } from '../../services/disp
     </div>
     @if (peutGerer) {
       <form class="ajout" (ngSubmit)="remettre()">
-        <h3>Remettre</h3>
+        <h3>{{ saisie.id ? 'Corriger la dotation' : 'Remettre' }}</h3>
         <select [(ngModel)]="saisie.utilisateur" name="utilisateur" aria-label="À qui" required>
           <option value="">— à qui —</option>
           @for (m of membres; track m.id) { <option [value]="m.id">{{ m.nom }}</option> }
@@ -55,7 +56,8 @@ import { DispositifService, Dotation, TYPES_DOTATION } from '../../services/disp
         <input [(ngModel)]="saisie.numero" name="numero" placeholder="N° de série, de badge" aria-label="Numéro">
         <label>remis le <input type="date" [(ngModel)]="saisie.remis_le" name="remis_le"></label>
         <label>contrôle le <input type="date" [(ngModel)]="saisie.controle_prochain_le" name="controle"></label>
-        <button type="submit" class="btn-primary sm" [disabled]="!saisie.utilisateur || !saisie.designation.trim()">Remettre</button>
+        <button type="submit" class="btn-primary sm" [disabled]="!saisie.utilisateur || !saisie.designation.trim()">{{ saisie.id ? 'Enregistrer' : 'Remettre' }}</button>
+        @if (saisie.id) { <button type="button" class="btn-link sm" (click)="saisie = vierge()">Annuler</button> }
       </form>
     }
   `,
@@ -126,8 +128,22 @@ export class DotationsComponent implements OnChanges {
     return new Date(d.controle_prochain_le).getTime() - Date.now() < 30 * 86_400_000;
   }
 
+  /** Une taille, un numéro, une date mal saisis : on corrige la ligne, sans reprise ni nouvelle remise. */
+  corriger(d: Dotation): void {
+    this.saisie = { id: d.id, utilisateur: d.utilisateur, type: d.type, designation: d.designation, taille: d.taille ?? '',
+                    numero: d.numero ?? '', remis_le: d.remis_le, controle_prochain_le: d.controle_prochain_le ?? '' };
+  }
+
   remettre(): void {
     const s = this.saisie;
+    if (s.id) {
+      const { id, ...corps } = s;
+      this.service.corrigerDotation(id, { ...corps, controle_prochain_le: s.controle_prochain_le || null }).subscribe({
+        next: () => { this.saisie = this.vierge(); this.charger(); },
+        error: err => this.erreur = err?.error?.error || 'Correction refusée.',
+      });
+      return;
+    }
     this.service.remettre({ ...s, institution: this.institution, controle_prochain_le: s.controle_prochain_le || null }).subscribe({
       next: () => { this.saisie = this.vierge(); this.charger(); },
       error: err => this.erreur = err?.error?.utilisateur || err?.error?.error || 'Remise refusée.',
@@ -138,7 +154,8 @@ export class DotationsComponent implements OnChanges {
     this.service.reprendre(d.id, motif).subscribe({ next: () => this.charger(), error: err => this.erreur = err?.error?.error || 'Reprise refusée.' });
   }
 
-  private vierge() {
+  vierge(): { id?: string; utilisateur: string; type: string; designation: string; taille: string; numero: string;
+               remis_le: string; controle_prochain_le: string } {
     return { utilisateur: '', type: 'EPI', designation: '', taille: '', numero: '',
              remis_le: new Date().toISOString().slice(0, 10), controle_prochain_le: '' };
   }

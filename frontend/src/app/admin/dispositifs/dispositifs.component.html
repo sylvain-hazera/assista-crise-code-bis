@@ -44,7 +44,8 @@
     <section class="bloc">
       <h3><span class="material-icons">insights</span> Combien puis-je en armer ?</h3>
       @if (!dispositifs.length) {
-        <p class="vide">Commencez par décrire un dispositif dans l'onglet « Dispositifs ».</p>
+        <p class="vide">Commencez par décrire un dispositif :
+          <button type="button" class="btn-link" (click)="onglet = 'dispositifs'">ouvrir l'onglet « Dispositifs »</button>.</p>
       } @else {
         <div class="grille-form">
           <label>Dispositif
@@ -58,6 +59,7 @@
             <label><input type="radio" name="mode" value="dates" [(ngModel)]="modePeriode"> Sur une période</label>
             <label><input type="radio" name="mode" value="manifestation" [(ngModel)]="modePeriode"
                           [disabled]="!manifestations.length"> Pour une manifestation</label>
+            @if (!manifestations.length) { <a routerLink="/manifestations">Créer une manifestation</a> }
           </fieldset>
           @if (modePeriode === 'dates') {
             <label>Du <input type="date" [(ngModel)]="debut" name="debut"></label>
@@ -337,6 +339,7 @@
             <button type="button" class="btn-link sm" (click)="etiquetteLocal()" title="Le QR à coller au local : il montre son contenu et ses véhicules">QR du local</button>
           }
         }
+        <a class="btn-link sm" routerLink="/admin/stocks" [queryParams]="{ onglet: 'depots' }" title="Ajouter, renommer ou fermer un local">Gérer les locaux</a>
         @if (peutGerer && !fiche) {
           <button type="button" class="btn-primary sm" (click)="nouvelleFiche()">
             <span class="material-icons">add</span> Ajouter au parc</button>

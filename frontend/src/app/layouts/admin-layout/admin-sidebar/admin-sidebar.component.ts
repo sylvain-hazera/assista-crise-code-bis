@@ -172,24 +172,40 @@ export class AdminSidebarComponent {
       .filter((i) => chemin === i.route || chemin.startsWith(i.route + '/'))
       .sort((a, b) => b.route.length - a.route.length)[0];
     if (!entree || entree.groupe === 'permanent') return;
-    this.groupesOuverts = { ...this.groupesOuverts, [entree.groupe]: true };
-    if (entree.sousGroupe) this.sousGroupesOuverts = { ...this.sousGroupesOuverts, [entree.sousGroupe]: true };
+    this.groupesOuverts = { ...this.groupesOuverts, [this.groupeDe(entree)]: true };
+    const sous = this.sousGroupeDe(entree);
+    if (sous) this.sousGroupesOuverts = { ...this.sousGroupesOuverts, [sous]: true };
   }
 
   /** TOUTES les entrées visibles du cadre, sous-cadres compris. Sert au mode réduit (qui
    * affiche tout à plat, faute de pouvoir replier sans libellé) et à savoir si le cadre a
    * quelque chose à montrer. */
   itemsDuGroupe(id: GroupeNavId): NavItem[] {
-    return NAV_ITEMS.filter(item => item.groupe === id && this.isNavItemVisible(item));
+    return NAV_ITEMS.filter(item => this.groupeDe(item) === id && this.isNavItemVisible(item));
+  }
+
+  /** Une association range son matériel dans « Mon association » (16/12/2026) : c'est là que
+   * son bureau le cherche, pas dans « Préparation », pensé pour une mairie. */
+  get coteAssociation(): boolean {
+    const u = this.authService.getCurrentUser();
+    return !!u?.bureau_association || ['aasc', 'rcsc', 'association'].includes((u?.institution_type_code ?? '').toLowerCase());
+  }
+
+  groupeDe(item: NavItem): GroupeNavId {
+    return item.rangeeAssociation && this.coteAssociation ? 'association' : item.groupe;
+  }
+
+  private sousGroupeDe(item: NavItem): SousGroupeNavId | undefined {
+    return item.rangeeAssociation && this.coteAssociation ? undefined : item.sousGroupe;
   }
 
   /** Entrées affichées directement dans le cadre, avant les sous-cadres. */
   itemsDirectsDuGroupe(id: GroupeNavId): NavItem[] {
-    return this.itemsDuGroupe(id).filter(item => !item.sousGroupe);
+    return this.itemsDuGroupe(id).filter(item => !this.sousGroupeDe(item));
   }
 
   itemsDuSousGroupe(id: SousGroupeNavId): NavItem[] {
-    return NAV_ITEMS.filter(item => item.sousGroupe === id && this.isNavItemVisible(item));
+    return NAV_ITEMS.filter(item => this.sousGroupeDe(item) === id && this.isNavItemVisible(item));
   }
 
   /** Sous-cadres du cadre qui ont au moins une entrée visible : un sous-cadre vide ne doit pas

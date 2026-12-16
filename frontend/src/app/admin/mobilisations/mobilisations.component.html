@@ -30,7 +30,8 @@
             }
           </li>
         } @empty {
-          <li class="vide">Aucune crise en cours dans votre périmètre d'intervention.</li>
+          <li class="vide">Aucune crise en cours dans votre périmètre d'intervention.
+            <a routerLink="/admin/membres-association" [queryParams]="{ onglet: 'etendue' }">Voir ou élargir l'étendue d'intervention</a>.</li>
         }
       </ul>
       @if (crisesHorsPerimetre.length) {

@@ -250,7 +250,8 @@
               </tr>
             }
           } @empty {
-            <tr><td colspan="8" class="empty">Aucun membre dans cette association.</td></tr>
+            <tr><td colspan="8" class="empty">Aucun membre dans cette association.
+              <button type="button" class="lien" (click)="ouvrirOnglet('liens')">Créer un lien d'invitation</button></td></tr>
           }
         </tbody>
       </table>
@@ -269,7 +270,7 @@
                 Les branches qui en contiennent portent une pastille rouge.
               } @else {
                 Dépliez une équipe pour voir ses cadres, ses intervenants et leurs
-                justificatifs.
+                justificatifs. « Gérer » ouvre sa composition : chef, cadres, membres, nom, sous-équipes.
               }
             </p>
           </div>
@@ -294,7 +295,7 @@
         </div>
 
         @if (formEquipe) {
-          <div class="form-equipe">
+          <div class="form-equipe" id="form-equipe">
             <h3>{{ formEquipe.id ? 'Modifier l\'équipe' : (formEquipe.parente ? 'Nouvelle sous-équipe' : 'Nouvelle équipe') }}</h3>
             <div class="form-equipe-grille">
               <label>Nom
@@ -498,6 +499,16 @@
               </span>
             </button>
 
+            @if (noeud.equipe.peut_administrer) {
+              <button type="button" class="btn-secondary btn-gerer"
+                      [class.ouvert]="detailEquipeOuvert(noeud)"
+                      (click)="basculerDetailEquipe(noeud)"
+                      [attr.aria-expanded]="detailEquipeOuvert(noeud)"
+                      [attr.aria-label]="'Gérer l\'équipe ' + noeud.equipe.name">
+                <span class="material-icons">{{ detailEquipeOuvert(noeud) ? 'expand_less' : 'edit' }}</span>
+                <span class="texte-gerer">{{ detailEquipeOuvert(noeud) ? 'Fermer' : 'Gérer' }}</span>
+              </button>
+            } @else {
             <button type="button" class="oeil"
                     [class.ouvert]="detailEquipeOuvert(noeud)"
                     (click)="basculerDetailEquipe(noeud)"
@@ -508,6 +519,7 @@
                 {{ detailEquipeOuvert(noeud) ? 'visibility_off' : 'visibility' }}
               </span>
             </button>
+            }
 
             @if (filtreActif && noeud.correspondantsTotal) {
               <span class="pastille correspond"
@@ -600,6 +612,12 @@
                     <button type="button" class="btn-secondary" (click)="nouvelleEquipe(noeud.equipe.id)">
                       <span class="material-icons">account_tree</span> Sous-équipe
                     </button>
+                    <a class="btn-secondary" routerLink="/admin/dispositifs" [queryParams]="{ onglet: 'vehicules' }">
+                      <span class="material-icons">local_shipping</span> Ses véhicules
+                    </a>
+                    <button type="button" class="btn-link" (click)="archiverEquipe(noeud.equipe)">
+                      <span class="material-icons">archive</span> Désactiver
+                    </button>
                   </div>
                   <h4>Composition</h4>
                   <ul class="composition">
@@ -663,7 +681,7 @@
                     <p class="vide-inline">
                       @if (filtreActif) { Aucun cadre ne correspond au filtre. }
                       @else {
-                        Aucun cadre désigné. Il se désigne depuis la fiche de l'équipe, page Équipes.
+                        Aucun cadre désigné. Cochez « Cadre » face à un membre, dans « Gérer » sur la ligne de l'équipe.
                       }
                     </p>
                   } @else {
@@ -703,7 +721,7 @@
                       @if (filtreActif) { Personne ne correspond au filtre à ce niveau. }
                       @else if (noeud.enfants.length) {
                         Aucun cadre désigné dans les équipes rattachées.
-                      } @else { Aucun intervenant dans cette équipe. }
+                      } @else { Aucun intervenant dans cette équipe.@if (noeud.equipe.peut_administrer) { Ajoutez-en dans « Gérer ». } }
                     </p>
                   }
                   @for (groupe of noeud.groupes; track groupe.cle) {

@@ -46,6 +46,9 @@ export interface NavItem {
   groupe: GroupeNavId;
   /** Absent = entrée affichée directement dans le cadre, avant les sous-cadres. */
   sousGroupe?: SousGroupeNavId;
+  /** Pour une association (16/12/2026) : l'entrée se range dans « Mon association », là où
+   * le bureau la cherche, au lieu de son cadre habituel. Une seule entrée, une seule route. */
+  rangeeAssociation?: boolean;
   visibilite?: VisibiliteNav;
   /** Pastille : le nombre de choses qui attendent sur cette page. */
   compteur?: CompteurNav;
@@ -217,13 +220,13 @@ export const NAV_ITEMS: NavItem[] = [
   { icon: 'category', label: 'Compétences', route: '/admin/competences', groupe: 'preparation', sousGroupe: 'prep-organiser' },
   // Plan de canaux des talkies PMR446 et de la CB (13/12/2026, core/phonie.py).
   { icon: 'record_voice_over', label: 'Canaux phonie (talkies, CB)', route: '/admin/plan-phonie', groupe: 'preparation', sousGroupe: 'prep-organiser' },
-  { icon: 'event_repeat', label: 'Campagnes de disponibilité', route: '/admin/campagnes-disponibilite', groupe: 'preparation', sousGroupe: 'prep-organiser', visibilite: 'campagnes' },
+  { icon: 'event_repeat', label: 'Campagnes de disponibilité', route: '/admin/campagnes-disponibilite', groupe: 'preparation', sousGroupe: 'prep-organiser', visibilite: 'campagnes', rangeeAssociation: true },
 
   // Préparer › Moyens
   { icon: 'speaker_phone', label: 'Alerte de la population', route: '/admin/pcs-alerte', groupe: 'preparation', sousGroupe: 'prep-moyens' },
   // Stock permanent de l'institution (core/stocks.py).
   // Ouvert aussi au bureau d'une association (16/12/2026) : son matériel, ses radios, ses bouteilles.
-  { icon: 'warehouse', label: 'Stocks', route: '/admin/stocks', groupe: 'preparation', sousGroupe: 'prep-moyens', visibilite: 'institutionnel-ou-bureau' },
+  { icon: 'warehouse', label: 'Stocks', route: '/admin/stocks', groupe: 'preparation', sousGroupe: 'prep-moyens', visibilite: 'institutionnel-ou-bureau', rangeeAssociation: true },
   // Catalogues : ramenés près des stocks (ils étaient en Administration).
   { icon: 'inventory_2', label: 'Matériel', route: '/admin/materiel', groupe: 'preparation', sousGroupe: 'prep-moyens' },
   { icon: 'playlist_add_check', label: 'Besoins', route: '/admin/besoins', groupe: 'preparation', sousGroupe: 'prep-moyens' },

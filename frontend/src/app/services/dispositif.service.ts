@@ -503,6 +503,9 @@ export class DispositifService {
   remettre(corps: Record<string, unknown>): Observable<Dotation> {
     return this.http.post<Dotation>(`${this.api}/dotations/`, corps);
   }
+  corrigerDotation(id: string, corps: Record<string, unknown>): Observable<Dotation> {
+    return this.http.patch<Dotation>(`${this.api}/dotations/${id}/`, corps);
+  }
   reprendre(id: string, motif: string): Observable<Dotation> {
     return this.http.post<Dotation>(`${this.api}/dotations/${id}/retour/`, { motif });
   }
