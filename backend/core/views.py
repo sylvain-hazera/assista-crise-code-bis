@@ -6280,6 +6280,52 @@ def _synchroniser_competences_des_domaines(team, anciens_domaine_ids):
             team.competences.remove(*a_retirer)
 
 
+def _poser_encadrement(request, team, membres):
+    """Pose l'encadrement de `team` (remplace la liste) : promotion des comptes simples et
+    journal. Commun à `definir-encadrement` et `creer-equipe`. Les membres sont déjà
+    vérifiés comme membres de l'équipe par l'appelant."""
+    avant = {str(u.id) for u in team.membres_encadrement.all()}
+    team.membres_encadrement.set(membres)
+    apres = {str(m.id) for m in membres}
+
+    # PROMOTION À L'ENCADREMENT (arbitrage du 11/11/2026). Un bénévole est importé en
+    # UTIL_SIMPLE : il n'a aucun pouvoir sur la plateforme, ce qui est juste pour quelqu'un
+    # qui n'est qu'adhérent. Mais encadrer, c'est gérer les autres — il faut donc l'accès
+    # institutionnel, et le demander par un second geste dans un autre écran serait oublié
+    # une fois sur deux.
+    #
+    # JAMAIS DE RÉTROGRADATION en sens inverse : retirer quelqu'un de l'encadrement ne lui
+    # retire pas son type de compte. Il peut l'avoir pour une autre raison (membre du
+    # bureau, agent d'une mairie), et une rétrogradation automatique le priverait d'accès
+    # sans que personne ne l'ait décidé. Même principe que l'import de personnel, qui ne
+    # rétrograde jamais un compte déjà institutionnel.
+    promus = [m for m in membres if m.type == UserRole.SIMPLE_USER]
+    for membre in promus:
+        membre.type = UserRole.ORGANIZED_RESCUE
+        membre.save(update_fields=['type'])
+        audit_log(
+            request=request, action_code="MODIFICATION", objet_type="User",
+            objet_id=membre.id,
+            commentaire=(
+                f"Compte promu « secours organisés » : désigné encadrement de l'équipe "
+                f"« {team.name} ». La promotion suit la désignation, elle ne se retire pas "
+                "automatiquement."
+            ),
+        )
+
+    audit_log(
+        request=request,
+        action_code="MODIFICATION",
+        objet_type="Team",
+        objet_id=team.id,
+        commentaire=(
+            f"Encadrement de l'équipe « {team.name} » : {len(apres)} membre(s) "
+            f"(+{len(apres - avant)}, -{len(avant - apres)})."
+        ),
+    )
+
+
+
 def _trier_personnes_affectables(institution_ids, demandes):
     """Sépare, parmi les identifiants demandés, qui peut rejoindre l'équipe et qui ne peut pas.
 
@@ -10115,12 +10161,17 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         # depuis la page Membres, quel que soit le type de son compte.
         if self.action == 'list':
             return [IsInstitutionalActorOrBureau()]
+        # Composer et organiser ses équipes depuis la page Membres (16/12/2026) : le bureau d'une
+        # association le fait quel que soit le type de son compte ; chaque action vérifie
+        # ensuite peut_gerer_equipe sur l'équipe visée.
+        if self.action in ('definir_encadrement', 'creer_equipe', 'modifier_structure', 'retirer_membres'):
+            return [IsInstitutionalActorOrBureau()]
         if self.action in (
             'create', 'update', 'partial_update', 'destroy',
             'inviter_membre', 'definir_mission', 'assigner_ressource', 'retirer_ressource',
             'definir_delegation', 'retirer_delegation', 'creer_dossier',
             'lier_point', 'delier_point',
-            'rattacher_equipe', 'detacher_equipe', 'definir_encadrement',
+            'rattacher_equipe', 'detacher_equipe',
             'definir_statut_ressource', 'reactiver', 'vue_mairie', 'equipes_institution', 'institutions_liees',
             'ressources_mobilisees', 'assigner_crise', 'provisionner_canal_meshcore',
             'provisionner_canal_meshtastic', 'provisionner_salon_matrix', 'designer_rcsc', 'depuis_offres',
@@ -11109,6 +11160,13 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
 
         deja = set(team.members.values_list('id', flat=True))
         nouveaux = [u for u in a_ajouter if u not in deja]
+        if nouveaux and team.mobilisation_id:
+            # Équipe de mission : une personne n'est que dans une équipe par mobilisation.
+            from .mobilisations import _deja_en_mission, _noms
+            pris = _deja_en_mission(team.mobilisation, list(User.objects.filter(pk__in=nouveaux)), sauf=team)
+            if pris:
+                return Response({"error": f"Déjà dans une autre équipe de cette mobilisation : {_noms(pris)}."},
+                                status=status.HTTP_400_BAD_REQUEST)
         if nouveaux:
             team.members.add(*nouveaux)
 
@@ -12033,47 +12091,194 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        avant = {str(u.id) for u in team.membres_encadrement.all()}
-        team.membres_encadrement.set(membres)
-        apres = {str(m.id) for m in membres}
-
-        # PROMOTION À L'ENCADREMENT (arbitrage du 11/11/2026). Un bénévole est importé en
-        # UTIL_SIMPLE : il n'a aucun pouvoir sur la plateforme, ce qui est juste pour quelqu'un
-        # qui n'est qu'adhérent. Mais encadrer, c'est gérer les autres — il faut donc l'accès
-        # institutionnel, et le demander par un second geste dans un autre écran serait oublié
-        # une fois sur deux.
-        #
-        # JAMAIS DE RÉTROGRADATION en sens inverse : retirer quelqu'un de l'encadrement ne lui
-        # retire pas son type de compte. Il peut l'avoir pour une autre raison (membre du
-        # bureau, agent d'une mairie), et une rétrogradation automatique le priverait d'accès
-        # sans que personne ne l'ait décidé. Même principe que l'import de personnel, qui ne
-        # rétrograde jamais un compte déjà institutionnel.
-        promus = [m for m in membres if m.type == UserRole.SIMPLE_USER]
-        for membre in promus:
-            membre.type = UserRole.ORGANIZED_RESCUE
-            membre.save(update_fields=['type'])
-            audit_log(
-                request=request, action_code="MODIFICATION", objet_type="User",
-                objet_id=membre.id,
-                commentaire=(
-                    f"Compte promu « secours organisés » : désigné encadrement de l'équipe "
-                    f"« {team.name} ». La promotion suit la désignation, elle ne se retire pas "
-                    "automatiquement."
-                ),
-            )
-
-        audit_log(
-            request=request,
-            action_code="MODIFICATION",
-            objet_type="Team",
-            objet_id=team.id,
-            commentaire=(
-                f"Encadrement de l'équipe « {team.name} » : {len(apres)} membre(s) "
-                f"(+{len(apres - avant)}, -{len(avant - apres)})."
-            ),
-        )
+        _poser_encadrement(request, team, membres)
 
         return Response(TeamSerializer(team, context={'request': request}).data)
+
+    # ── Organiser les équipes d'une association depuis la page Membres (16/12/2026) ─────────
+    #
+    # Demande de Sylvain : « la vue équipe doit permettre de créer des équipes, sous-équipes,
+    # équipes par spécialités, et de valider qui est cadre ». Les actions existantes servaient
+    # la constitution d'une équipe d'intervention à partir d'une sélection (jamais vide) ; ici on
+    # bâtit l'organisation elle-même, qui peut commencer par une équipe sans personne.
+
+    def _parente_valide(self, request, institution, parente_id, equipe=None):
+        """L'équipe parente demandée, vérifiée : même institution, gérable par l'appelant, et
+        pas l'équipe elle-même ni l'une de ses descendantes (sinon l'arbre boucle)."""
+        if not parente_id:
+            return None
+        parente = Team.objects.filter(pk=parente_id, institution=institution, actif=True).first()
+        if parente is None:
+            raise ValidationError({"error": "Équipe parente inconnue pour cette association."})
+        if equipe is not None:
+            courante, vues = parente, set()
+            while courante is not None and courante.pk not in vues:
+                if courante.pk == equipe.pk:
+                    raise ValidationError({"error": "Une équipe ne peut pas être rattachée à elle-même "
+                                                    "ni à l'une de ses sous-équipes."})
+                vues.add(courante.pk)
+                courante = courante.equipe_parente
+        if not peut_gerer_equipe(request, parente):
+            raise PermissionDenied(MESSAGE_REFUS)
+        return parente
+
+    @staticmethod
+    def _competences(ids):
+        if ids is None:
+            return None
+        if not isinstance(ids, list):
+            raise ValidationError({"error": "'competences' doit être une liste."})
+        trouvees = list(Competence.objects.filter(id__in=ids))
+        if len(trouvees) != len(set(str(i) for i in ids)):
+            raise ValidationError({"error": "Spécialité inconnue."})
+        return trouvees
+
+    @action(detail=False, methods=['post'], url_path='creer-equipe')
+    def creer_equipe(self, request):
+        """Crée une équipe de l'association : nom, rattachement facultatif (sous-équipe),
+        spécialités, et éventuellement ses premiers membres, son chef et ses cadres.
+
+        Contrairement à `creer-avec-membres`, une équipe sans personne est permise : on pose
+        d'abord l'organisation (« Secours », « Logistique », leurs sous-équipes), on la remplit
+        ensuite. Le droit est celui du bureau de l'association (ou des cadres de l'équipe
+        parente), quel que soit le type de compte."""
+        from .recrutement_association import peut_instruire
+
+        institution = Institution.objects.filter(pk=request.data.get('institution')).first() \
+            if request.data.get('institution') else None
+        if institution is None:
+            return Response({"error": "Institution inconnue."}, status=status.HTTP_400_BAD_REQUEST)
+        env = get_active_environment(request)
+        nom = (request.data.get('nom') or '').strip()
+        if not nom:
+            return Response({"error": "Le nom de l'équipe est obligatoire."}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            _refuser_equipe_homonyme(nom, institution, env)
+        except ValidationError as refus:
+            return Response({"error": refus.detail["name"][0]}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            parente = self._parente_valide(request, institution, request.data.get('equipe_parente'))
+            competences = self._competences(request.data.get('competences'))
+        except ValidationError as refus:
+            return Response(refus.detail, status=status.HTTP_400_BAD_REQUEST)
+        except PermissionDenied as refus:
+            return Response({"error": str(refus.detail)}, status=status.HTTP_403_FORBIDDEN)
+        # Sans parente, seul le bureau crée une équipe ; sous une parente, ses cadres aussi.
+        if parente is None and not peut_instruire(request.user, institution) \
+                and effective_role_or_none(request) != UserRole.ADMINISTRATOR:
+            return Response({"error": "Seul le bureau de cette association peut créer une équipe "
+                                      "à la racine de son organisation."}, status=status.HTTP_403_FORBIDDEN)
+
+        demandes = request.data.get('membres') or []
+        if not isinstance(demandes, list):
+            return Response({"error": "'membres' doit être une liste."}, status=status.HTTP_400_BAD_REQUEST)
+        a_ajouter, refuses = _trier_personnes_affectables([institution.id], demandes) if demandes else ([], [])
+        presents = {str(u) for u in a_ajouter}
+        cadres = [str(c) for c in (request.data.get('cadres') or [])]
+        chef = request.data.get('chef') or None
+        hors = sorted((set(cadres) | ({str(chef)} if chef else set())) - presents)
+        if hors:
+            return Response({"error": "Le chef et les cadres doivent faire partie des membres retenus de l'équipe.",
+                             "hors_equipe": hors, "refuses": refuses}, status=status.HTTP_400_BAD_REQUEST)
+
+        with transaction.atomic():
+            team = Team.objects.create(
+                name=nom, institution=institution, equipe_parente=parente, environment=env,
+                description=(request.data.get('description') or '').strip() or None,
+                leader_id=chef,
+            )
+            if a_ajouter:
+                team.members.add(*a_ajouter)
+            if competences:
+                team.competences.set(competences)
+            if cadres:
+                _poser_encadrement(request, team, list(User.objects.filter(id__in=cadres)))
+        from .matrix import provisionner_salons_equipe
+        provisionner_salons_equipe(team, env, request)
+        audit_log(request=request, action_code="CREATION", objet_type="Team", objet_id=team.id,
+                  commentaire=f"Équipe « {team.name} » créée"
+                              + (f" sous « {parente.name} »" if parente else "")
+                              + f", {len(a_ajouter)} membre(s).")
+        team.refresh_from_db()
+        return Response({"team": TeamSerializer(team, context=self.get_serializer_context()).data,
+                         "ajoutes": len(a_ajouter), "refuses": refuses}, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=['post'], url_path='modifier-structure')
+    def modifier_structure(self, request, pk=None):
+        """Renomme une équipe, change son rattachement, ses spécialités ou son chef. Seuls les
+        champs envoyés changent. Le chef doit être membre de l'équipe ; le retirer : `chef: null`."""
+        team = self.get_object()
+        if not _appartient_a_equipe(request, team) or not peut_gerer_equipe(request, team):
+            return Response({"error": MESSAGE_REFUS}, status=status.HTTP_403_FORBIDDEN)
+        champs = []
+        donnees = request.data
+        try:
+            if 'nom' in donnees:
+                nom = (donnees.get('nom') or '').strip()
+                if not nom:
+                    return Response({"error": "Le nom de l'équipe est obligatoire."}, status=status.HTTP_400_BAD_REQUEST)
+                if nom != team.name:
+                    _refuser_equipe_homonyme(nom, team.institution, team.environment, sauf=team)
+                    team.name = nom
+                    champs.append('name')
+            if 'description' in donnees:
+                team.description = (donnees.get('description') or '').strip() or None
+                champs.append('description')
+            if 'equipe_parente' in donnees:
+                parente = self._parente_valide(request, team.institution, donnees.get('equipe_parente'), equipe=team)
+                if parente is None and team.equipe_parente_id is not None:
+                    from .recrutement_association import peut_instruire
+                    if not peut_instruire(request.user, team.institution) \
+                            and effective_role_or_none(request) != UserRole.ADMINISTRATOR:
+                        raise PermissionDenied("Seul le bureau peut placer une équipe à la racine de l'organisation.")
+                team.equipe_parente = parente
+                champs.append('equipe_parente')
+            if 'chef' in donnees:
+                chef = donnees.get('chef') or None
+                if chef and not team.members.filter(pk=chef).exists():
+                    return Response({"error": "Le chef doit être membre de l'équipe."}, status=status.HTTP_400_BAD_REQUEST)
+                team.leader_id = chef
+                champs.append('leader')
+            competences = self._competences(donnees.get('competences')) if 'competences' in donnees else None
+        except ValidationError as refus:
+            detail = refus.detail
+            if isinstance(detail, dict) and 'name' in detail:
+                detail = {"error": detail['name'][0]}
+            return Response(detail, status=status.HTTP_400_BAD_REQUEST)
+        except PermissionDenied as refus:
+            return Response({"error": str(refus.detail)}, status=status.HTTP_403_FORBIDDEN)
+        if champs:
+            team.save(update_fields=champs)
+        if competences is not None:
+            team.competences.set(competences)
+        audit_log(request=request, action_code="MODIFICATION", objet_type="Team", objet_id=team.id,
+                  commentaire=f"Équipe « {team.name} » : " + ", ".join(champs + (['spécialités'] if competences is not None else [])) + " modifié(s).")
+        team.refresh_from_db()
+        return Response(TeamSerializer(team, context=self.get_serializer_context()).data)
+
+    @action(detail=True, methods=['post'], url_path='retirer-membres')
+    def retirer_membres(self, request, pk=None):
+        """Retire des personnes de l'équipe (et donc de son encadrement et de la place de chef)."""
+        team = self.get_object()
+        if not _appartient_a_equipe(request, team) or not peut_gerer_equipe(request, team):
+            return Response({"error": MESSAGE_REFUS}, status=status.HTTP_403_FORBIDDEN)
+        ids = request.data.get('utilisateurs')
+        if not isinstance(ids, list) or not ids:
+            return Response({"error": "Aucune personne à retirer."}, status=status.HTTP_400_BAD_REQUEST)
+        partants = list(team.members.filter(id__in=ids))
+        if not partants:
+            return Response({"error": "Ces personnes ne sont pas membres de l'équipe."}, status=status.HTTP_400_BAD_REQUEST)
+        team.membres_encadrement.remove(*partants)
+        team.members.remove(*partants)
+        if team.leader_id and any(p.pk == team.leader_id for p in partants):
+            team.leader = None
+            team.save(update_fields=['leader'])
+        audit_log(request=request, action_code="MODIFICATION", objet_type="Team", objet_id=team.id,
+                  objets_ids=[str(p.pk) for p in partants],
+                  commentaire=f"{len(partants)} personne(s) retirée(s) de l'équipe « {team.name} ».")
+        team.refresh_from_db()
+        return Response(TeamSerializer(team, context=self.get_serializer_context()).data)
+
 
     def _est_cadre(self, request, team) -> bool:
         """« Cadre » (accord utilisateur du 26/09) : acteur institutionnel au sens large, OU le

@@ -216,6 +216,28 @@ export class TeamService {
     );
   }
 
+  /** POST /api/teams/creer-equipe/ — une équipe de l'association, éventuellement vide, sous une
+   * équipe parente ou non, avec ses spécialités, ses premiers membres, son chef et ses cadres. */
+  creerEquipe(corps: {
+    institution: string; nom: string; equipe_parente?: string | null; competences?: string[];
+    membres?: string[]; chef?: string | null; cadres?: string[]; description?: string;
+  }): Observable<{ team: Team; ajoutes: number; refuses: { utilisateur: string; motif: string }[] }> {
+    return this.http.post<{ team: Team; ajoutes: number; refuses: { utilisateur: string; motif: string }[] }>(
+      `${this.url}/creer-equipe/`, corps);
+  }
+
+  /** POST /api/teams/<id>/modifier-structure/ — seuls les champs envoyés changent. */
+  modifierStructure(id: string, corps: {
+    nom?: string; equipe_parente?: string | null; competences?: string[]; chef?: string | null; description?: string;
+  }): Observable<Team> {
+    return this.http.post<Team>(`${this.url}/${id}/modifier-structure/`, corps);
+  }
+
+  /** POST /api/teams/<id>/retirer-membres/ — les retire aussi de l'encadrement et de la place de chef. */
+  retirerMembres(id: string, utilisateurs: string[]): Observable<Team> {
+    return this.http.post<Team>(`${this.url}/${id}/retirer-membres/`, { utilisateurs });
+  }
+
   /** GET /api/teams/<id>/salon-matrix-messages/ — relayés par le serveur avec le jeton du bot. */
   getSalonMatrixMessages(id: string, crise?: string): Observable<{ messages: MatrixMessage[] }> {
     return this.http.get<{ messages: MatrixMessage[] }>(`${this.url}/${id}/salon-matrix-messages/`,

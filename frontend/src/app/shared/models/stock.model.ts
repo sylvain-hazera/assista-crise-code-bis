@@ -57,6 +57,7 @@ export interface ArticleStock {
   unite: string;
   /** Total en deçà duquel l'article est signalé. null = pas d'alerte. */
   seuil_alerte: string | null;
+  stock_cible?: string | null;
   perissable: boolean;
   /** Coût moyen pondéré, indicatif. */
   prix_unitaire: string | null;
@@ -340,6 +341,11 @@ export interface VerificationLot { complet: boolean; lignes: { article: string; 
 export interface AppareilStock {
   id: string;
   designation: string;
+  /** Bouteille de gaz médical (16/12/2026) : O2, AIR, MEOPA ; vide sinon. */
+  gaz?: string;
+  contenance_l?: number | string | null;
+  pression_bar?: number | null;
+  pression_min?: number;
   numero: string;
   etat: 'EN_SERVICE' | 'EN_PANNE' | 'REFORME';
   etat_libelle: string;

@@ -27,8 +27,17 @@
     <button type="button" [class.actif]="onglet === 'dispositifs'" (click)="onglet = 'dispositifs'">
       Dispositifs <span class="compte">{{ dispositifs.length }}</span></button>
     <button type="button" [class.actif]="onglet === 'vehicules'" (click)="onglet = 'vehicules'">
-      Véhicules <span class="compte">{{ parc.length }}</span></button>
+      Véhicules et lots <span class="compte">{{ parc.length }}</span></button>
+    <button type="button" [class.actif]="onglet === 'garde'" (click)="onglet = 'garde'">Prise de garde</button>
+    <button type="button" [class.actif]="onglet === 'dotations'" (click)="onglet = 'dotations'">Dotations</button>
   </nav>
+
+  @if (onglet === 'garde' && institution) {
+    <app-garde-parc [institution]="institution.id" [peutGerer]="peutGerer"></app-garde-parc>
+  }
+  @if (onglet === 'dotations' && institution) {
+    <app-dotations [institution]="institution.id" [peutGerer]="peutGerer"></app-dotations>
+  }
 
   <!-- ═══ Prévision ═══ -->
   @if (onglet === 'prevision') {
@@ -241,24 +250,32 @@
   @if (onglet === 'vehicules') {
     @if (!brouillonVehicule) {
       <section class="bloc">
-        <h3><span class="material-icons">local_shipping</span> Modèles de véhicule</h3>
+        <h3><span class="material-icons">local_shipping</span> Modèles : véhicules, remorques, lots</h3>
+        <p class="aide">Un modèle décrit un type de moyen de votre association : son équipage, ses titres, sa liste de vérification.
+          Un lot (valise relais, caisse USAR, sac) se contrôle comme un véhicule, sans compteur ni contrôle technique.</p>
         <ul class="liste">
           @for (m of modelesVehicule; track m.id) {
             <li [class.retire]="!m.actif">
               <div>
-                <strong>{{ m.nom }}</strong>@if (!m.actif) { <small>retiré</small> }
+                <strong>{{ m.nom }}</strong> <small class="genre">{{ libelleGenre(m.genre) }}</small>@if (!m.actif) { <small>retiré</small> }
                 <small>{{ equipageResume(m) }}@if (m.places) { · {{ m.places }} places }
                   @if (m.caracteristiques.length) { · {{ m.caracteristiques.join(', ') }} }</small>
               </div>
+              <small class="inline">@if (m.checklist) { Liste v{{ m.checklist.version }} : {{ m.checklist.points }} point(s) } @else { Pas de liste de vérification }</small>
+              @if (checklistPour === m.id) {
+                <app-checklist-editeur [modele]="m" (ferme)="checklistPour = null" (enregistre)="checklistEnregistree($event)"></app-checklist-editeur>
+              }
               @if (peutGerer) {
                 <div class="actions">
+                  <button type="button" class="btn-secondary sm" (click)="checklistPour = checklistPour === m.id ? null : m.id">Liste de vérification</button>
                   <button type="button" class="btn-secondary sm" (click)="modifierModeleVehicule(m)">Modifier</button>
                   <button type="button" class="btn-link sm" (click)="supprimerModeleVehicule(m)">Retirer</button>
                 </div>
               }
             </li>
           } @empty {
-            <li class="vide">Aucun modèle. Exemple : « VPSP » = 1 conducteur (permis B + PSE1) et 2 équipiers (PSE2).</li>
+            <li class="vide">Aucun modèle. Exemples : « VPSP » = 1 conducteur (permis B + PSE1) et 2 équipiers (PSE2) ;
+              « Valise relais VHF » = 1 opérateur radio.</li>
           }
         </ul>
         @if (peutGerer) {
@@ -268,8 +285,13 @@
       </section>
     } @else {
       <section class="bloc important">
-        <h3>{{ brouillonVehicule.id ? 'Modifier' : 'Nouveau' }} modèle de véhicule</h3>
+        <h3>{{ brouillonVehicule.id ? 'Modifier le' : 'Nouveau' }} modèle</h3>
         <div class="grille-form">
+          <label>C'est
+            <select [(ngModel)]="brouillonVehicule.genre" name="vgenre">
+              @for (g of genres; track g.code) { <option [value]="g.code">{{ g.libelle }} ({{ g.exemple }})</option> }
+            </select>
+          </label>
           <label>Nom <input [(ngModel)]="brouillonVehicule.nom" name="vnom" placeholder="VPSP"></label>
           <label>Places <input type="number" min="1" [(ngModel)]="brouillonVehicule.places" name="vplaces"></label>
           <label class="large">Caractéristiques <input [(ngModel)]="brouillonVehicule.caracteristiques" name="vcar"
@@ -302,15 +324,106 @@
     }
 
     <section class="bloc">
-      <h3><span class="material-icons">garage</span> Le parc</h3>
+      <div class="entete-bloc">
+        <h3><span class="material-icons">garage</span> Le parc</h3>
+        @if (locaux.length) {
+          <label class="filtre-local">Site
+            <select [(ngModel)]="filtreLocal" name="flocal">
+              <option value="">Tous les sites</option>
+              @for (l of locaux; track l.id) { <option [value]="l.id">{{ l.nom }}</option> }
+            </select>
+          </label>
+          @if (filtreLocal) {
+            <button type="button" class="btn-link sm" (click)="etiquetteLocal()" title="Le QR à coller au local : il montre son contenu et ses véhicules">QR du local</button>
+          }
+        }
+        @if (peutGerer && !fiche) {
+          <button type="button" class="btn-primary sm" (click)="nouvelleFiche()">
+            <span class="material-icons">add</span> Ajouter au parc</button>
+        }
+      </div>
+
+      @if (fiche) {
+        <div class="fiche important">
+          <h4>{{ fiche.id ? 'Fiche de ' + fiche.indicatif : 'Ajouter au parc (véhicule, remorque, lot)' }}</h4>
+          <div class="grille-form">
+            <label>Nom d'usage <input [(ngModel)]="fiche.indicatif" name="findic" placeholder="VPSP 2"></label>
+            <label>Modèle (équipage)
+              <select [(ngModel)]="fiche.modele" name="fmod">
+                @for (m of modelesVehicule; track m.id) { @if (m.actif || m.id === fiche.modele) { <option [value]="m.id">{{ m.nom }}</option> } }
+                <option value="__nouveau">+ nouveau modèle…</option>
+              </select>
+            </label>
+            @if (fiche.modele === '__nouveau') {
+              <label>Nom du modèle <input [(ngModel)]="fiche.nouveauModele" name="fnmod" placeholder="VPSP, VTU, VL"></label>
+            }
+            <label>Site (local)
+              <select [(ngModel)]="fiche.base" name="fbase">
+                <option value="">—</option>
+                @for (l of locaux; track l.id) { <option [value]="l.id">{{ l.nom }}</option> }
+                <option value="__nouveau">+ nouveau local…</option>
+              </select>
+            </label>
+            @if (fiche.base === '__nouveau') {
+              <label>Nom du local <input [(ngModel)]="fiche.nouveauLocal" name="fnloc" placeholder="Local de Saint-Étienne"></label>
+            }
+            <label>Immatriculation <input [(ngModel)]="fiche.immatriculation" name="fimm" placeholder="AB-123-CD"></label>
+            <label>Marque <input [(ngModel)]="fiche.marque" name="fmarque" placeholder="Renault"></label>
+            <label>Modèle constructeur <input [(ngModel)]="fiche.modele_constructeur" name="fmc" placeholder="Master"></label>
+            <label>Carburant
+              <select [(ngModel)]="fiche.carburant" name="fcarb">
+                <option value="">—</option>
+                @for (c of carburants; track c.code) { <option [value]="c.code">{{ c.libelle }}</option> }
+              </select>
+            </label>
+            <label>Mise en circulation <input type="date" [(ngModel)]="fiche.date_mise_en_circulation" name="fmec"></label>
+            @if (genreDe(fiche.modele) === 'VEHICULE') {
+              <label>Kilométrage <input type="number" min="0" [(ngModel)]="fiche.kilometrage" name="fkm"></label>
+            }
+            @if (genreDe(fiche.modele) !== 'LOT') {
+              <label>Contrôle technique avant le <input type="date" [(ngModel)]="fiche.echeance_controle_technique" name="fct"></label>
+              <label>Assurance jusqu'au <input type="date" [(ngModel)]="fiche.echeance_assurance" name="fass"></label>
+            }
+            <label class="large">Remarque <input [(ngModel)]="fiche.remarque" name="frem" placeholder="Clés au local, carte carburant dans la boîte à gants"></label>
+          </div>
+          @if (fiche.modele === '__nouveau') {
+            <p class="aide">Le modèle sera créé sans équipage : précisez-le ensuite (« Modifier » dans les modèles) pour que la prévision en tienne compte.</p>
+          }
+          <div class="actions">
+            <button type="button" class="btn-primary" [disabled]="enCours || !fichePrete" (click)="enregistrerFiche()">Enregistrer</button>
+            <button type="button" class="btn-secondary" (click)="fiche = null">Annuler</button>
+          </div>
+        </div>
+      }
+
       <ul class="liste">
-        @for (v of parc; track v.id) {
+        @for (v of parcAffiche; track v.id) {
           <li class="vehicule-ligne" [class.retire]="!v.actif">
-            <div>
+            <div class="vehicule-corps">
               <strong>{{ v.indicatif }}</strong> <small class="inline">{{ v.modele_nom }}
-                @if (v.immatriculation) { · {{ v.immatriculation }} }</small>
+                @if (v.marque || v.modele_constructeur) { · {{ v.marque }} {{ v.modele_constructeur }} }
+                @if (v.immatriculation) { · {{ v.immatriculation }} }
+                @if (v.carburant) { · {{ libelleCarburant(v.carburant) }} }
+                @if (v.kilometrage !== null) { · {{ v.kilometrage | number }} km }</small>
               <span class="etat" [attr.data-etat]="v.etat.code">{{ v.etat.libelle }}
                 @if (v.etat.jusqu_au) { jusqu'au {{ v.etat.jusqu_au | date:'dd/MM HH:mm' }} }</span>
+              <small>
+                @if (v.base_nom) { {{ v.base_nom }} · }
+                @if (v.dernier_controle) { Contrôlé le {{ v.dernier_controle.date | date:'dd/MM HH:mm' }} par {{ v.dernier_controle.signe_nom }}
+                  ({{ v.dernier_controle.conforme ? 'conforme' : 'anomalies' }}) } @else { Jamais contrôlé }
+              </small>
+              @if (v.anomalies_ouvertes.total) {
+                <small class="alerte" [attr.data-niveau]="v.anomalies_ouvertes.bloquantes ? 'depasse' : 'proche'"><span class="material-icons">build</span>
+                  {{ v.anomalies_ouvertes.total }} anomalie(s) ouverte(s)@if (v.anomalies_ouvertes.bloquantes) { dont {{ v.anomalies_ouvertes.bloquantes }} bloquante(s) }</small>
+              }
+              @if (v.entretien === 'du' || v.entretien === 'proche') {
+                <small class="alerte" [attr.data-niveau]="v.entretien === 'du' ? 'depasse' : 'proche'"><span class="material-icons">event</span>
+                  {{ v.entretien === 'du' ? 'Entretien dû' : 'Entretien à prévoir' }}</small>
+              }
+              @for (a of v.alertes; track a.texte) {
+                <small class="alerte" [attr.data-niveau]="a.niveau"><span class="material-icons">warning</span> {{ a.texte }}</small>
+              }
+              @if (v.remarque) { <small>{{ v.remarque }}</small> }
               @for (i of v.indisponibilites; track i.id) {
                 <small>{{ i.motif_libelle }} : {{ i.debut | date:'dd/MM HH:mm' }} →
                   {{ i.fin ? (i.fin | date:'dd/MM HH:mm') : 'jusqu\'à nouvel ordre' }}
@@ -333,32 +446,112 @@
                   <button type="button" class="btn-primary sm" [disabled]="!indispo.debut" (click)="enregistrerIndispo(v)">Enregistrer</button>
                 </div>
               }
+
+              @if (suiviPour === v.id) {
+                <app-suivi-vehicule [vehicule]="v" [peutGerer]="peutGerer" [locaux]="locaux" (change)="suiviChange($event)"></app-suivi-vehicule>
+              }
+              @if (materielPour === v.id) {
+                <div class="materiel">
+                  <h4><span class="material-icons">inventory_2</span> Matériel à bord</h4>
+                  <p class="aide">Une radio, un DSA, une bouteille d'oxygène suivis à l'unité :
+                    <a routerLink="/admin/stocks" [queryParams]="{ onglet: 'appareils' }">déclarez-les</a> en les rangeant dans {{ v.indicatif }}.</p>
+                  @if (!materiel) {
+                    <p class="aide">Chargement…</p>
+                  } @else {
+                    @if (!materiel.lignes.length) {
+                      <p class="vide">Rien à bord pour l'instant.</p>
+                    } @else {
+                      <table class="table-materiel">
+                        <thead><tr><th>Matériel</th><th class="nb">Quantité</th><th>Lots, péremption</th>@if (peutGerer) {<th></th>}</tr></thead>
+                        <tbody>
+                          @for (l of materiel.lignes; track l.article) {
+                            <tr>
+                              <td>{{ l.designation }}</td>
+                              <td class="nb">{{ l.quantite }} {{ l.unite }}</td>
+                              <td>
+                                @for (lot of l.lots; track $index) {
+                                  <small>{{ lot.lot || 'sans lot' }}@if (lot.date_peremption) { · {{ lot.date_peremption | date:'dd/MM/yyyy' }} } : {{ lot.quantite }}</small>
+                                }
+                                @if (l.perime !== '0') { <small class="alerte" data-niveau="depasse">{{ l.perime }} périmé(s)</small> }
+                                @if (l.bientot_perime !== '0') { <small class="alerte" data-niveau="proche">{{ l.bientot_perime }} bientôt périmé(s)</small> }
+                              </td>
+                              @if (peutGerer) {
+                                <td><button type="button" class="btn-link sm" (click)="ouvrirDechargement(l.article)">Décharger</button></td>
+                              }
+                            </tr>
+                            @if (dechargement?.article === l.article && dechargement) {
+                              <tr class="sous-form"><td colspan="4">
+                                <div class="grille-form">
+                                  <label>Quantité <input type="number" min="1" [(ngModel)]="dechargement.quantite" name="dq"></label>
+                                  <label>Où va-t-il ?
+                                    <select [(ngModel)]="dechargement.vers" name="dvers">
+                                      <option value="">Il sort du stock (consommé, perdu, hors d'usage)</option>
+                                      @for (d of materiel.depots; track d.id) { <option [value]="d.id">Retour : {{ d.nom }}</option> }
+                                    </select>
+                                  </label>
+                                  @if (!dechargement.vers) {
+                                    <label>Motif <input [(ngModel)]="dechargement.motif" name="dmotif" placeholder="Utilisé en intervention"></label>
+                                  }
+                                  <button type="button" class="btn-primary sm"
+                                          [disabled]="enCours || !(+dechargement.quantite > 0) || (!dechargement.vers && !dechargement.motif.trim())"
+                                          (click)="decharger(v)">Décharger</button>
+                                </div>
+                              </td></tr>
+                            }
+                          }
+                        </tbody>
+                      </table>
+                    }
+                    @if (peutGerer) {
+                      <div class="grille-form ajout">
+                        <label>Matériel
+                          <select [(ngModel)]="chargement.article" name="cart">
+                            <option value="">— choisir —</option>
+                            @for (a of materiel.articles; track a.id) { <option [value]="a.id">{{ a.designation }} ({{ a.unite }})</option> }
+                            <option value="__nouveau">+ nouveau matériel…</option>
+                          </select>
+                        </label>
+                        @if (chargement.article === '__nouveau') {
+                          <label>Désignation <input [(ngModel)]="chargement.designation" name="cdes" placeholder="Trousse de secours"></label>
+                          <label>Unité <input [(ngModel)]="chargement.unite" name="cun"></label>
+                          <label>Catégorie
+                            <select [(ngModel)]="chargement.categorie" name="ccat">
+                              <option value="">—</option>
+                              @for (c of materiel.categories; track c.code) { <option [value]="c.code">{{ c.libelle }}</option> }
+                            </select>
+                          </label>
+                        }
+                        <label>Quantité <input type="number" min="1" [(ngModel)]="chargement.quantite" name="cq"></label>
+                        <label>Provenance
+                          <select [(ngModel)]="chargement.depuis" name="cdep">
+                            <option value="">Nouvelle entrée en stock (achat, don)</option>
+                            @for (d of materiel.depots; track d.id) { <option [value]="d.id">Pris dans : {{ d.nom }}</option> }
+                          </select>
+                        </label>
+                        <label>Lot <input [(ngModel)]="chargement.lot" name="clot"></label>
+                        <label>Péremption <input type="date" [(ngModel)]="chargement.date_peremption" name="cper"></label>
+                        <button type="button" class="btn-primary sm" [disabled]="enCours || !chargementPret" (click)="chargerMateriel(v)">Charger</button>
+                      </div>
+                    }
+                  }
+                </div>
+              }
             </div>
-            @if (peutGerer && v.actif) {
-              <div class="actions">
+            <div class="actions">
+              <button type="button" class="btn-primary sm" (click)="suiviPour = suiviPour === v.id ? null : v.id">Contrôles et entretien</button>
+              <button type="button" class="btn-secondary sm" (click)="basculerMateriel(v)">
+                Matériel @if (v.materiel_a_bord) { ({{ v.materiel_a_bord }}) }</button>
+              @if (peutGerer && v.actif) {
+                <button type="button" class="btn-secondary sm" (click)="modifierFiche(v)">Fiche</button>
                 <button type="button" class="btn-secondary sm" (click)="ouvrirIndispo(v)">Indisponibilité</button>
                 <button type="button" class="btn-link sm" (click)="retirerVehicule(v)">Retirer</button>
-              </div>
-            }
+              }
+            </div>
           </li>
         } @empty {
-          <li class="vide">Aucun véhicule au parc.</li>
+          <li class="vide">Aucun véhicule au parc.@if (peutGerer) { Ajoutez-en un avec « Nouveau véhicule ». }</li>
         }
       </ul>
-      @if (peutGerer && modelesVehicule.length) {
-        <div class="grille-form ajout">
-          <label>Modèle
-            <select [(ngModel)]="nouveauVehicule.modele" name="nvmod">
-              <option value="">— choisir —</option>
-              @for (m of modelesVehicule; track m.id) { @if (m.actif) { <option [value]="m.id">{{ m.nom }}</option> } }
-            </select>
-          </label>
-          <label>Indicatif <input [(ngModel)]="nouveauVehicule.indicatif" name="nvind" placeholder="VPSP 2"></label>
-          <label>Immatriculation <input [(ngModel)]="nouveauVehicule.immatriculation" name="nvimm"></label>
-          <button type="button" class="btn-primary sm" [disabled]="enCours || !nouveauVehicule.modele || !nouveauVehicule.indicatif.trim()"
-                  (click)="ajouterVehicule()">Ajouter au parc</button>
-        </div>
-      }
     </section>
   }
 </div>

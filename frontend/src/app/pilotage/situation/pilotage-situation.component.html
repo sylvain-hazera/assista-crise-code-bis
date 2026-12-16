@@ -9,6 +9,10 @@
         @else { Chargement de la situation… }
       </p>
     </div>
+    <button type="button" class="bascule" [class.actif]="mural()" [attr.aria-pressed]="mural()" (click)="basculerMural()">
+      <span class="material-icons" aria-hidden="true">{{ mural() ? 'fullscreen_exit' : 'tv' }}</span>
+      {{ mural() ? 'Quitter l\'écran mural' : 'Écran mural' }}
+    </button>
     <button type="button" class="bascule" [class.actif]="ecranAllume()" [attr.aria-pressed]="ecranAllume()" (click)="basculerEcran()">
       <span class="material-icons" aria-hidden="true">{{ ecranAllume() ? 'light_mode' : 'brightness_low' }}</span>
       {{ ecranAllume() ? 'Écran maintenu allumé' : 'Garder l\'écran allumé' }}
@@ -151,7 +155,9 @@
 
     <section class="bloc main-courante">
       <h2>Main courante</h2>
-      <app-saisie-main-courante [enCours]="ecriture()" (envoyer)="ecrire($event)"></app-saisie-main-courante>
+      @if (!mural()) {
+        <app-saisie-main-courante [enCours]="ecriture()" (envoyer)="ecrire($event)"></app-saisie-main-courante>
+      }
       @if (!journal().length) {
         <p class="discret">{{ chargement() ? 'Chargement…' : 'Aucune entrée pour cette crise.' }}</p>
       }

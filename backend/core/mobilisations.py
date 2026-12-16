@@ -234,18 +234,109 @@ def _modifiable(mobilisation):
         raise RefusMobilisation("La mobilisation est déjà engagée ou close : sa composition ne change plus.")
 
 
-def ajouter_equipe(mobilisation, equipe, chef=None):
-    """Une équipe de l'association rejoint la mobilisation ; `chef` en devient le chef."""
+def _deja_en_mission(mobilisation, utilisateurs, sauf=None):
+    """Les personnes déjà dans une autre équipe de mission de la mobilisation."""
+    from .models import User
+    autres = mobilisation.equipes.all()
+    if sauf is not None:
+        autres = autres.exclude(pk=sauf.pk)
+    pris = set(User.objects.filter(teams__in=autres, pk__in=[u.pk for u in utilisateurs]).values_list("pk", flat=True))
+    return [u for u in utilisateurs if u.pk in pris]
+
+
+def _noms(utilisateurs) -> str:
+    return ", ".join(f"{u.first_name} {u.last_name}".strip() or u.email for u in utilisateurs)
+
+
+@transaction.atomic
+def composer_equipe(mobilisation, *, nom, membres, chef=None, depuis=None, nature="TERRAIN"):
+    """Une équipe de mission (16/12/2026) : composée pour cette mobilisation, sans toucher aux
+    équipes permanentes de l'association. `depuis` : l'équipe permanente dont on est parti
+    (nom et couleur par défaut) ; ses membres ont été proposés, le bureau a ajusté la liste.
+
+    Une personne n'est que dans une équipe de mission par mobilisation."""
+    from .models import ContactInstitution, NatureEquipeMission, Team
     _modifiable(mobilisation)
+    if nature not in NatureEquipeMission.values:
+        raise RefusMobilisation("Terrain ou poste de commandement ?")
+    nom = (nom or (depuis.name if depuis else "")).strip()
+    if not nom:
+        raise RefusMobilisation("Nommez l'équipe.")
+    membres = list({u.pk: u for u in membres}.values())
+    if chef is not None and chef.pk not in {u.pk for u in membres}:
+        membres.append(chef)
+    if not membres:
+        raise RefusMobilisation("Choisissez au moins une personne.")
+    actifs = set(ContactInstitution.objects.filter(institution=mobilisation.institution, actif=True,
+                                                   utilisateur__in=membres).values_list("utilisateur_id", flat=True))
+    hors = [u for u in membres if u.pk not in actifs]
+    if hors:
+        raise RefusMobilisation(f"Pas membres de l'association : {_noms(hors)}.")
+    pris = _deja_en_mission(mobilisation, membres)
+    if pris:
+        raise RefusMobilisation(f"Déjà dans une autre équipe de cette mobilisation : {_noms(pris)}.")
+    equipe = Team.objects.create(
+        name=nom[:100], institution=mobilisation.institution, mobilisation=mobilisation, leader=chef, nature_mission=nature,
+        color=depuis.color if depuis else "#3b82f6",
+        description=f"Équipe de mission — {mobilisation.crise.name}"[:500],
+        environment=mobilisation.environment,
+    )
+    equipe.members.set(membres)
+    if depuis is not None:
+        equipe.competences.set(depuis.competences.all())
+    mobilisation.equipes.add(equipe)
+    _synchroniser_implication(mobilisation)
+    return equipe
+
+
+def ajouter_equipe(mobilisation, equipe, chef=None):
+    """Une équipe de l'association part en mission ; `chef` en devient le chef.
+
+    Une équipe permanente ne part pas telle quelle : on en fait une équipe de mission (mêmes
+    membres), et c'est elle qui est rendue. L'équipe permanente ne change pas."""
     if mobilisation.institution_id not in (equipe.institution_id, equipe.institution_delegataire_id):
         raise RefusMobilisation("Seules les équipes de l'association peuvent être mobilisées.")
+    if equipe.mobilisation_id != mobilisation.id:
+        if equipe.mobilisation_id is not None:
+            raise RefusMobilisation("Cette équipe a été composée pour une autre mobilisation.")
+        return composer_equipe(mobilisation, nom=equipe.name, membres=list(equipe.members.all()), chef=chef,
+                               depuis=equipe)
+    _modifiable(mobilisation)
     if chef is not None:
         if not equipe.members.filter(pk=chef.pk).exists():
+            pris = _deja_en_mission(mobilisation, [chef], sauf=equipe)
+            if pris:
+                raise RefusMobilisation(f"Déjà dans une autre équipe de cette mobilisation : {_noms(pris)}.")
             equipe.members.add(chef)
         equipe.leader = chef
         equipe.save(update_fields=["leader"])
     mobilisation.equipes.add(equipe)
     _synchroniser_implication(mobilisation)
+    return equipe
+
+
+@transaction.atomic
+def deplacer_membre(mobilisation, utilisateur, vers):
+    """Une personne change d'équipe de mission, même partie (16/12/2026) : le chef d'agrès
+    appelé au PC, un renfort d'une équipe à l'autre. Elle quitte toutes les autres équipes de
+    la mobilisation : une personne, une équipe. Son ordre de départ (la crise) ne change pas."""
+    from .models import StatutMobilisation
+    if mobilisation.statut in (StatutMobilisation.ANNULEE, StatutMobilisation.DEMOBILISEE):
+        raise RefusMobilisation("La mobilisation est close.")
+    if not mobilisation.equipes.filter(pk=vers.pk).exists():
+        raise RefusMobilisation("Choisissez une équipe de la mobilisation.")
+    depart = list(mobilisation.equipes.filter(members=utilisateur).exclude(pk=vers.pk))
+    if not depart and not vers.members.filter(pk=utilisateur.pk).exists():
+        raise RefusMobilisation("Cette personne n'est dans aucune équipe de la mobilisation.")
+    for e in depart:
+        e.members.remove(utilisateur)
+        if e.leader_id == utilisateur.pk:
+            e.leader = None
+            e.save(update_fields=["leader"])
+    vers.members.add(utilisateur)
+    if mobilisation.statut == StatutMobilisation.ENGAGEE:
+        vers.assigned_crises.add(mobilisation.crise)
+    return vers
 
 
 def retirer_equipe(mobilisation, equipe):
@@ -256,7 +347,19 @@ def retirer_equipe(mobilisation, equipe):
             liberer(ligne.reservation)
         ligne.delete()
     mobilisation.equipes.remove(equipe)
+    mobilisation.appareils.filter(equipe=equipe).delete()
+    mobilisation.vehicules.filter(equipe=equipe).delete()
+    if equipe.mobilisation_id == mobilisation.id:
+        equipe.delete()            # jamais partie : elle n'a pas d'histoire à garder
     _synchroniser_implication(mobilisation)
+
+
+def _archiver(equipes):
+    """Une équipe de mission qui a fini : désactivée, gardée pour l'historique."""
+    for e in equipes:
+        if e.mobilisation_id and e.actif:
+            e.actif = False
+            e.save(update_fields=["actif"])
 
 
 def ajouter_materiel(mobilisation, *, article, depot, quantite, equipe=None, auteur=None):
@@ -315,6 +418,66 @@ def ajouter_vehicule(mobilisation, vehicule, equipe):
     _synchroniser_implication(mobilisation)
     membres = list(equipe.members.values_list("id", flat=True))
     return ligne, equipage_manquant(vehicule.modele, membres, mobilisation.environment)
+
+
+# ── Appareils suivis à l'unité (16/12/2026) ─────────────────────────────────────────────────
+
+def appareils_pris():
+    """Les appareils partis et pas encore pointés au retour, toutes mobilisations confondues."""
+    from .models import AppareilMobilise, StatutMobilisation
+    return set(AppareilMobilise.objects.filter(rendu_le__isnull=True).exclude(
+        mobilisation__statut=StatutMobilisation.ANNULEE).values_list("appareil_id", flat=True))
+
+
+def ajouter_appareil(mobilisation, appareil, equipe=None):
+    """Une radio, un DSA, une bouteille : avec UNE équipe de la mobilisation, ou au pool."""
+    from .models import AppareilMobilise, EtatAppareilStock
+    _modifiable(mobilisation)
+    if appareil.institution_id != mobilisation.institution_id:
+        raise RefusMobilisation("Cet appareil n'est pas à l'association.")
+    if appareil.etat != EtatAppareilStock.EN_SERVICE:
+        raise RefusMobilisation(f"{appareil.designation} {appareil.numero} est {appareil.get_etat_display().lower()}.")
+    if equipe is not None and not mobilisation.equipes.filter(pk=equipe.pk).exists():
+        raise RefusMobilisation("Liez l'appareil à une équipe de la mobilisation.")
+    if appareil.id in appareils_pris():
+        raise RefusMobilisation(f"{appareil.designation} {appareil.numero} est déjà parti (ou pas encore pointé au retour).".replace("  ", " "))
+    ligne = AppareilMobilise.objects.create(mobilisation=mobilisation, appareil=appareil, equipe=equipe,
+                                            environment=mobilisation.environment)
+    _synchroniser_implication(mobilisation)
+    return ligne
+
+
+def retirer_appareil(ligne):
+    _modifiable(ligne.mobilisation)
+    mobilisation = ligne.mobilisation
+    ligne.delete()
+    _synchroniser_implication(mobilisation)
+
+
+def pointer_appareil(ligne, retour, par=None):
+    """Au retour : RENDU (en service), HS (en panne, à réparer) ou MANQUANT (le bureau est prévenu)."""
+    from .models import EtatAppareilStock, StatutMobilisation
+    if retour not in ("RENDU", "HS", "MANQUANT"):
+        raise RefusMobilisation("Rendu, hors service ou manquant ?")
+    if ligne.mobilisation.statut not in (StatutMobilisation.ENGAGEE, StatutMobilisation.DEMOBILISEE):
+        raise RefusMobilisation("L'appareil n'est pas encore parti.")
+    if ligne.rendu_le:
+        raise RefusMobilisation("Déjà pointé.")
+    ligne.retour, ligne.rendu_le = retour, timezone.now()
+    ligne.save(update_fields=["retour", "rendu_le"])
+    a = ligne.appareil
+    if retour == "HS" and a.etat != EtatAppareilStock.EN_PANNE:
+        a.etat = EtatAppareilStock.EN_PANNE
+        a.save(update_fields=["etat"])
+    return ligne
+
+
+def appareils(mobilisation) -> list:
+    return [{
+        "id": str(l.id), "appareil": str(l.appareil_id), "designation": l.appareil.designation, "numero": l.appareil.numero,
+        "equipe": str(l.equipe_id) if l.equipe_id else None, "equipe_nom": l.equipe.name if l.equipe_id else None,
+        "retour": l.retour, "rendu_le": l.rendu_le,
+    } for l in mobilisation.appareils.select_related("appareil", "equipe")]
 
 
 def retirer_vehicule(ligne):
@@ -616,8 +779,11 @@ def pool(mobilisations) -> list:
         materiel = list(m.materiel.select_related("article", "equipe", "affecte_equipe", "affecte_point"))
         vehicules_engages = list(m.vehicules.filter(rendu_le__isnull=True).select_related("vehicule__modele"))
         equipes = []
+        appareils_ = list(m.appareils.filter(rendu_le__isnull=True).select_related("appareil"))
         for e in m.equipes.select_related("leader", "equipe_parente", "mission_active").prefetch_related("competences"):
             equipes.append({
+                "nature": e.nature_mission or "TERRAIN",
+                "appareils": [f"{a.appareil.designation} {a.appareil.numero}".strip() for a in appareils_ if a.equipe_id == e.id],
                 "id": str(e.id), "nom": e.name,
                 "chef": (f"{e.leader.first_name} {e.leader.last_name}".strip() if e.leader_id else None),
                 "effectif": e.members.count(),
@@ -685,6 +851,7 @@ def demobiliser(request, mobilisation, equipe=None):
         ligne.save(update_fields=["rendu_le", "affecte_equipe", "affecte_point"])
 
     _liberer_vehicules(mobilisation, equipes)
+    _archiver(equipes)
 
     if equipe is not None:
         mobilisation.equipes.remove(equipe)
@@ -734,3 +901,4 @@ def annuler(mobilisation):
         implication.save(update_fields=["actif"])
     mobilisation.statut = StatutMobilisation.ANNULEE
     mobilisation.save(update_fields=["statut"])
+    _archiver(list(mobilisation.equipes.all()))

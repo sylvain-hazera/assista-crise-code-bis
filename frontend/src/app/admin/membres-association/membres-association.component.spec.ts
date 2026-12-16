@@ -849,4 +849,46 @@ describe('MembresAssociationComponent', () => {
       expect(composant.conflitsPlanning[0].nom).toBe('LIBRE');
     });
   });
+
+  describe('organiser les équipes (16/12/2026)', () => {
+    const equipe = (p: Record<string, unknown>) => ({
+      id: 't1', name: 'Secours', institution: 'a1', equipe_parente: null, member_ids: ['u2', 'u3'],
+      members_info: [{ id: 'u2', nom: 'Anne' }, { id: 'u3', nom: 'Bruno' }], membres_encadrement: ['u2'],
+      competence_ids: [], leader: null, peut_administrer: true, ...p,
+    }) as never;
+
+    it('crée une sous-équipe avec son chef et ses cadres, en un appel', () => {
+      composant.institutionChoisie = 'a1';
+      composant.nouvelleEquipe('t1');
+      const f = composant.formEquipe!;
+      f.nom = 'Binôme 1';
+      composant.basculerMembreForm('u2');
+      composant.basculerMembreForm('u3');
+      f.chef = 'u2';
+      composant.basculerDans(f.cadres, 'u2');
+      composant.basculerMembreForm('u3');          // décoché : ni chef ni cadre
+      composant.enregistrerEquipe();
+      const r = http.expectOne(req => req.url.endsWith('/teams/creer-equipe/'));
+      expect(r.request.body).toEqual(jasmine.objectContaining({
+        institution: 'a1', nom: 'Binôme 1', equipe_parente: 't1', membres: ['u2'], chef: 'u2', cadres: ['u2'],
+      }));
+    });
+
+    it('valider un cadre remplace la liste de l\'encadrement', () => {
+      composant.equipes = [equipe({})];
+      composant.basculerEncadrement(composant.equipes[0], 'u3');
+      const r = http.expectOne(req => req.url.endsWith('/teams/t1/definir-encadrement/'));
+      expect(r.request.body).toEqual({ membres_encadrement: ['u2', 'u3'] });
+      composant.basculerEncadrement(composant.equipes[0], 'u2');
+      const r2 = http.expectOne(req => req.url.endsWith('/teams/t1/definir-encadrement/'));
+      expect(r2.request.body).toEqual({ membres_encadrement: [] });
+    });
+
+    it('une équipe ne se range pas sous elle-même ni sous ses sous-équipes', () => {
+      composant.equipes = [equipe({}), equipe({ id: 't2', name: 'Binôme', equipe_parente: 't1' }),
+                           equipe({ id: 't3', name: 'Logistique' })];
+      expect(composant.parentesPossibles('t1').map(e => e.id)).toEqual(['t3']);
+    });
+  });
 });
+

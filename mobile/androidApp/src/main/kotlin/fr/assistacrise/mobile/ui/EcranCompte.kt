@@ -81,6 +81,7 @@ fun EcranCompte(modele: ModeleApplication, compte: Compte, intervenant: Boolean)
                     Entree("Mes interventions", "Les dossiers confiés à mes équipes", surClic = modele::ouvrirInterventions)
                 }
                 HorizontalDivider()
+                Entree("Véhicules", "Le contrôle avant départ, signer, signaler une anomalie", surClic = modele::ouvrirVehicules)
                 Entree("Mon relevé", "Mes heures et mes kilomètres : compléter, corriger, justifier, valider, signer", surClic = modele::ouvrirReleve)
             }
 

@@ -2219,6 +2219,8 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
                 utilisateur_nom: p.utilisateur_nom,
                 team_noms: (p.team_noms || []).join(', ') || 'Aucune équipe',
                 horodatage: p.horodatage,
+                // Au poste de commandement : une autre couleur que l'équipe restée sur le terrain.
+                au_pc: !!(p as { au_pc?: boolean }).au_pc,
               }
             }))
         };
@@ -2247,7 +2249,7 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
       source: 'team-positions',
       layout: { visibility },
       paint: {
-        'circle-color': '#9c27b0',
+        'circle-color': ['case', ['get', 'au_pc'], '#0f766e', '#9c27b0'],
         'circle-radius': 7,
         'circle-stroke-width': 2,
         'circle-stroke-color': '#fff'

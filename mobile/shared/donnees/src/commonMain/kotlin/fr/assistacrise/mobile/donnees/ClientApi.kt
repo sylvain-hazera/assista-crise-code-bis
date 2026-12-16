@@ -404,6 +404,116 @@ class ClientApi(
             json.decodeFromJsonElement(fr.assistacrise.mobile.domaine.ManifestationAsso.serializer(), it)
         }
 
+    // --- Parc de véhicules : contrôle avant départ (16/12/2026) ----------------------------
+
+    /** Les véhicules de mes associations. */
+    suspend fun vehicules(): Reponse<List<fr.assistacrise.mobile.domaine.VehiculeParc>> =
+        liste("vehicules/", fr.assistacrise.mobile.domaine.VehiculeParc.serializer())
+
+    suspend fun vehicule(id: String): Reponse<fr.assistacrise.mobile.domaine.VehiculeParc> =
+        authentifie(HttpMethod.Get, "vehicules/$id/").transformer {
+            json.decodeFromJsonElement(fr.assistacrise.mobile.domaine.VehiculeParc.serializer(), it)
+        }
+
+    /** La liste de vérification en vigueur, avec ce que le stock croit à bord. */
+    suspend fun formulaireControle(id: String, section: String = ""): Reponse<fr.assistacrise.mobile.domaine.FormulaireControle> =
+        authentifie(HttpMethod.Get, "vehicules/$id/formulaire-controle/" +
+            (if (section.isNotBlank()) "?section=" + section.encodeURLParameter() else "")).transformer {
+            json.decodeFromJsonElement(fr.assistacrise.mobile.domaine.FormulaireControle.serializer(), it)
+        }
+
+    /** Le contrôle signé : les réponses en JSON (`donnees`), une photo par point non conforme. */
+    suspend fun envoyerControle(
+        id: String, reponses: Map<String, fr.assistacrise.mobile.domaine.ReponsePoint>, signeNom: String,
+        kilometrage: Int?, commentaire: String, section: String = "", moment: String = "COURANT",
+    ): Reponse<fr.assistacrise.mobile.domaine.BilanControle> {
+        val donnees = buildJsonObject {
+            put("signe_nom", signeNom)
+            put("section", section)
+            put("moment", moment)
+            if (kilometrage != null) put("kilometrage", kilometrage)
+            put("commentaire", commentaire)
+            put("reponses", kotlinx.serialization.json.buildJsonArray {
+                reponses.forEach { (point, r) ->
+                    add(buildJsonObject {
+                        put("point", point); put("resultat", r.resultat); put("commentaire", r.commentaire)
+                        if (r.quantite != null) put("quantite", r.quantite)
+                        if (r.scelle.isNotBlank()) put("scelle", r.scelle.trim())
+                        if (r.peremption.isNotBlank()) put("peremption", r.peremption.trim())
+                    })
+                }
+            })
+        }
+        return authentifie(HttpMethod.Post, "vehicules/$id/controles/", formulaire = formData {
+            append("donnees", donnees.toString())
+            reponses.forEach { (point, r) ->
+                r.photo?.let {
+                    append("photo_$point", it, Headers.build {
+                        append(HttpHeaders.ContentType, "image/jpeg")
+                        append(HttpHeaders.ContentDisposition, "filename=\"controle.jpg\"")
+                    })
+                }
+            }
+        }).transformer { json.decodeFromJsonElement(fr.assistacrise.mobile.domaine.BilanControle.serializer(), it) }
+    }
+
+    /** Les protocoles d'hygiène du véhicule et leur échéance. */
+    suspend fun hygieneVehicule(id: String): Reponse<fr.assistacrise.mobile.domaine.Hygiene> =
+        authentifie(HttpMethod.Get, "vehicules/$id/hygiene/").transformer {
+            json.decodeFromJsonElement(fr.assistacrise.mobile.domaine.Hygiene.serializer(), it)
+        }
+
+    /** « Désinfection faite », signée. */
+    suspend fun hygieneFaite(id: String, protocole: String, signeNom: String, produits: String): Reponse<fr.assistacrise.mobile.domaine.Hygiene> =
+        authentifie(HttpMethod.Post, "vehicules/$id/hygiene/$protocole/", buildJsonObject {
+            put("signe_nom", signeNom); put("produits", produits)
+        }).transformer { json.decodeFromJsonElement(fr.assistacrise.mobile.domaine.Hygiene.serializer(), it) }
+
+    /** Les bouteilles de gaz médical à bord. */
+    suspend fun bouteilles(id: String): Reponse<fr.assistacrise.mobile.domaine.Bouteilles> =
+        authentifie(HttpMethod.Get, "vehicules/$id/bouteilles/").transformer {
+            json.decodeFromJsonElement(fr.assistacrise.mobile.domaine.Bouteilles.serializer(), it)
+        }
+
+    suspend fun releverPression(id: String, bouteille: String, bar: Int): Reponse<fr.assistacrise.mobile.domaine.Bouteilles> =
+        authentifie(HttpMethod.Post, "vehicules/$id/bouteilles/$bouteille/pression/", buildJsonObject { put("bar", bar) }).transformer {
+            json.decodeFromJsonElement(fr.assistacrise.mobile.domaine.Bouteilles.serializer(), it)
+        }
+
+    /** Une anomalie vue en dehors d'un contrôle ; bloquante, le véhicule ne part plus. */
+    suspend fun signalerAnomalie(id: String, libelle: String, bloquante: Boolean, zone: String = "", photo: ByteArray? = null): Reponse<Unit> =
+        authentifie(HttpMethod.Post, "vehicules/$id/anomalies/", formulaire = formData {
+            append("libelle", libelle)
+            append("gravite", if (bloquante) "BLOQUANTE" else "MINEURE")
+            if (zone.isNotBlank()) append("zone", zone)
+            if (photo != null) append("photo", photo, Headers.build {
+                append(HttpHeaders.ContentType, "image/jpeg")
+                append(HttpHeaders.ContentDisposition, "filename=\"anomalie.jpg\"")
+            })
+        }).sansValeur()
+
+    /** Ce qui manque à bord, et ce que le local du véhicule peut fournir. */
+    suspend fun rearmement(id: String): Reponse<fr.assistacrise.mobile.domaine.Rearmement> =
+        authentifie(HttpMethod.Get, "vehicules/$id/rearmement/").transformer {
+            json.decodeFromJsonElement(fr.assistacrise.mobile.domaine.Rearmement.serializer(), it)
+        }
+
+    /** Remet à bord ce qui manque, depuis le local du véhicule. */
+    suspend fun rearmer(id: String): Reponse<fr.assistacrise.mobile.domaine.BilanRearmement> =
+        authentifie(HttpMethod.Post, "vehicules/$id/rearmement/", buildJsonObject { }).transformer {
+            json.decodeFromJsonElement(fr.assistacrise.mobile.domaine.BilanRearmement.serializer(), it)
+        }
+
+    /** Une ligne du carnet de bord : trajet (compteurs, motif) ou plein (litres, montant). */
+    suspend fun noterAuCarnet(id: String, motif: String, kmDepart: Int?, kmArrivee: Int?, litres: String, montant: String): Reponse<Unit> =
+        authentifie(HttpMethod.Post, "vehicules/$id/carnet/", buildJsonObject {
+            put("motif", motif)
+            if (kmDepart != null) put("km_depart", kmDepart)
+            if (kmArrivee != null) put("km_arrivee", kmArrivee)
+            if (litres.isNotBlank()) put("litres", litres)
+            if (montant.isNotBlank()) put("montant", montant)
+        }).sansValeur()
+
     // --- « Je pars », « je rentre » et relevé kilométrique (28/11/2026) ------------------
 
     /** Où j'en suis : départ en cours, où je peux partir, mes véhicules. */

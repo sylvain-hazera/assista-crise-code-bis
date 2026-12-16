@@ -91,4 +91,35 @@ describe('DispositifsComponent', () => {
   it('résume l\'équipage d\'un modèle de véhicule', () => {
     expect(composant.equipageResume(vpsp)).toBe('Conducteur ×1 (Permis de conduire B), Équipier ×2');
   });
+
+  it('un premier véhicule crée son modèle à la volée, puis la fiche complète', () => {
+    composant.modelesVehicule = [];
+    composant.nouvelleFiche();
+    const f = composant.fiche!;
+    expect(f.modele).toBe('__nouveau');
+    f.nouveauModele = 'VTU';
+    f.indicatif = 'VTU 1';
+    f.marque = 'Renault';
+    f.echeance_controle_technique = '2027-03-01';
+    composant.enregistrerFiche();
+    http.expectOne(r => r.method === 'POST' && r.url.endsWith('/modeles-vehicule/'))
+      .flush({ ...vpsp, id: 'mv2', nom: 'VTU', equipage_detail: [] });
+    const requete = http.expectOne(r => r.method === 'POST' && r.url.endsWith('/vehicules/'));
+    expect(requete.request.body.modele).toBe('mv2');
+    expect(requete.request.body.marque).toBe('Renault');
+    expect(requete.request.body.echeance_controle_technique).toBe('2027-03-01');
+    expect(requete.request.body.date_mise_en_circulation).toBeNull();
+  });
+
+  it('charge du matériel pris dans un dépôt, ou en crée un nouveau', () => {
+    composant.materielPour = 'v1';
+    composant.chargement = { article: '__nouveau', designation: 'Trousse', unite: 'unité', categorie: '', quantite: 2,
+                             depuis: 'dep1', lot: '', date_peremption: '' };
+    const v = { id: 'v1', indicatif: 'VTU 1' } as never;
+    composant.chargerMateriel(v);
+    const requete = http.expectOne(r => r.method === 'POST' && r.url.endsWith('/vehicules/v1/materiel/'));
+    expect(requete.request.body.designation).toBe('Trousse');
+    expect(requete.request.body.depuis).toBe('dep1');
+    expect(requete.request.body.article).toBeUndefined();
+  });
 });

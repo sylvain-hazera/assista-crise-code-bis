@@ -1360,3 +1360,19 @@ tr.a-regler { background: var(--ac-surface-2, #fffbeb); }
   padding: 0 0.1rem;
   color: inherit;
 }
+
+// Organiser les équipes (16/12/2026).
+.form-equipe, .gestion-equipe { display: flex; flex-direction: column; gap: .6rem;
+  h3, h4 { margin: 0; } fieldset { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: .4rem; }
+  legend { font-weight: 600; small { font-weight: 400; } } ul { list-style: none; margin: 0; padding: 0; }
+  li { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .9rem; padding: .3rem 0; border-bottom: 1px solid var(--ac-border); }
+  label { display: inline-flex; align-items: center; gap: .3rem; } }
+.form-equipe { margin: .8rem 0; padding: 1rem; border: 1px solid var(--ac-primary); border-radius: 10px;
+  .composition-form ul { max-height: 18rem; overflow-y: auto; width: 100%; } }
+.form-equipe-grille { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: .6rem;
+  label { flex-direction: column; align-items: stretch; font-weight: 600; } }
+.puce-case { padding: .2rem .6rem; border-radius: 999px; border: 1px solid var(--ac-border);
+  &.cochee { border-color: var(--ac-primary); } }
+.case-membre { min-width: 12rem; }
+.gestion-equipe { margin-top: .7rem; padding-top: .7rem; border-top: 1px solid var(--ac-border); .nom { flex: 1 1 10rem; font-weight: 600; } }
+.form-equipe-actions, .gestion-actions, .ajout-membre { display: flex; gap: .5rem; flex-wrap: wrap; }

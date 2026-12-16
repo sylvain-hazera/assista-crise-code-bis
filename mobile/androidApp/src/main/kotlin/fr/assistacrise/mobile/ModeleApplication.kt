@@ -76,6 +76,8 @@ enum class Ecran {
     NOTIFICATIONS, NOTIFICATION, DISPONIBILITES, FICHE, INTERVENTIONS, DOSSIER,
     SCANNER, VERDICT, MOBILISATIONS, MON_COMPTE, DEGATS, RADIO_AVANCEE, RADIO_CONVERSATION, PREPARER_RADIO,
     MANIFESTATIONS, VEILLE, RELEVE,
+    /** Le parc de véhicules de mes associations et le contrôle avant départ (16/12/2026). */
+    VEHICULES,
     /** Animaux d'élevage (12/12/2026) : signaler, et mes transferts. */
     ANIMAUX,
 }
@@ -2012,6 +2014,211 @@ class ModeleApplication(private val app: Application) : ViewModel() {
         }
     }
 
+    // --- Parc de véhicules : contrôle avant départ (16/12/2026) ------------------------------
+    var vehicules by mutableStateOf<List<fr.assistacrise.mobile.domaine.VehiculeParc>>(emptyList()); private set
+    /** Le véhicule ouvert (par la liste ou par son étiquette QR). */
+    var vehiculeOuvert by mutableStateOf<fr.assistacrise.mobile.domaine.VehiculeParc?>(null); private set
+    /** Le contrôle en cours : la liste, puis mes réponses point par point. */
+    var formulaireControle by mutableStateOf<fr.assistacrise.mobile.domaine.FormulaireControle?>(null); private set
+    var reponsesControle by mutableStateOf<Map<String, fr.assistacrise.mobile.domaine.ReponsePoint>>(emptyMap()); private set
+    var envoiControle by mutableStateOf(false); private set
+    /** Un sac seul (étiquette QR du sac) : son contrôle, et lui seul. */
+    var sectionControle by mutableStateOf(""); private set
+    /** COURANT, DEPART (en renfort) ou RETOUR. */
+    var momentControle by mutableStateOf("COURANT")
+    var hygieneVehicule by mutableStateOf<fr.assistacrise.mobile.domaine.Hygiene?>(null); private set
+    var bouteillesVehicule by mutableStateOf<fr.assistacrise.mobile.domaine.Bouteilles?>(null); private set
+
+    fun ouvrirVehicules() {
+        ecran = Ecran.VEHICULES
+        vehiculeOuvert = null
+        formulaireControle = null
+        chargerEcran {
+            when (val r = app.api.vehicules()) {
+                is Reponse.Ok -> { vehicules = r.valeur.filter { it.actif }; Reponse.Ok(Unit) }
+                is Reponse.Refus -> r
+                is Reponse.Injoignable -> r
+            }
+        }
+    }
+
+    fun ouvrirVehicule(id: String, section: String = "") {
+        ecran = Ecran.VEHICULES
+        formulaireControle = null
+        hygieneVehicule = null
+        bouteillesVehicule = null
+        sectionControle = section
+        chargerEcran {
+            when (val r = app.api.vehicule(id)) {
+                is Reponse.Ok -> { vehiculeOuvert = r.valeur; if (section.isNotBlank()) commencerControle(); Reponse.Ok(Unit) }
+                is Reponse.Refus -> Reponse.Refus(r.code, "Ce véhicule n'est pas dans vos associations.")
+                is Reponse.Injoignable -> r
+            }
+        }
+    }
+
+    fun fermerVehicule() {
+        if (rearmementVehicule != null) { rearmementVehicule = null; return }
+        if (hygieneVehicule != null) { hygieneVehicule = null; return }
+        if (bouteillesVehicule != null) { bouteillesVehicule = null; return }
+        if (formulaireControle != null) { formulaireControle = null; sectionControle = ""; return }
+        if (vehiculeOuvert != null) { vehiculeOuvert = null; if (vehicules.isEmpty()) ouvrirVehicules(); return }
+        aller(Ecran.COMPTE)
+    }
+
+    fun commencerControle() {
+        val v = vehiculeOuvert ?: return
+        viewModelScope.launch {
+            when (val r = app.api.formulaireControle(v.id, sectionControle)) {
+                is Reponse.Ok -> {
+                    formulaireControle = r.valeur
+                    // La quantité à compter part de ce que le stock croit à bord.
+                    reponsesControle = r.valeur.points.associate { p ->
+                        p.id to fr.assistacrise.mobile.domaine.ReponsePoint(
+                            quantite = if (p.type == "QUANTITE") (p.aBord?.toInt() ?: p.quantiteAttendue) else null)
+                    }
+                }
+                is Reponse.Refus -> message = r.message
+                is Reponse.Injoignable -> message = "Pas de réseau : le contrôle demande le serveur."
+            }
+        }
+    }
+
+    fun repondre(point: String, reponse: fr.assistacrise.mobile.domaine.ReponsePoint) {
+        reponsesControle = reponsesControle + (point to reponse.copy(vu = true))
+    }
+
+    fun signerControle(signeNom: String, kilometrage: Int?, commentaire: String) {
+        val v = vehiculeOuvert ?: return
+        val f = formulaireControle ?: return
+        if (envoiControle || reponsesControle.values.any { !it.vu } || signeNom.isBlank()) return
+        envoiControle = true
+        viewModelScope.launch {
+            val ordonnees = f.points.associate { it.id to reponsesControle.getValue(it.id) }
+            val section = sectionControle
+            val moment = if (section.isBlank()) momentControle else "COURANT"
+            when (val r = app.api.envoyerControle(v.id, ordonnees, signeNom.trim(), kilometrage, commentaire, section, moment)) {
+                is Reponse.Ok -> {
+                    formulaireControle = null
+                    sectionControle = ""
+                    momentControle = "COURANT"
+                    message = when {
+                        r.valeur.bloquantes > 0 -> "Contrôle signé : ${r.valeur.anomalies} anomalie(s). Le véhicule ne doit pas partir, le bureau est prévenu."
+                        r.valeur.anomalies > 0 -> "Contrôle signé : ${r.valeur.anomalies} anomalie(s) signalée(s) au bureau."
+                        else -> "Contrôle signé : conforme. Bonne route."
+                    } + (if (r.valeur.recales.isNotEmpty()) " Stock de bord remis à votre comptage : " + r.valeur.recales.joinToString() + "." else "")
+                    ouvrirVehicule(v.id)
+                }
+                is Reponse.Refus -> message = r.message
+                is Reponse.Injoignable -> message = "Pas de réseau : le contrôle n'est pas parti. Réessayez dès que vous captez."
+            }
+            envoiControle = false
+        }
+    }
+
+    /** Le réarmement ouvert : ce qui manque à bord. */
+    var rearmementVehicule by mutableStateOf<fr.assistacrise.mobile.domaine.Rearmement?>(null); private set
+
+    fun ouvrirRearmement() {
+        val v = vehiculeOuvert ?: return
+        viewModelScope.launch {
+            when (val r = app.api.rearmement(v.id)) {
+                is Reponse.Ok -> rearmementVehicule = r.valeur
+                is Reponse.Refus -> message = r.message
+                is Reponse.Injoignable -> message = "Pas de réseau : le réarmement demande le serveur."
+            }
+        }
+    }
+
+    fun fermerRearmement() { rearmementVehicule = null }
+
+    fun rearmerVehicule() {
+        val v = vehiculeOuvert ?: return
+        viewModelScope.launch {
+            when (val r = app.api.rearmer(v.id)) {
+                is Reponse.Ok -> {
+                    rearmementVehicule = null
+                    message = "Réarmé : ${r.valeur.transfere.size} article(s) remis à bord." +
+                        (if (r.valeur.restant.isNotEmpty()) " Manque encore : " + r.valeur.restant.joinToString { "${it.quantite ?: it.manque} ${it.designation}" } + "." else "") +
+                        (if (r.valeur.retire.isNotEmpty()) " Retiré car périmé : " + r.valeur.retire.joinToString { "${it.quantite.toInt()} ${it.designation}" } + "." else "")
+                }
+                is Reponse.Refus -> message = r.message
+                is Reponse.Injoignable -> message = "Pas de réseau : rien n'a été transféré."
+            }
+        }
+    }
+
+    fun noterAuCarnet(motif: String, kmDepart: Int?, kmArrivee: Int?, litres: String, montant: String) {
+        val v = vehiculeOuvert ?: return
+        viewModelScope.launch {
+            when (val r = app.api.noterAuCarnet(v.id, motif.trim(), kmDepart, kmArrivee, litres.trim(), montant.trim())) {
+                is Reponse.Ok -> { message = "Noté au carnet de bord."; ouvrirVehicule(v.id) }
+                is Reponse.Refus -> message = r.message
+                is Reponse.Injoignable -> message = "Pas de réseau : la ligne n'est pas partie."
+            }
+        }
+    }
+
+    fun ouvrirHygiene() {
+        val v = vehiculeOuvert ?: return
+        viewModelScope.launch {
+            when (val r = app.api.hygieneVehicule(v.id)) {
+                is Reponse.Ok -> hygieneVehicule = r.valeur
+                is Reponse.Refus -> message = r.message
+                is Reponse.Injoignable -> message = "Pas de réseau : l'hygiène demande le serveur."
+            }
+        }
+    }
+
+    fun hygieneFaite(protocole: String, produits: String) {
+        val v = vehiculeOuvert ?: return
+        val signe = hygieneVehicule?.signeNom?.ifBlank { null } ?: compte.value?.let { "${it.prenom} ${it.nom}".trim() } ?: "Signé"
+        viewModelScope.launch {
+            when (val r = app.api.hygieneFaite(v.id, protocole, signe, produits.trim())) {
+                is Reponse.Ok -> { hygieneVehicule = null; message = "Désinfection signée." }
+                is Reponse.Refus -> message = r.message
+                is Reponse.Injoignable -> message = "Pas de réseau : la signature n'est pas partie."
+            }
+        }
+    }
+
+    fun ouvrirBouteilles() {
+        val v = vehiculeOuvert ?: return
+        viewModelScope.launch {
+            when (val r = app.api.bouteilles(v.id)) {
+                is Reponse.Ok -> bouteillesVehicule = r.valeur
+                is Reponse.Refus -> message = r.message
+                is Reponse.Injoignable -> message = "Pas de réseau : les bouteilles demandent le serveur."
+            }
+        }
+    }
+
+    fun releverPression(bouteille: String, bar: Int) {
+        val v = vehiculeOuvert ?: return
+        viewModelScope.launch {
+            when (val r = app.api.releverPression(v.id, bouteille, bar)) {
+                is Reponse.Ok -> {
+                    bouteillesVehicule = r.valeur
+                    message = if (r.valeur.aBord.firstOrNull { it.id == bouteille }?.basse == true)
+                        "Pression basse : échangez la bouteille au local." else "Pression notée."
+                }
+                is Reponse.Refus -> message = r.message
+                is Reponse.Injoignable -> message = "Pas de réseau : le relevé n'est pas parti."
+            }
+        }
+    }
+
+    fun signalerAnomalieVehicule(libelle: String, bloquante: Boolean, zone: String = "", photo: ByteArray? = null) {
+        val v = vehiculeOuvert ?: return
+        viewModelScope.launch {
+            when (val r = app.api.signalerAnomalie(v.id, libelle.trim(), bloquante, zone, photo)) {
+                is Reponse.Ok -> { message = "Anomalie signalée au bureau."; ouvrirVehicule(v.id) }
+                is Reponse.Refus -> message = r.message
+                is Reponse.Injoignable -> message = "Pas de réseau : l'anomalie n'est pas partie."
+            }
+        }
+    }
+
     // --- QR codes de mobilisation ------------------------------------------------------------
 
     /** Ouvert depuis l'écran de connexion aussi : lire un QR code ne demande pas de compte. */
@@ -2041,6 +2248,13 @@ class ModeleApplication(private val app: Application) : ViewModel() {
             lienRadioEnAttente = texte.trim()
             erreurScanner = null
             ecran = Ecran.RADIO_AVANCEE
+            return
+        }
+        // L'étiquette QR d'un véhicule (16/12/2026) : son contrôle avant départ.
+        fr.assistacrise.mobile.domaine.vehiculeDepuisQr(texte)?.let {
+            erreurScanner = null
+            if (compte.value == null) { erreurScanner = "Connectez-vous pour contrôler ce véhicule."; return }
+            ouvrirVehicule(it, fr.assistacrise.mobile.domaine.sectionDepuisQr(texte))
             return
         }
         val jeton = jetonDeMobilisation(texte)

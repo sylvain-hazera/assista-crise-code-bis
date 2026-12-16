@@ -1,4 +1,4 @@
-import { Component, OnDestroy, OnInit, ViewChild, computed, effect, inject, signal } from '@angular/core';
+import { Component, ElementRef, HostBinding, OnDestroy, OnInit, ViewChild, computed, effect, inject, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
@@ -58,6 +58,11 @@ export class PilotageSituationComponent implements OnInit, OnDestroy {
   readonly misAJourLe = signal<Date | null>(null);
   readonly ecranAllume = signal(false);
   readonly ecriture = signal(false);
+  /** L'écran mural (16/12/2026, d'après StockPulse) : la situation en plein écran, en lecture
+   * seule, sur une télévision ou un iPad posé dans la salle de crise. */
+  readonly mural = signal(false);
+  private hote = inject(ElementRef<HTMLElement>);
+  @HostBinding('class.mural') get estMural(): boolean { return this.mural(); }
   readonly dureeDepuis = dureeDepuis;
 
   readonly prioritaires = computed(() => {
@@ -150,6 +155,21 @@ export class PilotageSituationComponent implements OnInit, OnDestroy {
         this.erreur.set('L\'entrée n\'a pas été enregistrée dans la main courante. Réessayez.');
       },
     });
+  }
+
+  async basculerMural(): Promise<void> {
+    if (this.mural()) {
+      this.mural.set(false);
+      if (document.fullscreenElement) { await document.exitFullscreen().catch(() => {}); }
+      return;
+    }
+    this.mural.set(true);
+    if (!this.verrou) { await this.allumer(); }
+    const element = this.hote.nativeElement as HTMLElement;
+    await element.requestFullscreen?.().catch(() => {});
+    // Sortir du plein écran (touche Échap) quitte aussi l'écran mural.
+    const sortie = () => { if (!document.fullscreenElement) { this.mural.set(false); document.removeEventListener('fullscreenchange', sortie); } };
+    document.addEventListener('fullscreenchange', sortie);
   }
 
   /** « Garder l'écran allumé » : un iPad posé sur la table du PC de crise ne doit pas s'éteindre. */

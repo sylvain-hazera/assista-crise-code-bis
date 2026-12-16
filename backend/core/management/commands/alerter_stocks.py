@@ -1,4 +1,5 @@
 from django.core.management.base import BaseCommand
+from django.db.models import Q
 
 from core import alertes_stock
 from core.models import DepotStock, Environment, Institution
@@ -17,9 +18,17 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         # Jamais la zone de démonstration : ses stocks sont factices, ses courriels seraient du bruit.
-        institutions = Institution.objects.filter(pk__in=DepotStock.objects.filter(environment=Environment.PROD).values("institution_id"))
+        # Et celles qui n'ont qu'un parc de véhicules (16/12/2026) : papiers, entretiens, anomalies.
+        from core.models import Vehicule
+        institutions = Institution.objects.filter(
+            Q(pk__in=DepotStock.objects.filter(environment=Environment.PROD).values("institution_id"))
+            | Q(pk__in=Vehicule.objects.filter(environment=Environment.PROD, actif=True).values("institution_id")))
         envoyes = 0
         for institution in institutions:
+            if not options["dry_run"]:
+                # Sous le seuil : la commande est préparée (brouillon), jamais envoyée seule.
+                from core.stocks_echanges import preparer_reappro
+                preparer_reappro(institution, Environment.PROD)
             bilan = alertes_stock.envoyer(institution, Environment.PROD, forcer=options["forcer"], simuler=options["dry_run"])
             if bilan["envoye"] or (options["dry_run"] and bilan["destinataires"]):
                 envoyes += 1

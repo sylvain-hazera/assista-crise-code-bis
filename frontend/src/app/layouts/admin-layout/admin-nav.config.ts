@@ -17,6 +17,7 @@ export type GroupeNavId = 'permanent' | 'mon-activite' | 'crise' | 'post-critiqu
  * - `revue-droits` : champ serveur `acces_revue_droits` (bureau, contact principal, responsable) ;
  * - `campagnes` : champ serveur `acces_campagnes` (qui peut mener une campagne) ;
  * - `manifestations` : champ serveur `acces_manifestations` (membre ou bureau d'une association) ;
+ * - `institutionnel-ou-bureau` : rôle effectif institutionnel, ou bureau d'une association ;
  * - `benevolat` : champ serveur `acces_benevolat` (bureau d'une association) ;
  * - `radio` : champ serveur `acces_radio` (nœud personnel, passerelle de l'institution, ou
  *   droit accordé — voir backend/core/acces_radio.py). L'entrée « Accueil radio » reste en
@@ -24,7 +25,7 @@ export type GroupeNavId = 'permanent' | 'mon-activite' | 'crise' | 'post-critiqu
 export type VisibiliteNav =
   'institutionnel' | 'tous' | 'sysadmin' | 'admin-plateforme' | 'validation-comptes' | 'autorite-locale'
   | 'registre-vulnerables' | 'membres-association' | 'revue-droits' | 'campagnes' | 'radio'
-  | 'manifestations' | 'benevolat';
+  | 'manifestations' | 'benevolat' | 'institutionnel-ou-bureau';
 
 /** Second niveau de replis, à l'intérieur d'un cadre. N'existe que là où un même cadre
  * contient deux familles d'écrans qui ne se mélangent jamais : MeshCore et Meshtastic sont
@@ -221,7 +222,8 @@ export const NAV_ITEMS: NavItem[] = [
   // Préparer › Moyens
   { icon: 'speaker_phone', label: 'Alerte de la population', route: '/admin/pcs-alerte', groupe: 'preparation', sousGroupe: 'prep-moyens' },
   // Stock permanent de l'institution (core/stocks.py).
-  { icon: 'warehouse', label: 'Stocks', route: '/admin/stocks', groupe: 'preparation', sousGroupe: 'prep-moyens' },
+  // Ouvert aussi au bureau d'une association (16/12/2026) : son matériel, ses radios, ses bouteilles.
+  { icon: 'warehouse', label: 'Stocks', route: '/admin/stocks', groupe: 'preparation', sousGroupe: 'prep-moyens', visibilite: 'institutionnel-ou-bureau' },
   // Catalogues : ramenés près des stocks (ils étaient en Administration).
   { icon: 'inventory_2', label: 'Matériel', route: '/admin/materiel', groupe: 'preparation', sousGroupe: 'prep-moyens' },
   { icon: 'playlist_add_check', label: 'Besoins', route: '/admin/besoins', groupe: 'preparation', sousGroupe: 'prep-moyens' },

@@ -18,8 +18,39 @@ from .models import (
     Mission, MouvementStock, PointOperationnel, PretMateriel, SensPret, StatutCommandeStock, StatutPret, Team, TiersStock,
     TypeMouvementStock,
 )
-from .perimetre_admin import institution_regardee, institutions_visibles
-from .permissions import INSTITUTIONAL_TYPES, IsInstitutionalActor, _peut_gerer_stock_point, get_active_environment, get_effective_role
+from .perimetre_admin import institution_regardee as _institution_regardee, institutions_visibles as _institutions_visibles
+from .permissions import INSTITUTIONAL_TYPES, IsInstitutionalActor, IsInstitutionalActorOrBureau, _peut_gerer_stock_point, get_active_environment, get_effective_role
+
+
+def _bureau_seul(request) -> bool:
+    """Un membre du bureau d'une association sans compte institutionnel (16/12/2026) : il tient
+    le stock de SES associations (bureau), et de rien d'autre."""
+    from .permissions import est_bureau_association
+    return get_effective_role(request) not in INSTITUTIONAL_TYPES and est_bureau_association(request.user)
+
+
+def _associations_du_bureau(request) -> list:
+    from .institution_attachment import filtre_associatif
+    from .models import ContactInstitution
+    return list(ContactInstitution.objects.filter(
+        filtre_associatif(), utilisateur=request.user, actif=True, membre_bureau=True, institution__actif=True,
+    ).values_list("institution_id", flat=True))
+
+
+def institution_regardee(request):
+    if _bureau_seul(request):
+        ids = _associations_du_bureau(request)
+        propre = getattr(request.user, "institution_id", None)
+        choisie = propre if propre in ids else (ids[0] if ids else None)
+        from .models import Institution
+        return Institution.objects.filter(pk=choisie).first() if choisie else None
+    return _institution_regardee(request)
+
+
+def institutions_visibles(request):
+    if _bureau_seul(request):
+        return _associations_du_bureau(request)
+    return _institutions_visibles(request)
 
 
 def _du_perimetre(request, queryset, champ="institution_id"):
@@ -87,7 +118,7 @@ class MouvementStockSerializer(serializers.ModelSerializer):
 
 
 class _StockViewSet(viewsets.ModelViewSet):
-    permission_classes = [IsInstitutionalActor]
+    permission_classes = [IsInstitutionalActorOrBureau]
 
     def get_queryset(self):
         return _du_perimetre(self.request, super().get_queryset())
@@ -167,7 +198,7 @@ class MouvementStockViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mi
     queryset = MouvementStock.objects.select_related("article", "depot", "crise", "mission", "equipe", "auteur").order_by(
         "-date_mouvement", "-date_creation")
     serializer_class = MouvementStockSerializer
-    permission_classes = [IsInstitutionalActor]
+    permission_classes = [IsInstitutionalActorOrBureau]
     filterset_fields = ["article", "depot", "type", "crise", "mission", "equipe"]
 
     def get_queryset(self):
@@ -239,7 +270,7 @@ class MouvementStockViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mi
 class EtatStockView(APIView):
     """GET /api/stocks/etat/[?depot=] -- l'état du stock de mon institution, et ses alertes.
     `?format_fichier=csv` : le même état, pour un tableur."""
-    permission_classes = [IsInstitutionalActor]
+    permission_classes = [IsInstitutionalActorOrBureau]
 
     def get(self, request):
         institution = _institution_ou_refus(request)
@@ -283,7 +314,7 @@ class InventaireStockView(APIView):
     """`/api/stocks/inventaire/` -- GET ?depot= : les lignes à compter dans un dépôt (ce que dit la
     feuille) ; POST {depot, comptes: [{article, quantite[, lot, date_peremption]}]} : ce qu'on a
     compté, saisi d'un bloc. Une ligne laissée vide n'est ni comptée ni corrigée."""
-    permission_classes = [IsInstitutionalActor]
+    permission_classes = [IsInstitutionalActorOrBureau]
 
     def _depot(self, request, identifiant):
         depot = _du_perimetre(request, DepotStock.objects.all()).filter(pk=identifiant).first() if identifiant else None
@@ -319,7 +350,7 @@ class InventaireStockView(APIView):
 class ImportStockView(APIView):
     """POST /api/stocks/import/ (fichier CSV[, depot, simuler]) -- reprend un export Dolibarr ou
     un tableur. `simuler=1` dit ce qui serait fait sans rien écrire."""
-    permission_classes = [IsInstitutionalActor]
+    permission_classes = [IsInstitutionalActorOrBureau]
     TAILLE_MAX = 5 * 1024 * 1024
 
     def post(self, request):
@@ -759,7 +790,8 @@ class PretMaterielViewSet(_StockViewSet):
         date_retour = stocks._date(request.data.get("date_retour")) if request.data.get("date_retour") else None
         try:
             stocks_echanges.rendre(pret, etat_retour=request.data.get("etat_retour"), constat_retour=request.data.get("constat_retour") or "",
-                                   quantite_rendue=request.data.get("quantite_rendue"), date_retour=date_retour, auteur=request.user)
+                                   quantite_rendue=request.data.get("quantite_rendue"), date_retour=date_retour, auteur=request.user,
+                                   km_retour=request.data.get("km_retour"))
         except stocks.ErreurStock as erreur:
             raise ValidationError({"detail": str(erreur)})
         audit_log(request=request, action_code="MODIFICATION", objet_type="PretMateriel", objet_id=pret.id, crise=pret.crise,

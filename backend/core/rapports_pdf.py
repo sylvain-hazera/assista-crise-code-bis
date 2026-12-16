@@ -618,10 +618,25 @@ def _blocs_pret(f: dict, horodatage: str, toutes: bool = False) -> list:
     return blocs
 
 
-_BLOCS = {"dossier": _blocs_dossier, "mission": _blocs_mission, "crise": _blocs_crise, "bien": _blocs_bien, "pret": _blocs_pret}
+def _blocs_vehicule(v: dict, horodatage: str, toutes: bool = False) -> list:
+    """Le dossier d'un véhicule sur une période (16/12/2026) : contrôles signés, anomalies,
+    hygiène, carnet de bord, entretien, prêts. Ce qu'on remet à un contrôleur, à un assureur, ou
+    à la structure qui reprend le véhicule."""
+    blocs = _entete(f"Dossier du véhicule {v['indicatif']}", f"{v['periode']} — état au {horodatage}")
+    blocs.append(_fiche([("Modèle", v["modele"]), ("Immatriculation", v["immatriculation"]), ("Institution", v["institution"]),
+                         ("Kilométrage", v["kilometrage"]), ("Contrôle technique", v["ct"]), ("Assurance", v["assurance"])]))
+    for titre, entetes, lignes, largeurs in v["sections"]:
+        blocs += [Spacer(1, 4 * mm), _p(titre, _H2)]
+        blocs.append(_tableau(entetes, lignes, largeurs) if lignes else _p("Rien sur la période.", _CORPS))
+    return blocs
+
+
+_BLOCS = {"dossier": _blocs_dossier, "mission": _blocs_mission, "crise": _blocs_crise, "bien": _blocs_bien, "pret": _blocs_pret,
+          "vehicule": _blocs_vehicule}
 _PIEDS = {"dossier": lambda r: f"Rapport de dossier n° {r['numero']}", "mission": lambda r: f"Rapport de mission — {r['titre']}",
           "bien": lambda r: f"Rapport de bien sinistré — {r['designation']}",
           "pret": lambda r: f"Fiche de prêt — {r['designation']}",
+          "vehicule": lambda r: f"Dossier du véhicule {r['indicatif']}",
           "crise": lambda r: f"Rapport de crise — {r['nom']} — {r['collectivite']}"}
 
 

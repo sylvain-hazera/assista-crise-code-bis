@@ -35,6 +35,8 @@ export interface TeamMemberInfo {
 
 export interface Team {
   id?:                  string;
+  /** Équipe de mission : composée pour cette mobilisation, hors de l'organigramme. */
+  mobilisation?:        string | null;
   name:                 string;
   description:          string | null;
   color:                string;

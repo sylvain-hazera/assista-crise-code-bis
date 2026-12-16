@@ -346,12 +346,13 @@
                         @for (e of r.equipes; track e.id) {
                           <div class="renfort-equipe">
                             <div>
-                              <strong>{{ e.nom }}</strong>
+                              <strong>{{ e.nom }}</strong>@if (e.nature === 'PC') { <small class="lie"> · au poste de commandement</small> }
                               <small>Chef : {{ e.chef || '—' }} · {{ e.effectif }} membre(s)@if (e.competences.length) { · {{ e.competences.join(', ') }} }</small>
                               @if (e.accueil) { <small>En renfort de « {{ e.accueil.nom }} »</small> } @else { <small>Séparée</small> }
                               @if (e.mission) { <small>Mission : {{ e.mission }}</small> }
                               @for (m of e.materiel; track m.id) { <small class="lie"><span class="material-icons icone-lie" aria-hidden="true">lock</span> {{ m.designation }} · {{ m.quantite }} {{ m.unite }} (lié à l'équipe)</small> }
                               @for (v of e.vehicules ?? []; track v.indicatif) { <small class="lie"><span class="material-icons icone-lie" aria-hidden="true">local_shipping</span> {{ v.indicatif }} · {{ v.modele }} (lié à l'équipe)</small> }
+                              @for (a of e.appareils ?? []; track a) { <small class="lie"><span class="material-icons icone-lie" aria-hidden="true">settings_input_antenna</span> {{ a }} (lié à l'équipe)</small> }
                             </div>
                             <div class="renfort-actions">
                               <span class="geste">

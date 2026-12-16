@@ -8,7 +8,7 @@ import { GROUPES_NAV, NAV_ITEMS, SOUS_GROUPES_NAV } from '../admin-nav.config';
 import { ADMIN_ROUTES } from '../../../admin/admin.routes';
 import {
   accountValidationGuard, adminPlateformeGuard, institutionalEffectiveGuard, sysAdminGuard, vulnerabilitesGuard, autoriteLocaleGuard,
-  membresAssociationGuard, revueDroitsGuard, campagnesGuard, radioGuard,
+  membresAssociationGuard, revueDroitsGuard, campagnesGuard, radioGuard, institutionnelOuBureauGuard,
 } from '../../../core/guards/admin.guard';
 
 describe('AdminSidebarComponent', () => {
@@ -186,6 +186,7 @@ describe('AdminSidebarComponent', () => {
       'revue-droits': revueDroitsGuard,
       campagnes: campagnesGuard,
       radio: radioGuard,
+      'institutionnel-ou-bureau': institutionnelOuBureauGuard,
     };
     const routeDe = (navRoute: string) =>
       ADMIN_ROUTES.find(r => `/admin/${r.path}` === navRoute);

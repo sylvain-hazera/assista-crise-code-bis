@@ -15,8 +15,8 @@ from .models import (
     AppareilStock, ArticleStock, ControleAppareilStock, DemandeTransfertStock, DepotStock, LigneLotTypeStock, LotTypeStock,
     MaterielCatalogue, PointOperationnel, Request, ReservationStock, StatutDemandeTransfert, Team,
 )
-from .perimetre_admin import institution_regardee, institutions_visibles
-from .permissions import INSTITUTIONAL_TYPES, IsInstitutionalActor, _peut_gerer_stock_point, get_active_environment, get_effective_role
+from .views_stocks import institution_regardee, institutions_visibles   # bureau d'association compris (16/12/2026)
+from .permissions import INSTITUTIONAL_TYPES, IsInstitutionalActor, IsInstitutionalActorOrBureau, _peut_gerer_stock_point, get_active_environment, get_effective_role
 from .views_stocks import _StockViewSet, _du_perimetre, _institution_ou_refus
 
 
@@ -170,7 +170,7 @@ class DemandeTransfertViewSet(viewsets.GenericViewSet):
 class DisponibiliteStockView(APIView):
     """GET /api/stocks/disponibilite/?item=<besoin du catalogue>|?demande=<demande>|?recherche=
     -- « on l'a ? où ? ». Pour une demande de matériel d'un habitant, on part de ce qu'elle demande."""
-    permission_classes = [IsInstitutionalActor]
+    permission_classes = [IsInstitutionalActorOrBureau]
 
     def get(self, request):
         institution, environment = _institution_ou_refus(request), get_active_environment(request)
@@ -210,7 +210,7 @@ class ReservationStockViewSet(viewsets.GenericViewSet):
     (`servir`) ou le rendre au stock (`liberer`). `?actives=1` : celles qui tiennent encore."""
     queryset = ReservationStock.objects.select_related("article", "depot", "equipe", "demande")
     serializer_class = ReservationStockSerializer
-    permission_classes = [IsInstitutionalActor]
+    permission_classes = [IsInstitutionalActorOrBureau]
 
     def get_queryset(self):
         return _du_perimetre(self.request, super().get_queryset(), champ="article__institution_id")

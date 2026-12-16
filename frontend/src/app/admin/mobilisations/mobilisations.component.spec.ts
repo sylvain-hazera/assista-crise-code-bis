@@ -70,6 +70,40 @@ describe('MobilisationsComponent', () => {
     expect(requete.request.body).toEqual({ themes: ['b1'], message: '' });
   });
 
+  it('équipe de mission : partir d\'une équipe permanente sans la modifier (16/12/2026)', () => {
+    composant.courante = mobilisation('PREPARATION');
+    composant.presents = { disponibles: [
+      { utilisateur: 'u1', nom: 'Ana', dans_une_equipe: false },
+      { utilisateur: 'u2', nom: 'Bob', dans_une_equipe: true },
+    ], indisponibles: [], sans_reponse: [] } as any;
+    composant.equipesPermanentes = [{ id: 'p1', name: 'Secours A', member_ids: ['u1', 'u2', 'u3'], leader: 'u1' } as any];
+    composant.partirDe('p1');
+    expect(Array.from(composant.selectionMembres)).toEqual(['u1']);     // u2 déjà en mission, u3 pas disponible
+    expect(composant.chef).toBe('u1');
+    expect(composant.nomEquipe).toBe('Secours A');
+    expect(composant.absentsDeLEquipe).toBe(2);
+    composant.composerEquipe();
+    const requete = http.expectOne(r => r.url.endsWith('/mobilisations/m1/composer/'));
+    expect(requete.request.body).toEqual({ nom: 'Secours A', membres: ['u1'], chef: 'u1', depuis: 'p1', nature: 'TERRAIN' });
+    http.expectNone(r => r.url.includes('/teams/'));
+  });
+
+  it('un appareil part avec une équipe, et le PC reçoit quelqu\'un (16/12/2026)', () => {
+    composant.courante = mobilisation('ENGAGEE', { equipes: [
+      { id: 't1', nom: 'Équipe 1', chef: null, chef_nom: null, membres: [{ id: 'u1', nom: 'Ana' }] },
+      { id: 'pc', nom: 'Liaison', nature: 'PC', chef: null, chef_nom: null, membres: [] },
+    ] as any });
+    expect(composant.peutDeplacer).toBeTrue();
+    composant.deplacer('u1', 'pc');
+    const r = http.expectOne(x => x.url.endsWith('/mobilisations/m1/deplacer-membre/'));
+    expect(r.request.body).toEqual({ membre: 'u1', vers: 'pc' });
+    composant.appareils = [
+      { id: 'a1', designation: 'Radio', numero: '12', depot: 'Local', etat: 'EN_SERVICE', etat_libelle: '', pris: false },
+      { id: 'a2', designation: 'Radio', numero: '13', depot: 'Local', etat: 'EN_SERVICE', etat_libelle: '', pris: true },
+    ];
+    expect(composant.appareilsLibres.map(a => a.id)).toEqual(['a1']);
+  });
+
   it('le matériel lié part avec son équipe', () => {
     composant.courante = mobilisation('PREPARATION');
     composant.ligneStock = { article: 'v1', designation: 'VTU', unite: 'u', depot: 'd1', depot_nom: 'Local', libre: 1 };

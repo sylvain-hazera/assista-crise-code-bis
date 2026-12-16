@@ -2,18 +2,21 @@ import { Component, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
-import { ActivatedRoute } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 
 import { environment } from '../../../environments/environment';
 import {
-  DispositifService, InstitutionGeree, ModeleDispositif, ModeleVehicule, PosteDispositif, Prevision,
-  RoleExige, TitreRef, Vehicule, versEnvoi,
-} from '../../services/dispositif.service';
+  CARBURANTS, DispositifService, InstitutionGeree, MaterielABord, ModeleDispositif, ModeleVehicule,
+  PosteDispositif, Prevision, RoleExige, TitreRef, Vehicule, versEnvoi, GENRES_MOYEN, GenreMoyen } from '../../services/dispositif.service';
 import { AssociationService } from '../../services/association.service';
 import { PointTypeService } from '../../services/point-type.service';
 import { PointType } from '../../shared/models/point-operationnel.model';
+import { SuiviVehiculeComponent } from '../../shared/components/vehicules/suivi-vehicule.component';
+import { DotationsComponent } from './dotations.component';
+import { GardeParcComponent } from './garde-parc.component';
+import { ChecklistEditeurComponent } from '../../shared/components/vehicules/checklist-editeur.component';
 
-type Onglet = 'prevision' | 'dispositifs' | 'vehicules';
+type Onglet = 'prevision' | 'dispositifs' | 'vehicules' | 'garde' | 'dotations';
 
 interface BrouillonDispositif {
   id?: string;
@@ -28,10 +31,31 @@ interface BrouillonDispositif {
 
 interface BrouillonModeleVehicule {
   id?: string;
+  genre: GenreMoyen;
   nom: string;
   places: number | null;
   caracteristiques: string;
   equipage: RoleExige[];
+}
+
+/** La fiche d'un véhicule en cours de saisie. `nouveauModele` : nom d'un modèle à créer à la
+ * volée, quand l'institution n'en a encore aucun qui convienne. */
+interface FicheVehicule {
+  id?: string;
+  modele: string;
+  nouveauModele: string;
+  indicatif: string;
+  immatriculation: string;
+  marque: string;
+  modele_constructeur: string;
+  carburant: string;
+  date_mise_en_circulation: string;
+  kilometrage: number | null;
+  echeance_controle_technique: string;
+  echeance_assurance: string;
+  remarque: string;
+  base: string;
+  nouveauLocal: string;
 }
 
 /**
@@ -49,7 +73,7 @@ interface BrouillonModeleVehicule {
 @Component({
   selector: 'app-dispositifs',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, SuiviVehiculeComponent, ChecklistEditeurComponent, GardeParcComponent, DotationsComponent, RouterLink],
   templateUrl: './dispositifs.component.html',
   styleUrl: './dispositifs.component.scss',
 })
@@ -79,7 +103,36 @@ export class DispositifsComponent implements OnInit {
   // Édition
   brouillon: BrouillonDispositif | null = null;
   brouillonVehicule: BrouillonModeleVehicule | null = null;
-  nouveauVehicule = { modele: '', indicatif: '', immatriculation: '' };
+  fiche: FicheVehicule | null = null;
+  /** Les sites : les locaux de l'institution, où stationnent les véhicules. */
+  locaux: { id: string; nom: string }[] = [];
+  filtreLocal = '';
+  readonly genres = GENRES_MOYEN;
+
+  /** Le genre du modèle choisi sur la fiche : une valise n'a ni compteur ni contrôle technique. */
+  genreDe(modele: string | null | undefined): GenreMoyen {
+    return this.modelesVehicule.find(m => m.id === modele)?.genre ?? 'VEHICULE';
+  }
+
+  libelleGenre(g: GenreMoyen | undefined): string {
+    return GENRES_MOYEN.find(x => x.code === (g ?? 'VEHICULE'))?.libelle ?? 'Véhicule';
+  }
+
+  /** Le QR du local, à imprimer et coller à la porte (ouvre /terrain/local/…). */
+  etiquetteLocal(): void {
+    this.service.etiquetteLocal(this.filtreLocal).subscribe({
+      next: b => { const url = URL.createObjectURL(b); window.open(url, '_blank'); setTimeout(() => URL.revokeObjectURL(url), 60_000); },
+      error: () => this.erreur = 'Étiquette indisponible.',
+    });
+  }
+  checklistPour: string | null = null;
+  suiviPour: string | null = null;
+  readonly carburants = CARBURANTS;
+  /** Le véhicule dont on regarde le matériel à bord, et ce qui y est. */
+  materielPour: string | null = null;
+  materiel: MaterielABord | null = null;
+  chargement = { article: '', designation: '', unite: 'unité', categorie: '', quantite: 1, depuis: '', lot: '', date_peremption: '' };
+  dechargement: { article: string; quantite: number; vers: string; motif: string } | null = null;
   indispoPour: string | null = null;
   indispo = { debut: '', fin: '', motif: 'MAINTENANCE', commentaire: '' };
 
@@ -97,7 +150,7 @@ export class DispositifsComponent implements OnInit {
 
   ngOnInit(): void {
     const onglet = this.route?.snapshot?.queryParamMap?.get('onglet') as Onglet | null;
-    if (onglet && ['prevision', 'dispositifs', 'vehicules'].includes(onglet)) { this.onglet = onglet; }
+    if (onglet && ['prevision', 'dispositifs', 'vehicules', 'garde', 'dotations'].includes(onglet)) { this.onglet = onglet; }
     this.associationService.getCatalogueQualifications().subscribe({
       next: c => this.titres = c.filter(q => q.actif).map(q => ({ id: q.id, nom: q.nom })),
       error: () => this.titres = [],
@@ -140,6 +193,7 @@ export class DispositifsComponent implements OnInit {
     });
     this.service.modelesVehicule(id).subscribe({ next: m => this.modelesVehicule = m, error: () => this.modelesVehicule = [] });
     this.service.vehicules(id).subscribe({ next: v => this.parc = v, error: () => this.parc = [] });
+    this.service.locaux(id).subscribe({ next: l => this.locaux = l, error: () => this.locaux = [] });
     this.http.get<{ manifestations: { id: string; institution: string; titre: string; debut: string; fin: string; statut: string }[] }>(
       `${environment.apiUrl}/manifestations/`).subscribe({
       next: r => this.manifestations = (r.manifestations ?? [])
@@ -283,12 +337,12 @@ export class DispositifsComponent implements OnInit {
   // ── Véhicules ──────────────────────────────────────────────────────────────────────
 
   nouveauModeleVehicule(): void {
-    this.brouillonVehicule = { nom: '', places: null, caracteristiques: '', equipage: [{ role: 'Conducteur', nombre: 1, qualifications: [] }] };
+    this.brouillonVehicule = { genre: 'VEHICULE', nom: '', places: null, caracteristiques: '', equipage: [{ role: 'Conducteur', nombre: 1, qualifications: [] }] };
   }
 
   modifierModeleVehicule(m: ModeleVehicule): void {
     this.brouillonVehicule = {
-      id: m.id, nom: m.nom, places: m.places, caracteristiques: m.caracteristiques.join(', '),
+      id: m.id, genre: m.genre ?? 'VEHICULE', nom: m.nom, places: m.places, caracteristiques: m.caracteristiques.join(', '),
       equipage: m.equipage_detail.map(r => ({ role: r.role, nombre: r.nombre, qualifications: [...r.qualifications] })),
     };
   }
@@ -297,7 +351,7 @@ export class DispositifsComponent implements OnInit {
     const b = this.brouillonVehicule;
     if (!b || !this.institution) { return; }
     const corps = {
-      institution: this.institution.id, nom: b.nom, places: b.places || null,
+      institution: this.institution.id, genre: b.genre, nom: b.nom, places: b.places || null,
       caracteristiques: b.caracteristiques.split(',').map(c => c.trim()).filter(Boolean),
       equipage: versEnvoi(b.equipage.filter(r => r.role.trim())),
     };
@@ -316,18 +370,147 @@ export class DispositifsComponent implements OnInit {
     });
   }
 
-  ajouterVehicule(): void {
-    if (!this.institution || !this.nouveauVehicule.modele || !this.nouveauVehicule.indicatif.trim()) { return; }
+  nouvelleFiche(): void {
+    const modele = this.modelesVehicule.find(m => m.actif)?.id ?? '';
+    this.fiche = {
+      modele: modele || '__nouveau', nouveauModele: '', indicatif: '', immatriculation: '', marque: '', modele_constructeur: '',
+      carburant: '', date_mise_en_circulation: '', kilometrage: null, echeance_controle_technique: '',
+      echeance_assurance: '', remarque: '', base: this.filtreLocal, nouveauLocal: '',
+    };
+  }
+
+  modifierFiche(v: Vehicule): void {
+    this.fiche = {
+      id: v.id, modele: v.modele, nouveauModele: '', indicatif: v.indicatif, immatriculation: v.immatriculation,
+      marque: v.marque, modele_constructeur: v.modele_constructeur, carburant: v.carburant,
+      date_mise_en_circulation: v.date_mise_en_circulation ?? '', kilometrage: v.kilometrage,
+      echeance_controle_technique: v.echeance_controle_technique ?? '', echeance_assurance: v.echeance_assurance ?? '',
+      remarque: v.remarque, base: v.base ?? '', nouveauLocal: '',
+    };
+  }
+
+  get fichePrete(): boolean {
+    const f = this.fiche;
+    return !!f && !!f.indicatif.trim() && (f.modele === '__nouveau' ? !!f.nouveauModele.trim() : !!f.modele);
+  }
+
+  enregistrerFiche(): void {
+    const f = this.fiche;
+    if (!f || !this.institution || !this.fichePrete) { return; }
+    const institution = this.institution.id;
+    const envoyer = (modele: string, base: string | null = f.base === '__nouveau' ? null : (f.base || null)) => {
+      const corps = {
+        base,
+        institution, modele, indicatif: f.indicatif.trim(), immatriculation: f.immatriculation.trim(),
+        marque: f.marque.trim(), modele_constructeur: f.modele_constructeur.trim(), carburant: f.carburant,
+        date_mise_en_circulation: f.date_mise_en_circulation || null, kilometrage: f.kilometrage ?? null,
+        echeance_controle_technique: f.echeance_controle_technique || null,
+        echeance_assurance: f.echeance_assurance || null, remarque: f.remarque,
+      };
+      this.service.enregistrerVehicule(corps, f.id).subscribe({
+        next: v => { this.fiche = null; this.ok(f.id ? `Fiche de ${v.indicatif} enregistrée.` : `${v.indicatif} ajouté au parc.`); this.charger(); },
+        error: err => this.echec(err, 'Enregistrement impossible.'),
+      });
+    };
     this.enCours = true;
-    this.service.enregistrerVehicule({ institution: this.institution.id, ...this.nouveauVehicule }).subscribe({
-      next: v => {
-        this.nouveauVehicule = { modele: this.nouveauVehicule.modele, indicatif: '', immatriculation: '' };
-        this.ok(`${v.indicatif} ajouté au parc.`);
-        this.charger();
-      },
-      error: err => this.echec(err, 'Ajout impossible.'),
+    if (f.base === '__nouveau' && f.nouveauLocal.trim()) {
+      // Le local naît avec la fiche, puis on reprend avec son identifiant.
+      const nom = f.nouveauLocal.trim();
+      this.service.creerLocal(institution, nom).subscribe({
+        next: l => { this.locaux = l; f.base = l.find(x => x.nom === nom)?.id ?? ''; f.nouveauLocal = ''; this.enCours = false; this.enregistrerFiche(); },
+        error: err => this.echec(err, 'Création du local impossible.'),
+      });
+      return;
+    }
+    if (f.modele === '__nouveau') {
+      // Le modèle naît avec le véhicule ; son équipage se précise ensuite (« Modifier »).
+      this.service.enregistrerModeleVehicule({ institution, nom: f.nouveauModele.trim(), caracteristiques: [], equipage: [] }).subscribe({
+        next: m => envoyer(m.id),
+        error: err => this.echec(err, 'Création du modèle impossible.'),
+      });
+    } else {
+      envoyer(f.modele);
+    }
+  }
+
+  // ── Matériel à bord ────────────────────────────────────────────────────────────────
+
+  basculerMateriel(v: Vehicule): void {
+    if (this.materielPour === v.id) { this.materielPour = null; this.materiel = null; return; }
+    this.materielPour = v.id;
+    this.materiel = null;
+    this.dechargement = null;
+    this.chargement = { article: '', designation: '', unite: 'unité', categorie: '', quantite: 1, depuis: '', lot: '', date_peremption: '' };
+    this.service.materiel(v.id).subscribe({
+      next: m => this.materiel = m,
+      error: err => this.echec(err, 'Matériel illisible.'),
     });
   }
+
+  get chargementPret(): boolean {
+    const c = this.chargement;
+    return +c.quantite > 0 && (c.article === '__nouveau' ? !!c.designation.trim() : !!c.article);
+  }
+
+  chargerMateriel(v: Vehicule): void {
+    const c = this.chargement;
+    if (!this.chargementPret) { return; }
+    const corps: Record<string, unknown> = { quantite: c.quantite, lot: c.lot, date_peremption: c.date_peremption || null };
+    if (c.article === '__nouveau') {
+      Object.assign(corps, { designation: c.designation.trim(), unite: c.unite.trim() || 'unité', categorie: c.categorie });
+    } else {
+      corps['article'] = c.article;
+    }
+    if (c.depuis) { corps['depuis'] = c.depuis; }
+    this.enCours = true;
+    this.service.chargerMateriel(v.id, corps).subscribe({
+      next: m => {
+        this.materiel = m;
+        this.chargement = { ...this.chargement, article: '', designation: '', quantite: 1, lot: '', date_peremption: '' };
+        this.ok(`Matériel chargé dans ${v.indicatif}.`);
+        this.rafraichirCompte(v.id, m);
+      },
+      error: err => this.echec(err, 'Chargement impossible.'),
+    });
+  }
+
+  ouvrirDechargement(article: string): void {
+    this.dechargement = this.dechargement?.article === article ? null : { article, quantite: 1, vers: '', motif: '' };
+  }
+
+  decharger(v: Vehicule): void {
+    const d = this.dechargement;
+    if (!d) { return; }
+    const corps: Record<string, unknown> = { article: d.article, quantite: d.quantite };
+    if (d.vers) { corps['vers'] = d.vers; } else { corps['motif'] = d.motif; }
+    this.enCours = true;
+    this.service.dechargerMateriel(v.id, corps).subscribe({
+      next: m => { this.materiel = m; this.dechargement = null; this.ok(`Matériel déchargé de ${v.indicatif}.`); this.rafraichirCompte(v.id, m); },
+      error: err => this.echec(err, 'Déchargement impossible.'),
+    });
+  }
+
+  private rafraichirCompte(id: string, m: MaterielABord): void {
+    this.parc = this.parc.map(x => x.id === id ? { ...x, materiel_a_bord: m.lignes.length } : x);
+  }
+
+  get parcAffiche(): Vehicule[] {
+    return this.filtreLocal ? this.parc.filter(v => v.base === this.filtreLocal) : this.parc;
+  }
+
+  suiviChange(message: string): void {
+    if (message) { this.ok(message); }
+    const id = this.institution?.id;
+    if (id) { this.service.vehicules(id).subscribe({ next: v => this.parc = v }); }
+  }
+
+  checklistEnregistree(version: number): void {
+    this.ok(`Liste de vérification enregistrée (version ${version}).`);
+    const id = this.institution?.id;
+    if (id) { this.service.modelesVehicule(id).subscribe({ next: m => this.modelesVehicule = m }); }
+  }
+
+  libelleCarburant(code: string): string { return this.carburants.find(c => c.code === code)?.libelle ?? ''; }
 
   retirerVehicule(v: Vehicule): void {
     if (!confirm(`Retirer ${v.indicatif} du parc ?`)) { return; }

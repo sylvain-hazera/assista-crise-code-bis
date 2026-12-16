@@ -61,7 +61,8 @@ export const ADMIN_ROUTES: Routes = [
   { path: 'standard-crise', loadComponent: () => import('./standard-crise/standard-crise.component').then(m => m.StandardCriseComponent), canActivate: [institutionalEffectiveGuard] },
   { path: 'point-de-situation', loadComponent: () => import('./standard-crise/standard-crise.component').then(m => m.StandardCriseComponent), canActivate: [institutionalEffectiveGuard], data: { onglet: 'situation' } },
   { path: 'formulaires-terrain', loadComponent: () => import('./formulaires-terrain/formulaires-terrain.component').then(m => m.FormulairesTerrainComponent), canActivate: [institutionalEffectiveGuard] },
-  { path: 'stocks', loadComponent: () => import('./stocks/stocks.component').then(m => m.StocksComponent), canActivate: [institutionalEffectiveGuard] },
+  // Ouvert au bureau d'une association (16/12/2026) : son matériel, ses radios, ses bouteilles.
+  { path: 'stocks', loadComponent: () => import('./stocks/stocks.component').then(m => m.StocksComponent), canActivate: [institutionnelOuBureauGuard] },
   { path: 'biens-sinistres', loadComponent: () => import('./biens-sinistres/biens-sinistres.component').then(m => m.BiensSinistresComponent), canActivate: [institutionalEffectiveGuard] },
   { path: 'couches-carto', loadComponent: () => import('./couches-carto/couches-carto.component').then(m => m.CouchesCartoComponent), canActivate: [institutionalEffectiveGuard] },
   { path: 'pcs-enjeux-exposes', loadComponent: () => import('./pcs-enjeux-exposes/pcs-enjeux-exposes.component').then(m => m.PcsEnjeuxExposesComponent), canActivate: [institutionalEffectiveGuard] },

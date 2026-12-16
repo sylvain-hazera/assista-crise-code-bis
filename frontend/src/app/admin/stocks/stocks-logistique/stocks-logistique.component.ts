@@ -132,7 +132,8 @@ export class StocksLogistiqueComponent implements OnChanges {
 
   // ── Appareils ───────────────────────────────────────────────────────────────────────────
   nouvelAppareil(): void { this.appareil = { designation: '', numero: '', etat: 'EN_SERVICE', depot: this.depots.length === 1 ? this.depots[0].id : null,
-    controle_libelle: '', controle_periodicite_mois: null, controle_dernier_le: null, commentaire: '' }; }
+    controle_libelle: '', controle_periodicite_mois: null, controle_dernier_le: null, commentaire: '',
+    gaz: '', contenance_l: null, pression_min: 50 }; }
   modifierAppareil(a: AppareilStock): void { this.appareil = { ...a }; }
 
   enregistrerAppareil(): void {
@@ -141,7 +142,8 @@ export class StocksLogistiqueComponent implements OnChanges {
     this.envoi = true;
     const corps: Partial<AppareilStock> = { id: a.id, designation: a.designation, numero: a.numero ?? '', etat: a.etat, depot: a.depot || null,
       controle_libelle: a.controle_libelle ?? '', controle_periodicite_mois: a.controle_periodicite_mois || null,
-      controle_dernier_le: a.controle_dernier_le || null, commentaire: a.commentaire ?? '' };
+      controle_dernier_le: a.controle_dernier_le || null, commentaire: a.commentaire ?? '',
+      gaz: a.gaz ?? '', contenance_l: a.contenance_l ?? null, pression_min: a.pression_min ?? 50 };
     this.stocks.enregistrerAppareil(corps).subscribe({
       next: (maj) => { this.envoi = false; this.appareil = null; this.poserAppareil(maj); this.message = `« ${maj.designation} » enregistré.`; },
       error: (e) => { this.envoi = false; this.erreur = this.lire(e, 'Cet appareil n’a pas pu être enregistré.'); },

@@ -1,5 +1,6 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit } from '@angular/core';
+import { Component, OnInit, inject } from '@angular/core';
+import { ActivatedRoute } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 
 import { CrisisService } from '../../services/crisis.service';
@@ -7,8 +8,9 @@ import { StockService } from '../../services/stock.service';
 import { Crisis } from '../../shared/models/crisis.model';
 import {
   ArticleStock, BilanImportStock, DepotStock, EtatStock, LABELS_CATEGORIE_STOCK, LABELS_CONSERVATION, LABELS_CUISSON, LABELS_PREPARATION,
-  LABELS_TYPE_MOUVEMENT, LigneEtatStock, LigneInventaire, MouvementStock, SaisieMouvement, TypeMouvementStock,
+  LABELS_TYPE_MOUVEMENT, LigneEtatStock, LigneInventaire, LotStock, MouvementStock, SaisieMouvement, TypeMouvementStock,
 } from '../../shared/models/stock.model';
+import { Gs1, formesDuGtin, lireGs1 } from '../../shared/utils/gs1';
 
 import { StocksCommandesComponent } from './stocks-commandes/stocks-commandes.component';
 import { StocksPretsComponent } from './stocks-prets/stocks-prets.component';
@@ -65,9 +67,16 @@ export class StocksComponent implements OnInit {
   depotImport = '';
   bilanImport: BilanImportStock | null = null;
 
+  private route = inject(ActivatedRoute, { optional: true });
+
   constructor(private stocks: StockService, private crisisService: CrisisService) {}
 
   ngOnInit(): void {
+    // Ouvert depuis une autre page sur le bon onglet (?onglet=appareils) : pas de détour par le menu.
+    const onglet = this.route?.snapshot?.queryParamMap?.get('onglet') as Onglet | null;
+    if (onglet && ['etat', 'journal', 'depots', 'commandes', 'prets', 'reservations', 'dotations', 'appareils'].includes(onglet)) {
+      this.onglet = onglet;
+    }
     this.charger();
     this.crisisService.getAll().subscribe({ next: (c) => this.crises = c.filter(x => x.is_open !== false), error: () => {} });
   }
@@ -122,6 +131,9 @@ export class StocksComponent implements OnInit {
 
   /** Trouve l'article par son code-barres ou sa référence, et ouvre une sortie préremplie. */
   surCode(code: string = this.codeSaisi): void {
+    // Un code GS1 (boîtes médicales) porte aussi le lot et la péremption (16/12/2026).
+    const gs1 = lireGs1(code);
+    if (gs1) { this.surCodeGs1(gs1); return; }
     const cherche = code.trim().toLowerCase();
     if (!cherche) return;
     const article = (this.etat?.articles ?? []).find(a => a.code_barres.toLowerCase() === cherche || a.reference.toLowerCase() === cherche);
@@ -129,6 +141,41 @@ export class StocksComponent implements OnInit {
     if (!article) { this.erreur = `Aucun article ne porte le code « ${code.trim()} ». Cherchez-le par son nom, ou ajoutez ce code à sa fiche.`; return; }
     this.ouvrirMouvement('SORTIE', article);
     this.message = `${article.designation} : ${this.nombre(article.total)} ${article.unite} en stock. Choisissez entrée, sortie ou inventaire.`;
+  }
+
+  /** Un lot déjà en stock : on en sort ; un lot inconnu : c'est une livraison, on le reçoit. */
+  private surCodeGs1(gs1: Gs1): void {
+    const formes = formesDuGtin(gs1.gtin);
+    const article = (this.etat?.articles ?? []).find(a => a.code_barres && formes.includes(a.code_barres.trim()));
+    this.codeSaisi = '';
+    if (!article) {
+      this.erreur = `Aucun article ne porte le code ${gs1.gtin}. Ajoutez-le à sa fiche (champ code-barres) puis scannez de nouveau.`;
+      return;
+    }
+    const connu = !!gs1.lot && article.lots.some(l => l.lot === gs1.lot && +l.quantite > 0);
+    this.ouvrirMouvement(connu ? 'SORTIE' : 'ENTREE', article);
+    if (this.mouvement) {
+      if (gs1.lot) { this.mouvement.lot = gs1.lot; }
+      if (gs1.peremption) { this.mouvement.date_peremption = gs1.peremption; }
+    }
+    this.message = `${article.designation}${gs1.lot ? `, lot ${gs1.lot}` : ''}${gs1.peremption ? `, périme le ${gs1.peremption.split('-').reverse().join('/')}` : ''} : `
+      + (connu ? 'sortie préparée.' : 'réception préparée (lot nouveau).');
+  }
+
+  /** Le lot à sortir en premier : celui qui périme le plus tôt, dans le dépôt choisi. */
+  get lotAUtiliserEnPremier(): LotStock | null {
+    const m = this.mouvement;
+    const a = this.articleDuMouvement;
+    if (!m || m.type !== 'SORTIE' || !a) return null;
+    const lots = a.lots.filter(l => +l.quantite > 0 && l.date_peremption && (!m.depot || l.depot === m.depot))
+      .sort((x, y) => (x.date_peremption ?? '').localeCompare(y.date_peremption ?? ''));
+    return lots[0] ?? null;
+  }
+
+  prendreLot(l: LotStock): void {
+    if (!this.mouvement) return;
+    this.mouvement.lot = l.lot;
+    this.mouvement.date_peremption = l.date_peremption ?? undefined;
   }
 
   /** Lit un code sur une photo prise au téléphone, quand le navigateur sait le faire. */
@@ -206,14 +253,14 @@ export class StocksComponent implements OnInit {
   modifierArticle(a: LigneEtatStock): void {
     this.fermerSaisies();
     this.article = { id: a.id, reference: a.reference, designation: a.designation, unite: a.unite, categorie: a.categorie,
-      seuil_alerte: a.seuil_alerte, perissable: a.perissable, prix_unitaire: a.prix_unitaire, code_barres: a.code_barres,
+      seuil_alerte: a.seuil_alerte, stock_cible: a.stock_cible ?? null, perissable: a.perissable, prix_unitaire: a.prix_unitaire, code_barres: a.code_barres,
       description: a.description, actif: a.actif, conservation: a.conservation, preparation: a.preparation };
   }
 
   enregistrerArticle(): void {
     const a = this.article;
     if (!a || !a.reference?.trim() || !a.designation?.trim()) return;
-    const corps: Partial<ArticleStock> = { ...a, seuil_alerte: this.vide(a.seuil_alerte), prix_unitaire: this.vide(a.prix_unitaire) };
+    const corps: Partial<ArticleStock> = { ...a, seuil_alerte: this.vide(a.seuil_alerte), stock_cible: this.vide(a.stock_cible ?? null), prix_unitaire: this.vide(a.prix_unitaire) };
     this.envoi = true;
     this.erreur = '';
     (a.id ? this.stocks.modifierArticle(a.id, corps) : this.stocks.creerArticle(corps)).subscribe({

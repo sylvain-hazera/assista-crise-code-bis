@@ -34,6 +34,7 @@ class MobilisationSerializer(serializers.ModelSerializer):
     equipes = serializers.SerializerMethodField()
     materiel = serializers.SerializerMethodField()
     vehicules = serializers.SerializerMethodField()
+    appareils = serializers.SerializerMethodField()
     campagne_bilan = serializers.SerializerMethodField()
     reponses_communes = serializers.SerializerMethodField()
     implication_statut = serializers.CharField(source="implication.statut", read_only=True, default=None)
@@ -44,14 +45,17 @@ class MobilisationSerializer(serializers.ModelSerializer):
         fields = [
             "id", "institution", "institution_nom", "crise", "crise_nom", "statut", "statut_libelle",
             "campagne", "campagne_bilan", "implication", "implication_statut", "reponses_communes",
-            "equipes", "materiel", "vehicules", "point_rendez_vous", "point_rendez_vous_nom", "lieu_rendez_vous",
+            "equipes", "materiel", "vehicules", "appareils", "point_rendez_vous", "point_rendez_vous_nom", "lieu_rendez_vous",
             "validee_le", "demobilisee_le", "date_creation", "hors_perimetre", "motif_hors_perimetre",
         ]
         read_only_fields = fields
 
+    def get_appareils(self, obj):
+        return mobilisations.appareils(obj)
+
     def get_equipes(self, obj):
         return [{
-            "id": str(e.id), "nom": e.name,
+            "id": str(e.id), "nom": e.name, "nature": e.nature_mission or "TERRAIN",
             "chef": str(e.leader_id) if e.leader_id else None,
             "chef_nom": (f"{e.leader.first_name} {e.leader.last_name}".strip() if e.leader_id else None),
             "membres": [{"id": str(u.id), "nom": f"{u.first_name} {u.last_name}".strip() or u.username}
@@ -202,6 +206,42 @@ class MobilisationViewSet(viewsets.ReadOnlyModelViewSet):
             return Response({"error": str(refus)}, status=status.HTTP_400_BAD_REQUEST)
         return self._rendu(mobilisation)
 
+    @action(detail=True, methods=["post"])
+    def composer(self, request, pk=None):
+        """Une équipe de mission (16/12/2026) : `{nom, membres[], chef?, depuis?}`. Elle ne
+        touche pas aux équipes permanentes ; `depuis` est celle dont le bureau est parti."""
+        mobilisation = self.get_object()
+        self._bureau(mobilisation)
+        ids = request.data.get("membres") or []
+        if not isinstance(ids, list):
+            return Response({"error": "Liste de membres illisible."}, status=status.HTTP_400_BAD_REQUEST)
+        membres = list(User.objects.filter(pk__in=ids))
+        chef = _objet(User, request.data.get("chef"), "Chef d'équipe inconnu.") if request.data.get("chef") else None
+        depuis = None
+        if request.data.get("depuis"):
+            depuis = _objet(Team, request.data.get("depuis"), "Équipe inconnue.")
+            if mobilisation.institution_id not in (depuis.institution_id, depuis.institution_delegataire_id):
+                return Response({"error": "Partez d'une équipe de l'association."}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            mobilisations.composer_equipe(mobilisation, nom=request.data.get("nom") or "", membres=membres,
+                                          chef=chef, depuis=depuis, nature=request.data.get("nature") or "TERRAIN")
+        except RefusMobilisation as refus:
+            return Response({"error": str(refus)}, status=status.HTTP_400_BAD_REQUEST)
+        return self._rendu(mobilisation)
+
+    @action(detail=True, methods=["post"], url_path="deplacer-membre")
+    def deplacer_membre(self, request, pk=None):
+        """`{membre, vers}` : la personne passe dans l'équipe `vers` (le PC, une autre équipe)."""
+        mobilisation = self.get_object()
+        self._bureau(mobilisation)
+        membre = _objet(User, request.data.get("membre"), "Personne inconnue.")
+        vers = _objet(Team, request.data.get("vers"), "Équipe inconnue.")
+        try:
+            mobilisations.deplacer_membre(mobilisation, membre, vers)
+        except RefusMobilisation as refus:
+            return Response({"error": str(refus)}, status=status.HTTP_400_BAD_REQUEST)
+        return self._rendu(mobilisation)
+
     @action(detail=True, methods=["post"], url_path="retirer-equipe")
     def retirer_equipe(self, request, pk=None):
         mobilisation = self.get_object()
@@ -275,10 +315,62 @@ class MobilisationViewSet(viewsets.ReadOnlyModelViewSet):
                                          environment=mobilisation.environment).select_related("modele"):
             indispo = v.indisponibilites.filter(debut__lte=maintenant).filter(
                 Q(fin__isnull=True) | Q(fin__gt=maintenant)).first()
-            lignes.append({"id": str(v.id), "indicatif": v.indicatif, "modele": v.modele.nom,
+            lignes.append({"id": str(v.id), "indicatif": v.indicatif, "modele": v.modele.nom, "genre": v.modele.genre,
                            "prevu": v.id in pris,
                            "indisponible": indispo.get_motif_display() if indispo else None})
         return Response(lignes)
+
+    @action(detail=True, methods=["get"], url_path="appareils-disponibles")
+    def appareils_disponibles(self, request, pk=None):
+        """Les appareils suivis à l'unité (radios, DSA, bouteilles), et s'ils sont libres."""
+        from .models import AppareilStock
+        mobilisation = self.get_object()
+        self._bureau(mobilisation)
+        pris = mobilisations.appareils_pris()
+        return Response([{"id": str(a.id), "designation": a.designation, "numero": a.numero,
+                          "depot": a.depot.nom if a.depot_id else "", "etat": a.etat, "etat_libelle": a.get_etat_display(),
+                          "pris": a.id in pris}
+                         for a in AppareilStock.objects.filter(institution=mobilisation.institution,
+                                                               environment=mobilisation.environment)
+                         .exclude(etat="REFORME").select_related("depot").order_by("designation", "numero")])
+
+    @action(detail=True, methods=["post"], url_path="appareil")
+    def appareil(self, request, pk=None):
+        from .models import AppareilStock
+        mobilisation = self.get_object()
+        self._bureau(mobilisation)
+        appareil = _objet(AppareilStock, request.data.get("appareil"), "Appareil inconnu.")
+        equipe = _objet(Team, request.data.get("equipe"), "Équipe inconnue.") if request.data.get("equipe") else None
+        try:
+            mobilisations.ajouter_appareil(mobilisation, appareil, equipe)
+        except RefusMobilisation as refus:
+            return Response({"error": str(refus)}, status=status.HTTP_400_BAD_REQUEST)
+        return self._rendu(mobilisation)
+
+    @action(detail=True, methods=["post"], url_path="retirer-appareil")
+    def retirer_appareil(self, request, pk=None):
+        from .models import AppareilMobilise
+        mobilisation = self.get_object()
+        self._bureau(mobilisation)
+        ligne = _objet(AppareilMobilise, request.data.get("ligne"), "Ligne inconnue.", mobilisation=mobilisation)
+        try:
+            mobilisations.retirer_appareil(ligne)
+        except RefusMobilisation as refus:
+            return Response({"error": str(refus)}, status=status.HTTP_400_BAD_REQUEST)
+        return self._rendu(mobilisation)
+
+    @action(detail=True, methods=["post"], url_path="pointer-appareil")
+    def pointer_appareil(self, request, pk=None):
+        """Au retour : `{ligne, retour: RENDU | HS | MANQUANT}`."""
+        from .models import AppareilMobilise
+        mobilisation = self.get_object()
+        self._bureau(mobilisation)
+        ligne = _objet(AppareilMobilise, request.data.get("ligne"), "Ligne inconnue.", mobilisation=mobilisation)
+        try:
+            mobilisations.pointer_appareil(ligne, request.data.get("retour"), par=request.user)
+        except RefusMobilisation as refus:
+            return Response({"error": str(refus)}, status=status.HTTP_400_BAD_REQUEST)
+        return self._rendu(mobilisation)
 
     @action(detail=True, methods=["post"], url_path="vehicule")
     def vehicule(self, request, pk=None):

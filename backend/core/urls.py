@@ -22,7 +22,7 @@ from .views_application import (
 )
 from .views_adresses import GeocodageInverseView, RechercheAdresseView, ZoneAtteignableView
 from .views_mobilisations import MobilisationViewSet
-from .views_dispositifs import ModeleDispositifViewSet, ModeleVehiculeViewSet, VehiculeViewSet
+from .views_dispositifs import ModeleDispositifViewSet, ModeleVehiculeViewSet, DotationViewSet, VehiculeViewSet
 from .views_stocks import ArticleStockViewSet, DepotStockViewSet, EtatStockView, ImportStockView, InventaireStockView, MouvementStockViewSet, StockPointView
 from .views_dons import AppelAuxDonsViewSet, AvisDonsPublicsView, CatalogueDonsView, FoyerSinistreViewSet
 from .views_formulaires import FormulaireTerrainViewSet, TypesQuestionView
@@ -432,6 +432,7 @@ router.register(r'campagnes-disponibilite', CampagneDisponibiliteViewSet)
 router.register(r'mobilisations', MobilisationViewSet, basename='mobilisation')
 router.register(r'modeles-vehicule', ModeleVehiculeViewSet, basename='modele-vehicule')
 router.register(r'vehicules', VehiculeViewSet, basename='vehicule')
+router.register(r'dotations', DotationViewSet, basename='dotation')
 router.register(r'modeles-dispositif', ModeleDispositifViewSet, basename='modele-dispositif')
 # Suivi du relogement des familles sinistrées (voir core/relogement.py).
 router.register(r'dossiers-relogement', DossierRelogementViewSet)

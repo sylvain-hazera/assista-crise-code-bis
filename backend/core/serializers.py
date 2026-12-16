@@ -2325,11 +2325,12 @@ class TeamSerializer(serializers.ModelSerializer):
             'equipe_parente_nom',
             'membres_encadrement',
             'engagement_debut',
+            'mobilisation',
         ]
         # Modifiables seulement par les actions dédiées (historique, anti-cycle, permissions,
         # demarrer-engagement / mettre-au-repos).
         read_only_fields = ['id', 'created_at', 'actif', 'institution_delegataire', 'equipe_parente', 'est_equipe_rcsc',
-                            'engagement_debut']
+                            'engagement_debut', 'mobilisation']
 
     def get_zone_precise_geojson(self, obj):
         return json.loads(obj.zone_precise.geojson) if obj.zone_precise else None
@@ -2370,12 +2371,13 @@ class DernierePositionUtilisateurSerializer(serializers.ModelSerializer):
     utilisateur_nom = serializers.SerializerMethodField()
     team_ids = serializers.PrimaryKeyRelatedField(source='utilisateur.teams', many=True, read_only=True)
     team_noms = serializers.SerializerMethodField()
+    au_pc = serializers.SerializerMethodField()
 
     class Meta:
         model = DernierePositionUtilisateur
         fields = [
             'id', 'utilisateur', 'utilisateur_nom', 'latitude', 'longitude',
-            'horodatage', 'team_ids', 'team_noms',
+            'horodatage', 'team_ids', 'team_noms', 'au_pc',
         ]
         read_only_fields = fields
 
@@ -2390,10 +2392,18 @@ class DernierePositionUtilisateurSerializer(serializers.ModelSerializer):
 
     def get_team_noms(self, obj):
         # Préfixé par l'institution : la carte mêle des équipes de plusieurs institutions.
+        # Les équipes de mission en cours d'abord (16/12/2026) : c'est là que la personne est
+        # maintenant, pas dans son équipe permanente ; les équipes archivées ne comptent plus.
+        equipes = obj.utilisateur.teams.filter(actif=True).values_list('name', 'institution__nom', 'mobilisation_id', 'nature_mission')
+        en_mission = [e for e in equipes if e[2]]
         return [
-            f"{nom_institution} - {nom}" if nom_institution else nom
-            for nom, nom_institution in obj.utilisateur.teams.values_list('name', 'institution__nom')
+            (f"{nom_institution} - {nom}" if nom_institution else nom) + (" (PC)" if nature == "PC" else "")
+            for nom, nom_institution, _, nature in (en_mission or list(equipes))
         ]
+
+    def get_au_pc(self, obj):
+        """Au poste de commandement : dans une équipe de mission « PC » en cours."""
+        return obj.utilisateur.teams.filter(actif=True, mobilisation__isnull=False, nature_mission="PC").exists()
 
 
 class CompetenceSerializer(serializers.ModelSerializer):

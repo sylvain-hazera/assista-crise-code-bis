@@ -83,6 +83,8 @@
                 <data android:host="www.assista-crise.fr" />
                 <data android:pathPrefix="/verifier-mobilisation/" />
                 <data android:pathPrefix="/api/verifier-mobilisation/" />
+                <!-- L etiquette QR d un vehicule (16/12/2026) : son controle avant depart. -->
+                <data android:pathPrefix="/terrain/vehicule/" />
             </intent-filter>
         </activity>
         <!-- Prete a l'appareil photo, le temps d'une prise, l'adresse d'un fichier du cache. -->

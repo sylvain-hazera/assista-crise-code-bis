@@ -115,6 +115,8 @@ def _preparer(association, crise, stock, hebergement):
     equipe = Team.objects.create(name="Équipe 1", institution=asso)
     equipe.members.set(benevoles)
     _post(client, "equipe", mobilisation, {"equipe": str(equipe.id), "chef": str(benevoles[0].id)})
+    # L'équipe permanente ne part pas : c'est son équipe de mission qui est dans la mobilisation.
+    equipe = mobilisation.equipes.get()
     _post(client, "materiel", mobilisation, {"article": str(vehicule.id), "depot": str(depot.id), "quantite": 1,
                                              "equipe": str(equipe.id)})
     _post(client, "materiel", mobilisation, {"article": str(sacs.id), "depot": str(depot.id), "quantite": 50})
@@ -297,6 +299,7 @@ class TestPoolEtRetour:
         equipe.refresh_from_db()
         assert equipe.equipe_parente_id is None
         assert not equipe.assigned_crises.filter(pk=crise.pk).exists()
+        assert equipe.actif is False                     # équipe de mission archivée au retour
         assert not DemandeMobilisation.objects.filter(crise=crise, statut="ACTIVE").exists()
         depot, vehicule, sacs = stock
         assert stocks.quantite_en_stock(sacs, depot) == Decimal(200)
@@ -466,5 +469,134 @@ class TestVehiculesDuParc:
         autre = _post(association[2], "list", None, {"institution": str(association[0].id),
                                                       "crise": str(autre_crise.id)}, 201)
         equipe2 = Team.objects.create(name="Équipe 2", institution=association[0])
+        equipe2.members.set(association[3][:1])
         _post(association[2], "equipe", autre["id"], {"equipe": str(equipe2.id)})
+        equipe2 = Mobilisation.objects.get(pk=autre["id"]).equipes.get()
         _post(association[2], "vehicule", autre["id"], {"vehicule": str(vpsp[0].id), "equipe": str(equipe2.id)}, 400)
+
+
+
+@pytest.mark.django_db
+class TestEquipesDeMission:
+    """Les équipes de mission ne sont pas les équipes permanentes de l'association (16/12/2026)."""
+
+    def _mobilisation(self, association, crise):
+        data = _post(association[2], "list", None, {"institution": str(association[0].id), "crise": str(crise.id)}, 201)
+        return Mobilisation.objects.get(pk=data["id"])
+
+    def test_l_equipe_permanente_ne_change_pas(self, association, crise):
+        asso, president, client, benevoles = association
+        permanente = Team.objects.create(name="Secours A", institution=asso)
+        permanente.members.set(benevoles[:2])
+        mobilisation = self._mobilisation(association, crise)
+        _post(client, "equipe", mobilisation, {"equipe": str(permanente.id), "chef": str(benevoles[1].id)})
+        mission = mobilisation.equipes.get()
+        assert mission.pk != permanente.pk and mission.mobilisation == mobilisation
+        assert set(mission.members.all()) == set(benevoles[:2]) and mission.leader == benevoles[1]
+        permanente.refresh_from_db()
+        assert permanente.leader is None and permanente.mobilisation is None
+        assert not permanente.assigned_crises.exists()
+
+    def test_composer_depuis_une_equipe_en_ajustant(self, association, crise):
+        asso, president, client, benevoles = association
+        permanente = Team.objects.create(name="Secours A", institution=asso, color="#ff0000")
+        permanente.members.set(benevoles[:2])
+        mobilisation = self._mobilisation(association, crise)
+        _post(client, "composer", mobilisation, {"depuis": str(permanente.id), "nom": "",
+                                                  "membres": [str(benevoles[0].id), str(president.id)]})
+        mission = mobilisation.equipes.get()
+        assert mission.name == "Secours A" and mission.color == "#ff0000"
+        assert set(mission.members.all()) == {benevoles[0], president}
+        assert set(permanente.members.all()) == set(benevoles[:2])
+
+    def test_une_personne_dans_une_seule_equipe_de_mission(self, association, crise):
+        _, president, client, benevoles = association
+        mobilisation = self._mobilisation(association, crise)
+        _post(client, "composer", mobilisation, {"nom": "Binôme 1", "membres": [str(benevoles[0].id), str(benevoles[1].id)]})
+        refus = _post(client, "composer", mobilisation, {"nom": "Binôme 2", "membres": [str(benevoles[1].id)]}, 400)
+        assert "Déjà dans une autre équipe" in refus["error"]
+        _post(client, "composer", mobilisation, {"nom": "Binôme 2", "membres": [str(president.id)]})
+        binome2 = mobilisation.equipes.get(name="Binôme 2")
+        r = client.post(f"/api/teams/{binome2.id}/ajouter-membres/", {"utilisateurs": [str(benevoles[0].id)]}, format="json")
+        assert r.status_code == 400 and "Déjà dans une autre équipe" in r.data["error"]
+
+    def test_hors_association_refuse(self, association, crise, create_user):
+        _, _, client, _ = association
+        etranger = create_user(username="x@mission.fr", email="x@mission.fr", type="UTIL_SIMPLE")
+        mobilisation = self._mobilisation(association, crise)
+        refus = _post(client, "composer", mobilisation, {"nom": "B", "membres": [str(etranger.id)]}, 400)
+        assert "Pas membres" in refus["error"]
+
+    def test_retiree_avant_le_depart_elle_disparait(self, association, crise):
+        _, _, client, benevoles = association
+        mobilisation = self._mobilisation(association, crise)
+        _post(client, "composer", mobilisation, {"nom": "B", "membres": [str(benevoles[0].id)]})
+        mission = mobilisation.equipes.get()
+        _post(client, "retirer-equipe", mobilisation, {"equipe": str(mission.id)})
+        assert not Team.objects.filter(pk=mission.pk).exists()
+
+    def test_annulee_elle_est_archivee(self, association, crise):
+        _, _, client, benevoles = association
+        mobilisation = self._mobilisation(association, crise)
+        _post(client, "composer", mobilisation, {"nom": "B", "membres": [str(benevoles[0].id)]})
+        mission = mobilisation.equipes.get()
+        _post(client, "annuler", mobilisation)
+        mission.refresh_from_db()
+        assert mission.actif is False and mission.mobilisation == mobilisation
+
+
+@pytest.mark.django_db
+class TestPCEtAppareils:
+    """Équipe au poste de commandement, appareils suivis à l'unité (16/12/2026)."""
+
+    def test_equipe_au_pc(self, association, crise):
+        _, president, client, benevoles = association
+        data = _post(client, "list", None, {"institution": str(association[0].id), "crise": str(crise.id)}, 201)
+        m = Mobilisation.objects.get(pk=data["id"])
+        r = _post(client, "composer", m, {"nom": "Liaison PC", "nature": "PC", "membres": [str(president.id)]})
+        assert r["equipes"][0]["nature"] == "PC"
+        refus = _post(client, "composer", m, {"nom": "Terrain", "membres": [str(president.id), str(benevoles[0].id)]}, 400)
+        assert "Déjà dans une autre équipe" in refus["error"]
+
+    def test_une_radio_part_avec_une_seule_equipe_et_se_pointe_au_retour(self, association, crise, stock, hebergement, mairie):
+        from core.models import AppareilStock
+        mobilisation, equipe = _preparer(association, crise, stock, hebergement)
+        client = association[2]
+        radio = AppareilStock.objects.create(institution=association[0], designation="Radio VHF", numero="12")
+        _post(client, "appareil", mobilisation, {"appareil": str(radio.id), "equipe": str(equipe.id)})
+        assert _post(client, "appareil", mobilisation, {"appareil": str(radio.id)}, 400)["error"].startswith("Radio VHF 12")
+        dispo = client.get(_url("appareils-disponibles", mobilisation)).data
+        assert [a["pris"] for a in dispo] == [True]
+        _accepter(mairie, mobilisation)
+        _post(client, "valider", mobilisation)
+        _post(client, "demobiliser", mobilisation)
+        ligne = Mobilisation.objects.get(pk=mobilisation.pk).appareils.get()
+        assert ligne.rendu_le is None                         # pas pointée : toujours dehors
+        _post(client, "pointer-appareil", mobilisation, {"ligne": str(ligne.id), "retour": "HS"})
+        radio.refresh_from_db()
+        assert radio.etat == "EN_PANNE"
+
+
+@pytest.mark.django_db
+class TestDeplacerAuPC:
+
+    def test_un_equipier_appele_au_pc_quitte_son_equipe_et_la_carte_le_dit(self, association, crise, stock, hebergement, mairie):
+        from core.models import DernierePositionUtilisateur
+        from django.contrib.gis.geos import Point
+        mobilisation, equipe = _preparer(association, crise, stock, hebergement)
+        client, president, benevoles = association[2], association[1], association[3]
+        _post(client, "composer", mobilisation, {"nom": "Liaison PC", "nature": "PC", "membres": [str(president.id)]})
+        pc = mobilisation.equipes.get(nature_mission="PC")
+        _accepter(mairie, mobilisation)
+        _post(client, "valider", mobilisation)
+        _post(client, "deplacer-membre", mobilisation, {"membre": str(benevoles[0].id), "vers": str(pc.id)})
+        equipe.refresh_from_db()
+        assert benevoles[0] not in equipe.members.all() and equipe.leader is None
+        assert benevoles[0] in pc.members.all() and benevoles[1] in equipe.members.all()
+        DernierePositionUtilisateur.objects.create(utilisateur=benevoles[0], location=Point(-3.8, 48.2))
+        DernierePositionUtilisateur.objects.create(utilisateur=benevoles[1], location=Point(-3.7, 48.3))
+        from core.serializers import DernierePositionUtilisateurSerializer
+        lignes = {str(p.utilisateur_id): DernierePositionUtilisateurSerializer(p).data
+                  for p in DernierePositionUtilisateur.objects.all()}
+        assert lignes[str(benevoles[0].id)]["au_pc"] is True and lignes[str(benevoles[0].id)]["team_noms"][0].endswith("(PC)")
+        assert lignes[str(benevoles[1].id)]["au_pc"] is False

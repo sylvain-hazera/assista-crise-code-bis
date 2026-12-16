@@ -44,6 +44,12 @@ def releve(institution, environment, aujourd_hui=None) -> list[str]:
         if stocks_echanges.en_retard(pret, aujourd_hui):
             sens = "prêté à" if pret.sens == "CONSENTI" else "prêté par"
             lignes.append(f"Prêt en retard — {pret.designation}, {sens} {pret.tiers.nom} : retour prévu le {pret.retour_prevu:%d/%m/%Y}.")
+    # Les commandes préparées seules (sous le seuil) attendent qu'on les vérifie et les envoie.
+    from .models import CommandeStock, StatutCommandeStock
+    for commande in CommandeStock.objects.filter(institution=institution, environment=environment, cree_par__isnull=True,
+                                                 statut=StatutCommandeStock.BROUILLON).select_related("tiers"):
+        lignes.append(f"Commande préparée — {commande.numero} chez {commande.tiers.nom} "
+                      f"({commande.lignes.count()} article(s)) : à vérifier puis envoyer.")
     factures = FactureStock.objects.filter(institution=institution, environment=environment, payee_le__isnull=True, echeance__lt=aujourd_hui)
     for facture in factures.select_related("tiers"):
         lignes.append(f"Facture échue — {facture.numero} ({facture.tiers.nom}), {facture.montant_ttc} € : échéance du {facture.echeance:%d/%m/%Y}.")
@@ -58,6 +64,16 @@ def releve(institution, environment, aujourd_hui=None) -> list[str]:
             lignes.append(f"Contrôle en retard — {nom} : {appareil.controle_libelle or 'contrôle périodique'} dû depuis le {prochain:%d/%m/%Y}.")
         elif prochain is not None and prochain <= bientot:
             lignes.append(f"Contrôle à prévoir — {nom} : {appareil.controle_libelle or 'contrôle périodique'} avant le {prochain:%d/%m/%Y}.")
+    # Dotations personnelles (16/12/2026) : EPI à contrôler ou en fin de vie.
+    from .models import DotationPersonnelle
+    for d in DotationPersonnelle.objects.filter(institution=institution, environment=environment, rendu_le__isnull=True,
+                                                controle_prochain_le__lte=bientot).select_related("utilisateur"):
+        qui = d.utilisateur.get_full_name() or "un membre"
+        quand = "dépassé depuis" if d.controle_prochain_le < aujourd_hui else "avant"
+        lignes.append(f"EPI à contrôler — {d.designation} de {qui} : {quand} le {d.controle_prochain_le:%d/%m/%Y}.")
+    # Le parc de véhicules (16/12/2026) : papiers, entretiens, anomalies ouvertes, dotation.
+    from .parc_vehicules import alertes as alertes_vehicules
+    lignes.extend(f"Véhicule {ligne}" for ligne in alertes_vehicules(institution, environment, aujourd_hui))
     return sorted(lignes)
 
 
@@ -77,6 +93,10 @@ def envoyer(institution, environment, forcer=False, simuler=False) -> dict:
     empreinte = hashlib.sha256("\n".join(lignes).encode()).hexdigest()
     dernier = AlerteStockEnvoyee.objects.filter(institution=institution, environment=environment).first()
     inchange = dernier is not None and dernier.empreinte == empreinte
+    # Le briefing du matin (16/12/2026), au choix de l'institution : le relevé part chaque jour,
+    # même inchangé — mais pas vide.
+    if institution.releve_quotidien_toujours and lignes:
+        forcer = True
     bilan = {"institution": institution.nom, "alertes": len(lignes), "envoye": False, "destinataires": 0}
     # Rien à dire et rien n'avait été dit : silence. Tout est rentré dans l'ordre : on le dit une fois.
     if (inchange and not forcer) or (not lignes and dernier is None):

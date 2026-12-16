@@ -66,7 +66,12 @@
           <input type="number" name="quantite" min="0" step="any" inputmode="decimal" [(ngModel)]="m.quantite">
           @if (disponible !== '') { <small>En stock dans ce dépôt : {{ nombre(disponible) }} {{ articleDuMouvement?.unite }}</small> }
         </label>
-        <label>Lot <input type="text" name="lot" maxlength="60" [(ngModel)]="m.lot" placeholder="facultatif"></label>
+        <label>Lot <input type="text" name="lot" maxlength="60" [(ngModel)]="m.lot" placeholder="facultatif">
+          @if (lotAUtiliserEnPremier; as l) { @if (l.lot !== m.lot) {
+            <small>À sortir en premier : lot {{ l.lot || 'sans numéro' }} (périme le {{ l.date_peremption | date:'dd/MM/yyyy' }})
+              <button type="button" class="lien" (click)="prendreLot(l)">prendre</button></small>
+          } }
+        </label>
         <label>Péremption <input type="date" name="date_peremption" [(ngModel)]="m.date_peremption"></label>
         @if (m.type === 'ENTREE') {
           <label>Prix unitaire (€) <input type="number" name="prix_unitaire" min="0" step="any" inputmode="decimal" [(ngModel)]="m.prix_unitaire" placeholder="facultatif"></label>
@@ -110,6 +115,7 @@
             @for (c of categories | keyvalue; track c.key) { <option [value]="c.key">{{ c.value }}</option> }
           </select></label>
         <label>Seuil d'alerte <input type="number" name="seuil_alerte" min="0" step="any" [(ngModel)]="a.seuil_alerte" placeholder="aucun"></label>
+        <label>Remonter à (commande préparée) <input type="number" name="stock_cible" min="0" step="any" [(ngModel)]="a.stock_cible" placeholder="2 × le seuil"></label>
         <label>Coût unitaire (€) <input type="number" name="prix_unitaire" min="0" step="any" [(ngModel)]="a.prix_unitaire" placeholder="indicatif"></label>
         <label>Code-barres <input type="text" name="code_barres" maxlength="64" [(ngModel)]="a.code_barres"></label>
       </div>

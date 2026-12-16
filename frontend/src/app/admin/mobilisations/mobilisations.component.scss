@@ -66,3 +66,9 @@ textarea { min-height: 4rem; }
   background: var(--ac-warning-bg, #fff4e0); color: var(--ac-warning-text, #7a4a00); }
 
 .sous-titre { margin: .6rem 0 0; font-size: .92rem; }
+
+// Membres d'une équipe de mission, chacun déplaçable vers une autre équipe (le PC…).
+.membres-deplacables { display: flex; flex-wrap: wrap; gap: .3rem .6rem; font-size: .85rem;
+  .membre { display: inline-flex; align-items: center; gap: .2rem; }
+  select { font: inherit; padding: 0 .1rem; border-radius: 4px; } }
+.pointage { display: inline-flex; gap: .4rem; }

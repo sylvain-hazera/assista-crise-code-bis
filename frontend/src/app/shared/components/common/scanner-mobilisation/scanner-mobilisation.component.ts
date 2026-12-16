@@ -1,7 +1,8 @@
 import { CommonModule } from '@angular/common';
 import {
-  Component, ElementRef, EventEmitter, OnDestroy, Output, ViewChild, signal,
+  Component, ElementRef, EventEmitter, OnDestroy, Output, ViewChild, inject, signal,
 } from '@angular/core';
+import { Router } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 
 import {
@@ -56,6 +57,9 @@ export class ScannerMobilisationComponent implements OnDestroy {
   private flux: MediaStream | null = null;
   private detecteur: LecteurQr | null = null;
   private boucle: number | null = null;
+
+  // Facultatif : le composant vit aussi hors du routeur (tests, pages sans routes).
+  private router = inject(Router, { optional: true });
 
   constructor(private service: VerificationMobilisationService) {}
 
@@ -124,6 +128,21 @@ export class ScannerMobilisationComponent implements OnDestroy {
 
   /** Ce qu'on fait d'un texte lu, qu'il vienne de la caméra ou de la saisie manuelle. */
   traiter(texte: string): void {
+    // L'étiquette d'un véhicule (16/12/2026) : elle ouvre son contrôle avant départ.
+    // Celle d'un sac ouvre le contrôle du sac seul ; celle d'un local, son contenu.
+    const vehicule = /\/terrain\/vehicule\/([0-9a-f-]{36})\b(?:\?section=([^&#\s]+))?/i.exec(texte ?? '');
+    const local = /\/terrain\/local\/([0-9a-f-]{36})\b/i.exec(texte ?? '');
+    if ((vehicule || local) && this.router) {
+      this.arreterLaCamera();
+      this.ferme.emit();
+      if (vehicule) {
+        const section = vehicule[2] ? decodeURIComponent(vehicule[2].replace(/\+/g, ' ')) : '';
+        this.router.navigate(['/terrain/vehicule', vehicule[1]], section ? { queryParams: { section } } : {});
+      } else {
+        this.router.navigate(['/terrain/local', local![1]]);
+      }
+      return;
+    }
     const jeton = this.service.jetonDepuisTexte(texte);
     if (!jeton) {
       this.erreur.set("Ce code n'est pas une attestation de mobilisation.");

@@ -115,7 +115,17 @@
           <label>Tous les (mois) <input type="number" name="periodicite" min="1" max="120" [(ngModel)]="a.controle_periodicite_mois" placeholder="aucun"></label>
           <label>Dernier contrôle <input type="date" name="dernier" [(ngModel)]="a.controle_dernier_le"></label>
         </div>
-        <p class="note">L'échéance d'un contrôle est signalée ; elle n'empêche jamais de se servir de l'appareil.</p>
+        <div class="ligne">
+          <label>Gaz médical <select name="gaz" [(ngModel)]="a.gaz">
+            <option value="">— pas une bouteille —</option><option value="O2">Oxygène</option><option value="AIR">Air médical</option><option value="MEOPA">MEOPA</option>
+          </select></label>
+          @if (a.gaz) {
+            <label>Contenance (L) <input type="number" name="contenance" min="0" step="0.1" [(ngModel)]="a.contenance_l"></label>
+            <label>Pression minimale (bar) <input type="number" name="pmin" min="0" max="300" [(ngModel)]="a.pression_min"></label>
+          }
+        </div>
+        <p class="note">L'échéance d'un contrôle est signalée ; elle n'empêche jamais de se servir de l'appareil.
+          Rangez une radio, un DSA ou une bouteille dans un véhicule (« Rangé à ») : elle apparaît à bord, et part en mobilisation avec son équipe.</p>
         <div class="actions"><button type="submit" class="btn-primary" [disabled]="envoi || !a.designation?.trim()">Enregistrer</button>
           <button type="button" class="btn-secondary" (click)="appareil = null">Annuler</button></div>
       </form>
@@ -127,7 +137,7 @@
           <tr [class.inactif]="a.etat === 'REFORME'">
             <td><button type="button" class="lien" (click)="modifierAppareil(a)">{{ a.designation }}</button><small>{{ a.numero }}</small></td>
             <td>{{ a.etat_libelle }}@if (a.etat === 'EN_PANNE') { <span class="pastille rouge">en panne</span> }</td>
-            <td>{{ a.depot_nom }}</td>
+            <td>{{ a.depot_nom }}@if (a.gaz) { <small>{{ a.pression_bar !== null && a.pression_bar !== undefined ? a.pression_bar + ' bar' : 'pression non relevée' }}</small> }</td>
             <td>{{ a.controle_libelle }}
               @if (a.controle) { <span class="pastille" [class.rouge]="a.controle === 'en_retard'" [class.orange]="a.controle === 'bientot'" [class.verte]="a.controle === 'a_jour'">{{ libelleControle(a) }}</span> }
               @if (a.controle_prochain_le) { <small>prochain : {{ a.controle_prochain_le | date:'dd/MM/yyyy' }}</small> } @else { <small>{{ libelleControle(a) }}</small> }</td>

@@ -277,3 +277,147 @@ class TestPrevision:
         reponse = _client(membre).get(reverse("modele-dispositif-prevision", args=[dispositif.id]),
                                       {"debut": DEMAIN.isoformat()})
         assert reponse.status_code == 403
+
+
+class TestFicheEtMaterielDuVehicule:
+    """La fiche du véhicule et le matériel à bord (16/12/2026)."""
+
+    def _vehicule(self, asso, **fiche):
+        client = _client(asso[1])
+        m = client.post(reverse("modele-vehicule-list"), {"institution": str(asso[0].id), "nom": "VTU"},
+                        format="json").json()
+        r = client.post(reverse("vehicule-list"), {"institution": str(asso[0].id), "modele": m["id"],
+                                                   "indicatif": "VTU 1", **fiche}, format="json")
+        assert r.status_code == 201, r.content
+        return client, r.json()
+
+    def test_la_fiche_dit_les_echeances_depassees(self, asso):
+        hier = (datetime.date.today() - datetime.timedelta(days=1)).isoformat()
+        bientot = (datetime.date.today() + datetime.timedelta(days=10)).isoformat()
+        _, v = self._vehicule(asso, marque="Renault", modele_constructeur="Master", carburant="GAZOLE",
+                              kilometrage=84000, echeance_controle_technique=hier, echeance_assurance=bientot)
+        assert v["marque"] == "Renault" and v["kilometrage"] == 84000
+        niveaux = sorted(a["niveau"] for a in v["alertes"])
+        assert niveaux == ["depasse", "proche"]
+
+    def test_charger_puis_decharger_du_materiel(self, asso):
+        from core.models import DepotStock
+        client, v = self._vehicule(asso)
+        url = reverse("vehicule-materiel", args=[v["id"]])
+        r = client.post(url, {"designation": "Trousse de secours", "unite": "unité", "quantite": 2}, format="json")
+        assert r.status_code == 200, r.content
+        contenu = r.json()
+        assert [(l["designation"], l["quantite"]) for l in contenu["lignes"]] == [("Trousse de secours", "2")]
+        depot = DepotStock.objects.get(pk=contenu["depot"])
+        assert depot.nom == "Véhicule VTU 1"
+
+        # Un transfert depuis le local, puis un retour au local.
+        local = DepotStock.objects.create(institution=asso[0], nom="Local", environment="PROD")
+        article = contenu["lignes"][0]["article"]
+        assert client.post(url, {"article": article, "quantite": 3, "depuis": str(local.id)},
+                           format="json").status_code == 400          # le local est vide
+        from core import stocks
+        from core.models import ArticleStock, TypeMouvementStock
+        from django.db import transaction
+        with transaction.atomic():
+            stocks.enregistrer(article=ArticleStock.objects.get(pk=article), depot=local,
+                               type_mouvement=TypeMouvementStock.ENTREE, quantite=5)
+        r = client.post(url, {"article": article, "quantite": 3, "depuis": str(local.id)}, format="json")
+        assert r.json()["lignes"][0]["quantite"] == "5"
+        retirer = reverse("vehicule-retirer-materiel", args=[v["id"]])
+        assert client.post(retirer, {"article": article, "quantite": 1}, format="json").status_code == 400  # ni motif ni dépôt
+        r = client.post(retirer, {"article": article, "quantite": 1, "motif": "Consommée"}, format="json")
+        assert r.json()["lignes"][0]["quantite"] == "4"
+        r = client.post(retirer, {"article": article, "quantite": 4, "vers": str(local.id)}, format="json")
+        assert r.json()["lignes"] == []
+        assert stocks.quantite_en_stock(ArticleStock.objects.get(pk=article), local) == 6
+
+    def test_un_simple_membre_charge_son_vehicule(self, create_user, asso):
+        """16/12/2026 : le bénévole qui fait l'inventaire de son VPSP charge et décharge (il est
+        membre de l'association) ; un inconnu de l'association, non."""
+        client, v = self._vehicule(asso)
+        membre = _membres(create_user, asso[0], 1, prefixe="lecteur")[0]
+        url = reverse("vehicule-materiel", args=[v["id"]])
+        assert _client(membre).get(url).status_code == 200
+        assert _client(membre).post(url, {"designation": "Couverture", "quantite": 1},
+                                    format="json").status_code in (200, 201)
+        inconnu = create_user(username="inconnu-vehicule@test.fr", email="inconnu-vehicule@test.fr", type="UTIL_SIMPLE")
+        assert _client(inconnu).post(url, {"designation": "Couverture", "quantite": 1},
+                                     format="json").status_code == 404
+
+    def test_le_depot_suit_l_indicatif(self, asso):
+        from core.models import Vehicule
+        client, v = self._vehicule(asso)
+        client.post(reverse("vehicule-materiel", args=[v["id"]]), {"designation": "Pelle", "quantite": 1}, format="json")
+        client.patch(reverse("vehicule-detail", args=[v["id"]]), {"indicatif": "VTU 2"}, format="json")
+        assert Vehicule.objects.get(pk=v["id"]).depot.nom == "Véhicule VTU 2"
+
+
+class TestOrganiserLesEquipes:
+    """Créer équipes, sous-équipes et spécialités, désigner chef et cadres depuis la page
+    Membres (16/12/2026), avec un compte simple au bureau."""
+
+    def test_le_bureau_cree_une_equipe_vide_puis_une_sous_equipe(self, create_user, asso):
+        from core.models import Competence, Team
+        client = _client(asso[1])
+        secours = Competence.objects.create(nom="T-Secourisme")
+        r = client.post(reverse("team-creer-equipe"), {"institution": str(asso[0].id), "nom": "Secours",
+                                                        "competences": [str(secours.id)]}, format="json")
+        assert r.status_code == 201, r.content
+        parente = r.json()["team"]
+        assert parente["competence_ids"] == [str(secours.id)]
+        gens = _membres(create_user, asso[0], 3, prefixe="eq")
+        r = client.post(reverse("team-creer-equipe"), {
+            "institution": str(asso[0].id), "nom": "Binôme 1", "equipe_parente": parente["id"],
+            "membres": [str(g.id) for g in gens[:2]], "chef": str(gens[0].id), "cadres": [str(gens[0].id)],
+        }, format="json")
+        assert r.status_code == 201, r.content
+        sous = Team.objects.get(pk=r.json()["team"]["id"])
+        assert sous.equipe_parente_id == parente["id"] or str(sous.equipe_parente_id) == parente["id"]
+        assert sous.leader_id == gens[0].id
+        assert list(sous.membres_encadrement.all()) == [gens[0]]
+        gens[0].refresh_from_db()
+        assert gens[0].type == "SECOURS"   # promu à l'encadrement
+
+    def test_un_cadre_hors_des_membres_est_refuse(self, create_user, asso):
+        gens = _membres(create_user, asso[0], 2, prefixe="hors")
+        r = _client(asso[1]).post(reverse("team-creer-equipe"), {
+            "institution": str(asso[0].id), "nom": "Logistique", "membres": [str(gens[0].id)],
+            "cadres": [str(gens[1].id)]}, format="json")
+        assert r.status_code == 400
+
+    def test_valider_les_cadres_et_changer_le_chef(self, create_user, asso):
+        from core.models import Team
+        client = _client(asso[1])
+        gens = _membres(create_user, asso[0], 3, prefixe="cad")
+        equipe = client.post(reverse("team-creer-equipe"), {
+            "institution": str(asso[0].id), "nom": "Transmissions",
+            "membres": [str(g.id) for g in gens]}, format="json").json()["team"]
+        r = client.post(reverse("team-definir-encadrement", args=[equipe["id"]]),
+                        {"membres_encadrement": [str(gens[1].id), str(gens[2].id)]}, format="json")
+        assert r.status_code == 200, r.content
+        r = client.post(reverse("team-modifier-structure", args=[equipe["id"]]),
+                        {"chef": str(gens[1].id), "nom": "Transmissions radio"}, format="json")
+        assert r.status_code == 200, r.content
+        t = Team.objects.get(pk=equipe["id"])
+        assert t.name == "Transmissions radio" and t.leader_id == gens[1].id
+        r = client.post(reverse("team-retirer-membres", args=[equipe["id"]]),
+                        {"utilisateurs": [str(gens[1].id)]}, format="json")
+        assert r.status_code == 200
+        t.refresh_from_db()
+        assert t.leader_id is None and gens[1] not in t.membres_encadrement.all()
+
+    def test_pas_de_boucle_dans_l_arbre(self, asso):
+        client = _client(asso[1])
+        a = client.post(reverse("team-creer-equipe"), {"institution": str(asso[0].id), "nom": "A"},
+                        format="json").json()["team"]
+        b = client.post(reverse("team-creer-equipe"), {"institution": str(asso[0].id), "nom": "B",
+                                                        "equipe_parente": a["id"]}, format="json").json()["team"]
+        r = client.post(reverse("team-modifier-structure", args=[a["id"]]), {"equipe_parente": b["id"]}, format="json")
+        assert r.status_code == 400
+
+    def test_un_simple_membre_ne_cree_pas_d_equipe(self, create_user, asso):
+        membre = _membres(create_user, asso[0], 1, prefixe="simple")[0]
+        r = _client(membre).post(reverse("team-creer-equipe"), {"institution": str(asso[0].id), "nom": "X"},
+                                 format="json")
+        assert r.status_code == 403

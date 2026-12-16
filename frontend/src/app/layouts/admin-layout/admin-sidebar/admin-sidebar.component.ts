@@ -266,6 +266,8 @@ export class AdminSidebarComponent {
         return !!this.authService.getCurrentUser()?.acces_radio;
       case 'institutionnel':
         return this.authService.isInstitutionalEffective();
+      case 'institutionnel-ou-bureau':
+        return this.authService.isInstitutionalEffective() || !!this.authService.getCurrentUser()?.bureau_association;
     }
   }
 }

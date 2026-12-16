@@ -100,6 +100,52 @@ def recevoir(commande, receptions, depot, auteur=None) -> list:
     return mouvements
 
 
+# ── Réapprovisionnement préparé (16/12/2026, d'après StockPulse) ────────────────────────────
+
+STATUTS_OUVERTS = (StatutCommandeStock.BROUILLON, StatutCommandeStock.COMMANDEE, StatutCommandeStock.RECUE_EN_PARTIE)
+
+
+@transaction.atomic
+def preparer_reappro(institution, environment, aujourd_hui=None) -> dict:
+    """Pour chaque article sous son seuil, prépare la commande chez son fournisseur habituel
+    (celui de sa dernière commande) : un brouillon par fournisseur, que le bureau vérifie et
+    envoie. Rien ne part tout seul. Un article déjà en commande n'est pas recommandé.
+    Quantité : remonter à `stock_cible`, à défaut à deux fois le seuil. Rend {prepare, sans_fournisseur}."""
+    from decimal import Decimal
+    en_commande = set(LigneCommandeStock.objects.filter(
+        commande__institution=institution, commande__environment=environment, commande__statut__in=STATUTS_OUVERTS)
+        .values_list("article_id", flat=True))
+    prepare, sans_fournisseur, brouillons = [], [], {}
+    for ligne in stocks.etat(institution, environment, aujourd_hui=aujourd_hui):
+        article = ligne["article"]
+        if not ligne["sous_seuil"] or not article.actif or article.id in en_commande:
+            continue
+        cible = article.stock_cible if article.stock_cible is not None else (article.seuil_alerte or Decimal(0)) * 2
+        quantite = cible - ligne["total"]
+        if quantite <= 0:
+            continue
+        derniere = LigneCommandeStock.objects.filter(article=article).select_related("commande__tiers") \
+            .order_by("-commande__date_creation").first()
+        if derniere is None:
+            sans_fournisseur.append(article.designation)
+            continue
+        tiers = derniere.commande.tiers
+        commande = brouillons.get(tiers.id) or CommandeStock.objects.filter(
+            institution=institution, environment=environment, tiers=tiers, statut=StatutCommandeStock.BROUILLON,
+            cree_par__isnull=True).first()
+        if commande is None:
+            commande = CommandeStock.objects.create(
+                institution=institution, environment=environment, tiers=tiers, depot=derniere.commande.depot,
+                numero=numero_de_commande(institution, environment, aujourd_hui),
+                commentaire="Préparée automatiquement : articles sous leur seuil d'alerte. À vérifier avant envoi.")
+        brouillons[tiers.id] = commande
+        LigneCommandeStock.objects.create(commande=commande, article=article, quantite=quantite,
+                                          prix_unitaire=article.prix_unitaire)
+        prepare.append({"commande": commande.numero, "tiers": tiers.nom, "article": article.designation,
+                        "quantite": quantite})
+    return {"prepare": prepare, "sans_fournisseur": sans_fournisseur}
+
+
 # ── Prêts ────────────────────────────────────────────────────────────────────────────────────
 
 def en_retard(pret, aujourd_hui=None) -> bool:
@@ -135,11 +181,17 @@ def ouvrir(pret, auteur=None):
     pret.cree_par = auteur
     pret.save()
     _mouvement_de_pret(pret, True, pret.quantite, auteur)
+    if pret.vehicule_id:
+        # Un véhicule prêté n'est plus disponible chez nous jusqu'à son retour.
+        from .models import IndisponibiliteVehicule, MotifIndisponibiliteVehicule
+        IndisponibiliteVehicule.objects.create(
+            vehicule=pret.vehicule, debut=timezone.now(), fin=None, motif=MotifIndisponibiliteVehicule.PRET,
+            commentaire=f"Prêté à {pret.tiers.nom}"[:255], cree_par=auteur, environment=pret.environment)
     return pret
 
 
 @transaction.atomic
-def rendre(pret, *, etat_retour, constat_retour="", quantite_rendue=None, date_retour=None, auteur=None):
+def rendre(pret, *, etat_retour, constat_retour="", quantite_rendue=None, date_retour=None, auteur=None, km_retour=None):
     """Clôt un prêt par sa fiche de retour. Rendu en moins bon état qu'au départ, ou en moindre
     quantité : le prêt est « rendu avec réserve », et la fiche dit pourquoi."""
     if pret.statut != StatutPret.EN_COURS:
@@ -151,6 +203,13 @@ def rendre(pret, *, etat_retour, constat_retour="", quantite_rendue=None, date_r
         raise ErreurStock("La quantité rendue ne peut ni être négative ni dépasser la quantité prêtée.")
     ordre = list(EtatMaterielPrete.values)
     abime = ordre.index(etat_retour) > ordre.index(pret.etat_depart)
+    if km_retour not in (None, ""):
+        try:
+            pret.km_retour = int(km_retour)
+        except (TypeError, ValueError):
+            raise ErreurStock("Kilométrage au retour : un nombre entier.")
+        if pret.km_depart is not None and pret.km_retour < pret.km_depart:
+            raise ErreurStock("Le kilométrage au retour précède celui du départ.")
     pret.etat_retour, pret.constat_retour = etat_retour, (constat_retour or "").strip()
     pret.quantite_rendue = rendue
     pret.date_retour = date_retour or timezone.localdate()
@@ -160,6 +219,12 @@ def rendre(pret, *, etat_retour, constat_retour="", quantite_rendue=None, date_r
     pret.rendu_par = auteur
     pret.save()
     _mouvement_de_pret(pret, False, rendue, auteur)
+    if pret.vehicule_id:
+        from .models import MotifIndisponibiliteVehicule
+        pret.vehicule.indisponibilites.filter(motif=MotifIndisponibiliteVehicule.PRET, fin__isnull=True).update(fin=timezone.now())
+        if pret.km_retour is not None and (pret.vehicule.kilometrage is None or pret.km_retour > pret.vehicule.kilometrage):
+            pret.vehicule.kilometrage = pret.km_retour
+            pret.vehicule.save(update_fields=["kilometrage"])
     return pret
 
 
@@ -167,7 +232,12 @@ def resume(pret, nommer, photos_de) -> dict:
     """Ce que dit la fiche de prêt (PDF). `photos_de(moment)` rend les photos « DEPART » / « RETOUR »."""
     jour = lambda d: d.strftime("%d/%m/%Y") if d else ""        # noqa: E731
     return {
-        "designation": pret.designation, "identification": pret.identification or "", "sens": pret.get_sens_display(),
+        "designation": pret.designation,
+        "identification": " — ".join(x for x in (
+            pret.identification or "",
+            f"{pret.km_depart} km au départ" if pret.km_depart is not None else "",
+            f"{pret.km_retour} km au retour" if pret.km_retour is not None else "") if x),
+        "sens": pret.get_sens_display(),
         "consenti": pret.sens == SensPret.CONSENTI, "institution": pret.institution.nom,
         "tiers": pret.tiers.nom, "tiers_type": pret.tiers.get_type_display(),
         "tiers_contact": " — ".join(m for m in (pret.tiers.contact, pret.tiers.telephone, pret.tiers.email) if m),

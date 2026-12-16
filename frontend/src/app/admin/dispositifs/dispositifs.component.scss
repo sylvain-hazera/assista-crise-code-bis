@@ -96,3 +96,40 @@
 
 .indispo { margin-top: .4rem; }
 .ajout { border-top: 1px dashed var(--ac-border, #e2e6ee); padding-top: .6rem; }
+
+// Le parc : fiche, alertes de papiers, matériel à bord (16/12/2026).
+.entete-bloc { display: flex; justify-content: space-between; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.fiche {
+  display: flex; flex-direction: column; gap: .6rem;
+  padding: .8rem .9rem; border: 1px solid var(--ac-primary, #1d4ed8); border-radius: 8px;
+  h4 { margin: 0; }
+  .actions { display: flex; gap: .4rem; }
+}
+.vehicule-ligne {
+  flex-wrap: wrap;
+  .vehicule-corps { flex: 1 1 320px; min-width: 0; }
+  .actions { flex-wrap: wrap; }
+}
+small.alerte {
+  display: flex; align-items: center; gap: .25rem; font-weight: 600;
+  .material-icons { font-size: 1rem; }
+  &[data-niveau="depasse"] { color: var(--ac-danger, #b42318); }
+  &[data-niveau="proche"] { color: var(--ac-warning-text, #92400e); }
+}
+.materiel {
+  margin-top: .6rem; padding: .7rem .8rem; border-radius: 8px;
+  background: var(--ac-surface-2, #f6f7fa); display: flex; flex-direction: column; gap: .5rem;
+  h4 { display: flex; align-items: center; gap: .35rem; margin: 0; font-size: .92rem; }
+  .ajout { padding-top: .4rem; border-top: 1px solid var(--ac-border, #e2e6ee); }
+}
+.table-materiel {
+  width: 100%; border-collapse: collapse; font-size: .88rem; display: block; overflow-x: auto;
+  th, td { text-align: left; padding: .3rem .4rem; border-bottom: 1px solid var(--ac-border, #e2e6ee); vertical-align: top; }
+  th { font-size: .78rem; color: var(--ac-text-muted, #5b6275); }
+  .nb { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  small { display: block; }
+  .sous-form td { background: var(--ac-surface, #fff); }
+}
+.filtre-local { display: flex; align-items: center; gap: .4rem; font-weight: 600; font-size: .88rem; select { font: inherit; } }
+
+.genre { font-size: .72rem; padding: 0 .4rem; border-radius: 999px; background: var(--ac-surface-2, #eef1f6); color: var(--ac-text-muted, #5b6275); }

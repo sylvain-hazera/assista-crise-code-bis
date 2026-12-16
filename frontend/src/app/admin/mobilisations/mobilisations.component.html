@@ -127,9 +127,22 @@
       @for (e of courante.equipes; track e.id) {
         <div class="equipe">
           <div>
-            <strong>{{ e.nom }}</strong>
+            <strong>{{ e.nom }}</strong>@if (e.nature === 'PC') { <span class="pastille">Au PC</span> }
             <small>Chef : {{ e.chef_nom || 'à désigner' }} · {{ e.membres.length }} membre(s)</small>
-            <small class="membres">{{ noms(e.membres) }}</small>
+            @if (peutDeplacer && courante.equipes.length > 1) {
+              <span class="membres-deplacables">
+                @for (u of e.membres; track u.id) {
+                  <span class="membre">{{ u.nom }}
+                    <select [ngModel]="''" (ngModelChange)="deplacer(u.id, $event)" [attr.aria-label]="'Faire passer ' + u.nom + ' dans une autre équipe'">
+                      <option value="">→</option>
+                      @for (autre of courante.equipes; track autre.id) { @if (autre.id !== e.id) {
+                        <option [value]="autre.id">{{ autre.nature === 'PC' ? 'au PC : ' : '' }}{{ autre.nom }}</option> } }
+                    </select></span>
+                }
+              </span>
+            } @else {
+              <small class="membres">{{ noms(e.membres) }}</small>
+            }
           </div>
           @if (modifiable) {
             <button type="button" class="btn-lien" (click)="retirerEquipe(e.id)">Retirer</button>
@@ -143,7 +156,24 @@
 
       @if (modifiable && presents) {
         <fieldset class="composer">
-          <legend>Composer une équipe parmi les disponibles</legend>
+          <legend>Composer une équipe de mission parmi les disponibles</legend>
+          <p class="aide">Elle vaut pour cette crise seulement : vos équipes permanentes ne changent pas
+            (<a routerLink="/admin/membres-association" [queryParams]="{ onglet: 'arborescence' }">gérer vos équipes permanentes</a>).</p>
+          <div class="ligne-champs" role="radiogroup" aria-label="Où va l'équipe">
+            <label><input type="radio" name="nature" value="TERRAIN" [(ngModel)]="natureEquipe"> Sur le terrain</label>
+            <label><input type="radio" name="nature" value="PC" [(ngModel)]="natureEquipe"> Au poste de commandement (liaison, régulation, radio)</label>
+          </div>
+          @if (equipesPermanentes.length) {
+            <label class="ligne-champs">Partir d'une équipe
+              <select [ngModel]="depuis" (ngModelChange)="partirDe($event)" name="depuis">
+                <option value="">— composer librement —</option>
+                @for (e of equipesPermanentes; track e.id) { <option [value]="e.id">{{ e.name }}</option> }
+              </select>
+            </label>
+            @if (depuis && absentsDeLEquipe) {
+              <p class="aide">{{ absentsDeLEquipe }} membre(s) de cette équipe ne sont pas cochés : pas disponibles, ou déjà dans une autre équipe de mission.</p>
+            }
+          }
           @for (p of presents.disponibles; track p.utilisateur) {
             <label class="ligne" [class.pris]="p.dans_une_equipe">
               <input type="checkbox" [checked]="selectionMembres.has(p.utilisateur)" [disabled]="p.dans_une_equipe"
@@ -198,7 +228,48 @@
           <button type="button" class="btn-secondary sm" [disabled]="!ligneStock || enCours" (click)="ajouterMateriel()">Réserver</button>
         </div>
         <p class="aide">Le matériel lié à une équipe (un véhicule) la suit et n'est utilisé que par ses membres ;
-          le matériel mis à disposition est affecté par la mairie.</p>
+          le matériel mis à disposition est affecté par la mairie.
+          Il manque un article ? <a routerLink="/admin/stocks">Ajoutez-le au stock</a>.</p>
+      }
+
+      <h4 class="sous-titre">Appareils suivis à l'unité (radios, DSA, bouteilles)</h4>
+      <table class="data-table sm">
+        <tbody>
+          @for (a of courante.appareils ?? []; track a.id) {
+            <tr>
+              <td><strong>{{ a.designation }}</strong> <small>{{ a.numero }}</small></td>
+              <td>{{ a.equipe_nom ? 'Avec ' + a.equipe_nom : 'Mis à disposition' }}</td>
+              <td>
+                @if (a.rendu_le) { <span class="pastille" [class.ok]="a.retour === 'RENDU'" [class.non]="a.retour !== 'RENDU'">{{ libelleRetour(a.retour) }}</span> }
+                @else if (statut === 'ENGAGEE' || statut === 'DEMOBILISEE') {
+                  <span class="pointage">
+                    <button type="button" class="btn-lien" (click)="pointer(a.id, 'RENDU')">Rendu</button>
+                    <button type="button" class="btn-lien" (click)="pointer(a.id, 'HS')">Hors service</button>
+                    <button type="button" class="btn-lien" (click)="pointer(a.id, 'MANQUANT')">Manquant</button>
+                  </span>
+                }
+              </td>
+              <td>@if (modifiable) { <button type="button" class="btn-lien" (click)="retirerAppareil(a.id)">Retirer</button> }</td>
+            </tr>
+          } @empty {
+            <tr><td class="vide">Aucun appareil.</td></tr>
+          }
+        </tbody>
+      </table>
+      @if (modifiable) {
+        <div class="ligne-champs">
+          <select [(ngModel)]="appareilChoisi" aria-label="Appareil">
+            <option [ngValue]="null">— Appareil —</option>
+            @for (a of appareilsLibres; track a.id) { <option [ngValue]="a.id">{{ a.designation }} {{ a.numero }}@if (a.depot) { ({{ a.depot }}) }</option> }
+          </select>
+          <select [(ngModel)]="equipeDeLAppareil" aria-label="Avec quelle équipe">
+            <option [ngValue]="null">Mis à disposition</option>
+            @for (e of courante.equipes; track e.id) { <option [ngValue]="e.id">Avec {{ e.nom }}</option> }
+          </select>
+          <button type="button" class="btn-secondary sm" [disabled]="!appareilChoisi || enCours" (click)="ajouterAppareil()">Prendre</button>
+        </div>
+        <p class="aide">Un appareil ne part qu'avec une équipe à la fois, et se pointe au retour.
+          <a routerLink="/admin/stocks" [queryParams]="{ onglet: 'appareils' }">Déclarer un appareil</a>.</p>
       }
 
       <h4 class="sous-titre">Véhicules du parc</h4>
@@ -237,9 +308,9 @@
           </div>
           <p class="aide">Un véhicule part avec une équipe : ses membres seuls le conduisent et l'arment.
             Il passe « engagé » au départ et redevient libre au retour.</p>
-        } @else {
-          <p class="aide">Vos véhicules se déclarent dans <a routerLink="/admin/dispositifs" [queryParams]="{ onglet: 'vehicules' }">Dispositifs et véhicules</a>.</p>
         }
+        <p class="aide">Un véhicule, une remorque ou un lot manque ?
+          <a routerLink="/admin/dispositifs" [queryParams]="{ onglet: 'vehicules' }">Ajoutez-le au parc</a>.</p>
       }
     </section>
 

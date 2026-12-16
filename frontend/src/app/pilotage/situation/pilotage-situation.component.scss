@@ -84,3 +84,9 @@ p { margin: 0; }
   border: 2px solid currentColor;
   .material-icons { font-size: 28px; }
 }
+
+/* L'écran mural : plein écran, lecture seule, lisible de loin. */
+:host.mural { background: var(--ac-bg, #f8fafc); padding: 24px 32px; overflow: auto; font-size: 1.15rem; }
+:host.mural h1 { font-size: 2rem; }
+:host.mural h2 { font-size: 1.3rem; }
+:host.mural .chiffre strong { font-size: 2.6rem; }

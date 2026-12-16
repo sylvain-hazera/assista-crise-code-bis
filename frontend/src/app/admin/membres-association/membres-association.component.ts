@@ -17,6 +17,7 @@ import {
 } from '../../shared/models/association.model';
 import { Team, libelleEncadrementEquipe, rangEchelon } from '../../shared/models/team.model';
 import { CreneauPointe, TeamService } from '../../services/team.service';
+import { CompetenceService } from '../../services/competence.service';
 import { CrisisService } from '../../services/crisis.service';
 import { Crisis } from '../../shared/models/crisis.model';
 import { ContactInstitution, Institution } from '../../shared/models/institution.model';
@@ -230,6 +231,20 @@ export class MembresAssociationComponent implements OnInit {
 
   /** `?onglet=candidatures` : le lien des notifications de candidature (15/12/2026). */
   private readonly route = inject(ActivatedRoute, { optional: true });
+  private readonly competenceService = inject(CompetenceService, { optional: true });
+
+  // ── Organiser les équipes (16/12/2026) ─────────────────────────────────────
+  // Créer équipes, sous-équipes et équipes par spécialité, désigner chef et cadres, sans passer
+  // par la page Équipes (fermée à un membre du bureau dont le compte est simple).
+  formEquipe: {
+    id?: string; nom: string; parente: string; competences: string[];
+    membres: string[]; chef: string; cadres: string[];
+  } | null = null;
+  /** Le catalogue des compétences, chargé à la première ouverture d'un formulaire ou d'un détail. */
+  specialites: { id: string; nom: string }[] = [];
+  private specialitesChargees = false;
+  rechercheMembreForm = '';
+  ajoutMembre: Record<string, string> = {};
 
   constructor(
     private associationService: AssociationService,
@@ -344,7 +359,8 @@ export class MembresAssociationComponent implements OnInit {
     });
     this.teamService.getAll().subscribe({
       next: (equipes) => {
-        this.equipes = equipes.filter(e => e.institution === id && e.actif !== false);
+        // Les équipes de mission (mobilisations) ne sont pas l'organigramme de l'association.
+        this.equipes = equipes.filter(e => e.institution === id && e.actif !== false && !e.mobilisation);
         this.construireArborescence();
       },
       error: () => undefined,
@@ -620,7 +636,193 @@ export class MembresAssociationComponent implements OnInit {
     return this.cadresDeplies.has(cle);
   }
 
+  // ── Organiser les équipes ──────────────────────────────────────────────────
+
+  /** Au bureau de l'association affichée : lui seul crée une équipe à la racine. */
+  get estBureau(): boolean {
+    return !!this.institutionChoisie && this.mesInstitutions.some(i => i.id === this.institutionChoisie);
+  }
+
+  private chargerSpecialites(): void {
+    if (this.specialitesChargees || !this.competenceService) { return; }
+    this.specialitesChargees = true;
+    this.competenceService.getAll().subscribe({
+      next: (liste) => this.specialites = (liste ?? [])
+        .filter(c => c.active !== false)
+        .map(c => ({ id: c.id, nom: c.nom }))
+        .sort((a, b) => a.nom.localeCompare(b.nom, 'fr')),
+      error: () => { this.specialitesChargees = false; },
+    });
+  }
+
+  nomsSpecialites(equipe: Team): string {
+    const ids = equipe.competence_ids ?? [];
+    return ids.map(id => this.specialites.find(c => c.id === id)?.nom).filter(Boolean).join(', ');
+  }
+
+  /** Les membres actifs de l'association, pour composer une équipe. */
+  get effectif(): MembreAnnuaire[] {
+    return [...this.annuaire.values()]
+      .filter(m => m.statut !== 'SORTI')
+      .sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
+  }
+
+  get effectifFiltre(): MembreAnnuaire[] {
+    const q = this.rechercheMembreForm.trim().toLowerCase();
+    return q ? this.effectif.filter(m => m.nom.toLowerCase().includes(q)) : this.effectif;
+  }
+
+  /** Équipes sous lesquelles on peut en ranger une (pas elle-même ni ses descendantes). */
+  parentesPossibles(id?: string): Team[] {
+    const exclues = new Set<string>();
+    if (id) {
+      exclues.add(id);
+      let ajout = true;
+      while (ajout) {
+        ajout = false;
+        for (const e of this.equipes) {
+          if (e.id && e.equipe_parente && exclues.has(e.equipe_parente) && !exclues.has(e.id)) {
+            exclues.add(e.id); ajout = true;
+          }
+        }
+      }
+    }
+    return this.equipes.filter(e => e.id && !exclues.has(e.id) && e.peut_administrer !== false)
+      .sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+  }
+
+  nouvelleEquipe(parente: string = ''): void {
+    this.chargerSpecialites();
+    this.rechercheMembreForm = '';
+    this.formEquipe = { nom: '', parente, competences: [], membres: [], chef: '', cadres: [] };
+  }
+
+  modifierEquipe(equipe: Team): void {
+    this.chargerSpecialites();
+    this.formEquipe = {
+      id: equipe.id, nom: equipe.name, parente: equipe.equipe_parente ?? '',
+      competences: [...(equipe.competence_ids ?? [])], membres: [], chef: equipe.leader ?? '', cadres: [],
+    };
+  }
+
+  basculerDans(liste: string[], id: string): void {
+    const i = liste.indexOf(id);
+    if (i >= 0) { liste.splice(i, 1); } else { liste.push(id); }
+  }
+
+  basculerMembreForm(id: string): void {
+    const f = this.formEquipe;
+    if (!f) { return; }
+    this.basculerDans(f.membres, id);
+    if (!f.membres.includes(id)) {
+      f.cadres = f.cadres.filter(c => c !== id);
+      if (f.chef === id) { f.chef = ''; }
+    }
+  }
+
+  enregistrerEquipe(): void {
+    const f = this.formEquipe;
+    if (!f || !f.nom.trim() || !this.institutionChoisie) { return; }
+    const fin = (texte: string) => {
+      this.formEquipe = null;
+      this.message = texte;
+      this.erreur = '';
+      this.chargerInstitution();
+    };
+    const echec = (err: { error?: { error?: string } }) => {
+      this.erreur = err?.error?.error || "L'enregistrement de l'équipe a échoué.";
+    };
+    if (f.id) {
+      this.teamService.modifierStructure(f.id, {
+        nom: f.nom.trim(), equipe_parente: f.parente || null, competences: f.competences,
+      }).subscribe({ next: t => fin(`Équipe « ${t.name} » modifiée.`), error: echec });
+      return;
+    }
+    this.teamService.creerEquipe({
+      institution: this.institutionChoisie, nom: f.nom.trim(), equipe_parente: f.parente || null,
+      competences: f.competences, membres: f.membres, chef: f.chef || null, cadres: f.cadres,
+    }).subscribe({
+      next: r => fin(`Équipe « ${r.team.name} » créée`
+        + (r.ajoutes ? ` avec ${r.ajoutes} membre(s)` : '')
+        + (r.refuses?.length ? `, ${r.refuses.length} personne(s) écartée(s) : `
+          + r.refuses.map(x => `${this.annuaire.get(x.utilisateur)?.nom ?? x.utilisateur} (${x.motif})`).join(', ') : '')
+        + '.'),
+      error: echec,
+    });
+  }
+
+  estCadre(equipe: Team, id: string): boolean {
+    return (equipe.membres_encadrement ?? []).includes(id);
+  }
+
+  /** Valide (ou retire) une personne comme cadre de l'équipe : effet immédiat. */
+  basculerEncadrement(equipe: Team, id: string): void {
+    if (!equipe.id) { return; }
+    const actuels = equipe.membres_encadrement ?? [];
+    const liste = actuels.includes(id) ? actuels.filter(x => x !== id) : [...actuels, id];
+    const nom = this.annuaire.get(id)?.nom ?? 'Cette personne';
+    this.teamService.definirEncadrement(equipe.id, liste).subscribe({
+      next: t => {
+        this.remplacerEquipe(t);
+        this.message = liste.includes(id) ? `${nom} est cadre de « ${t.name} ».` : `${nom} n'est plus cadre de « ${t.name} ».`;
+        this.erreur = '';
+      },
+      error: err => this.erreur = err?.error?.error || "Le changement d'encadrement a échoué.",
+    });
+  }
+
+  designerChef(equipe: Team, id: string | null): void {
+    if (!equipe.id) { return; }
+    this.teamService.modifierStructure(equipe.id, { chef: id }).subscribe({
+      next: t => {
+        this.remplacerEquipe(t);
+        this.message = id ? `${this.annuaire.get(id)?.nom ?? 'Cette personne'} est chef de « ${t.name} ».` : `« ${t.name} » n'a plus de chef désigné.`;
+        this.erreur = '';
+      },
+      error: err => this.erreur = err?.error?.error || 'La désignation du chef a échoué.',
+    });
+  }
+
+  retirerDeLEquipe(equipe: Team, id: string): void {
+    const nom = this.annuaire.get(id)?.nom ?? 'cette personne';
+    if (!equipe.id || !confirm(`Retirer ${nom} de « ${equipe.name} » ?`)) { return; }
+    this.teamService.retirerMembres(equipe.id, [id]).subscribe({
+      next: t => { this.remplacerEquipe(t); this.message = `${nom} a quitté « ${t.name} ».`; this.erreur = ''; },
+      error: err => this.erreur = err?.error?.error || 'Le retrait a échoué.',
+    });
+  }
+
+  ajouterALEquipe(equipe: Team): void {
+    const id = equipe.id ? this.ajoutMembre[equipe.id] : '';
+    if (!equipe.id || !id) { return; }
+    this.teamService.ajouterMembres(equipe.id, [id]).subscribe({
+      next: res => {
+        this.ajoutMembre[equipe.id!] = '';
+        if (res.refuses?.length) {
+          this.erreur = res.refuses.map(r => r.motif).join(' ');
+        } else {
+          this.message = `${this.annuaire.get(id)?.nom ?? 'La personne'} a rejoint « ${equipe.name} ».`;
+          this.erreur = '';
+        }
+        this.chargerInstitution();
+      },
+      error: err => this.erreur = err?.error?.error || "L'ajout a échoué.",
+    });
+  }
+
+  /** Les membres de l'association qui ne sont pas encore dans l'équipe. */
+  horsEquipe(equipe: Team): MembreAnnuaire[] {
+    const dedans = new Set(equipe.member_ids ?? []);
+    return this.effectif.filter(m => !dedans.has(m.utilisateur));
+  }
+
+  private remplacerEquipe(t: Team): void {
+    this.equipes = this.equipes.map(e => e.id === t.id ? t : e);
+    this.construireArborescence();
+  }
+
   basculerDetailEquipe(noeud: NoeudEquipe): void {
+    this.chargerSpecialites();
     const id = noeud.equipe.id;
     if (!id) { return; }
     if (this.detailsEquipe.has(id)) { this.detailsEquipe.delete(id); }

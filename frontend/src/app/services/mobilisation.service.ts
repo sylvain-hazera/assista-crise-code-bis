@@ -9,6 +9,8 @@ export type StatutMobilisation = 'PREPARATION' | 'PROPOSEE' | 'ACCEPTEE' | 'ENGA
 export interface EquipeMobilisee {
   id: string;
   nom: string;
+  /** TERRAIN (dans le pool des régulateurs) ou PC (poste de commandement). */
+  nature?: 'TERRAIN' | 'PC';
   chef: string | null;
   chef_nom: string | null;
   membres: { id: string; nom: string }[];
@@ -45,6 +47,7 @@ export interface Mobilisation {
   materiel: LigneMaterielMobilise[];
   /** Véhicules du parc partis avec une équipe (16/12/2026). */
   vehicules: VehiculeMobilise[];
+  appareils?: AppareilMobilise[];
   point_rendez_vous: string | null;
   point_rendez_vous_nom: string | null;
   lieu_rendez_vous: string;
@@ -72,10 +75,21 @@ export interface VehiculeMobilise {
   equipage_manquant: EquipageManquant[];
 }
 
+/** Un appareil suivi à l'unité (radio, DSA, bouteille) parti avec la mobilisation. */
+export interface AppareilMobilise {
+  id: string; appareil: string; designation: string; numero: string;
+  equipe: string | null; equipe_nom: string | null; retour: '' | 'RENDU' | 'HS' | 'MANQUANT'; rendu_le: string | null;
+}
+
+export interface AppareilDisponible {
+  id: string; designation: string; numero: string; depot: string; etat: string; etat_libelle: string; pris: boolean;
+}
+
 export interface VehiculeDuParc {
   id: string;
   indicatif: string;
   modele: string;
+  genre?: 'VEHICULE' | 'REMORQUE' | 'LOT';
   /** Déjà prévu sur une mobilisation en cours. */
   prevu: boolean;
   /** Motif d'une indisponibilité en cours (maintenance…), sinon null. */
@@ -125,6 +139,9 @@ export interface MoyensMobilises {
     id: string; nom: string; chef: string | null; effectif: number; membres: string[]; competences: string[];
     accueil: { id: string; nom: string } | null; mission: string | null; materiel: LignePool[];
     vehicules?: { indicatif: string; modele: string }[];
+    /** PC : au poste de commandement, pas à envoyer en mission. */
+    nature?: 'TERRAIN' | 'PC';
+    appareils?: string[];
   }[];
   materiel_disponible: LignePool[];
 }
@@ -157,8 +174,27 @@ export class MobilisationService {
   retirerVehicule(id: string, ligne: string): Observable<Mobilisation> {
     return this.http.post<Mobilisation>(`${this.url}/${id}/retirer-vehicule/`, { ligne });
   }
+  /** Une équipe de mission ; `depuis` = l'équipe permanente dont le bureau est parti. */
+  composerEquipe(id: string, corps: { nom: string; membres: string[]; chef: string | null; depuis: string | null; nature?: string }): Observable<Mobilisation> {
+    return this.http.post<Mobilisation>(`${this.url}/${id}/composer/`, corps);
+  }
   ajouterEquipe(id: string, equipe: string, chef: string | null): Observable<Mobilisation> {
     return this.http.post<Mobilisation>(`${this.url}/${id}/equipe/`, { equipe, chef });
+  }
+  deplacerMembre(id: string, membre: string, vers: string): Observable<Mobilisation> {
+    return this.http.post<Mobilisation>(`${this.url}/${id}/deplacer-membre/`, { membre, vers });
+  }
+  appareilsDisponibles(id: string): Observable<AppareilDisponible[]> {
+    return this.http.get<AppareilDisponible[]>(`${this.url}/${id}/appareils-disponibles/`);
+  }
+  ajouterAppareil(id: string, appareil: string, equipe: string | null): Observable<Mobilisation> {
+    return this.http.post<Mobilisation>(`${this.url}/${id}/appareil/`, { appareil, equipe });
+  }
+  retirerAppareil(id: string, ligne: string): Observable<Mobilisation> {
+    return this.http.post<Mobilisation>(`${this.url}/${id}/retirer-appareil/`, { ligne });
+  }
+  pointerAppareil(id: string, ligne: string, retour: string): Observable<Mobilisation> {
+    return this.http.post<Mobilisation>(`${this.url}/${id}/pointer-appareil/`, { ligne, retour });
   }
   retirerEquipe(id: string, equipe: string): Observable<Mobilisation> {
     return this.http.post<Mobilisation>(`${this.url}/${id}/retirer-equipe/`, { equipe });

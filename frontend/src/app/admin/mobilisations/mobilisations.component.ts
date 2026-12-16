@@ -9,10 +9,11 @@ import { TeamService } from '../../services/team.service';
 import { PointOperationnelService } from '../../services/point-operationnel.service';
 import {
   EquipageManquant, LigneStockLibre, Mobilisation, MobilisationService, Presents, StatutMobilisation,
-  VehiculeDuParc,
+  VehiculeDuParc, AppareilDisponible,
 } from '../../services/mobilisation.service';
 import { CriseACandidater } from '../../shared/models/crisis.model';
 import { Besoin } from '../../shared/models/besoin.model';
+import { Team } from '../../shared/models/team.model';
 
 /**
  * Mobiliser l'association sur une crise, de l'appel au retour (15/12/2026).
@@ -47,6 +48,9 @@ export class MobilisationsComponent implements OnInit {
   periodeFin = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
   // Équipe
   nomEquipe = '';
+  /** Les équipes permanentes de l'association, pour partir de l'une d'elles. */
+  equipesPermanentes: Team[] = [];
+  depuis = '';
   selectionMembres = new Set<string>();
   chef: string | null = null;
   // Matériel
@@ -56,6 +60,10 @@ export class MobilisationsComponent implements OnInit {
   // Véhicules du parc (16/12/2026)
   parc: VehiculeDuParc[] = [];
   vehiculeChoisi: string | null = null;
+  natureEquipe: 'TERRAIN' | 'PC' = 'TERRAIN';
+  appareils: AppareilDisponible[] = [];
+  appareilChoisi: string | null = null;
+  equipeDeLAppareil: string | null = null;
   equipeDuVehicule: string | null = null;
   // Proposition
   themesCoches = new Set<string>();
@@ -155,8 +163,13 @@ export class MobilisationsComponent implements OnInit {
       this.mobilisationService.presents(m.id).subscribe({ next: p => this.presents = p, error: () => {} });
     }
     if (this.modifiable) {
+      this.teamService.getAll().subscribe({
+        next: l => this.equipesPermanentes = l.filter(e => e.institution === m.institution && e.actif !== false && !e.mobilisation),
+        error: () => this.equipesPermanentes = [],
+      });
       this.mobilisationService.stock(m.id).subscribe({ next: s => this.stock = s, error: () => this.stock = [] });
       this.mobilisationService.parc(m.id).subscribe({ next: p => this.parc = p, error: () => this.parc = [] });
+      this.mobilisationService.appareilsDisponibles(m.id).subscribe({ next: a => this.appareils = a, error: () => this.appareils = [] });
     }
     if (m.statut === 'ACCEPTEE') {
       this.pointService.getByCrise(m.crise).subscribe({
@@ -201,23 +214,40 @@ export class MobilisationsComponent implements OnInit {
 
   get peutComposer(): boolean { return !!this.nomEquipe.trim() && this.selectionMembres.size > 0 && !this.enCours; }
 
+  /** Partir d'une équipe permanente : ses membres disponibles et libres sont cochés, son chef
+   * aussi ; le bureau ajuste. L'équipe permanente, elle, ne change pas. */
+  partirDe(id: string): void {
+    this.depuis = id;
+    const e = this.equipesPermanentes.find(x => x.id === id);
+    if (!e) { return; }
+    const libres = new Set((this.presents?.disponibles ?? []).filter(p => !p.dans_une_equipe).map(p => p.utilisateur));
+    this.selectionMembres = new Set((e.member_ids ?? []).map(String).filter(u => libres.has(u)));
+    this.chef = e.leader && this.selectionMembres.has(String(e.leader)) ? String(e.leader) : null;
+    if (!this.nomEquipe.trim()) { this.nomEquipe = e.name; }
+  }
+
+  get absentsDeLEquipe(): number {
+    const e = this.equipesPermanentes.find(x => x.id === this.depuis);
+    return e ? (e.member_ids ?? []).filter(u => !this.selectionMembres.has(String(u))).length : 0;
+  }
+
   composerEquipe(): void {
     const m = this.courante;
     if (!m || !this.peutComposer) return;
     this.enCours = true;
     this.erreur = '';
-    this.teamService.creerAvecMembres(m.institution, this.nomEquipe.trim(), Array.from(this.selectionMembres)).subscribe({
-      next: r => {
-        const chef = this.chef && this.selectionMembres.has(this.chef) ? this.chef : null;
-        this.enCours = false;
-        this.executer(this.mobilisationService.ajouterEquipe(m.id, r.team.id!, chef), () => {
-          this.nomEquipe = '';
-          this.selectionMembres.clear();
-          this.chef = null;
-          this.succes = r.refuses.length ? `Équipe composée ; ${r.refuses.length} personne(s) écartée(s).` : 'Équipe composée.';
-        });
-      },
-      error: e => { this.enCours = false; this.erreur = e?.error?.error || "L'équipe n'a pas pu être composée."; },
+    const chef = this.chef && this.selectionMembres.has(this.chef) ? this.chef : null;
+    this.executer(this.mobilisationService.composerEquipe(m.id, {
+      nom: this.nomEquipe.trim(), membres: Array.from(this.selectionMembres), chef, depuis: this.depuis || null,
+      nature: this.natureEquipe,
+    }), () => {
+      this.natureEquipe = 'TERRAIN';
+      this.enCours = false;
+      this.nomEquipe = '';
+      this.depuis = '';
+      this.selectionMembres.clear();
+      this.chef = null;
+      this.succes = 'Équipe de mission composée.';
     });
   }
 
@@ -241,6 +271,42 @@ export class MobilisationsComponent implements OnInit {
 
   // ── Véhicules du parc ──
   /** Les véhicules qu'on peut encore prendre : ni déjà prévus, ni en maintenance. */
+  /** Faire passer quelqu'un d'une équipe à l'autre, même partie (le PC qui appelle un chef). */
+  get peutDeplacer(): boolean { return this.modifiable || this.statut === 'ENGAGEE'; }
+
+  deplacer(membre: string, vers: string): void {
+    const m = this.courante;
+    if (!m || !vers) return;
+    this.executer(this.mobilisationService.deplacerMembre(m.id, membre, vers), () => this.succes = 'Équipe changée.');
+  }
+
+  get appareilsLibres(): AppareilDisponible[] {
+    return this.appareils.filter(a => !a.pris && a.etat === 'EN_SERVICE');
+  }
+
+  ajouterAppareil(): void {
+    const m = this.courante;
+    if (!m || !this.appareilChoisi) return;
+    this.executer(this.mobilisationService.ajouterAppareil(m.id, this.appareilChoisi, this.equipeDeLAppareil), () => {
+      this.appareilChoisi = null;
+      this.mobilisationService.appareilsDisponibles(m.id).subscribe({ next: a => this.appareils = a, error: () => {} });
+    });
+  }
+
+  retirerAppareil(ligne: string): void {
+    const m = this.courante;
+    if (m) this.executer(this.mobilisationService.retirerAppareil(m.id, ligne), () =>
+      this.mobilisationService.appareilsDisponibles(m.id).subscribe({ next: a => this.appareils = a, error: () => {} }));
+  }
+
+  pointer(ligne: string, retour: string): void {
+    if (this.courante) this.executer(this.mobilisationService.pointerAppareil(this.courante.id, ligne, retour));
+  }
+
+  libelleRetour(r: string): string {
+    return ({ RENDU: 'Rendu', HS: 'Hors service', MANQUANT: 'Manquant' } as Record<string, string>)[r] ?? r;
+  }
+
   get parcLibre(): VehiculeDuParc[] {
     return this.parc.filter(v => !v.prevu && !v.indisponible);
   }
