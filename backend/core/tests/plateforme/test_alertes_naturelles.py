@@ -109,6 +109,31 @@ class TestLeMoteur:
         _evaluer([_seisme("encore", 5.3)])
         assert mail.outbox == [] and MessageMeshLog.objects.count() == 1
 
+    def test_une_regle_de_demonstration_ne_sort_pas_de_la_demonstration(self, mairie, agent, create_user):
+        """16/12/2026, alerte « Rafales à Larrau » de la « Mairie de Tests. » : une règle DEMO
+        envoyait de vrais courriels, et le résumé des administrateurs arrivait en PROD."""
+        from core.models import CompagnonMeshCore, MessageMeshLog, Notification, NoeudMeshUtilisateur
+
+        admin = create_user(username="admin-alertes@test.fr", email="admin-alertes@test.fr", type="ADMIN")
+        CompagnonMeshCore.objects.create(nom="Radio mairie", connexion_type="TCP", institution=mairie, actif=True)
+        NoeudMeshUtilisateur.objects.create(utilisateur=agent, pubkey_hex="ab" * 32)
+        _regle(mairie, environment="DEMO")
+        (alerte,) = _evaluer([_seisme("demo", 5.1)])
+        assert alerte.environment == "DEMO" and alerte.bilan["demo"] is True
+        assert mail.outbox == [] and not MessageMeshLog.objects.exists()
+        assert Notification.objects.get(utilisateur=agent).environment == "DEMO"
+        resume = Notification.objects.get(utilisateur=admin)
+        assert resume.titre.startswith("Alertes automatiques") and resume.environment == "DEMO"
+
+    def test_le_resume_des_administrateurs_reste_en_prod_pour_une_vraie_alerte(self, mairie, agent, create_user):
+        from core.models import Notification
+
+        admin = create_user(username="admin-alertes2@test.fr", email="admin-alertes2@test.fr", type="ADMIN")
+        _regle(mairie)
+        _evaluer([_seisme("prod", 3.8)])
+        assert len(mail.outbox) == 1
+        assert Notification.objects.get(utilisateur=admin).environment == "PROD"
+
     def test_un_evenement_qui_devient_exceptionnel_est_redit(self, mairie, agent):
         _regle(mairie)
         _evaluer([_seisme("x", 3.6, lat=46.0)])

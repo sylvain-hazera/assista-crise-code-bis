@@ -143,13 +143,14 @@ def prevenir(utilisateur, titre, corps="", *, urgent=False, lien="", institution
         return False
 
 
-def prevenir_administrateurs(titre, corps="", *, urgent=False, lien=""):
-    """Les administrateurs de la plateforme, chacun par `prevenir`. Rend le nombre atteint par
+def prevenir_administrateurs(titre, corps="", *, urgent=False, lien="", environment=None):
+    """Les administrateurs de la plateforme, chacun par `prevenir`, dans la zone (PROD par
+    défaut, DEMO pour ce qui vient de la démonstration). Rend le nombre atteint par
     l'application."""
     from .models import User, UserRole
 
     return sum(1 for admin in User.objects.filter(type=UserRole.ADMINISTRATOR, is_active=True)
-               if prevenir(admin, titre, corps, urgent=urgent, lien=lien))
+               if prevenir(admin, titre, corps, urgent=urgent, lien=lien, environment=environment))
 
 
 # ── Notifications poussées vers les applications web (DOSSIER-PWA-INTERVENANTS.md, lot 4) ──

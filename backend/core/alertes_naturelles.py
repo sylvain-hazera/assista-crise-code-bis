@@ -764,6 +764,14 @@ def _prevenir(regle, alerte, maintenant):
                  lien=f"/admin/alertes-automatiques?alerte={alerte.id}", institution=regle.institution,
                  environment=regle.environment)
     bilan = {"personnes": len(personnes), "courriels": 0, "radio": 0}
+    # Une règle de la zone de démonstration ne sort pas de la démonstration (Sylvain,
+    # 16/12/2026, après l'alerte « Rafales à Larrau » de la « Mairie de Tests. » partie par
+    # vrai courriel à dix-huit personnes) : la notification, rangée en DEMO, et rien d'autre --
+    # ni courriel, ni radio.
+    from .models import Environment
+    if regle.environment == Environment.DEMO:
+        bilan["demo"] = True
+        return bilan
     if regle.email:
         bilan["courriels"] = _courriel(regle, alerte, personnes)
     phenomene = PAR_CODE[regle.phenomene]
@@ -840,13 +848,20 @@ def evaluer(phenomenes=None, maintenant=None, contexte=None):
 
 
 def _resume_administrateurs(emises):
+    """Un résumé par zone : ce qui vient de la démonstration reste en DEMO (16/12/2026)."""
+    from .models import Environment
     from .notifications_application import prevenir_administrateurs
 
-    lignes = [f"{a.institution.nom} : {a.titre}" for a in emises[:20]]
-    if len(emises) > 20:
-        lignes.append(f"… et {len(emises) - 20} autres.")
-    prevenir_administrateurs(f"Alertes automatiques ({len(emises)})", "\n".join(lignes),
-                             urgent=any(a.niveau == EXCEPTIONNEL for a in emises), lien="/admin/alertes-automatiques")
+    par_zone = {}
+    for alerte in emises:
+        par_zone.setdefault(alerte.environment or Environment.PROD, []).append(alerte)
+    for zone, alertes in par_zone.items():
+        lignes = [f"{a.institution.nom} : {a.titre}" for a in alertes[:20]]
+        if len(alertes) > 20:
+            lignes.append(f"… et {len(alertes) - 20} autres.")
+        prevenir_administrateurs(f"Alertes automatiques ({len(alertes)})", "\n".join(lignes),
+                                 urgent=any(a.niveau == EXCEPTIONNEL for a in alertes),
+                                 lien="/admin/alertes-automatiques", environment=zone)
 
 
 PHENOMENES_RAPIDES = [p.code for p in CATALOGUE if p.rapide]
