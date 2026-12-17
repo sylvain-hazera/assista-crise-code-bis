@@ -35,7 +35,15 @@ data class ManifestationAsso(
     /** Où l'application peut poser un marqueur (28/11/2026) : autour de ces points [lat, lon]. */
     @SerialName("zone_points") val zonePoints: List<List<Double>> = emptyList(),
     @SerialName("zone_rayon_km") val zoneRayonKm: Double = 5.0,
+    /** Je suis au bureau de l'association qui organise (17/12/2026) : je gère les postes. */
+    val organise: Boolean = false,
+    /** Les membres actifs que le bureau peut inscrire lui-même (détail, bureau seulement). */
+    val membres: List<MembreAsso> = emptyList(),
 ) {
+    /** Les membres que le bureau peut encore inscrire sur ce poste : ceux qui n'y sont pas déjà. */
+    fun membresAInscrire(poste: PosteManifestation): List<MembreAsso> =
+        membres.filter { m -> poste.inscrits.none { it.utilisateur == m.id } }
+
     /** Ce point est-il près de la manifestation ? Sans `zone_points` (serveur ancien), le lieu et
      * les postes placés. */
     fun pres(latitude: Double, longitude: Double): Boolean {
@@ -109,6 +117,8 @@ data class PosteManifestation(
     @SerialName("type_point_libelle") val typePointLibelle: String = "",
     val latitude: Double? = null,
     val longitude: Double? = null,
+    /** Qui est inscrit, en attente, pointé (bureau seulement, 17/12/2026). */
+    val inscrits: List<InscritPoste> = emptyList(),
 ) {
     val complet: Boolean get() = occupes >= places
     /** Inscrit ou en liste d'attente : on peut se désister. */
@@ -122,6 +132,30 @@ data class PosteManifestation(
         "ABSENT" -> "Absent"
         else -> if (complet) "Complet ($occupes/$places)" + (if (attente > 0) ", $attente en attente" else "") else "$occupes/$places inscrit(s)"
     }
+}
+
+/** Un membre de l'association, tel que le bureau le choisit pour l'inscrire. */
+@Serializable
+data class MembreAsso(val id: String, val nom: String = "")
+
+/** Une inscription sur un poste, vue par le bureau. */
+@Serializable
+data class InscritPoste(
+    val id: String,
+    val utilisateur: String = "",
+    val nom: String = "",
+    val statut: String = "INSCRIT",
+    @SerialName("pointe_le") val pointeLe: String? = null,
+) {
+    fun statutLisible(): String = when (statut) {
+        "INSCRIT" -> "inscrit"
+        "LISTE_ATTENTE" -> "en attente"
+        "PRESENT" -> "présent"
+        "ABSENT" -> "absent"
+        else -> statut.lowercase()
+    }
+    /** Encore sur le poste : on peut le désinscrire. */
+    val actif: Boolean get() = statut == "INSCRIT" || statut == "LISTE_ATTENTE"
 }
 
 @Serializable

@@ -728,10 +728,31 @@ class ClientApi(
         }).transformer { json.decodeFromJsonElement(fr.assistacrise.mobile.domaine.MarqueurCentral.serializer(), it) }
 
     /** S'inscrire sur un poste (ou en liste d'attente s'il est complet), ou s'en désister. */
-    suspend fun inscriptionPoste(poste: String, inscrire: Boolean): Reponse<fr.assistacrise.mobile.domaine.ManifestationAsso> =
+    /** `utilisateur` : le bureau inscrit ou désinscrit un membre (17/12/2026). */
+    suspend fun inscriptionPoste(poste: String, inscrire: Boolean, utilisateur: String? = null): Reponse<fr.assistacrise.mobile.domaine.ManifestationAsso> =
         authentifie(HttpMethod.Post, "manifestations/postes/$poste/", buildJsonObject {
             put("geste", if (inscrire) "inscrire" else "desister")
+            if (utilisateur != null) put("utilisateur", utilisateur)
         }).transformer { json.decodeFromJsonElement(fr.assistacrise.mobile.domaine.ManifestationAsso.serializer(), it) }
+
+    /** Le bureau corrige un poste : intitulé, horaires, places, remarque (17/12/2026). */
+    suspend fun modifierPoste(poste: String, intitule: String, debut: String, fin: String, places: Int, remarque: String):
+        Reponse<fr.assistacrise.mobile.domaine.ManifestationAsso> =
+        authentifie(HttpMethod.Patch, "manifestations/postes/$poste/", buildJsonObject {
+            put("intitule", intitule); put("debut", debut); put("fin", fin); put("places", places); put("remarque", remarque)
+        }).transformer { json.decodeFromJsonElement(fr.assistacrise.mobile.domaine.ManifestationAsso.serializer(), it) }
+
+    /** Le bureau pointe une inscription, présent ou absent. */
+    suspend fun pointerInscription(inscription: String, present: Boolean): Reponse<fr.assistacrise.mobile.domaine.ManifestationAsso> =
+        authentifie(HttpMethod.Post, "manifestations/inscriptions/$inscription/pointer/", buildJsonObject {
+            put("present", present)
+        }).transformer { json.decodeFromJsonElement(fr.assistacrise.mobile.domaine.ManifestationAsso.serializer(), it) }
+
+    /** Ce qu'il y a dans un local, ouvert par son étiquette QR (17/12/2026). */
+    suspend fun contenuLocal(id: String): Reponse<fr.assistacrise.mobile.domaine.ContenuLocal> =
+        authentifie(HttpMethod.Get, "vehicules/locaux/$id/contenu/").transformer {
+            json.decodeFromJsonElement(fr.assistacrise.mobile.domaine.ContenuLocal.serializer(), it)
+        }
 
     /** Un nœud dédié de l'équipe vient d'être configuré par Bluetooth (25/11/2026). */
     suspend fun noeudDedieConfigure(equipe: String, protocole: String, identifiant: String, nom: String, version: String): Reponse<Unit> =

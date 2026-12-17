@@ -40,4 +40,18 @@ class ManifestationTest {
         assertEquals("Croix-Blanche", m.contacts.single().organisme)
         assertEquals("+33611111111", m.partages.single().ouvert.repertoire.single().telephone)
     }
+
+    /** Le bureau (17/12/2026) voit les inscrits et ne se voit proposer que les membres absents du poste. */
+    @Test fun leBureauVoitLesInscritsEtLesMembresAInscrire() {
+        val m = json.decodeFromString(ManifestationAsso.serializer(), """
+            {"id":"m1","titre":"Course","debut":"2027-03-01T08:00:00Z","fin":"2027-03-01T12:00:00Z","organise":true,
+             "membres":[{"id":"u1","nom":"Alice"},{"id":"u2","nom":"Bruno"},{"id":"u3","nom":"Chloé"}],
+             "postes":[{"id":"p1","intitule":"Carrefour","debut":"2027-03-01T08:00:00Z","fin":"2027-03-01T12:00:00Z",
+                        "inscrits":[{"id":"i1","utilisateur":"u1","nom":"Alice","statut":"PRESENT"},
+                                    {"id":"i2","utilisateur":"u2","nom":"Bruno","statut":"LISTE_ATTENTE"}]}]}""")
+        val p = m.postes.single()
+        assertEquals(listOf("u3"), m.membresAInscrire(p).map { it.id })
+        assertEquals("présent", p.inscrits[0].statutLisible())
+        assertTrue(p.inscrits[1].actif && !p.inscrits[0].actif)
+    }
 }

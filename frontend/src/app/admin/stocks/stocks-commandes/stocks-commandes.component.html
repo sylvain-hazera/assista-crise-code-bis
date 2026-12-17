@@ -14,7 +14,7 @@
         <label class="large">Fournisseur <span class="obligatoire">*</span>
           <select name="tiers" [(ngModel)]="b.tiers">
             <option value="">— Choisir —</option>
-            @for (t of fournisseurs; track t.id) { <option [value]="t.id">{{ t.nom }}</option> }
+            @for (t of fournisseurs(b.tiers); track t.id) { <option [value]="t.id">{{ t.nom }}{{ t.actif ? '' : ' (plus utilisé)' }}</option> }
           </select>
           @if (!nouveauFournisseur) { <button type="button" class="lien" (click)="nouveauFournisseur = { nom: '', telephone: '', email: '' }">Ajouter un fournisseur</button> }
         </label>
@@ -92,7 +92,7 @@
         <label>Fournisseur <span class="obligatoire">*</span>
           <select name="fac_tiers" [(ngModel)]="f.tiers">
             <option value="">— Choisir —</option>
-            @for (t of fournisseurs; track t.id) { <option [value]="t.id">{{ t.nom }}</option> }
+            @for (t of fournisseurs(f.tiers); track t.id) { <option [value]="t.id">{{ t.nom }}{{ t.actif ? '' : ' (plus utilisé)' }}</option> }
           </select></label>
         <label>Commande
           <select name="fac_commande" [(ngModel)]="f.commande">

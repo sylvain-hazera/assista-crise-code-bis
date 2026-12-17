@@ -44,6 +44,12 @@ describe('StocksCommandesComponent', () => {
     expect(composant.commandes[0].statut).toBe('RECUE');
   });
 
+  it('garde dans la liste le fournisseur mis de côté d’une ancienne commande, pas pour une nouvelle', () => {
+    composant.tiers = [{ id: 't1', nom: 'Protec SARL', actif: false }, { id: 't2', nom: 'Secours Plus', actif: true }] as any;
+    expect(composant.fournisseurs(COMMANDE.tiers).map(t => t.id)).toEqual(['t1', 't2']);
+    expect(composant.fournisseurs('').map(t => t.id)).toEqual(['t2']);
+  });
+
   it('n’enregistre un brouillon qu’avec un fournisseur et des lignes complètes, et en dit le total', () => {
     composant.nouvelle();
     expect(composant.brouillonComplet).toBeFalse();

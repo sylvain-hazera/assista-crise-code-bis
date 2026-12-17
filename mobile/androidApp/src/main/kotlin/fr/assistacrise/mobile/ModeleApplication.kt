@@ -1879,6 +1879,86 @@ class ModeleApplication(private val app: Application) : ViewModel() {
         }
     }
 
+    // --- Le bureau gère ses postes depuis le téléphone (17/12/2026), comme sur le site ------
+
+    private fun apresGesteBureau(r: Reponse<fr.assistacrise.mobile.domaine.ManifestationAsso>, ok: String) {
+        when (r) {
+            is Reponse.Ok -> {
+                manifestationOuverte = r.valeur
+                message = ok
+                viewModelScope.launch { (app.api.manifestations() as? Reponse.Ok)?.let { manifestations = it.valeur } }
+            }
+            is Reponse.Refus -> message = r.message
+            is Reponse.Injoignable -> message = "Pas de réseau : rien n'est parti."
+        }
+    }
+
+    /** Le bureau inscrit un membre (en liste d'attente si le poste est complet) ou le désinscrit. */
+    fun inscrireMembre(poste: fr.assistacrise.mobile.domaine.PosteManifestation, membre: String, nom: String, inscrire: Boolean) {
+        viewModelScope.launch {
+            val r = app.api.inscriptionPoste(poste.id, inscrire, membre)
+            val statut = (r as? Reponse.Ok)?.valeur?.postes?.firstOrNull { it.id == poste.id }
+                ?.inscrits?.firstOrNull { it.utilisateur == membre }?.statut
+            apresGesteBureau(r, when {
+                !inscrire -> "$nom est désinscrit, et prévenu."
+                statut == "LISTE_ATTENTE" -> "Poste complet : $nom est en liste d'attente."
+                else -> "$nom est inscrit, et prévenu."
+            })
+        }
+    }
+
+    fun pointer(inscrit: fr.assistacrise.mobile.domaine.InscritPoste, present: Boolean) {
+        viewModelScope.launch {
+            apresGesteBureau(app.api.pointerInscription(inscrit.id, present),
+                "${inscrit.nom} : ${if (present) "présent" else "absent"}.")
+        }
+    }
+
+    /** Horaires saisis « 8h30 » ou « 08:30 », le jour du poste gardé. Null si l'heure est illisible. */
+    private fun changerHeure(iso: String, saisie: String): String? {
+        val m = Regex("^\\s*(\\d{1,2})\\s*[h:H.]\\s*(\\d{0,2})\\s*$").find(saisie) ?: return null
+        val h = m.groupValues[1].toInt()
+        val mn = m.groupValues[2].ifBlank { "0" }.toInt()
+        if (h > 23 || mn > 59) return null
+        return runCatching {
+            java.time.OffsetDateTime.parse(iso).atZoneSameInstant(java.time.ZoneId.systemDefault())
+                .withHour(h).withMinute(mn).withSecond(0).withNano(0).toOffsetDateTime().toString()
+        }.getOrNull()
+    }
+
+    /** Le bureau corrige un poste. Les inscrits sont prévenus si les horaires changent. */
+    fun modifierPoste(poste: fr.assistacrise.mobile.domaine.PosteManifestation, intitule: String, debut: String, fin: String,
+                      places: String, remarque: String): Boolean {
+        val d = changerHeure(poste.debut, debut)
+        val f = changerHeure(poste.fin, fin)
+        val n = places.trim().toIntOrNull()
+        when {
+            intitule.isBlank() -> { message = "Donnez un intitulé au poste."; return false }
+            d == null || f == null -> { message = "Heures attendues sous la forme 8h30."; return false }
+            n == null || n < 1 -> { message = "Nombre de places : un entier, au moins 1."; return false }
+        }
+        viewModelScope.launch {
+            apresGesteBureau(app.api.modifierPoste(poste.id, intitule.trim(), d!!, f!!, n!!, remarque.trim()), "Poste modifié.")
+        }
+        return true
+    }
+
+    // --- Le local, ouvert par son étiquette QR (17/12/2026) ---------------------------------
+    var localOuvert by mutableStateOf<fr.assistacrise.mobile.domaine.ContenuLocal?>(null); private set
+
+    fun ouvrirLocal(id: String) {
+        ecran = Ecran.VEHICULES
+        vehiculeOuvert = null
+        formulaireControle = null
+        chargerEcran {
+            when (val r = app.api.contenuLocal(id)) {
+                is Reponse.Ok -> { localOuvert = r.valeur; Reponse.Ok(Unit) }
+                is Reponse.Refus -> Reponse.Refus(r.code, "Ce local n'est pas dans vos associations.")
+                is Reponse.Injoignable -> r
+            }
+        }
+    }
+
     fun ouvrirInterventions() {
         ecran = Ecran.INTERVENTIONS
         chargerEcran {
@@ -2032,6 +2112,7 @@ class ModeleApplication(private val app: Application) : ViewModel() {
     fun ouvrirVehicules() {
         ecran = Ecran.VEHICULES
         vehiculeOuvert = null
+        localOuvert = null
         formulaireControle = null
         chargerEcran {
             when (val r = app.api.vehicules()) {
@@ -2062,7 +2143,8 @@ class ModeleApplication(private val app: Application) : ViewModel() {
         if (hygieneVehicule != null) { hygieneVehicule = null; return }
         if (bouteillesVehicule != null) { bouteillesVehicule = null; return }
         if (formulaireControle != null) { formulaireControle = null; sectionControle = ""; return }
-        if (vehiculeOuvert != null) { vehiculeOuvert = null; if (vehicules.isEmpty()) ouvrirVehicules(); return }
+        if (vehiculeOuvert != null) { vehiculeOuvert = null; if (vehicules.isEmpty() && localOuvert == null) ouvrirVehicules(); return }
+        if (localOuvert != null) { localOuvert = null; if (vehicules.isEmpty()) ouvrirVehicules(); return }
         aller(Ecran.COMPTE)
     }
 
@@ -2255,6 +2337,13 @@ class ModeleApplication(private val app: Application) : ViewModel() {
             erreurScanner = null
             if (compte.value == null) { erreurScanner = "Connectez-vous pour contrôler ce véhicule."; return }
             ouvrirVehicule(it, fr.assistacrise.mobile.domaine.sectionDepuisQr(texte))
+            return
+        }
+        // L'étiquette QR d'un local (17/12/2026) : ce qu'il contient et ses véhicules.
+        fr.assistacrise.mobile.domaine.localDepuisQr(texte)?.let {
+            erreurScanner = null
+            if (compte.value == null) { erreurScanner = "Connectez-vous pour ouvrir ce local."; return }
+            ouvrirLocal(it)
             return
         }
         val jeton = jetonDeMobilisation(texte)

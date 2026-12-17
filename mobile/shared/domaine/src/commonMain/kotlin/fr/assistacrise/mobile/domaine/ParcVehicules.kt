@@ -153,3 +153,30 @@ data class Bouteilles(@SerialName("a_bord") val aBord: List<Bouteille> = emptyLi
 /** L'identifiant d'un véhicule dans le texte d'une étiquette QR, sinon null. */
 fun vehiculeDepuisQr(texte: String): String? =
     Regex("/terrain/vehicule/([0-9a-fA-F-]{36})").find(texte)?.groupValues?.get(1)
+
+/** L'identifiant d'un local dans le texte de son étiquette QR (17/12/2026), sinon null. */
+fun localDepuisQr(texte: String): String? =
+    Regex("/terrain/local/([0-9a-fA-F-]{36})").find(texte)?.groupValues?.get(1)
+
+/** Une ligne de ce qu'il y a au local : la quantité arrive en nombre ou en texte selon le serveur. */
+@Serializable
+data class ArticleLocal(
+    val article: String, val designation: String = "", val unite: String = "",
+    val quantite: kotlinx.serialization.json.JsonPrimitive = kotlinx.serialization.json.JsonPrimitive(""),
+) {
+    /** « 12 », « 2,5 » : sans les zéros inutiles. */
+    fun quantiteLisible(): String {
+        val n = quantite.content.toDoubleOrNull() ?: return quantite.content
+        return if (n == kotlin.math.floor(n)) n.toLong().toString() else n.toString().trimEnd('0').replace('.', ',')
+    }
+}
+
+@Serializable
+data class VehiculeDuLocal(val id: String, val indicatif: String = "")
+
+/** Ce qu'ouvre le QR collé au local : son contenu et les véhicules qui y stationnent. */
+@Serializable
+data class ContenuLocal(
+    val id: String, val nom: String = "", val institution: String = "",
+    val articles: List<ArticleLocal> = emptyList(), val vehicules: List<VehiculeDuLocal> = emptyList(),
+)

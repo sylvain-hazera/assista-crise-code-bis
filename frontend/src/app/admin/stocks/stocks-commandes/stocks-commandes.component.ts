@@ -46,7 +46,9 @@ export class StocksCommandesComponent implements OnInit {
     this.stocks.tiers().subscribe({ next: (t) => this.tiers = t, error: () => {} });
   }
 
-  get fournisseurs(): TiersStock[] { return this.tiers.filter(t => t.actif); }
+  /** Les fournisseurs en service, plus celui déjà choisi s'il a été mis de côté depuis : une
+   * ancienne commande ou facture se corrige sans perdre son fournisseur (17/12/2026). */
+  fournisseurs(choisi?: string): TiersStock[] { return this.tiers.filter(t => t.actif || (!!choisi && t.id === choisi)); }
   get depots() { return (this.etat?.depots ?? []).filter(d => d.actif && !d.point); }
   get articles() { return (this.etat?.articles ?? []).filter(a => a.actif); }
   get facturesEnRetard(): number { return this.factures.filter(f => f.en_retard).length; }

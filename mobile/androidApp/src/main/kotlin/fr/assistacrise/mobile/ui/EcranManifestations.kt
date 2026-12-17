@@ -14,7 +14,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -25,12 +29,19 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import fr.assistacrise.mobile.Ecran
 import fr.assistacrise.mobile.ModeleApplication
 import fr.assistacrise.mobile.domaine.ManifestationAsso
+import fr.assistacrise.mobile.domaine.PosteManifestation
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -43,12 +54,15 @@ private fun local(iso: String) = runCatching { OffsetDateTime.parse(iso).atZoneS
 private fun jour(iso: String) = local(iso)?.format(JOUR)?.replaceFirstChar { it.uppercase() } ?: iso
 private fun heure(iso: String) = local(iso)?.format(HEURE) ?: ""
 private fun passe(iso: String) = local(iso)?.isBefore(java.time.ZonedDateTime.now()) == true
+/** Le jour du poste est arrivé : le bureau peut pointer. */
+private fun jourArrive(iso: String) = local(iso)?.toLocalDate()?.isAfter(java.time.LocalDate.now()) == false
 
 /**
  * Les manifestations de mes associations (26/11/2026) : courses à baliser, dispositifs de
  * signalisation radio, exercices. Je déplie, je m'inscris sur un poste ; complet, je passe en
- * liste d'attente et je suis prévenu si une place se libère. L'organisation (créer, pointer)
- * se fait sur le site.
+ * liste d'attente et je suis prévenu si une place se libère. Le bureau (17/12/2026) corrige un
+ * poste, inscrit ou désinscrit un membre et pointe les présences ; créer une manifestation se
+ * fait sur le site.
  */
 @Composable
 fun EcranManifestations(modele: ModeleApplication) {
@@ -171,6 +185,7 @@ private fun CarteManifestation(m: ManifestationAsso, detail: ManifestationAsso?,
                         }
                         Spacer(Modifier.width(8.dp))
                     }
+                    if (detail.organise) GestionPoste(modele, detail, p)
                 }
             }
         }
@@ -188,4 +203,68 @@ private fun LigneAppel(libelle: String, telephone: String) {
             runCatching { contexte.startActivity(android.content.Intent(android.content.Intent.ACTION_DIAL,
                 android.net.Uri.parse("tel:$telephone"))) }
         })
+}
+
+/** Ce que le bureau fait sur un poste (17/12/2026), comme sur le site : le corriger, inscrire ou
+ * désinscrire un membre, pointer les présences le jour venu. */
+@Composable
+private fun GestionPoste(modele: ModeleApplication, m: ManifestationAsso, p: PosteManifestation) {
+    var edition by remember(p.id) { mutableStateOf(false) }
+    var choix by remember(p.id) { mutableStateOf(false) }
+    p.inscrits.forEach { i ->
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Text("${i.nom} · ${i.statutLisible()}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            if (i.statut != "LISTE_ATTENTE" && jourArrive(p.debut)) {
+                if (i.statut != "PRESENT") TextButton(onClick = { modele.pointer(i, true) }) { Text("Présent") }
+                if (i.statut != "ABSENT") TextButton(onClick = { modele.pointer(i, false) }) { Text("Absent") }
+            }
+            if (i.actif && !passe(p.fin)) TextButton(onClick = { modele.inscrireMembre(p, i.utilisateur, i.nom, false) }) { Text("Retirer") }
+        }
+    }
+    Row {
+        TextButton(onClick = { edition = true }) { Text("Modifier le poste") }
+        val possibles = m.membresAInscrire(p)
+        if (m.statut != "ANNULEE" && !passe(p.fin) && possibles.isNotEmpty()) {
+            androidx.compose.foundation.layout.Box {
+                TextButton(onClick = { choix = true }) { Text("Inscrire un membre") }
+                DropdownMenu(expanded = choix, onDismissRequest = { choix = false }) {
+                    possibles.forEach { mb ->
+                        DropdownMenuItem(text = { Text(mb.nom) }, onClick = { choix = false; modele.inscrireMembre(p, mb.id, mb.nom, true) })
+                    }
+                }
+            }
+        }
+    }
+    if (edition) EditionPoste(modele, p) { edition = false }
+}
+
+@Composable
+private fun EditionPoste(modele: ModeleApplication, p: PosteManifestation, fermer: () -> Unit) {
+    var intitule by remember { mutableStateOf(p.intitule) }
+    var debut by remember { mutableStateOf(heure(p.debut)) }
+    var fin by remember { mutableStateOf(heure(p.fin)) }
+    var places by remember { mutableStateOf(p.places.toString()) }
+    var remarque by remember { mutableStateOf(p.remarque) }
+    AlertDialog(
+        onDismissRequest = fermer,
+        title = { Text("Modifier le poste") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(intitule, { intitule = it }, label = { Text("Intitulé") }, singleLine = true)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(debut, { debut = it }, label = { Text("Début") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(fin, { fin = it }, label = { Text("Fin") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                OutlinedTextField(places, { places = it.filter(Char::isDigit) }, label = { Text("Places (${p.occupes} inscrits)") },
+                    singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                OutlinedTextField(remarque, { remarque = it }, label = { Text("Remarque") })
+                Text("Les inscrits sont prévenus si les horaires changent.", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = {
+            Button(onClick = { if (modele.modifierPoste(p, intitule, debut, fin, places, remarque)) fermer() }) { Text("Enregistrer") }
+        },
+        dismissButton = { TextButton(onClick = fermer) { Text("Annuler") } },
+    )
 }

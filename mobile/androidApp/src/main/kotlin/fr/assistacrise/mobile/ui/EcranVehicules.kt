@@ -76,7 +76,7 @@ fun EcranVehicules(modele: ModeleApplication) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { modele.fermerVehicule() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Retour") }
-            Text(v?.indicatif ?: "Véhicules", style = MaterialTheme.typography.titleLarge)
+            Text(v?.indicatif ?: modele.localOuvert?.nom ?: "Véhicules", style = MaterialTheme.typography.titleLarge)
         }
         modele.message?.let {
             Text(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), color = MaterialTheme.colorScheme.primary)
@@ -85,6 +85,7 @@ fun EcranVehicules(modele: ModeleApplication) {
             Text("Pas de réseau : les véhicules n'ont pas pu être chargés.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
         }
         when {
+            v == null && modele.localOuvert != null -> LocalOuvert(modele, modele.localOuvert!!)
             v == null -> ListeVehicules(modele)
             f != null -> Controle(modele, v)
             modele.rearmementVehicule != null -> Rearmer(modele)
@@ -460,6 +461,39 @@ private fun BouteillesVehicule(modele: ModeleApplication) {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** Le local ouvert par son étiquette QR (17/12/2026), comme /terrain/local : ses véhicules, son stock. */
+@Composable
+private fun LocalOuvert(modele: ModeleApplication, l: fr.assistacrise.mobile.domaine.ContenuLocal) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (l.institution.isNotBlank()) item {
+            Text(l.institution, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (l.vehicules.isNotEmpty()) {
+            item { Text("Véhicules basés ici", style = MaterialTheme.typography.titleSmall) }
+            items(l.vehicules, key = { "v" + it.id }) { v ->
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.fillMaxWidth().clickable { modele.ouvrirVehicule(v.id) }) {
+                    Column(Modifier.padding(14.dp)) {
+                        Text(v.indicatif, style = MaterialTheme.typography.titleMedium)
+                        Text("Contrôle, réarmement, désinfection", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+        item { Text("Ce qu'il y a au local", style = MaterialTheme.typography.titleSmall) }
+        if (l.articles.isEmpty()) item {
+            Text("Rien en stock ici.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        items(l.articles, key = { "a" + it.article }) { a ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(a.designation, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                Text("${a.quantiteLisible()} ${a.unite}".trim(), style = MaterialTheme.typography.bodyMedium)
             }
         }
     }
