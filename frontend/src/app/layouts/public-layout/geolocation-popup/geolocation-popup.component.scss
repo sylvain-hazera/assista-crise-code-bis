@@ -13,7 +13,8 @@
 }
 
 .popup-container {
-  max-height: calc(100vh - 2rem); 
+  /* 100% du voile fixé aux bords, pas 100vh : faux dans la WebView de l application (17/12/2026). */
+  max-height: calc(100% - 2rem);
   overflow-y: auto;
   background: var(--ac-amber-bg, #fffbdb);
   border-radius: 12px;
