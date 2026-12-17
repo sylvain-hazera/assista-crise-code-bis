@@ -92,10 +92,10 @@
             <strong>Tableau radio</strong>
             <span>Occupation du canal, trafic, nœuds et traceroutes d'une passerelle.</span>
           </a>
-          <a routerLink="/admin/plan-emplacements" class="carte">
+          <a routerLink="/admin/parc-radio" [queryParams]="{ onglet: 'plans' }" class="carte">
             <span class="material-icons">view_list</span>
-            <strong>Canaux des radios des membres</strong>
-            <span>Ce que « Préparer ma radio » installe : emplacements et canaux de la structure.</span>
+            <strong>Plans de canaux et emplacements</strong>
+            <span>Ce que « Préparer ma radio » installe : emplacements et canaux, dans le plan de la structure.</span>
           </a>
           <a routerLink="/admin/meshtastic-companions" class="carte">
             <span class="material-icons">lan</span>

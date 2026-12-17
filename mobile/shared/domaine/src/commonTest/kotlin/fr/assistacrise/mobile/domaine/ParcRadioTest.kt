@@ -36,4 +36,28 @@ class ParcRadioTest {
         assertEquals("DMR · CC1 TS2 TG9 · licence", dmr.reglages())
         assertEquals("EU_868", d.plans.single().mesh.meshtastic?.region)
     }
+
+    @Test
+    fun programmerUneRadioAvecLePlan() {
+        val plan = json.decodeFromString(PlanMeshServeur.serializer(), """
+            {"plan": "p1", "nom": "Plan de la structure", "version": 4, "cles": true, "equipe_nom": "Alpha",
+             "meshtastic": [
+               {"emplacement": 0, "genre": "COMMUNAUTAIRE", "nom": "", "libelle": "Canal par défaut", "cle_hex": "01", "ouvert": true},
+               {"emplacement": 2, "genre": "PRIVE", "nom": "Bureau", "cle_hex": "abababababababababababababababab"},
+               {"emplacement": 5, "genre": "ROLE", "role": "crise", "libelle": "Crise en cours", "a_remplir": true},
+               {"emplacement": 6, "genre": "ROLE", "role": "equipe", "nom": "ac-42-AL", "libelle": "Équipe de la personne", "cle_hex": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"}]}
+        """.trimIndent())
+        val table = listOf(CanalComplet(0, "", "01"), CanalComplet(2, "Vieux", "0101"), CanalComplet(6, "ac-42-al", "CDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCD"))
+        val e = ProgrammationPlan.ecritures(plan.meshtastic, table, 8)
+        // Le primaire et le canal d'équipe sont déjà là ; la crise n'a pas de canal : seul « Bureau » s'écrit.
+        assertEquals(listOf(2), e.map { it.emplacement })
+        assertEquals("Vieux", e.single().remplace?.nom)
+        assertEquals("Crise en cours (selon la personne, pas encore de canal)", plan.meshtastic[2].quoi())
+        assertEquals("ac-42-AL (Équipe de la personne)", plan.meshtastic[3].quoi())
+
+        val radio = MaterielRadio("r1", institution = "i1", familles = listOf("MESHTASTIC"))
+        val defaut = PlanCanauxRadio("p1", institution = "i1", parDefaut = true)
+        assertEquals("p1", ProgrammationPlan.planDe(radio, listOf(PlanCanauxRadio("p2", institution = "i2", parDefaut = true), defaut))?.id)
+        assertEquals("p2", ProgrammationPlan.planDe(radio.copy(planId = "p2"), listOf(PlanCanauxRadio("p2"), defaut))?.id)
+    }
 }

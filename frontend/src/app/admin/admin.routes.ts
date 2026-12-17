@@ -112,7 +112,8 @@ export const ADMIN_ROUTES: Routes = [
   // Toute la carte du reseau radio. Separee de /admin/carte, qui ne garde du mesh que les
   // positions des intervenants en mission (demande du 10/11/2026).
   // APK « Pilotage » (01/12/2026) : jamais publique, téléchargée ici par les institutions.
-  { path: 'plan-emplacements', loadComponent: () => import('./plan-emplacements/plan-emplacements.component').then(m => m.PlanEmplacementsComponent), canActivate: [institutionnelOuBureauGuard] },
+  // L'ancienne page « Canaux des radios des membres » est devenue le plan de la structure, dans le Parc radio (17/12/2026).
+  { path: 'plan-emplacements', redirectTo: ({ queryParams }) => `/admin/parc-radio?onglet=plans${queryParams['institution'] ? '&institution=' + encodeURIComponent(queryParams['institution']) : ''}` },
   { path: 'application-pilotage', loadComponent: () => import('./application-pilotage/application-pilotage.component').then(m => m.ApplicationPilotageComponent), canActivate: [institutionnelOuBureauGuard] },
   { path: 'activations-pcs', loadComponent: () => import('./activations-pcs/activations-pcs.component').then(m => m.ActivationsPcsComponent), canActivate: [institutionalEffectiveGuard] },
   { path: 'tablettes-pilotage', loadComponent: () => import('./tablettes-pilotage/tablettes-pilotage.component').then(m => m.TablettesPilotageComponent), canActivate: [institutionnelOuBureauGuard] },

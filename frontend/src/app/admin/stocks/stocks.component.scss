@@ -75,6 +75,13 @@
   &:hover:not(:disabled) { border-color: #2563eb; color: var(--ac-blue-text, #2563eb); } }
 
 // Parc radio (17/12/2026).
+.stocks-page .grille-mesh tr.vide td { color: var(--ac-text-muted, #6b7280); }
+.stocks-page .grille-mesh td { vertical-align: middle; }
+.stocks-page .grille-mesh .case { display: inline-flex; margin: 0 .4rem; }
+.stocks-page .alignement { display: grid; gap: .4rem; padding: .7rem .9rem; margin: .5rem 0; border-radius: 8px;
+  border: 1px dashed var(--ac-border, #d1d5db); }
+.stocks-page .alignement p { margin: 0; }
+.stocks-page h2 .pastille, .stocks-page td .pastille { margin-left: .4rem; vertical-align: middle; }
 .stocks-page {
   .choix-structure { display: inline-grid; gap: .2rem; margin-bottom: .6rem; }
   .choix-materiel { display: grid; gap: .6rem; border: 1px solid var(--ac-border, #e5e7eb); border-radius: 6px; padding: .6rem;

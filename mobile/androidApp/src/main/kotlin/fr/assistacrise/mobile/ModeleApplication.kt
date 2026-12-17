@@ -2014,6 +2014,84 @@ class ModeleApplication(private val app: Application) : ViewModel() {
         }
     }
 
+    // --- Programmer une radio mesh avec son plan (17/12/2026) ------------------------------
+
+    /** Le plan à écrire sur la radio connectée, et ce qui changerait. */
+    data class Programmation(
+        val radio: fr.assistacrise.mobile.domaine.MaterielRadio,
+        val protocole: fr.assistacrise.mobile.lien.Protocole,
+        val plan: fr.assistacrise.mobile.domaine.PlanMeshServeur? = null,
+        val ecritures: List<fr.assistacrise.mobile.domaine.EcriturePlan> = emptyList(),
+        /** Les réglages radio du plan diffèrent de ceux de la radio. */
+        val reglagesDifferents: Boolean = false,
+        val enCours: Boolean = false,
+        val erreur: String? = null,
+        val fait: String? = null,
+    )
+    var programmation by mutableStateOf<Programmation?>(null); private set
+
+    /** La radio connectée à l'application pour ce protocole, prête. */
+    fun radioConnectee(protocole: fr.assistacrise.mobile.lien.Protocole): Boolean =
+        app.radio.pour(protocole).piloteCourant?.prete == true
+
+    fun ouvrirProgrammation(radio: fr.assistacrise.mobile.domaine.MaterielRadio, protocole: fr.assistacrise.mobile.lien.Protocole) {
+        programmation = Programmation(radio, protocole, enCours = true)
+        viewModelScope.launch {
+            // Ouverte par son QR code, la fiche arrive sans la liste des plans : on la lit.
+            val plans = mesRadios?.plans ?: (app.api.mesRadios() as? Reponse.Ok)?.valeur?.also { mesRadios = it }?.plans.orEmpty()
+            val planId = fr.assistacrise.mobile.domaine.ProgrammationPlan.planDe(radio, plans)?.id ?: radio.planId
+            if (planId == null) { programmation = programmation?.copy(enCours = false, erreur = "Cette radio n'a pas de plan de canaux."); return@launch }
+            when (val r = app.api.planMesh(planId, radio.id)) {
+                is Reponse.Ok -> {
+                    if (!r.valeur.cles) { programmation = programmation?.copy(enCours = false, erreur = "Les clés de ce plan sont réservées à qui détient la radio ou gère le parc."); return@launch }
+                    val liaison = app.radio.pour(protocole)
+                    if (liaison.piloteCourant?.prete != true) {
+                        programmation = programmation?.copy(plan = r.valeur, enCours = false,
+                            erreur = "Connectez d'abord la radio ${protocole.libelle} (Compte > Radio), puis revenez ici.")
+                        return@launch
+                    }
+                    preparation.relire(liaison)
+                    recalculerProgrammation(r.valeur)
+                }
+                is Reponse.Refus -> programmation = programmation?.copy(enCours = false, erreur = r.message)
+                is Reponse.Injoignable -> programmation = programmation?.copy(enCours = false, erreur = "Pas de réseau : les clés du plan viennent du serveur.")
+            }
+        }
+    }
+
+    private fun recalculerProgrammation(plan: fr.assistacrise.mobile.domaine.PlanMeshServeur) {
+        val p = programmation ?: return
+        val pilote = app.radio.pour(p.protocole).piloteCourant ?: return
+        val entrees = if (p.protocole == fr.assistacrise.mobile.lien.Protocole.MESHCORE) plan.meshcore else plan.meshtastic
+        programmation = p.copy(plan = plan, enCours = false, erreur = null,
+            ecritures = fr.assistacrise.mobile.domaine.ProgrammationPlan.ecritures(entrees, preparation.table(pilote), preparation.total(pilote)),
+            reglagesDifferents = preparation.reglagesRadio(pilote, plan).isNotEmpty())
+    }
+
+    fun validerProgrammation(reglerRadio: Boolean) {
+        val p = programmation ?: return
+        val plan = p.plan ?: return
+        programmation = p.copy(enCours = true)
+        viewModelScope.launch {
+            val (ok, texte) = preparation.appliquerPlan(app.radio.pour(p.protocole), plan, p.ecritures, reglerRadio)
+            var fin = texte
+            if (ok) {
+                fin += when (val r = app.api.radioProgrammee(p.radio.id)) {
+                    is Reponse.Ok -> " Programmation notée (version ${plan.version})."
+                    else -> " La programmation n'a pas pu être notée auprès du serveur : touchez « Je l'ai programmée » plus tard."
+                }
+            }
+            programmation = programmation?.copy(enCours = false, fait = if (ok) fin else null, erreur = if (ok) null else fin)
+        }
+    }
+
+    fun fermerProgrammation() {
+        val fait = programmation?.fait != null
+        val radio = programmation?.radio
+        programmation = null
+        if (fait && radio != null) ouvrirRadio(radio.id)
+    }
+
     fun signalerPanneRadio(commentaire: String) {
         val r = radioOuverte ?: return
         viewModelScope.launch {

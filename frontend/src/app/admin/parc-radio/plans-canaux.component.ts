@@ -3,8 +3,10 @@ import { Component, EventEmitter, Input, Output } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 
 import {
-  CanalRadio, FAMILLES_RADIO, PageParcRadio, ParcRadioService, PlanCanauxRadio, ReglagesMesh, lireErreur, telecharger,
+  CanalRadio, FAMILLES_RADIO, PageParcRadio, ParcRadioService, PlanCanauxRadio, PlanPartage, ReglagesMesh, lireErreur, telecharger,
 } from '../../services/parc-radio.service';
+import { EmplacementsMeshComponent, LigneEmplacement, versLignes, versSaisie } from './emplacements-mesh.component';
+import { LiensMeshComponent } from './liens-mesh.component';
 
 /** Les 16 canaux PMR446 et les 40 canaux CB : le numéro suffit, la fréquence se déduit côté serveur. */
 const FAMILLES_PLAN = FAMILLES_RADIO.filter(f => !f.code.startsWith('MESH'));
@@ -18,15 +20,49 @@ const PRESETS_MESHTASTIC = ['LONG_FAST', 'LONG_MODERATE', 'LONG_SLOW', 'MEDIUM_F
 @Component({
   selector: 'app-plans-canaux',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, EmplacementsMeshComponent, LiensMeshComponent],
   template: `<div class="stocks-page sous-page">
     @if (erreur) { <p class="message erreur" role="alert">{{ erreur }}</p> }
     @if (message) { <p class="message" role="status">{{ message }}</p> }
 
     @if (plan; as pl) {
       <form class="fiche" (ngSubmit)="enregistrer()">
-        <h2>{{ pl.id ? pl.nom + ' (v' + pl.version + ')' : 'Nouveau plan de canaux' }}</h2>
+        <h2>{{ pl.id ? pl.nom + ' (v' + pl.version + ')' : 'Nouveau plan de canaux' }}
+          @if (pl.par_defaut) { <small class="pastille">plan de la structure</small> }</h2>
+        @if (pl.par_defaut) {
+          <p class="note">Le plan de la structure range les canaux sur les radios des membres (préparation de la radio dans
+            l'application) et sert aux radios sans plan désigné.</p>
+        }
         @if (licence) { <p class="message erreur">{{ page.avertissement_licence }}</p> }
+        @if (pl.id) {
+          <div class="alignement">
+            @if (pl.aligne_sur; as a) {
+              <p>Aligné sur <strong>{{ a.nom }}</strong> ({{ a.institution_nom }}), copie de la version {{ a.version_copiee }}.
+                @if (!a.a_jour) { <strong class="bas">Ce plan est passé en version {{ a.version }} : réalignez.</strong> }
+                @if (!a.toujours_partage) { <span class="bas">Sa structure ne le partage plus.</span> }</p>
+              <div class="actions">
+                @if (a.toujours_partage) { <button type="button" class="btn-secondary" (click)="aligner()">Réaligner</button> }
+                <button type="button" class="btn-secondary" (click)="detacher()">Ne plus suivre</button>
+              </div>
+            } @else {
+              <div class="ligne">
+                <label class="large">S'aligner sur le plan d'une autre structure
+                  <select name="source" [(ngModel)]="source" (focus)="chargerPartages()">
+                    <option [ngValue]="null">—</option>
+                    @for (p of partages; track p.id) { <option [ngValue]="p.id">{{ p.institution_nom }} · {{ p.nom }} (v{{ p.version }})</option> }
+                  </select></label>
+                <button type="button" class="btn-secondary" [disabled]="!source" (click)="aligner()">S'aligner</button>
+              </div>
+              <p class="note">S'aligner recopie ses canaux, ses réglages et ses emplacements (le contenu actuel est remplacé) ;
+                quand il change, « réaligner » recopie la nouvelle version.</p>
+            }
+            <label class="case"><input type="checkbox" name="partage" [(ngModel)]="pl.partage">
+              Proposer ce plan aux autres structures (elles en recevront les clés des canaux privés)</label>
+            @if (!pl.par_defaut) {
+              <button type="button" class="lien" (click)="parDefaut()">En faire le plan de la structure</button>
+            }
+          </div>
+        }
         <div class="ligne">
           <label class="large">Nom <span class="obligatoire">*</span><input type="text" name="nom" [(ngModel)]="pl.nom" placeholder="Plan DPS, Plan crue…"></label>
           <label class="large">Description <input type="text" name="description" [(ngModel)]="pl.description"></label>
@@ -100,7 +136,15 @@ const PRESETS_MESHTASTIC = ['LONG_FAST', 'LONG_MODERATE', 'LONG_SLOW', 'MEDIUM_F
             <label>CR <input type="number" name="mc-cr" [(ngModel)]="mc.cr" min="5" max="8"></label>
           }
         </div>
-        <p class="note">Changer un canal ou un réglage mesh fait passer le plan à la version suivante : les radios programmées avec l'ancienne apparaissent « à reprogrammer ».</p>
+
+        <h3 class="titre-section">Emplacements Meshtastic <small>(0 = canal primaire, 1 à 7)</small></h3>
+        <app-emplacements-mesh reseau="meshtastic" [lignes]="grilles.meshtastic" [canauxStructure]="page.canaux_structure?.meshtastic ?? []" />
+        <h3 class="titre-section">Emplacements MeshCore <small>(0 à 39)</small></h3>
+        <app-emplacements-mesh reseau="meshcore" [lignes]="grilles.meshcore" [canauxStructure]="page.canaux_structure?.meshcore ?? []" />
+        <p class="note">« Selon la personne » : l'application met dans cet emplacement le canal de sa crise, de son équipe ou de sa
+          commune. Les clés privées ne s'affichent jamais ici ; laissez le champ vide pour garder la clé enregistrée.</p>
+
+        <p class="note">Changer un canal, un emplacement ou un réglage mesh fait passer le plan à la version suivante : les radios programmées avec l'ancienne apparaissent « à reprogrammer ».</p>
         <div class="actions">
           <button type="submit" class="btn-primary" [disabled]="envoi || !pl.nom?.trim()">Enregistrer</button>
           <button type="button" class="btn-secondary" (click)="plan = null">Fermer</button>
@@ -115,6 +159,10 @@ const PRESETS_MESHTASTIC = ['LONG_FAST', 'LONG_MODERATE', 'LONG_SLOW', 'MEDIUM_F
         @if (erreursImport.length) {
           <ul class="erreurs">@for (e of erreursImport; track $index) { <li>Ligne {{ e.ligne }} : {{ e.message }}</li> }</ul>
         }
+        @if (pl.id && pl.nb_emplacements_mesh) {
+          <h3 class="titre-section">Programmer les radios mesh</h3>
+          @defer (on interaction) { <app-liens-mesh [plan]="pl.id" /> } @placeholder { <button type="button" class="btn-secondary">Afficher les QR codes</button> }
+        }
       </form>
     } @else {
       <div class="barre">
@@ -127,12 +175,16 @@ const PRESETS_MESHTASTIC = ['LONG_FAST', 'LONG_MODERATE', 'LONG_SLOW', 'MEDIUM_F
       <tbody>
         @for (p of page.plans; track p.id) {
           <tr [class.inactif]="!p.actif">
-            <td>{{ p.nom }} <small>version {{ p.version }}@if (p.description) { · {{ p.description }} }@if (p.licence) { · licence requise }</small></td>
+            <td>{{ p.nom }}@if (p.par_defaut) { <small class="pastille">plan de la structure</small> }
+              <small>version {{ p.version }}@if (p.description) { · {{ p.description }} }@if (p.licence) { · licence requise }
+                @if (p.nb_emplacements_mesh) { · {{ p.nb_emplacements_mesh }} emplacement(s) mesh }
+                @if (p.aligne_sur; as a) { · aligné sur {{ a.institution_nom }}@if (!a.a_jour) { <span class="bas">(à réaligner)</span> } }
+                @if (p.partage) { · partagé }</small></td>
             <td class="num">{{ p.nb_canaux }}</td>
             <td class="num">{{ p.nb_radios }}@if (p.a_reprogrammer) { <small class="bas">{{ p.a_reprogrammer }} à reprogrammer</small> }</td>
             <td class="gestes">
               <button type="button" class="lien" (click)="ouvrir(p)">ouvrir</button>
-              <button type="button" class="lien" (click)="supprimer(p)">supprimer</button>
+              @if (!p.par_defaut) { <button type="button" class="lien" (click)="supprimer(p)">supprimer</button> }
             </td>
           </tr>
         } @empty { <tr><td colspan="4" class="note">Aucun plan de canaux pour l'instant.</td></tr> }
@@ -155,6 +207,9 @@ export class PlansCanauxComponent {
   plan: Partial<PlanCanauxRadio> | null = null;
   canaux: CanalRadio[] = [];
   mesh: ReglagesMesh = {};
+  grilles: { meshtastic: LigneEmplacement[]; meshcore: LigneEmplacement[] } = { meshtastic: versLignes('meshtastic', []), meshcore: [] };
+  partages: PlanPartage[] = [];
+  source: string | null = null;
   remplacer = false;
   envoi = false;
   erreur = '';
@@ -177,6 +232,7 @@ export class PlansCanauxComponent {
     this.plan = { nom: '', description: '', actif: true };
     this.canaux = [];
     this.mesh = {};
+    this.grilles = { meshtastic: versLignes('meshtastic', []), meshcore: [] };
   }
 
   ouvrir(p: PlanCanauxRadio): void {
@@ -191,6 +247,46 @@ export class PlansCanauxComponent {
     this.plan = d;
     this.canaux = (d.canaux ?? []).map(c => ({ ...c }));
     this.mesh = JSON.parse(JSON.stringify(d.mesh ?? {}));
+    this.grilles = {
+      meshtastic: versLignes('meshtastic', d.emplacements_mesh?.meshtastic),
+      meshcore: versLignes('meshcore', d.emplacements_mesh?.meshcore),
+    };
+    this.source = null;
+  }
+
+  chargerPartages(): void {
+    if (this.partages.length) return;
+    this.service.plansPartages(this.page.institution.id).subscribe({ next: p => this.partages = p, error: () => {} });
+  }
+
+  aligner(): void {
+    const pl = this.plan;
+    if (!pl?.id) return;
+    const choisi = this.partages.find(p => p.id === this.source);
+    const quoi = choisi ? `le plan « ${choisi.nom} » (${choisi.institution_nom})` : 'la dernière version du plan suivi';
+    if (!confirm(`Recopier ${quoi} dans « ${pl.nom} » ? Ses canaux et emplacements actuels seront remplacés.`)) return;
+    this.service.aligner(pl.id, this.source ?? undefined).subscribe({
+      next: d => { this.message = `${d.nom} est aligné (version ${d.version}).`; this.erreur = ''; this.charger(d); this.change.emit(); },
+      error: e => this.erreur = lireErreur(e, 'L’alignement n’a pas pu être fait.'),
+    });
+  }
+
+  detacher(): void {
+    const pl = this.plan;
+    if (!pl?.id || !confirm('Ne plus suivre ce plan ? Le contenu actuel reste.')) return;
+    this.service.detacher(pl.id).subscribe({
+      next: d => { this.message = `${d.nom} ne suit plus d'autre plan.`; this.charger(d); this.change.emit(); },
+      error: e => this.erreur = lireErreur(e, 'Le plan n’a pas pu être détaché.'),
+    });
+  }
+
+  parDefaut(): void {
+    const pl = this.plan;
+    if (!pl?.id || !confirm(`Faire de « ${pl.nom} » le plan de la structure ? Les radios des membres seront préparées avec lui.`)) return;
+    this.service.modifierPlan(pl.id, { par_defaut: true }).subscribe({
+      next: d => { this.message = `${d.nom} est le plan de la structure.`; this.charger(d); this.change.emit(); },
+      error: e => this.erreur = lireErreur(e, 'Le plan n’a pas pu être changé.'),
+    });
   }
 
   private vierge(famille: string, position: number): CanalRadio {
@@ -236,6 +332,8 @@ export class PlansCanauxComponent {
     const corps: Record<string, unknown> = {
       institution: this.page.institution.id, nom: pl.nom.trim(), description: pl.description ?? '', actif: pl.actif !== false,
       mesh: this.mesh,
+      partage: !!pl.partage,
+      emplacements_mesh: { meshtastic: versSaisie(this.grilles.meshtastic), meshcore: versSaisie(this.grilles.meshcore) },
       canaux: this.canaux.map(c => ({
         ...c, frequence: c.famille === 'PMR446' || c.famille === 'CB' ? '' : c.frequence,
         canal: c.famille === 'PMR446' || c.famille === 'CB' ? c.canal : null,

@@ -80,10 +80,53 @@ export interface ReglagesMesh {
   meshcore?: { frequence: string; bw: string; sf: number; cr: number };
 }
 
+/** Un emplacement de canal mesh (Meshtastic 0 à 7, MeshCore 0 à 39) d'un plan. */
+export type GenreEmplacement = 'ROLE' | 'COMMUNAUTAIRE' | 'OUVERT' | 'PRIVE' | 'CANAL';
+export interface EmplacementMesh {
+  emplacement: number; genre: GenreEmplacement; role: string; nom: string; libelle: string;
+  /** Code d'un canal communautaire (« DEFAUT », « Fr_EMCOM », « Public »…). */
+  code?: string;
+  /** Visible seulement pour qui gère le parc ou détient une radio du plan (voir planMesh). */
+  cle_hex: string | null; empreinte?: string; ouvert: boolean; a_remplir: boolean; canal: string | null;
+  lien?: string | null;
+  /** Saisie : une clé (hex, base64, lien Meshtastic) ou « générer ». */
+  cle?: string; generer?: boolean;
+}
+export interface EmplacementsMesh { meshtastic: EmplacementMesh[]; meshcore: EmplacementMesh[] }
+export interface Alignement {
+  id: string; nom: string; institution_nom: string; version: number; version_copiee: number | null; a_jour: boolean;
+  toujours_partage: boolean;
+}
+export interface PlanMesh extends EmplacementsMesh {
+  plan: string; nom: string; version: number; mesh: ReglagesMesh; cles: boolean; equipe_nom: string;
+  liens?: { meshtastic: string | null; meshtastic_decale: boolean };
+}
+export interface PlanPartage { id: string; nom: string; institution_nom: string; version: number; description: string }
+
+export const COMMUNAUTAIRES: Record<'meshtastic' | 'meshcore', { code: string; libelle: string }[]> = {
+  meshtastic: [
+    { code: 'DEFAUT', libelle: 'Canal par défaut (clé publique)' },
+    { code: 'Fr_Balise', libelle: 'Fr_Balise' },
+    { code: 'Fr_EMCOM', libelle: 'Fr_EMCOM (urgences)' },
+  ],
+  meshcore: [
+    { code: 'Public', libelle: 'Public (canal d’usine)' },
+    { code: '#ac-crises', libelle: '#ac-crises (alertes crises)' },
+  ],
+};
+export const ROLES_EMPLACEMENT = [
+  { code: 'annonces', libelle: 'Alertes crises' },
+  { code: 'crise', libelle: 'Crise en cours' },
+  { code: 'equipe', libelle: 'Équipe de la personne' },
+  { code: 'commune', libelle: 'Commune' },
+];
+
 export interface PlanCanauxRadio {
   id: string; institution: string; institution_nom: string; nom: string; description: string; version: number; mesh: ReglagesMesh;
   actif: boolean; nb_canaux: number; nb_radios: number; a_reprogrammer: number; licence: boolean; avertissement_licence?: string;
   canaux?: CanalRadio[];
+  par_defaut: boolean; partage: boolean; aligne_sur: Alignement | null; nb_emplacements_mesh: number;
+  emplacements_mesh?: EmplacementsMesh;
 }
 
 export interface MembreParc { contact: string; utilisateur: string; nom: string; referent: boolean; bureau: boolean }
@@ -97,6 +140,7 @@ export interface PageParcRadio {
   equipes: Choix[]; vehicules: Choix[]; depots: Choix[];
   membres: MembreParc[];
   avertissement_licence: string;
+  canaux_structure?: { meshtastic: { id: string; nom: string; ouvert: boolean }[]; meshcore: { id: string; nom: string; ouvert: boolean }[] };
 }
 
 export interface LigneSortie {
@@ -167,6 +211,28 @@ export class ParcRadioService {
   }
 
   supprimerPlan(id: string): Observable<void> { return this.http.delete<void>(`${this.url}/plans/${id}/`); }
+
+  /** Les emplacements tels qu'ils s'écrivent sur la radio, avec clés et liens si on y a droit. */
+  planMesh(id: string, radio?: string): Observable<PlanMesh> {
+    return this.http.get<PlanMesh>(`${this.url}/plans/${id}/mesh/`, { params: radio ? { radio } : {} });
+  }
+
+  qrMesh(id: string, canal?: number, radio?: string): Observable<Blob> {
+    const params: Record<string, string> = {};
+    if (canal !== undefined) params['canal'] = String(canal);
+    if (radio) params['radio'] = radio;
+    return this.http.get(`${this.url}/plans/${id}/mesh/qr/`, { params, responseType: 'blob' });
+  }
+
+  plansPartages(institution: string): Observable<PlanPartage[]> {
+    return this.http.get<PlanPartage[]>(`${this.url}/plans-partages/`, { params: { institution } });
+  }
+
+  aligner(id: string, source?: string): Observable<PlanCanauxRadio> {
+    return this.http.post<PlanCanauxRadio>(`${this.url}/plans/${id}/aligner/`, source ? { source } : {});
+  }
+
+  detacher(id: string): Observable<PlanCanauxRadio> { return this.http.delete<PlanCanauxRadio>(`${this.url}/plans/${id}/aligner/`); }
 
   exporterChirp(id: string): Observable<Blob> { return this.http.get(`${this.url}/plans/${id}/chirp/`, { responseType: 'blob' }); }
 

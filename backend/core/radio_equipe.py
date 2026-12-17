@@ -546,6 +546,20 @@ def plan_emplacements(institution_id, protocole):
     vide = {"emplacements": {}, "supplementaires": []}
     if not institution_id:
         return vide
+    # Depuis le 17/12/2026, le plan de la structure (Parc radio) fait foi s'il existe.
+    from .models import PlanCanaux
+    defaut = PlanCanaux.objects.filter(institution_id=institution_id, par_defaut=True).first()
+    if defaut is not None:
+        from .emplacements_plan import decrire
+        roles, supp = {}, []
+        for d in decrire(defaut)[protocole]:
+            if d["genre"] == "ROLE":
+                if d["emplacement"]:
+                    roles[d["role"]] = d["emplacement"]
+            elif d["cle_hex"] is not None and d["emplacement"]:
+                supp.append({"libelle": d["libelle"] or d["nom"] or "Canal", "emplacement": d["emplacement"],
+                             "canal": d["canal"], "nom": d["nom"], "cle_hex": d["cle_hex"]})
+        return {"emplacements": roles, "supplementaires": supp}
     plan = PlanEmplacements.objects.filter(institution_id=institution_id, protocole=protocole).first()
     if plan is None:
         return vide
@@ -556,7 +570,7 @@ def plan_emplacements(institution_id, protocole):
         c = canaux.get(str(s.get("canal")))
         if c is not None:
             supp.append({"libelle": s.get("libelle") or c.nom, "emplacement": s.get("emplacement"),
-                         "canal": str(c.pk), "canal_obj": c})
+                         "canal": str(c.pk), "nom": c.nom, "cle_hex": cle(c)})
     return {"emplacements": {k: v for k, v in (plan.emplacements or {}).items() if k in ROLES_PLATEFORME and v},
             "supplementaires": supp}
 
@@ -604,6 +618,26 @@ def enregistrer_plan(institution, protocole, emplacements, supplementaires):
     pris = list(propres.values()) + [s["emplacement"] for s in supp]
     if len(set(pris)) != len(pris):
         raise PlanInvalide("Deux canaux ne peuvent pas aller dans le même emplacement.")
+    # Depuis le 17/12/2026 : écrit dans le plan de la structure (Parc radio), en gardant ses
+    # autres emplacements (canaux communautaires, ouverts, privés).
+    from . import emplacements_plan as ep
+    defaut = ep.plan_par_defaut(institution)
+    autres = [{"emplacement": e.emplacement, "genre": e.genre, "nom": e.nom, "libelle": e.libelle}
+              for e in defaut.emplacements_mesh.filter(protocole=protocole).exclude(genre__in=("ROLE", "CANAL"))
+              if e.emplacement not in pris]
+    entrees = ([{"emplacement": n, "genre": "ROLE", "role": r} for r, n in propres.items()]
+               + [{"emplacement": s["emplacement"], "genre": "CANAL", "canal": s["canal"], "libelle": s["libelle"]} for s in supp]
+               + autres)
+    try:
+        nouveaux = ep.valider(protocole, entrees, institutions_canaux=[institution],
+                              anciennes=ep.anciennes_cles(defaut, protocole))
+    except ep.ErreurCanal as e:
+        raise PlanInvalide(str(e))
+    avant = ep.signature(defaut, protocole)
+    ep.ecrire(defaut, protocole, nouveaux)
+    if ep.signature(defaut, protocole) != avant:
+        defaut.version += 1
+        defaut.save(update_fields=["version", "date_modification"])
     plan, _ = PlanEmplacements.objects.update_or_create(
         institution=institution, protocole=protocole,
         defaults={"emplacements": propres, "supplementaires": supp})
@@ -615,7 +649,7 @@ def plan_en_dict(institution, protocole):
     return {
         "protocole": protocole, "emplacement_max": EMPLACEMENT_MAX[protocole],
         "emplacements": p["emplacements"],
-        "supplementaires": [{k: v for k, v in s.items() if k != "canal_obj"} for s in p["supplementaires"]],
+        "supplementaires": [{k: s[k] for k in ("libelle", "emplacement", "canal")} for s in p["supplementaires"] if s.get("canal")],
         "canaux_disponibles": [{"id": str(c.pk), "nom": c.nom, "ouvert": est_ouvert(c)}
                                for c in canaux_de_la_structure(institution, protocole)],
     }
@@ -671,9 +705,17 @@ def plan_urgence(equipe, environnement):
                   entree(protocole, "crise", crise_, libelles["crise"]),
                   entree(protocole, "equipe", equipe_, libelles["equipe"]),
                   entree(protocole, "commune", commune_, libelles["commune"])]
+        sortie = [e for e in sortie if e]
         for s in plans[protocole]["supplementaires"]:
-            sortie.append(entree(protocole, "structure", s["canal_obj"], s["libelle"], s["emplacement"]))
-        return [e for e in sortie if e]
+            pareil = next((e for e in sortie if e["nom"] == s["nom"] and e["cle_hex"].lower() == (s["cle_hex"] or "").lower()), None)
+            if pareil is not None:
+                # Le plan range déjà ce canal (Fr_EMCOM pour les alertes, par exemple) : son emplacement.
+                pareil.setdefault("emplacement", s["emplacement"])
+                continue
+            sortie.append({"role": "structure", "nom": s["nom"], "cle_hex": s["cle_hex"],
+                           "version": hashlib.sha256(f"{s['nom']}|{s['cle_hex']}".encode()).hexdigest()[:12],
+                           "emplacement": s["emplacement"], "libelle": s["libelle"]})
+        return sortie
 
     meshtastic = liste(MESHTASTIC, mt_crise, mt_equipe, mt_commune)
     meshcore = liste(MESHCORE, mc_crise, mc_equipe, mc_commune)

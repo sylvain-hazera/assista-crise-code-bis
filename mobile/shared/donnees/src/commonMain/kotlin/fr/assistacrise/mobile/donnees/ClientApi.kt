@@ -769,6 +769,12 @@ class ClientApi(
             json.decodeFromJsonElement(fr.assistacrise.mobile.domaine.MaterielRadio.serializer(), it)
         }
 
+    /** Les emplacements mesh d'un plan, rôles remplis pour moi, clés comprises si j'y ai droit. */
+    suspend fun planMesh(plan: String, radio: String?): Reponse<fr.assistacrise.mobile.domaine.PlanMeshServeur> =
+        authentifie(HttpMethod.Get, "parc-radio/plans/$plan/mesh/" + (radio?.let { "?radio=$it" } ?: "")).transformer {
+            json.decodeFromJsonElement(fr.assistacrise.mobile.domaine.PlanMeshServeur.serializer(), it)
+        }
+
     suspend fun radioProgrammee(id: String): Reponse<Unit> =
         authentifie(HttpMethod.Post, "parc-radio/radios/$id/programmee/").transformer { }
 

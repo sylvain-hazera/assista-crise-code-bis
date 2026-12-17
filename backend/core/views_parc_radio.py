@@ -15,6 +15,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from . import emplacements_plan as ep
 from . import plan_canaux as pc
 from .audit import audit_log
 from .models import AppareilStock, CanalPlan, ContactInstitution, DepotStock, Institution, PlanCanaux, Team, Vehicule
@@ -130,6 +131,7 @@ def _canal_en_dict(c):
 
 
 def _plan_en_dict(plan, detail=False):
+    """Le plan, sans aucune clé de canal mesh (voir PlanMeshView pour les clés)."""
     canaux = list(plan.canaux.all())
     radios = list(plan.radios.filter(radio_genre__gt="").exclude(etat="REFORME"))
     d = {
@@ -139,12 +141,26 @@ def _plan_en_dict(plan, detail=False):
         "a_reprogrammer": sum(1 for r in radios if r.plan_programme_version != plan.version),
         "licence": any(c.famille in pc.FAMILLES_LICENCE for c in canaux),
         "date_modification": plan.date_modification,
+        "par_defaut": plan.par_defaut, "partage": plan.partage,
+        "aligne_sur": _alignement(plan),
+        "nb_emplacements_mesh": len(plan.emplacements_mesh.all()),
     }
     if detail:
         d["canaux"] = [_canal_en_dict(c) for c in canaux]
+        mesh = ep.masquer(ep.decrire(plan))
+        d["emplacements_mesh"] = {"meshtastic": mesh[ep.MESHTASTIC], "meshcore": mesh[ep.MESHCORE]}
     if d["licence"]:
         d["avertissement_licence"] = pc.AVERTISSEMENT_LICENCE
     return d
+
+
+def _alignement(plan):
+    src = plan.aligne_sur
+    if src is None:
+        return None
+    return {"id": str(src.id), "nom": src.nom, "institution_nom": src.institution.nom, "version": src.version,
+            "version_copiee": plan.aligne_version, "a_jour": plan.aligne_version == src.version,
+            "toujours_partage": src.partage and src.actif}
 
 
 def _radio_en_dict(r, nommer, gerer=False):
@@ -304,6 +320,7 @@ class ParcRadioView(APIView):
     def get(self, request):
         institution = _institution(request, request.query_params.get("institution"))
         env = get_active_environment(request)
+        ep.plan_par_defaut(institution, env)
         nommer = _nommer(request)
         gerees = institutions_gerees(request)
         choix = Institution.objects.filter(actif=True, **({} if gerees is None else {"id__in": gerees})).order_by("nom")
@@ -316,7 +333,7 @@ class ParcRadioView(APIView):
             "institutions": [{"id": str(i.id), "nom": i.nom} for i in choix],
             "radios": [_radio_en_dict(r, nommer, True) for r in _avec_sorties(_radios(env).filter(institution=institution))],
             "plans": [_plan_en_dict(p) for p in PlanCanaux.objects.filter(institution=institution, environment=env)
-                      .select_related("institution").prefetch_related("canaux", "radios")],
+                      .select_related("institution", "aligne_sur__institution").prefetch_related("canaux", "radios", "emplacements_mesh")],
             "equipes": [{"id": str(t.id), "nom": t.name} for t in Team.objects.filter(institution=institution, environment=env, actif=True).order_by("name")],
             "vehicules": [{"id": str(v.id), "nom": v.indicatif} for v in Vehicule.objects.filter(institution=institution, environment=env, actif=True)],
             "depots": [{"id": str(dp.id), "nom": dp.nom} for dp in DepotStock.objects.filter(institution=institution, environment=env, actif=True)],
@@ -325,6 +342,9 @@ class ParcRadioView(APIView):
                               key=lambda m: m["nom"].lower()),
             "familles": list(pc.FAMILLES_RADIO),
             "avertissement_licence": pc.AVERTISSEMENT_LICENCE,
+            "canaux_structure": {cle: [{"id": str(c.pk), "nom": c.nom, "ouvert": ep.re_.est_ouvert(c)}
+                                       for c in ep.re_.canaux_de_la_structure(institution, protocole)]
+                                 for cle, protocole in ep.CLES_PROTOCOLE.items()},
         })
 
 
@@ -411,16 +431,43 @@ class RadioProgrammeeView(APIView):
 
     def post(self, request, rid):
         radio = get_object_or_404(_radios(get_active_environment(request)), pk=rid)
-        _exiger(request, radio.institution_id)
+        gerer = peut_gerer(request, radio.institution_id)
+        # Le détenteur aussi (17/12/2026) : l'application vient d'écrire le plan sur sa radio.
+        if not gerer and not _detient(request.user, radio):
+            raise PermissionDenied("Réservé à qui gère le parc ou détient cette radio.")
+        if radio.plan_canaux is None:
+            # Sans plan désigné, la radio suit le plan de la structure.
+            radio.plan_canaux = ep.plan_par_defaut(radio.institution, radio.environment, creer=False)
         if radio.plan_canaux is None:
             raise ValidationError({"detail": "Choisissez d'abord le plan de canaux de cette radio."})
         radio.plan_programme_version = radio.plan_canaux.version
         radio.plan_programme_le = timezone.now()
         radio.plan_programme_par = request.user
-        radio.save(update_fields=["plan_programme_version", "plan_programme_le", "plan_programme_par"])
+        radio.save(update_fields=["plan_canaux", "plan_programme_version", "plan_programme_le", "plan_programme_par"])
         audit_log(request=request, action_code="MODIFICATION", objet_type="AppareilStock", objet_id=radio.id,
                   commentaire=f"Radio programmée : {radio.designation}, {radio.plan_canaux.nom} v{radio.plan_canaux.version}")
-        return Response(_radio_en_dict(radio, _nommer(request), True))
+        return Response(_radio_en_dict(radio, _nommer(request), gerer))
+
+
+def _ecrire_emplacements(plan, saisis):
+    """{meshtastic: [...], meshcore: [...]} → enregistré ; vrai si quelque chose a changé."""
+    saisis = saisis or {}
+    if not isinstance(saisis, dict):
+        raise ValidationError({"detail": "Emplacements mesh illisibles."})
+    autorisees = [plan.institution] + ([plan.aligne_sur.institution] if plan.aligne_sur_id else [])
+    change = False
+    for cle_p, protocole in ep.CLES_PROTOCOLE.items():
+        if cle_p not in saisis:
+            continue
+        try:
+            propres = ep.valider(protocole, saisis[cle_p], institutions_canaux=autorisees,
+                                 anciennes=ep.anciennes_cles(plan, protocole))
+        except pc.ErreurCanal as e:
+            raise ValidationError({"detail": str(e)})
+        avant = ep.signature(plan, protocole)
+        ep.ecrire(plan, protocole, propres)
+        change = change or ep.signature(plan, protocole) != avant
+    return change
 
 
 class PlansView(APIView):
@@ -443,6 +490,8 @@ class PlansView(APIView):
             plan = PlanCanaux.objects.create(institution=institution, environment=env, nom=nom, mesh=mesh,
                                              description=str(request.data.get("description") or ""))
             _ecrire_canaux(plan, propres)
+            if request.data.get("emplacements_mesh"):
+                _ecrire_emplacements(plan, request.data.get("emplacements_mesh"))
         audit_log(request=request, action_code="CREATION", objet_type="PlanCanaux", objet_id=plan.id,
                   commentaire=f"Plan de canaux créé : {plan.nom}")
         return Response(_plan_en_dict(plan, detail=True), status=status.HTTP_201_CREATED)
@@ -478,7 +527,14 @@ class PlanView(APIView):
         if "description" in d:
             plan.description = str(d.get("description") or "")
         if "actif" in d:
+            if plan.par_defaut and not d["actif"]:
+                raise ValidationError({"detail": "Le plan de la structure reste actif (choisissez-en un autre par défaut d'abord)."})
             plan.actif = bool(d["actif"])
+        if "partage" in d:
+            plan.partage = bool(d["partage"])
+        if d.get("par_defaut") and not plan.par_defaut:
+            PlanCanaux.objects.filter(institution=plan.institution, environment=plan.environment, par_defaut=True).update(par_defaut=False)
+            plan.par_defaut, plan.actif = True, True
         if "mesh" in d:
             try:
                 mesh = pc.valider_mesh(d.get("mesh"))
@@ -493,6 +549,8 @@ class PlanView(APIView):
                 if sorted(avant, key=lambda x: x[0]) != sorted(propres, key=lambda x: x[0]):
                     _ecrire_canaux(plan, propres)
                     change = True
+            if "emplacements_mesh" in d:
+                change = _ecrire_emplacements(plan, d.get("emplacements_mesh")) or change
             if change:
                 plan.version += 1
             plan.save()
@@ -502,6 +560,8 @@ class PlanView(APIView):
 
     def delete(self, request, pid):
         plan = self._plan(request, pid)
+        if plan.par_defaut:
+            raise ValidationError({"detail": "Le plan de la structure ne se supprime pas (choisissez-en un autre par défaut d'abord)."})
         audit_log(request=request, action_code="SUPPRESSION", objet_type="PlanCanaux", objet_id=plan.id,
                   commentaire=f"Plan de canaux supprimé : {plan.nom}")
         plan.delete()
@@ -592,7 +652,8 @@ class MesRadiosView(APIView):
         plans_ids = {r.plan_canaux_id for r in radios if r.plan_canaux_id}
         plans = (PlanCanaux.objects.filter(environment=env, actif=True)
                  .filter(Q(id__in=plans_ids) | Q(institution_id__in=mes_structures))
-                 .select_related("institution").prefetch_related("canaux", "radios").order_by("institution__nom", "nom"))
+                 .select_related("institution", "aligne_sur__institution").prefetch_related("canaux", "radios", "emplacements_mesh")
+                 .order_by("institution__nom", "nom"))
         plans = [_plan_en_dict(p, detail=True) for p in plans]
         return Response({
             "radios": [_radio_en_dict(r, nommer, peut_gerer(request, r.institution_id)) for r in radios],
@@ -851,3 +912,130 @@ class JetonsPageView(APIView):
             raise PermissionDenied("Activez d'abord votre second facteur.")
         jeton = RefreshToken.for_user(request.user)
         return Response({"access": str(jeton.access_token), "refresh": str(jeton)})
+
+
+# ══ Emplacements mesh : clés, liens à scanner, alignement (17/12/2026) ═══════════
+
+def _radio_du_plan(radio, plan):
+    return radio.plan_canaux_id == plan.id or (radio.plan_canaux_id is None and plan.par_defaut
+                                                and radio.institution_id == plan.institution_id)
+
+
+def _detient(user, radio):
+    return radio.detenteur_id == user.id or (radio.equipe_id is not None and radio.equipe.members.filter(pk=user.pk).exists())
+
+
+def _acces_mesh(request, plan, radio_id=None):
+    """(voit les clés, équipe pour les rôles) ; PermissionDenied si rien à voir."""
+    env = get_active_environment(request)
+    user = request.user
+    radio = None
+    if radio_id:
+        radio = get_object_or_404(_radios(env), pk=radio_id if _uuid(radio_id) else None)
+        if not _radio_du_plan(radio, plan):
+            raise ValidationError({"detail": "Cette radio suit un autre plan."})
+    equipes = Team.objects.filter(members=user, institution_id=plan.institution_id, environment=env, actif=True)
+    equipe = (radio.equipe if radio is not None and radio.equipe_id else None) or equipes.order_by("name").first()
+    if peut_gerer(request, plan.institution_id):
+        return True, equipe
+    if radio is not None:
+        if _detient(user, radio):
+            return True, equipe
+        raise PermissionDenied("Cette radio n'est ni à vous ni à votre équipe.")
+    from django.db.models import Q
+    mes_radios = _radios(env).filter(Q(detenteur=user) | Q(equipe__members=user)).exclude(etat="REFORME")
+    if any(_radio_du_plan(r, plan) for r in mes_radios):
+        return True, equipe
+    if plan.par_defaut and equipes.exists():
+        return True, equipe
+    if _membre(user, plan.institution_id):
+        return False, equipe
+    raise PermissionDenied("Plan réservé aux membres de la structure.")
+
+
+class PlanMeshView(APIView):
+    """GET ?radio= : les emplacements mesh du plan tels qu'ils s'écrivent sur la radio, rôles
+    résolus pour la personne (son équipe, sa crise), avec les clés et les liens à scanner pour
+    qui gère le parc ou détient une radio du plan ; sans les clés pour les autres membres."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pid):
+        plan = get_object_or_404(PlanCanaux.objects.select_related("institution"), pk=pid,
+                                 environment=get_active_environment(request))
+        cles, equipe = _acces_mesh(request, plan, request.query_params.get("radio"))
+        description = ep.decrire(plan, ep.roles_pour(equipe, get_active_environment(request)) if cles else None)
+        reponse = {"plan": str(plan.id), "nom": plan.nom, "version": plan.version, "mesh": plan.mesh or {},
+                   "cles": cles, "equipe_nom": equipe.name if equipe else ""}
+        if cles:
+            reponse["liens"] = ep.avec_liens(description, plan.mesh)
+            audit_log(request=request, action_code="LECTURE", objet_type="PlanCanaux", objet_id=plan.id,
+                      commentaire="Clés des canaux mesh consultées")
+        else:
+            description = ep.masquer(description)
+        reponse["meshtastic"], reponse["meshcore"] = description[ep.MESHTASTIC], description[ep.MESHCORE]
+        return Response(reponse)
+
+
+class PlanMeshQrView(APIView):
+    """GET ?radio=&canal=<n> : le QR code du plan Meshtastic, ou d'un canal MeshCore (emplacement n)."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pid):
+        from .attestation_mobilisation import generer_qr_image
+        plan = get_object_or_404(PlanCanaux, pk=pid, environment=get_active_environment(request))
+        cles, equipe = _acces_mesh(request, plan, request.query_params.get("radio"))
+        if not cles:
+            raise PermissionDenied("Le QR code porte les clés : réservé à qui gère le parc ou détient une radio du plan.")
+        description = ep.decrire(plan, ep.roles_pour(equipe, get_active_environment(request)))
+        liens = ep.avec_liens(description, plan.mesh)
+        canal = request.query_params.get("canal")
+        if canal not in (None, ""):
+            lien = next((d.get("lien") for d in description[ep.MESHCORE] if str(d["emplacement"]) == str(canal)), None)
+        else:
+            lien = liens["meshtastic"]
+        if not lien:
+            raise ValidationError({"detail": "Rien à mettre dans ce QR code."})
+        return HttpResponse(generer_qr_image(lien).getvalue(), content_type="image/png")
+
+
+class PlansPartagesView(APIView):
+    """GET ?institution= : les plans que d'autres structures proposent de suivre."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        institution = _institution(request, request.query_params.get("institution"))
+        env = get_active_environment(request)
+        plans = (PlanCanaux.objects.filter(environment=env, partage=True, actif=True).exclude(institution=institution)
+                 .select_related("institution").order_by("institution__nom", "nom"))
+        return Response([{"id": str(p.id), "nom": p.nom, "institution_nom": p.institution.nom, "version": p.version,
+                          "description": p.description} for p in plans])
+
+
+class PlanAlignerView(APIView):
+    """POST {source} : le plan recopie le plan partagé d'une autre structure (et le suit).
+    POST {} sur un plan déjà aligné : réaligner. DELETE : ne plus suivre (le contenu reste)."""
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pid):
+        plan = PlanView()._plan(request, pid)
+        sid = request.data.get("source") or (str(plan.aligne_sur_id) if plan.aligne_sur_id else None)
+        source = get_object_or_404(PlanCanaux.objects.select_related("institution"),
+                                   pk=sid if _uuid(sid) else None, environment=plan.environment)
+        if source.institution_id != plan.institution_id and not (source.partage and source.actif):
+            raise PermissionDenied("Ce plan n'est pas partagé par sa structure.")
+        try:
+            with transaction.atomic():
+                ep.aligner(plan, source)
+        except pc.ErreurCanal as e:
+            raise ValidationError({"detail": str(e)})
+        audit_log(request=request, action_code="MODIFICATION", objet_type="PlanCanaux", objet_id=plan.id,
+                  commentaire=f"Plan aligné sur « {source.nom} » ({source.institution.nom}), version {source.version}")
+        return Response(_plan_en_dict(plan, detail=True))
+
+    def delete(self, request, pid):
+        plan = PlanView()._plan(request, pid)
+        plan.aligne_sur, plan.aligne_version = None, None
+        plan.save(update_fields=["aligne_sur", "aligne_version", "date_modification"])
+        audit_log(request=request, action_code="MODIFICATION", objet_type="PlanCanaux", objet_id=plan.id,
+                  commentaire="Plan détaché du plan suivi")
+        return Response(_plan_en_dict(plan, detail=True))

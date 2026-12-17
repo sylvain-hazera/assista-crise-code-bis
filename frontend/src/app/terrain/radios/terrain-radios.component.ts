@@ -3,7 +3,8 @@ import { Component, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 
-import { MaterielRadio, MesRadios, ParcRadioService, lireErreur } from '../../services/parc-radio.service';
+import { EmplacementMesh, MaterielRadio, MesRadios, ParcRadioService, lireErreur } from '../../services/parc-radio.service';
+import { LiensMeshComponent } from '../../admin/parc-radio/liens-mesh.component';
 
 /**
  * Ma radio et mes canaux (17/12/2026) : les radios que je détiens ou que mon équipe porte, les
@@ -13,7 +14,7 @@ import { MaterielRadio, MesRadios, ParcRadioService, lireErreur } from '../../se
 @Component({
   selector: 'app-terrain-radios',
   standalone: true,
-  imports: [RouterLink, FormsModule, DatePipe],
+  imports: [RouterLink, FormsModule, DatePipe, LiensMeshComponent],
   template: `
     <div class="entete">
       <a routerLink="/terrain/moi" class="retour" aria-label="Retour"><span class="material-icons" aria-hidden="true">arrow_back</span></a>
@@ -81,6 +82,20 @@ import { MaterielRadio, MesRadios, ParcRadioService, lireErreur } from '../../se
           </table>
           @if (p.mesh.meshtastic; as mt) { <p>Meshtastic : {{ mt.region }}, {{ mt.preset }}@if (mt.slot !== null) { , emplacement {{ mt.slot }} }</p> }
           @if (p.mesh.meshcore; as mc) { <p>MeshCore : {{ mc.frequence }} MHz, {{ mc.bw }} kHz, SF{{ mc.sf }}, CR{{ mc.cr }}</p> }
+          @for (r of reseaux; track r.cle) {
+            @if (p.emplacements_mesh?.[r.cle]?.length) {
+              <h3 class="sous-titre">Emplacements {{ r.nom }}</h3>
+              <table>
+                <thead><tr><th>Empl.</th><th>Canal</th></tr></thead>
+                <tbody>
+                  @for (e of p.emplacements_mesh![r.cle]; track e.emplacement) {
+                    <tr><td>{{ e.emplacement }}</td><td>{{ libelleEmplacement(e) }}</td></tr>
+                  }
+                </tbody>
+              </table>
+            }
+          }
+          @if (p.nb_emplacements_mesh) { <app-liens-mesh [plan]="p.id" /> }
         </details>
       } @empty { <p class="discret">Vos structures n'ont pas encore de plan de canaux.</p> }
     } @else if (!erreur()) { <p class="discret">Chargement…</p> }
@@ -88,6 +103,7 @@ import { MaterielRadio, MesRadios, ParcRadioService, lireErreur } from '../../se
   styles: [`
     :host { display: flex; flex-direction: column; gap: 10px; padding: 12px; }
     .entete { display: flex; align-items: center; gap: 4px; }
+    .sous-titre { font-size: .95rem; margin: 10px 0 4px; }
     .retour { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; color: inherit; }
     h1 { font-size: 1.2rem; margin: 0; } h2 { font-size: 1rem; margin: 6px 0 0; } p { margin: 0; }
     .discret { color: var(--ac-text-muted, #6b7280); font-size: .85rem; }
@@ -121,6 +137,14 @@ export class TerrainRadiosComponent implements OnInit {
   readonly erreur = signal('');
   readonly message = signal('');
   readonly panneOuverte = signal(false);
+  readonly reseaux = [{ cle: 'meshtastic' as const, nom: 'Meshtastic' }, { cle: 'meshcore' as const, nom: 'MeshCore' }];
+
+  /** Ce que porte un emplacement, en clair. */
+  libelleEmplacement(e: EmplacementMesh): string {
+    if (e.genre === 'ROLE') return `${e.libelle} (selon la personne)`;
+    const nom = e.nom || e.libelle || 'Canal par défaut';
+    return e.libelle && e.libelle !== nom ? `${nom} · ${e.libelle}` : nom;
+  }
   panne = '';
 
   ngOnInit(): void {

@@ -16077,6 +16077,16 @@ class PlanCanaux(EnvironmentScopedModel):
     #: Réglages mesh du plan : {"meshtastic": {region, preset, slot}, "meshcore": {frequence, bw, sf, cr}}.
     mesh = models.JSONField(default=dict, blank=True)
     actif = models.BooleanField(default=True)
+    #: Le plan de la structure (17/12/2026) : un seul par structure. Il range les canaux
+    #: d'urgence des radios des membres (ancienne page « Canaux des radios des membres ») et sert
+    #: aux radios sans plan désigné.
+    par_defaut = models.BooleanField(default=False)
+    #: Proposé aux autres structures, qui peuvent s'aligner dessus (elles en reçoivent les clés).
+    partage = models.BooleanField(default=False)
+    #: Aligné sur le plan d'une autre structure : copie faite à `aligne_version` de ce plan ;
+    #: « réaligner » recopie quand il a changé.
+    aligne_sur = models.ForeignKey("self", on_delete=models.SET_NULL, null=True, blank=True, related_name="alignes")
+    aligne_version = models.PositiveIntegerField(null=True, blank=True)
     date_creation = models.DateTimeField(auto_now_add=True)
     date_modification = models.DateTimeField(auto_now=True)
 
@@ -16112,6 +16122,32 @@ class CanalPlan(models.Model):
     class Meta:
         ordering = ["position"]
         constraints = [models.UniqueConstraint(fields=["plan", "position"], name="canal_plan_position_unique")]
+
+
+class EmplacementMesh(models.Model):
+    """Un emplacement de canal Meshtastic (0 à 7, 0 = canal primaire) ou MeshCore (0 à 39) dans
+    un plan de canaux (17/12/2026). Voir core/emplacements_plan.py pour les genres :
+
+    - ROLE : rempli par l'application selon la personne (alertes crises, crise, équipe, commune) ;
+    - COMMUNAUTAIRE : Fr_Balise, Fr_EMCOM, canal par défaut, Public MeshCore, #ac-crises ;
+    - OUVERT : un « #nom », clé tirée du nom ;
+    - PRIVE : nom et clé (saisie ou générée), chiffrée ici ;
+    - CANAL : un canal de la structure déjà en base (repris d'une passerelle…).
+    """
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    plan = models.ForeignKey(PlanCanaux, on_delete=models.CASCADE, related_name="emplacements_mesh")
+    protocole = models.CharField(max_length=10, choices=[("MESHTASTIC", "Meshtastic"), ("MESHCORE", "MeshCore")])
+    emplacement = models.PositiveSmallIntegerField()
+    genre = models.CharField(max_length=14)
+    role = models.CharField(max_length=10, blank=True, default="")
+    nom = models.CharField(max_length=31, blank=True, default="")
+    cle_hex = EncryptedTextField(max_length=64, null=True, blank=True)
+    canal_id = models.UUIDField(null=True, blank=True)
+    libelle = models.CharField(max_length=40, blank=True, default="")
+
+    class Meta:
+        ordering = ["protocole", "emplacement"]
+        constraints = [models.UniqueConstraint(fields=["plan", "protocole", "emplacement"], name="emplacement_mesh_unique")]
 
 
 # ── Sorties et retours du matériel radio (17/12/2026) ──────────────────────────────────────

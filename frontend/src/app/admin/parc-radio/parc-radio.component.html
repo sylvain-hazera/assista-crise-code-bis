@@ -1,8 +1,9 @@
 <div class="stocks-page">
   <h1>Parc radio</h1>
   <p class="chapeau">Les radios de la structure et leurs accessoires, les plans de canaux à charger dedans, les sorties et
-    retours de matériel signés. Voir aussi le <a routerLink="/admin/plan-phonie">plan phonie des équipes</a> et le
-    <a routerLink="/admin/plan-emplacements">plan d'emplacements mesh</a>.</p>
+    retours de matériel signés. Les emplacements Meshtastic et MeshCore se rangent dans chaque plan de canaux ; le
+    « plan de la structure » est celui que « Préparer ma radio » installe chez les membres. Voir aussi le
+    <a routerLink="/admin/plan-phonie">plan phonie des équipes</a>.</p>
 
   @if (erreur) { <p class="message erreur" role="alert">{{ erreur }}</p> }
   @if (message) { <p class="message" role="status">{{ message }}</p> }

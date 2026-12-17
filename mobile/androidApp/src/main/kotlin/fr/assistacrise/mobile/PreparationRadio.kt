@@ -2,6 +2,9 @@ package fr.assistacrise.mobile
 
 import fr.assistacrise.mobile.domaine.ActionRestauration
 import fr.assistacrise.mobile.domaine.CanalComplet
+import fr.assistacrise.mobile.domaine.EcriturePlan
+import fr.assistacrise.mobile.domaine.PlanMeshServeur
+import fr.assistacrise.mobile.domaine.ProgrammationPlan
 import fr.assistacrise.mobile.domaine.PlanUrgence
 import fr.assistacrise.mobile.domaine.PlanUrgenceServeur
 import fr.assistacrise.mobile.domaine.Proposition
@@ -15,6 +18,7 @@ import fr.assistacrise.mobile.lien.meshcore.AdminMeshCore
 import fr.assistacrise.mobile.lien.meshcore.MeshCore
 import fr.assistacrise.mobile.lien.meshtastic.AdminMeshtastic
 import fr.assistacrise.mobile.lien.meshtastic.CanalMeshtastic
+import fr.assistacrise.mobile.lien.meshtastic.SchemaMeshtastic
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -105,6 +109,70 @@ class PreparationRadio(private val magasin: Magasin) {
             append("${aEcrire.size} canal(aux) d'urgence écrit(s) sur la radio ${pilote.protocole.libelle}")
             append(if (sauvegarder) ". Ce qu'ils remplacent est sauvegardé sur ce téléphone." else ".")
         }
+    }
+
+    /**
+     * Programmer la radio avec un plan de canaux (17/12/2026) : chaque emplacement du plan qui
+     * diffère est écrit (le 0 devient le canal primaire en Meshtastic), après sauvegarde de ce
+     * qu'il remplace ; `reglerRadio` : la région et le préréglage (Meshtastic) ou la fréquence,
+     * la largeur, SF et CR (MeshCore) du plan aussi. Rend (réussi, message pour l'écran).
+     */
+    suspend fun appliquerPlan(liaison: LiaisonRadio, plan: PlanMeshServeur, ecritures: List<EcriturePlan>,
+                              reglerRadio: Boolean): Pair<Boolean, String> = verrou.withLock {
+        val pilote = liaison.piloteCourant?.takeIf { it.prete } ?: return false to "Radio non connectée."
+        val radio = identite(pilote) ?: return false to "La radio ne s'est pas encore décrite : réessayez dans un instant."
+        val reglage = if (!reglerRadio) emptyList() else reglagesRadio(pilote, plan)
+        if (ecritures.isEmpty() && reglage.isEmpty()) return true to "La radio porte déjà ce plan."
+        if (ecritures.isNotEmpty()) {
+            garder(SauvegardeRadio(
+                radio = radio, protocole = pilote.protocole.name, date = System.currentTimeMillis(), equipe = "", crise = null,
+                table = table(pilote), ecrits = ecritures.map { CanalComplet(it.emplacement, it.nom, it.cleHex) },
+                roles = ecritures.associate { it.emplacement to "plan" }), pilote.protocole)
+        }
+        val ok = when (pilote) {
+            is PiloteMeshtastic -> liaison.envoyerAdmin(pilote.adminGroupe(ecritures.map { e ->
+                AdminMeshtastic.ecrireCanal(CanalMeshtastic(e.emplacement, e.nom, role = if (e.emplacement == 0) 1 else 2,
+                                                            psk = e.cleHex.hexEnOctets())) } + reglage))
+            is PiloteMeshCore -> ecritures.all { e ->
+                liaison.envoyerAdmin(listOf(AdminMeshCore.ecrireCanal(e.emplacement, e.nom, e.cleHex.hexEnOctets()), MeshCore.demanderCanal(e.emplacement)))
+            } && (reglage.isEmpty() || liaison.envoyerAdmin(reglage))
+            else -> false
+        }
+        delay(1_500); liaison.relireAvance()
+        if (!ok) return false to "La radio n'a pas pris toutes les écritures : vérifiez la liaison, puis recommencez."
+        true to buildString {
+            append("${ecritures.size} emplacement(s) écrit(s) sur la radio ${pilote.protocole.libelle}")
+            if (reglage.isNotEmpty()) append(", réglages radio du plan appliqués (la radio peut redémarrer)")
+            append(if (ecritures.isNotEmpty()) ". Ce qu'ils remplacent est sauvegardé sur ce téléphone." else ".")
+        }
+    }
+
+    /** Les réglages radio du plan, s'ils diffèrent de ceux de la radio ; vide sinon. */
+    fun reglagesRadio(pilote: PiloteRadio, plan: PlanMeshServeur): List<ByteArray> = when (pilote) {
+        is PiloteMeshtastic -> {
+            val mt = plan.mesh.meshtastic
+            val section = SchemaMeshtastic.config.firstOrNull { it.conteneur == fr.assistacrise.mobile.lien.meshtastic.Conteneur.CONFIG && it.numero == 6 }
+            val origine = section?.let { pilote.avance.reglages[it.conteneur to it.numero] }
+            val region = mt?.region?.let(ProgrammationPlan.REGIONS::get)
+            val preset = mt?.preset?.let(ProgrammationPlan.PRESETS::get)
+            if (section == null || origine == null || region == null || preset == null) emptyList()
+            else {
+                val actuel = AdminMeshtastic.lireSection(section, origine)
+                val voulu = actuel.toMutableMap().apply {
+                    put(1, true); put(2, preset); put(7, region); put(9, true)
+                    mt.slot?.let { put(11, it.toLong()) }
+                }
+                if (voulu == actuel) emptyList() else listOf(AdminMeshtastic.ecrireConfig(section, AdminMeshtastic.ecrireSection(section, origine, voulu)))
+            }
+        }
+        is PiloteMeshCore -> {
+            val mc = plan.mesh.meshcore
+            val f = mc?.frequence?.toDoubleOrNull()
+            val bw = mc?.bw?.toDoubleOrNull()
+            if (mc == null || f == null || bw == null || mc.sf == 0 || mc.cr == 0) emptyList()
+            else listOf(AdminMeshCore.ecrireRadio(f, bw, mc.sf, mc.cr))
+        }
+        else -> emptyList()
     }
 
     /** Ce que la restauration ferait, pour l'écran de confirmation. */
