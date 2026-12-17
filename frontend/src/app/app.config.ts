@@ -1,6 +1,7 @@
 import { basculeSatelliteInterceptor } from './core/bascule-satellite.interceptor';
 import { ApplicationConfig, provideZoneChangeDetection } from '@angular/core';
-import { provideRouter, withInMemoryScrolling } from '@angular/router';
+import { provideRouter, withInMemoryScrolling, withNavigationErrorHandler } from '@angular/router';
+import { rechargerSiVersionPerimee } from './core/version-perimee';
 
 import { routes } from './app.routes';
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
@@ -16,7 +17,8 @@ export const appConfig: ApplicationConfig = {
     // laisse alors l'écran vide (le scroll dépasse le contenu réel), donnant l'impression d'un
     // bug tant qu'on ne remonte pas manuellement. anchorScrolling: conserve le comportement des
     // ancres (#fragment) si jamais utilisées, seul le scroll "au changement de route" change.
-    provideRouter(routes, withInMemoryScrolling({ scrollPositionRestoration: 'top', anchorScrolling: 'enabled' })),
+    provideRouter(routes, withInMemoryScrolling({ scrollPositionRestoration: 'top', anchorScrolling: 'enabled' }),
+      withNavigationErrorHandler(e => rechargerSiVersionPerimee(e.error, e.url))),
     // provideHttpClient(),
     provideHttpClient(withInterceptors([
       authInterceptor, collectiviteInterceptor,
