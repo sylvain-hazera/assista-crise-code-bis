@@ -87,6 +87,8 @@
                 <data android:pathPrefix="/terrain/vehicule/" />
                 <!-- L etiquette QR d un local (17/12/2026) : son contenu et ses vehicules. -->
                 <data android:pathPrefix="/terrain/local/" />
+                <!-- L etiquette QR d un materiel radio (17/12/2026) : sa fiche. -->
+                <data android:pathPrefix="/terrain/materiel-radio/" />
             </intent-filter>
         </activity>
         <!-- Prete a l'appareil photo, le temps d'une prise, l'adresse d'un fichier du cache. -->

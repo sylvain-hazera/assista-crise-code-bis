@@ -80,6 +80,8 @@ enum class Ecran {
     VEHICULES,
     /** Animaux d'élevage (12/12/2026) : signaler, et mes transferts. */
     ANIMAUX,
+    /** Ma radio et mes canaux ; la fiche d'un matériel ouverte par son QR (17/12/2026). */
+    RADIOS,
 }
 
 /** Les périodes proposées par « Mon relevé » dans l'application (28/11/2026). */
@@ -1946,6 +1948,71 @@ class ModeleApplication(private val app: Application) : ViewModel() {
     // --- Le local, ouvert par son étiquette QR (17/12/2026) ---------------------------------
     var localOuvert by mutableStateOf<fr.assistacrise.mobile.domaine.ContenuLocal?>(null); private set
 
+    // --- Parc radio (17/12/2026) -------------------------------------------------------------
+
+    var mesRadios by mutableStateOf<fr.assistacrise.mobile.domaine.MesRadios?>(null); private set
+    var radioOuverte by mutableStateOf<fr.assistacrise.mobile.domaine.MaterielRadio?>(null); private set
+
+    fun ouvrirRadios() {
+        ecran = Ecran.RADIOS
+        radioOuverte = null
+        message = null
+        chargerEcran {
+            when (val r = app.api.mesRadios()) {
+                is Reponse.Ok -> { mesRadios = r.valeur; Reponse.Ok(Unit) }
+                is Reponse.Refus -> r
+                is Reponse.Injoignable -> r
+            }
+        }
+    }
+
+    fun ouvrirRadio(id: String) {
+        ecran = Ecran.RADIOS
+        message = null
+        chargerEcran {
+            when (val r = app.api.ficheRadio(id)) {
+                is Reponse.Ok -> { radioOuverte = r.valeur; Reponse.Ok(Unit) }
+                is Reponse.Refus -> Reponse.Refus(r.code, "Ce matériel n'appartient pas à vos structures.")
+                is Reponse.Injoignable -> r
+            }
+        }
+    }
+
+    fun fermerRadio() {
+        if (radioOuverte != null) { radioOuverte = null; if (mesRadios == null) ouvrirRadios(); return }
+        aller(Ecran.COMPTE)
+    }
+
+    fun radioProgrammee() {
+        val r = radioOuverte ?: return
+        viewModelScope.launch {
+            when (val rep = app.api.radioProgrammee(r.id)) {
+                is Reponse.Ok -> { message = "Programmation notée."; ouvrirRadio(r.id) }
+                is Reponse.Refus -> message = rep.message
+                is Reponse.Injoignable -> message = "Pas de réseau : réessayez plus tard."
+            }
+        }
+    }
+
+    fun signalerPanneRadio(commentaire: String) {
+        val r = radioOuverte ?: return
+        viewModelScope.launch {
+            when (val rep = app.api.panneRadio(r.id, commentaire)) {
+                is Reponse.Ok -> { message = "Panne signalée : le matériel est retiré du service."; ouvrirRadio(r.id) }
+                is Reponse.Refus -> message = rep.message
+                is Reponse.Injoignable -> message = "Pas de réseau : réessayez plus tard."
+            }
+        }
+    }
+
+    /** Une connexion à part pour la page web du poste ; à défaut (serveur ancien), celle de
+     * l'application, comme avant. */
+    suspend fun jetonsPageSepares(): Pair<String, String>? = when (val r = app.api.jetonsPage()) {
+        is Reponse.Ok -> r.valeur
+        is Reponse.Refus -> if (r.code == 404) jetonsPourPage() else null
+        is Reponse.Injoignable -> jetonsPourPage()
+    }
+
     fun ouvrirLocal(id: String) {
         ecran = Ecran.VEHICULES
         vehiculeOuvert = null
@@ -2340,6 +2407,12 @@ class ModeleApplication(private val app: Application) : ViewModel() {
             return
         }
         // L'étiquette QR d'un local (17/12/2026) : ce qu'il contient et ses véhicules.
+        fr.assistacrise.mobile.domaine.radioDepuisQr(texte)?.let {
+            erreurScanner = null
+            if (compte.value == null) { erreurScanner = "Connectez-vous pour ouvrir ce matériel."; return }
+            ouvrirRadio(it)
+            return
+        }
         fr.assistacrise.mobile.domaine.localDepuisQr(texte)?.let {
             erreurScanner = null
             if (compte.value == null) { erreurScanner = "Connectez-vous pour ouvrir ce local."; return }

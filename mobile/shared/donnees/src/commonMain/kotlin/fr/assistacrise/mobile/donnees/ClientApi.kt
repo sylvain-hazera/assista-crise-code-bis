@@ -748,6 +748,33 @@ class ClientApi(
             put("present", present)
         }).transformer { json.decodeFromJsonElement(fr.assistacrise.mobile.domaine.ManifestationAsso.serializer(), it) }
 
+    /** Une connexion à part pour la page web du poste (17/12/2026) : partager celle de
+     * l'application faisait renouveler le même jeton à usage unique par les deux, et la seconde
+     * se faisait déconnecter. */
+    suspend fun jetonsPage(): Reponse<Pair<String, String>> =
+        authentifie(HttpMethod.Post, "token/page/").transformer {
+            val o = it.jsonObject
+            o["access"]!!.jsonPrimitive.content to o["refresh"]!!.jsonPrimitive.content
+        }
+
+    /** Mes radios et les plans de canaux de mes structures (17/12/2026). */
+    suspend fun mesRadios(): Reponse<fr.assistacrise.mobile.domaine.MesRadios> =
+        authentifie(HttpMethod.Get, "mes-radios/").transformer {
+            json.decodeFromJsonElement(fr.assistacrise.mobile.domaine.MesRadios.serializer(), it)
+        }
+
+    /** La fiche d'un matériel radio, ouverte par son étiquette QR (17/12/2026). */
+    suspend fun ficheRadio(id: String): Reponse<fr.assistacrise.mobile.domaine.MaterielRadio> =
+        authentifie(HttpMethod.Get, "parc-radio/radios/$id/").transformer {
+            json.decodeFromJsonElement(fr.assistacrise.mobile.domaine.MaterielRadio.serializer(), it)
+        }
+
+    suspend fun radioProgrammee(id: String): Reponse<Unit> =
+        authentifie(HttpMethod.Post, "parc-radio/radios/$id/programmee/").transformer { }
+
+    suspend fun panneRadio(id: String, commentaire: String): Reponse<Unit> =
+        authentifie(HttpMethod.Post, "parc-radio/radios/$id/panne/", buildJsonObject { put("commentaire", commentaire) }).transformer { }
+
     /** Ce qu'il y a dans un local, ouvert par son étiquette QR (17/12/2026). */
     suspend fun contenuLocal(id: String): Reponse<fr.assistacrise.mobile.domaine.ContenuLocal> =
         authentifie(HttpMethod.Get, "vehicules/locaux/$id/contenu/").transformer {

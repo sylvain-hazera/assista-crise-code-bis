@@ -140,8 +140,21 @@ fun BandeauPasserelle(modele: ModeleApplication) {
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun PagePilotage(modele: ModeleApplication, zone: String, visible: Boolean) {
+    // La page a sa propre connexion (17/12/2026) : on la demande avant d'ouvrir la page.
+    val jetonsPage by androidx.compose.runtime.produceState<Pair<Pair<String, String>?, Boolean>>(null to false) {
+        value = modele.jetonsPageSepares() to true
+    }
+    if (!jetonsPage.second) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator() }
+        return
+    }
+    PagePilotageOuverte(modele, zone, visible, jetonsPage.first)
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun PagePilotageOuverte(modele: ModeleApplication, zone: String, visible: Boolean, jetons: Pair<String, String>?) {
     val base = modele.urlPilotage()
-    val jetons = modele.jetonsPourPage()
     val hote = Uri.parse(base).host
     // Hors de /pilotage (administration ouverte par le bouton du haut), le retour Android ramène
     // au poste : sans barre d'adresse, on y restait bloqué (03/12/2026).

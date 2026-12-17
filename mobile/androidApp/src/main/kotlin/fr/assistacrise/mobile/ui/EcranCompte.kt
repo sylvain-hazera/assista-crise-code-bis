@@ -82,6 +82,7 @@ fun EcranCompte(modele: ModeleApplication, compte: Compte, intervenant: Boolean)
                 }
                 HorizontalDivider()
                 Entree("Véhicules", "Le contrôle avant départ, signer, signaler une anomalie", surClic = modele::ouvrirVehicules)
+                Entree("Ma radio et mes canaux", "Mes radios, les plans de canaux, signaler une panne", surClic = modele::ouvrirRadios)
                 Entree("Mon relevé", "Mes heures et mes kilomètres : compléter, corriger, justifier, valider, signer", surClic = modele::ouvrirReleve)
             }
 
