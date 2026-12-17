@@ -303,6 +303,8 @@ export class PilotageLayoutComponent implements OnInit, OnDestroy {
     // C'est le standard téléphonique de la crise (« Quelqu'un appelle pour… ») : nommé ainsi.
     { lien: 'point', libelle: 'Standard', icone: 'call' },
     { lien: 'alertes', libelle: 'Alertes', icone: 'notifications' },
+    // Parc radio (17/12/2026) : sorties et retours signés au poste, plans de canaux.
+    ...(this.auth.getCurrentUser()?.acces_parc_radio ? [{ lien: 'parc-radio', libelle: 'Parc radio', icone: 'settings_input_antenna' }] : []),
     // Dans l'APK Pilotage (02/12/2026) : une seule barre, celle-ci ; elle ouvre aussi les écrans
     // natifs de l'application — messagerie radio, main courante hors ligne, compte et radios.
     ...(pontPoste() ? [

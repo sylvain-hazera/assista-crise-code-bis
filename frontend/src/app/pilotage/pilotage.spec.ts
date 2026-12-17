@@ -149,7 +149,7 @@ describe('Poste de pilotage', () => {
     const onglets = Array.from(fixture.nativeElement.querySelectorAll('.rail a .libelle')).map((a: any) => a.textContent.trim());
     expect(onglets).toEqual(['Situation', 'Cellule', 'Terrain', 'Centres', 'Eau', 'Animaux', 'Décisions', 'Carte', 'Dossiers', 'Standard', 'Alertes']);
     expect(fixture.nativeElement.querySelector('a.administration')).not.toBeNull();
-    expect(PILOTAGE_ROUTES.map(r => r.path)).toEqual(['', 'situation', 'cellule', 'carte', 'dossiers', 'point', 'decisions', 'centres', 'centres/:id', 'eau', 'animaux', 'terrain', 'alertes']);
+    expect(PILOTAGE_ROUTES.map(r => r.path)).toEqual(['', 'situation', 'cellule', 'carte', 'dossiers', 'point', 'decisions', 'centres', 'centres/:id', 'eau', 'animaux', 'terrain', 'parc-radio', 'alertes']);
     fixture.destroy();
   });
 

@@ -281,6 +281,8 @@ export class AdminSidebarComponent {
         return !!this.authService.getCurrentUser()?.acces_membres_association;
       case 'revue-droits':
         return !!this.authService.getCurrentUser()?.acces_revue_droits;
+      case 'parc-radio':
+        return !!this.authService.getCurrentUser()?.acces_parc_radio;
       case 'campagnes':
         return !!this.authService.getCurrentUser()?.acces_campagnes;
       case 'manifestations':

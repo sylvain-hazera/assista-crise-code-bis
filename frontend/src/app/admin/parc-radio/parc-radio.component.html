@@ -1,0 +1,176 @@
+<div class="stocks-page">
+  <h1>Parc radio</h1>
+  <p class="chapeau">Les radios de la structure et leurs accessoires, les plans de canaux à charger dedans, les sorties et
+    retours de matériel signés. Voir aussi le <a routerLink="/admin/plan-phonie">plan phonie des équipes</a> et le
+    <a routerLink="/admin/plan-emplacements">plan d'emplacements mesh</a>.</p>
+
+  @if (erreur) { <p class="message erreur" role="alert">{{ erreur }}</p> }
+  @if (message) { <p class="message" role="status">{{ message }}</p> }
+
+  @if (page; as p) {
+    @if (p.institutions.length > 1) {
+      <label class="choix-structure">Structure
+        <select name="institution" [(ngModel)]="institution" (change)="changerInstitution()">
+          @for (i of p.institutions; track i.id) { <option [value]="i.id">{{ i.nom }}</option> }
+        </select></label>
+    }
+    <ul class="alertes">
+      <li>{{ p.radios.length }} matériel(s)</li>
+      @if (aReprogrammer) { <li class="bas">{{ aReprogrammer }} radio(s) à reprogrammer</li> }
+      @if (enPanne) { <li class="bas">{{ enPanne }} en panne</li> }
+      @if (dehors) { <li>{{ dehors }} sorti(s)</li> }
+    </ul>
+
+    <nav class="onglets" aria-label="Parc radio">
+      <button type="button" [class.actif]="onglet === 'materiel'" (click)="onglet = 'materiel'">Matériel</button>
+      <button type="button" [class.actif]="onglet === 'plans'" (click)="onglet = 'plans'">Plans de canaux</button>
+      <button type="button" [class.actif]="onglet === 'sorties'" (click)="onglet = 'sorties'">Sorties et retours</button>
+      @if (p.institution.peut_designer) {
+        <button type="button" [class.actif]="onglet === 'referents'" (click)="onglet = 'referents'">Référents transmissions</button>
+      }
+    </nav>
+
+    @if (onglet === 'materiel') {
+      @if (fiche; as f) {
+        <form class="fiche" (ngSubmit)="enregistrer()">
+          <h2>{{ f.id ? 'Modifier ' + f.designation : 'Ajouter du matériel' }}</h2>
+          <div class="ligne">
+            <label>Genre
+              <select name="genre" [(ngModel)]="f.radio_genre">
+                @for (g of genres; track g.code) { <option [value]="g.code">{{ g.libelle }}</option> }
+              </select></label>
+            @if (!f.id && typesDuGenre(f.radio_genre).length) {
+              <label class="large">Matériel courant
+                <select name="type" (change)="appliquerType($any($event.target).value)">
+                  <option value="">— choisir pour préremplir —</option>
+                  @for (t of typesDuGenre(f.radio_genre); track t.designation) { <option [value]="t.designation">{{ t.designation }}</option> }
+                </select></label>
+            }
+          </div>
+          <div class="ligne">
+            <label class="large">Désignation <span class="obligatoire">*</span>
+              <input type="text" name="designation" [(ngModel)]="f.designation" placeholder="Portable n° 3, Batterie Motorola…" autocomplete="off"></label>
+            @if (!f.id) {
+              <label>Exemplaires identiques <input type="number" name="nombre" min="1" max="50" [(ngModel)]="f.nombre"></label>
+            }
+            <label>Lot ou kit <input type="text" name="lot" [(ngModel)]="f.lot" list="lots-radio" placeholder="Valise DPS 1"></label>
+            <datalist id="lots-radio">@for (l of lots; track l) { <option [value]="l"></option> }</datalist>
+          </div>
+          <div class="ligne">
+            <label>N° de série <input type="text" name="numero" [(ngModel)]="f.numero" autocomplete="off"></label>
+            <label>Marque <input type="text" name="marque" [(ngModel)]="f.marque" autocomplete="off"></label>
+            <label>Modèle <input type="text" name="modele" [(ngModel)]="f.modele" autocomplete="off"></label>
+            @if (estRadio(f.radio_genre)) {
+              <label>Nom ou indicatif <input type="text" name="indicatif" [(ngModel)]="f.indicatif" placeholder="PC Bourg, F4XYZ"></label>
+            }
+          </div>
+          @if (estRadio(f.radio_genre)) {
+            <fieldset class="types" aria-label="Ce qu'elle sait faire">
+              @for (fa of familles; track fa.code) {
+                <label class="type" [class.choisi]="f.radio_familles?.includes(fa.code)">
+                  <input type="checkbox" [checked]="f.radio_familles?.includes(fa.code)" (change)="basculerFamille(fa.code)"> {{ fa.libelle }}</label>
+              }
+            </fieldset>
+            @if (licence(f)) { <p class="message erreur">{{ p.avertissement_licence }}</p> }
+            <div class="ligne">
+              @if (f.radio_familles?.includes('DMR')) {
+                <label>Identifiant DMR <input type="number" name="dmr_id" [(ngModel)]="f.dmr_id"></label>
+              }
+              <label class="large">Plan de canaux
+                <select name="plan" [(ngModel)]="f.plan_canaux">
+                  <option [ngValue]="null">— aucun —</option>
+                  @for (pl of p.plans; track pl.id) { <option [ngValue]="pl.id">{{ pl.nom }} (v{{ pl.version }})</option> }
+                </select></label>
+            </div>
+          }
+          <div class="ligne">
+            <label>Équipe <select name="equipe" [(ngModel)]="f.equipe"><option [ngValue]="null">—</option>
+              @for (e of p.equipes; track e.id) { <option [ngValue]="e.id">{{ e.nom }}</option> }</select></label>
+            <label>Véhicule <select name="vehicule" [(ngModel)]="f.vehicule"><option [ngValue]="null">—</option>
+              @for (v of p.vehicules; track v.id) { <option [ngValue]="v.id">{{ v.nom }}</option> }</select></label>
+            <label>Local <select name="depot" [(ngModel)]="f.depot"><option [ngValue]="null">—</option>
+              @for (d of p.depots; track d.id) { <option [ngValue]="d.id">{{ d.nom }}</option> }</select></label>
+            <label>Confiée à <select name="detenteur" [(ngModel)]="f.detenteur"><option [ngValue]="null">—</option>
+              @for (m of p.membres; track m.utilisateur) { <option [ngValue]="m.utilisateur">{{ m.nom }}</option> }</select></label>
+          </div>
+          <div class="ligne">
+            <label>État <select name="etat" [(ngModel)]="f.etat">
+              <option value="EN_SERVICE">En service</option><option value="EN_PANNE">En panne</option><option value="REFORME">Réformé</option></select></label>
+            <label>Acquis le <input type="date" name="date_acquisition" [(ngModel)]="f.date_acquisition"></label>
+            <label class="large">Notes <input type="text" name="commentaire" [(ngModel)]="f.commentaire"></label>
+          </div>
+          <div class="actions">
+            <button type="submit" class="btn-primary" [disabled]="envoi || !f.designation?.trim()">Enregistrer</button>
+            <button type="button" class="btn-secondary" (click)="fiche = null">Annuler</button>
+          </div>
+        </form>
+      } @else {
+        <div class="barre filtres">
+          <button type="button" class="btn-primary" (click)="nouveau()"><span class="material-icons">add</span> Ajouter du matériel</button>
+          <label>Chercher <input type="search" name="recherche" [(ngModel)]="recherche" placeholder="nom, lot, équipe…"></label>
+          <label>Genre <select name="genre-filtre" [(ngModel)]="genreFiltre"><option value="">Tous</option>
+            @for (g of genres; track g.code) { <option [value]="g.code">{{ g.libelle }}</option> }</select></label>
+          <span class="espace"></span>
+          <button type="button" class="btn-secondary" [disabled]="!affiches.length" (click)="imprimerEtiquettes()">
+            <span class="material-icons">qr_code_2</span> Étiquettes QR</button>
+        </div>
+      }
+
+      <table class="liste">
+        <thead><tr><th>Matériel</th><th>Où</th><th>Plan</th><th>État</th><th></th></tr></thead>
+        <tbody>
+          @for (r of affiches; track r.id) {
+            <tr [class.inactif]="r.etat === 'REFORME'">
+              <td>{{ r.designation }}@if (r.indicatif) { · {{ r.indicatif }} }
+                <small>{{ r.radio_genre_libelle }}@if (r.marque || r.modele) { · {{ r.marque }} {{ r.modele }} }@if (r.lot) { · {{ r.lot }} }
+                  @if (r.radio_familles.length) { · {{ r.radio_familles.join(', ') }} }@if (r.licence) { · licence requise }</small></td>
+              <td>
+                @if (r.en_sortie; as s) {
+                  <span [class.bas]="s.en_retard || s.manquant">Sorti : {{ s.destinataire }} ({{ s.reference }})@if (s.en_retard) { , en retard }@if (s.manquant) { , manquant }</span>
+                } @else {
+                  {{ r.equipe_nom || r.vehicule_nom || r.detenteur_nom || r.depot_nom || '—' }}
+                }
+              </td>
+              <td>@if (r.est_radio) {
+                @if (r.plan_nom) { {{ r.plan_nom }}
+                  @if (r.a_jour) { <small>à jour (v{{ r.plan_version }})</small> }
+                  @else { <small class="bas">à reprogrammer (v{{ r.plan_programme_version ?? '–' }} → v{{ r.plan_version }})</small> }
+                } @else { — } } @else { — }</td>
+              <td><span class="pastille" [ngClass]="pastille(r)">{{ r.etat_libelle }}</span></td>
+              <td class="gestes">
+                @if (r.est_radio && r.plan_canaux && !r.a_jour) { <button type="button" class="lien" (click)="programmee(r)">programmée</button> }
+                <button type="button" class="lien" (click)="imprimerEtiquettes([r])">QR</button>
+                <button type="button" class="lien" (click)="modifier(r)">modifier</button>
+                <button type="button" class="lien" (click)="supprimer(r)">retirer</button>
+              </td>
+            </tr>
+          } @empty { <tr><td colspan="5" class="note">Aucun matériel pour l'instant : « Ajouter du matériel », un modèle courant préremplit la fiche.</td></tr> }
+        </tbody>
+      </table>
+    }
+
+    @if (onglet === 'plans') { <app-plans-canaux [page]="p" (change)="charger()"></app-plans-canaux> }
+    @if (onglet === 'sorties') { <app-sorties-radio [institution]="institution" [manifestation]="manifestation" (change)="charger()"></app-sorties-radio> }
+
+    @if (onglet === 'referents' && p.institution.peut_designer) {
+      <p class="note">Un référent transmissions gère le parc radio, les plans de canaux et les sorties, sans être au bureau.</p>
+      <table class="liste">
+        <thead><tr><th>Membre</th><th>Référent transmissions</th></tr></thead>
+        <tbody>
+          @for (m of p.membres; track m.contact) {
+            <tr><td>{{ m.nom }}@if (m.bureau) { <small>bureau</small> }</td>
+              <td><label class="case"><input type="checkbox" [checked]="m.referent" (change)="designerReferent(m.contact, $any($event.target).checked)"> référent</label></td></tr>
+          }
+        </tbody>
+      </table>
+    }
+  } @else if (!erreur) { <p class="note">Chargement…</p> }
+
+  @if (etiquettes.length) {
+    <section class="etiquettes-qr" aria-label="Étiquettes QR à imprimer">
+      @for (e of etiquettes; track e.id) {
+        <figure><img [src]="e.image" alt=""><figcaption>{{ e.designation }}</figcaption></figure>
+      }
+    </section>
+  }
+</div>

@@ -21,6 +21,9 @@ voisines qui lancent la proposition automatique ne tombent pas sur les mêmes ca
 from collections import Counter, defaultdict
 
 PMR446_CANAUX = range(1, 9)       # les 8 canaux que tous les talkies connaissent
+#: En saisie manuelle (17/12/2026, demande des spécialistes) : les 16 canaux autorisés. La
+#: proposition automatique reste sur les 8 premiers.
+PMR446_CANAUX_MANUEL = range(1, 17)
 PMR446_CODES = range(0, 39)       # 0 = sans code
 CB_CANAUX = range(1, 41)
 CB_MODULATIONS = ("FM", "AM", "USB", "LSB")
@@ -112,6 +115,8 @@ def avertissements_reglage(objet):
     if objet.phonie_pmr446_canal == PMR_DEFAUT:
         messages.append("PMR446 canal 1 : c'est le réglage d'usine de tous les talkies, "
                         "le canal le plus encombré.")
+    if (objet.phonie_pmr446_canal or 0) > 8:
+        messages.append(f"PMR446 canal {objet.phonie_pmr446_canal} : certains talkies n'ont que 8 canaux.")
     if objet.phonie_cb_canal in CB_RESERVES:
         messages.append(f"CB canal {objet.phonie_cb_canal} : {CB_RESERVES[objet.phonie_cb_canal]}, "
                         "à laisser libre.")
@@ -230,10 +235,10 @@ def valider(donnees):
                     v = int(v)
                 except (TypeError, ValueError):
                     raise ValueError("Un numéro de canal ou de code est attendu.")
-                bornes = {"phonie_pmr446_canal": PMR446_CANAUX, "phonie_pmr446_code": PMR446_CODES,
+                bornes = {"phonie_pmr446_canal": PMR446_CANAUX_MANUEL, "phonie_pmr446_code": PMR446_CODES,
                           "phonie_cb_canal": CB_CANAUX}[champ]
                 if v not in bornes:
-                    raise ValueError({"phonie_pmr446_canal": "Canal PMR446 : de 1 à 8.",
+                    raise ValueError({"phonie_pmr446_canal": "Canal PMR446 : de 1 à 16.",
                                       "phonie_pmr446_code": "Code CTCSS : de 0 (sans code) à 38.",
                                       "phonie_cb_canal": "Canal CB : de 1 à 40."}[champ])
         propre[champ] = v

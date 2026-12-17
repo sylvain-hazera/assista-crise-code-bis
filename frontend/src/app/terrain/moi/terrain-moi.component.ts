@@ -21,6 +21,7 @@ import { DegatsService } from '../degats/degats.service';
       <a routerLink="/ma-fiche-benevole"><span class="material-icons" aria-hidden="true">badge</span>Ma fiche bénévole et mes disponibilités</a>
       <a routerLink="/terrain/manifestations"><span class="material-icons" aria-hidden="true">event</span>Manifestations de mon association</a>
       <a routerLink="/terrain/vehicules"><span class="material-icons" aria-hidden="true">airport_shuttle</span>Véhicules : contrôle avant départ</a>
+      <a routerLink="/terrain/radios"><span class="material-icons" aria-hidden="true">settings_input_antenna</span>Ma radio et mes canaux</a>
       <a routerLink="/terrain/dotation"><span class="material-icons" aria-hidden="true">badge</span>Ma dotation : EPI, tenue, bip, badge</a>
       <a routerLink="/terrain/releve"><span class="material-icons" aria-hidden="true">schedule</span>Mon relevé : heures et kilomètres</a>
       <a routerLink="/settings"><span class="material-icons" aria-hidden="true">settings</span>Mes réglages</a>

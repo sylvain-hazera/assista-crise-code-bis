@@ -384,6 +384,7 @@ class UserSerializer(serializers.ModelSerializer):
     bureau_association = serializers.SerializerMethodField()
     acces_revue_droits = serializers.SerializerMethodField()
     acces_campagnes = serializers.SerializerMethodField()
+    acces_parc_radio = serializers.SerializerMethodField()
     acces_manifestations = serializers.SerializerMethodField()
     acces_benevolat = serializers.SerializerMethodField()
     second_facteur = serializers.SerializerMethodField()
@@ -565,6 +566,18 @@ class UserSerializer(serializers.ModelSerializer):
         institutions, equipes = perimetre_de_pilotage(obj)
         return bool(institutions or equipes)
 
+    def get_acces_parc_radio(self, obj):
+        """« Parc radio » (17/12/2026) : l'administrateur, un acteur institutionnel pour son
+        institution, le bureau d'une association et ses référents transmissions."""
+        from .models import ContactInstitution
+        from .permissions import INSTITUTIONAL_TYPES, est_bureau_association
+        if obj.type == UserRole.ADMINISTRATOR:
+            return True
+        if obj.type in INSTITUTIONAL_TYPES and obj.institution_id:
+            return True
+        return est_bureau_association(obj) or ContactInstitution.objects.filter(
+            utilisateur=obj, actif=True, referent_transmissions=True, institution__actif=True).exists()
+
     def get_acces_manifestations(self, obj):
         """« Mes manifestations » (26/11/2026) : membre actif ou bureau d'une association
         (core/manifestations.py). L'administrateur aussi, pour dépanner."""
@@ -661,7 +674,7 @@ class UserSerializer(serializers.ModelSerializer):
                   'institution_nom', 'institution_id', 'institution_type_code',
                   'needs_institution_setup', 'ma_zone',
                   'souhaite_rejoindre_reserve', 'reserve_verifiee', 'reserve_a_verifier',
-                  'acces_registre_vulnerables', 'acces_membres_association', 'bureau_association', 'acces_revue_droits', 'acces_campagnes', 'acces_manifestations', 'acces_benevolat', 'second_facteur', 'conventions_a_renouveler',
+                  'acces_registre_vulnerables', 'acces_membres_association', 'bureau_association', 'acces_revue_droits', 'acces_campagnes', 'acces_parc_radio', 'acces_manifestations', 'acces_benevolat', 'second_facteur', 'conventions_a_renouveler',
                   'est_benevole_association',
                   'acces_radio', 'niveau_acces_radio']
         extra_kwargs = {

@@ -73,3 +73,24 @@
   &:hover:not(:disabled) { background: #1d4ed8; } }
 .btn-secondary { border: 1px solid var(--ac-border-strong, #d1d5db); background: var(--ac-surface-2, #f9fafb); color: var(--ac-text, #374151);
   &:hover:not(:disabled) { border-color: #2563eb; color: var(--ac-blue-text, #2563eb); } }
+
+// Parc radio (17/12/2026).
+.stocks-page {
+  .choix-structure { display: inline-grid; gap: .2rem; margin-bottom: .6rem; }
+  .choix-materiel { display: grid; gap: .6rem; border: 1px solid var(--ac-border, #e5e7eb); border-radius: 6px; padding: .6rem;
+    .lot { display: flex; flex-wrap: wrap; gap: .3rem 1rem; > label:first-child { flex-basis: 100%; } } }
+  .signatures { display: flex; flex-wrap: wrap; gap: 1rem;
+    figure { margin: 0; flex: 1 1 14rem; display: grid; gap: .3rem; }
+    img { max-width: 100%; height: 5rem; object-fit: contain; border-bottom: 1px solid var(--ac-border, #d1d5db); background: #fff; } }
+  .etat-retour { margin: 0 0 .3rem 1.4rem; }
+  .liste input.court { width: 4.5rem; }
+  .liste input.moyen { width: 8rem; }
+  .etiquettes-qr { display: none; }
+}
+
+@media print {
+  .stocks-page .etiquettes-qr { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4mm;
+    figure { margin: 0; text-align: center; break-inside: avoid; img { width: 30mm; height: 30mm; } figcaption { font-size: 8pt; } } }
+  .stocks-page:has(.etiquettes-qr) > :not(.etiquettes-qr) { display: none !important; }
+  .stocks-page:has(.bon-imprimable) .bon-imprimable ~ *, .stocks-page .bon-imprimable .actions, .stocks-page .bon-imprimable button { display: none !important; }
+}

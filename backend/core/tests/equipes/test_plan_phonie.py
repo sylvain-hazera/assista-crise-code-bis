@@ -44,7 +44,7 @@ class TestTables:
         assert phonie.valider({"phonie_pmr446_canal": "4", "phonie_pmr446_code": None, "phonie_cb_canal": "",
                                "phonie_cb_modulation": "usb"}) == {
             "phonie_pmr446_canal": 4, "phonie_pmr446_code": 0, "phonie_cb_canal": None, "phonie_cb_modulation": "USB"}
-        for mauvais in ({"phonie_pmr446_canal": 9}, {"phonie_pmr446_code": 39}, {"phonie_cb_canal": 41},
+        for mauvais in ({"phonie_pmr446_canal": 17}, {"phonie_pmr446_code": 39}, {"phonie_cb_canal": 41},
                         {"phonie_cb_modulation": "SSB"}, {"phonie_cb_canal": "dix"}):
             with pytest.raises(ValueError):
                 phonie.valider(mauvais)
@@ -132,7 +132,7 @@ class TestApiPlan:
         assert r.data["institution"]["nom"] == "Mairie de Phonie"
         assert r.data["cellule"]["pmr446"] is None
         assert [e["nom"] for e in r.data["equipes"]] == ["Appui", "Guidage"]
-        assert len(r.data["tables"]["pmr446"]) == 8 and len(r.data["tables"]["cb"]) == 40
+        assert len(r.data["tables"]["pmr446"]) == 16 and len(r.data["tables"]["cb"]) == 40
 
         r = c.post(reverse("phonie-proposer"), {"institution": str(mairie["commune"].id)}, format="json")
         assert r.status_code == 200, r.data

@@ -28,6 +28,9 @@ export const TERRAIN_ROUTES: Routes = [
   { path: 'vehicules', loadComponent: () => import('./vehicules/terrain-vehicules.component').then(m => m.TerrainVehiculesComponent) },
   { path: 'vehicule/:id', loadComponent: () => import('./vehicules/terrain-vehicules.component').then(m => m.TerrainVehiculesComponent) },
   { path: 'local/:id', loadComponent: () => import('./vehicules/terrain-local.component').then(m => m.TerrainLocalComponent) },
+  // Parc radio (17/12/2026) : mes radios et mes canaux ; le QR collé sur une radio ouvre sa fiche.
+  { path: 'radios', loadComponent: () => import('./radios/terrain-radios.component').then(m => m.TerrainRadiosComponent) },
+  { path: 'materiel-radio/:id', loadComponent: () => import('./radios/terrain-radios.component').then(m => m.TerrainRadiosComponent) },
   { path: 'dotation', loadComponent: () => import('./vehicules/terrain-dotation.component').then(m => m.TerrainDotationComponent) },
   { path: 'releve', loadComponent: () => import('./releve/terrain-releve.component').then(m => m.TerrainReleveComponent) },
   { path: 'veille', loadComponent: () => import('./veille/terrain-veille.component').then(m => m.TerrainVeilleComponent) },

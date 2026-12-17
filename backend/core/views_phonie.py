@@ -21,7 +21,7 @@ from .permissions import IsInstitutionalActor, get_active_environment
 
 def _tables():
     return {
-        "pmr446": [{"canal": c, "frequence_mhz": phonie.frequence_pmr446(c)} for c in phonie.PMR446_CANAUX],
+        "pmr446": [{"canal": c, "frequence_mhz": phonie.frequence_pmr446(c)} for c in phonie.PMR446_CANAUX_MANUEL],
         "ctcss": [{"code": i + 1, "hz": hz} for i, hz in enumerate(phonie.CTCSS_HZ)],
         "cb": [{"canal": c, "frequence_mhz": phonie.frequence_cb(c), "reserve": phonie.CB_RESERVES.get(c)}
                for c in phonie.CB_CANAUX],

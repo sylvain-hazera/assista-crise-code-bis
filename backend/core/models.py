@@ -9144,6 +9144,9 @@ class ContactInstitution(EnvironmentScopedModel):
         help_text="Membre du bureau de cette institution : administre les membres et prend en "
                   "charge les candidatures.",
     )
+    #: Référent transmissions (17/12/2026) : désigné par le bureau, il gère le parc radio et
+    #: les plans de canaux de la structure sans être au bureau.
+    referent_transmissions = models.BooleanField(default=False)
 
     # ── Suivi associatif (voir § 5.12 bis de DOCUMENTATION.md) ─────────────────────────────
     # `actif` reste la question technique « ce rattachement ouvre-t-il des droits ? ».
@@ -13989,6 +13992,31 @@ class AppareilStock(EnvironmentScopedModel):
     pression_le = models.DateTimeField(null=True, blank=True)
     pression_min = models.PositiveSmallIntegerField(default=50, help_text="En dessous, à échanger (bar).")
     commentaire = EncryptedTextField(blank=True, default="")
+    # ── Radio (17/12/2026) : un appareil dont `radio_genre` est renseigné est une radio du parc.
+    #: Les accessoires (batterie, chargeur, antenne…) sont au parc aussi (17/12/2026, d'après
+    #: l'outil « Parc Transmissions » d'un bénévole) : ils sortent et rentrent avec les radios.
+    radio_genre = models.CharField(max_length=10, blank=True, default="",
+                                   choices=[("PORTABLE", "Portable"), ("MOBILE", "Mobile (véhicule)"), ("FIXE", "Fixe"),
+                                            ("RELAIS", "Relais"), ("BATTERIE", "Batterie"), ("CHARGEUR", "Chargeur"),
+                                            ("ANTENNE", "Antenne"), ("ACCESSOIRE", "Accessoire")])
+    #: Le lot ou kit où il est rangé : « Valise DPS 1 », « Kit relais ».
+    lot = models.CharField(max_length=80, blank=True, default="")
+    #: Ce qu'elle sait faire : MESHTASTIC, MESHCORE, PMR446, CB, AMATEUR, PRO, DMR.
+    radio_familles = models.JSONField(default=list, blank=True)
+    marque = models.CharField(max_length=80, blank=True, default="")
+    modele = models.CharField(max_length=80, blank=True, default="")
+    #: Nom affiché ou indicatif (« PC Bourg », « F4XYZ »).
+    indicatif = models.CharField(max_length=40, blank=True, default="")
+    dmr_id = models.PositiveIntegerField(null=True, blank=True)
+    #: Où elle est quand elle ne part pas en mobilisation : une équipe, un véhicule, une personne.
+    equipe = models.ForeignKey("Team", on_delete=models.SET_NULL, null=True, blank=True, related_name="radios")
+    vehicule = models.ForeignKey("Vehicule", on_delete=models.SET_NULL, null=True, blank=True, related_name="radios")
+    detenteur = models.ForeignKey("User", on_delete=models.SET_NULL, null=True, blank=True, related_name="radios_detenues")
+    plan_canaux = models.ForeignKey("PlanCanaux", on_delete=models.SET_NULL, null=True, blank=True, related_name="radios")
+    #: La version du plan chargée dans la radio, et quand : comparée à celle du plan.
+    plan_programme_version = models.PositiveIntegerField(null=True, blank=True)
+    plan_programme_le = models.DateTimeField(null=True, blank=True)
+    plan_programme_par = models.ForeignKey("User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
     date_creation = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -16020,3 +16048,134 @@ class ConsigneParc(EnvironmentScopedModel):
 
     class Meta:
         ordering = ["-date"]
+
+
+# ── Plans de canaux radio (17/12/2026) ─────────────────────────────────────────────────────
+#
+# Demande d'une association relayée par Sylvain : gérer le parc radio (portables, mobiles,
+# fixes) et les plans de canaux, y compris en mode avancé pour les spécialistes : mesh,
+# PMR446, CB, et aussi radioamateur, PMR professionnel et DMR -- ces trois derniers réservés aux
+# personnes titulaires d'un certificat ou d'une autorisation, ce que la plateforme rappelle sans
+# l'interdire. Un canal = une mémoire de la radio ; le plan s'exporte en fichier CHIRP.
+
+class FamilleCanal(models.TextChoices):
+    PMR446 = "PMR446", "PMR446"
+    CB = "CB", "CB"
+    AMATEUR = "AMATEUR", "Radioamateur"
+    PRO = "PRO", "PMR professionnel"
+    DMR = "DMR", "DMR"
+
+
+class PlanCanaux(EnvironmentScopedModel):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    institution = models.ForeignKey("Institution", on_delete=models.CASCADE, related_name="plans_canaux")
+    nom = models.CharField(max_length=120)
+    description = models.TextField(blank=True, default="")
+    #: Monte à chaque modification des canaux : une radio programmée avec une version plus
+    #: ancienne est « à reprogrammer ».
+    version = models.PositiveIntegerField(default=1)
+    #: Réglages mesh du plan : {"meshtastic": {region, preset, slot}, "meshcore": {frequence, bw, sf, cr}}.
+    mesh = models.JSONField(default=dict, blank=True)
+    actif = models.BooleanField(default=True)
+    date_creation = models.DateTimeField(auto_now_add=True)
+    date_modification = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["nom"]
+
+
+class CanalPlan(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    plan = models.ForeignKey(PlanCanaux, on_delete=models.CASCADE, related_name="canaux")
+    #: Le numéro de mémoire dans la radio.
+    position = models.PositiveSmallIntegerField()
+    nom = models.CharField(max_length=16, blank=True, default="")
+    famille = models.CharField(max_length=8, choices=FamilleCanal.choices)
+    #: Fréquence de réception, en MHz.
+    frequence = models.DecimalField(max_digits=10, decimal_places=5)
+    #: "" (simplex), "+" / "-" (relais, avec `decalage` en MHz), "split" (`decalage` = fréquence
+    #: d'émission), "off" (réception seule).
+    duplex = models.CharField(max_length=5, blank=True, default="")
+    decalage = models.DecimalField(max_digits=10, decimal_places=5, null=True, blank=True)
+    mode = models.CharField(max_length=4, default="FM")
+    tonalite_tx = models.DecimalField(max_digits=5, decimal_places=1, null=True, blank=True)
+    tonalite_rx = models.DecimalField(max_digits=5, decimal_places=1, null=True, blank=True)
+    dcs_tx = models.PositiveSmallIntegerField(null=True, blank=True)
+    dcs_rx = models.PositiveSmallIntegerField(null=True, blank=True)
+    dcs_polarite = models.CharField(max_length=2, default="NN")
+    puissance = models.CharField(max_length=10, blank=True, default="")
+    dmr_couleur = models.PositiveSmallIntegerField(null=True, blank=True)
+    dmr_slot = models.PositiveSmallIntegerField(null=True, blank=True)
+    dmr_groupe = models.PositiveIntegerField(null=True, blank=True)
+    commentaire = models.CharField(max_length=200, blank=True, default="")
+
+    class Meta:
+        ordering = ["position"]
+        constraints = [models.UniqueConstraint(fields=["plan", "position"], name="canal_plan_position_unique")]
+
+
+# ── Sorties et retours du matériel radio (17/12/2026) ──────────────────────────────────────
+#
+# Hors mobilisation : pour une manifestation (un DPS) ou une mission, le matériel sort vers une
+# équipe, un poste ou une personne, sur un bon signé à l'écran par qui remet et qui reçoit ; il
+# rentre sur un bon de retour signé par qui rend et qui contrôle. Une manifestation ne se
+# termine pas tant que du matériel est dehors.
+
+class SortieMateriel(EnvironmentScopedModel):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    institution = models.ForeignKey("Institution", on_delete=models.CASCADE, related_name="sorties_materiel")
+    #: « S-2026-0001 ».
+    reference = models.CharField(max_length=20)
+    manifestation = models.ForeignKey("Manifestation", on_delete=models.SET_NULL, null=True, blank=True, related_name="sorties_materiel")
+    evenement = models.CharField(max_length=200, blank=True, default="", help_text="Mission ou DPS hors manifestation.")
+    equipe = models.ForeignKey("Team", on_delete=models.SET_NULL, null=True, blank=True, related_name="sorties_materiel")
+    poste = models.ForeignKey("PosteManifestation", on_delete=models.SET_NULL, null=True, blank=True, related_name="sorties_materiel")
+    destinataire = EncryptedTextField(blank=True, default="", help_text="Une personne, ou « Autre ».")
+    retour_prevu = models.DateTimeField(null=True, blank=True)
+    notes = models.TextField(blank=True, default="")
+    cree_par = models.ForeignKey("User", on_delete=models.SET_NULL, null=True, related_name="+")
+    cree_le = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-cree_le"]
+
+
+class RetourMateriel(EnvironmentScopedModel):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    institution = models.ForeignKey("Institution", on_delete=models.CASCADE, related_name="retours_materiel")
+    #: « R-2026-0001 ».
+    reference = models.CharField(max_length=20)
+    #: RAS ou PROBLEME.
+    bilan = models.CharField(max_length=10, default="RAS")
+    notes = models.TextField(blank=True, default="")
+    cree_par = models.ForeignKey("User", on_delete=models.SET_NULL, null=True, related_name="+")
+    cree_le = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-cree_le"]
+
+
+class LigneSortieMateriel(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    sortie = models.ForeignKey(SortieMateriel, on_delete=models.CASCADE, related_name="lignes")
+    appareil = models.ForeignKey("AppareilStock", on_delete=models.PROTECT, related_name="sorties")
+    retour = models.ForeignKey(RetourMateriel, on_delete=models.SET_NULL, null=True, blank=True, related_name="lignes")
+    rendu_le = models.DateTimeField(null=True, blank=True)
+    #: Au retour : RENDU, HS (en panne) ou MANQUANT.
+    etat_retour = models.CharField(max_length=10, blank=True, default="")
+
+    class Meta:
+        ordering = ["sortie", "appareil__designation"]
+
+
+class SignatureBon(models.Model):
+    """Une signature à l'écran sur un bon : REMET et RECOIT pour une sortie, REND et CONTROLE
+    pour un retour. L'image est chiffrée en base."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    sortie = models.ForeignKey(SortieMateriel, on_delete=models.CASCADE, null=True, blank=True, related_name="signatures")
+    retour = models.ForeignKey(RetourMateriel, on_delete=models.CASCADE, null=True, blank=True, related_name="signatures")
+    role = models.CharField(max_length=10)
+    nom = EncryptedTextField(blank=True, default="")
+    image = EncryptedTextField()
+    utilisateur = models.ForeignKey("User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    signe_le = models.DateTimeField(auto_now_add=True)

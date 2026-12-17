@@ -309,6 +309,13 @@ class ManifestationGesteView(APIView):
                 mf.annuler(m, request.user, str(request.data.get("motif") or ""))
             elif geste == "terminer":
                 _exiger_bureau(request, m.institution_id)
+                # Le matériel radio sorti pour la manifestation doit être rentré (17/12/2026).
+                from . import sorties_materiel as sm
+                dehors = sm.materiel_dehors(m).select_related("appareil")
+                if dehors.exists():
+                    noms = ", ".join(l.appareil.designation for l in dehors[:5])
+                    raise ValidationError({"detail": f"Du matériel n'est pas rentré ({noms}"
+                                                     + (" …" if dehors.count() > 5 else "") + ") : faites les retours d'abord."})
                 m.statut = StatutManifestation.TERMINEE
                 m.save(update_fields=["statut", "date_maj"])
             else:

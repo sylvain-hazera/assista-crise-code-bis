@@ -45,6 +45,8 @@ export interface User {
   // Peut mener une campagne de disponibilite : bureau d'une association, agent ou elu d'une
   // collectivite, encadrant d'une equipe. Calcule cote serveur.
   acces_campagnes?: boolean;
+  /** Parc radio : bureau, référent transmissions, ou institution (17/12/2026). */
+  acces_parc_radio?: boolean;
   /** « Manifestations » (26/11/2026) : membre actif ou bureau d'une association. Calculé côté serveur. */
   acces_manifestations?: boolean;
   /** Organiser les manifestations et « Bénévolat » (valorisation, reçus) : bureau d'une association. */

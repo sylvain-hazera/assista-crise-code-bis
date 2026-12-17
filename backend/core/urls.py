@@ -178,6 +178,7 @@ from .views_envoi import ConnecteurSMTPViewSet
 from .views_terrain import MessageTerrainViewSet
 from . import views_conversations  # noqa: E402
 from . import views_phonie  # noqa: E402
+from . import views_parc_radio  # noqa: E402
 from . import views_carte_ouverte, views_manifestations  # noqa: E402
 from . import views_marqueurs  # noqa: E402
 from . import views_carte_terrain  # noqa: E402
@@ -734,6 +735,22 @@ urlpatterns = [
             views_itineraire.TuileItineraireView.as_view(), name='itineraire_tuile'),
     path('marqueurs-terrain/', views_marqueurs.MarqueursTerrainView.as_view(), name='marqueurs_terrain'),
     path('marqueurs-terrain/<uuid:pk>/', views_marqueurs.MarqueurTerrainView.as_view(), name='marqueur_terrain'),
+    # Parc radio et plans de canaux (17/12/2026)
+    path('parc-radio/', views_parc_radio.ParcRadioView.as_view(), name='parc_radio'),
+    path('parc-radio/radios/', views_parc_radio.RadiosView.as_view(), name='parc_radio_radios'),
+    path('parc-radio/radios/<uuid:rid>/', views_parc_radio.RadioView.as_view(), name='parc_radio_radio'),
+    path('parc-radio/radios/<uuid:rid>/programmee/', views_parc_radio.RadioProgrammeeView.as_view(), name='parc_radio_programmee'),
+    path('parc-radio/plans/', views_parc_radio.PlansView.as_view(), name='parc_radio_plans'),
+    path('parc-radio/plans/<uuid:pid>/', views_parc_radio.PlanView.as_view(), name='parc_radio_plan'),
+    path('parc-radio/plans/<uuid:pid>/chirp/', views_parc_radio.PlanChirpView.as_view(), name='parc_radio_chirp'),
+    path('parc-radio/referents/', views_parc_radio.ReferentTransmissionsView.as_view(), name='parc_radio_referents'),
+    path('mes-radios/', views_parc_radio.MesRadiosView.as_view(), name='mes_radios'),
+    path('parc-radio/radios/<uuid:rid>/panne/', views_parc_radio.RadioPanneView.as_view(), name='parc_radio_panne'),
+    path('parc-radio/radios/<uuid:rid>/etiquette/', views_parc_radio.RadioEtiquetteView.as_view(), name='parc_radio_etiquette'),
+    path('parc-radio/sorties/', views_parc_radio.SortiesView.as_view(), name='parc_radio_sorties'),
+    path('parc-radio/retours/', views_parc_radio.RetoursView.as_view(), name='parc_radio_retours'),
+    path('parc-radio/bons/<str:nature>/<uuid:bid>/', views_parc_radio.BonView.as_view(), name='parc_radio_bon'),
+    path('token/page/', views_parc_radio.JetonsPageView.as_view(), name='jetons_page'),
     path('manifestations/', views_manifestations.ManifestationsView.as_view(), name='manifestations'),
     path('manifestations/mon-calendrier.ics', views_manifestations.MonCalendrierView.as_view(), name='manifestations_ical'),
     path('manifestations/<uuid:pk>/', views_manifestations.ManifestationView.as_view(), name='manifestation'),

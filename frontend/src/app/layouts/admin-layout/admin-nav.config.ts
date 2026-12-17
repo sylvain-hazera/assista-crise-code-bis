@@ -25,7 +25,7 @@ export type GroupeNavId = 'permanent' | 'mon-activite' | 'crise' | 'post-critiqu
 export type VisibiliteNav =
   'institutionnel' | 'tous' | 'sysadmin' | 'admin-plateforme' | 'validation-comptes' | 'autorite-locale'
   | 'registre-vulnerables' | 'membres-association' | 'revue-droits' | 'campagnes' | 'radio'
-  | 'manifestations' | 'benevolat' | 'institutionnel-ou-bureau';
+  | 'manifestations' | 'benevolat' | 'institutionnel-ou-bureau' | 'parc-radio';
 
 /** Second niveau de replis, à l'intérieur d'un cadre. N'existe que là où un même cadre
  * contient deux familles d'écrans qui ne se mélangent jamais : MeshCore et Meshtastic sont
@@ -233,6 +233,7 @@ export const NAV_ITEMS: NavItem[] = [
   // Ouvert aussi au bureau d'une association (16/12/2026) : son matériel, ses radios, ses bouteilles.
   { icon: 'warehouse', label: 'Stocks', route: '/admin/stocks', groupe: 'preparation', sousGroupe: 'prep-moyens', visibilite: 'institutionnel-ou-bureau', rangeeAssociation: true, aussiAssociation: true },
   // Catalogues : ramenés près des stocks (ils étaient en Administration).
+  { icon: 'radio', label: 'Parc radio', route: '/admin/parc-radio', groupe: 'preparation', sousGroupe: 'prep-moyens', visibilite: 'parc-radio', rangeeAssociation: true, aussiAssociation: true },
   { icon: 'inventory_2', label: 'Matériel', route: '/admin/materiel', groupe: 'preparation', sousGroupe: 'prep-moyens' },
   { icon: 'playlist_add_check', label: 'Besoins', route: '/admin/besoins', groupe: 'preparation', sousGroupe: 'prep-moyens' },
 

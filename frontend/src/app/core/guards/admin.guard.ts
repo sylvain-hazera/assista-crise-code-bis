@@ -228,3 +228,16 @@ export const benevolatGuard: CanActivateFn = () => {
     catchError(() => of(router.parseUrl('/admin/acces-refuse'))),
   );
 };
+
+/** Parc radio (17/12/2026) : bureau d'une association, référent transmissions, ou institution. */
+export const parcRadioGuard: CanActivateFn = () => {
+  const authService = inject(AuthService);
+  const router = inject(Router);
+  if (!authService.getToken()) {
+    return router.parseUrl('/accueil');
+  }
+  return authService.fetchMe().pipe(
+    map(() => authService.getCurrentUser()?.acces_parc_radio ? true : router.parseUrl('/admin/acces-refuse')),
+    catchError(() => of(router.parseUrl('/admin/acces-refuse'))),
+  );
+};

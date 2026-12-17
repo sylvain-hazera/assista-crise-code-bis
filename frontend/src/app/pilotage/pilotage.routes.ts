@@ -17,5 +17,6 @@ export const PILOTAGE_ROUTES: Routes = [
   { path: 'eau', loadComponent: () => import('./eau/pilotage-eau.component').then(m => m.PilotageEauComponent) },
   { path: 'animaux', loadComponent: () => import('./animaux/pilotage-animaux.component').then(m => m.PilotageAnimauxComponent) },
   { path: 'terrain', loadComponent: () => import('./terrain/pilotage-terrain.component').then(m => m.PilotageTerrainComponent) },
+  { path: 'parc-radio', loadComponent: () => import('../admin/parc-radio/parc-radio.component').then(m => m.ParcRadioComponent) },
   { path: 'alertes', loadComponent: () => import('./alertes/pilotage-alertes.component').then(m => m.PilotageAlertesComponent) },
 ];
