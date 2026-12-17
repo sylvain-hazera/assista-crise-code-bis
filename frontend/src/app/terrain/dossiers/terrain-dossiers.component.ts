@@ -39,6 +39,11 @@ const STATUTS_CLOS = ['RESOLU', 'CLOTURE'];
           <span class="material-icons" aria-hidden="true">{{ ouvert() === d.id ? 'expand_less' : 'expand_more' }}</span>
         </button>
         <p class="discret">{{ d.crise_nom }}@if (d.equipe_nom) { · {{ d.equipe_nom }} }@if (d.commune) { · {{ d.commune }} }</p>
+        @if (d.latitude != null && d.longitude != null) {
+          <a class="y-aller" [href]="itineraire(d)" target="_blank" rel="noopener">
+            <span class="material-icons" aria-hidden="true">directions</span>Y aller
+          </a>
+        }
         @if (ouvert() === d.id) {
           @if (d.description) { <p class="description">{{ d.description }}</p> }
           <label class="photo">
@@ -75,6 +80,10 @@ const STATUTS_CLOS = ['RESOLU', 'CLOTURE'];
     .numero { font-size: .75rem; font-weight: 600; color: var(--ac-text-muted, #6b7280); white-space: nowrap; }
     .titre { flex: 1; font-weight: 600; }
     .description { white-space: pre-line; margin: 6px 0; }
+    .y-aller { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 8px 0 4px; padding: 10px;
+               min-height: 44px; border-radius: 10px; border: 1px solid var(--brand-primary, #2563eb);
+               color: var(--brand-primary, #2563eb); font-weight: 600; text-decoration: none; }
+    .y-aller:focus-visible { outline: 2px solid var(--brand-primary, #2563eb); outline-offset: 2px; }
     .photo { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 8px; padding: 12px;
              border-radius: 10px; background: var(--brand-primary, #2563eb); color: #fff; font-weight: 600; cursor: pointer; }
     .photo input { position: absolute; width: 1px; height: 1px; opacity: 0; }
@@ -120,6 +129,13 @@ export class TerrainDossiersComponent implements OnInit {
       else this.erreur.set('Impossible de charger les dossiers. Vérifiez le réseau, puis réessayez.');
     }
     this.chargement.set(false);
+  }
+
+  /** « Y aller » : l'itinéraire dans le plan du téléphone (Plans sur iPhone, Google Maps ailleurs). */
+  itineraire(d: Dossier): string {
+    const ios = typeof navigator !== 'undefined' && /iPhone|iPad|iPod/.test(navigator.userAgent);
+    return ios ? `https://maps.apple.com/?daddr=${d.latitude},${d.longitude}`
+      : `https://www.google.com/maps/dir/?api=1&destination=${d.latitude},${d.longitude}`;
   }
 
   basculer(d: Dossier): void {

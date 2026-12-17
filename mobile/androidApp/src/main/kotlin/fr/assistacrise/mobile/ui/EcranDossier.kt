@@ -100,6 +100,10 @@ fun EcranDossier(modele: ModeleApplication) {
                 Spacer(Modifier.height(10.dp)); Text(it, style = MaterialTheme.typography.bodyLarge)
             }
             d.contactNom?.takeIf { it.isNotBlank() }?.let { Spacer(Modifier.height(8.dp)); Text("Sur place : $it", style = MaterialTheme.typography.bodyMedium) }
+            // « Y aller » : le guidage de l'application (route ou vol d'oiseau), même sans réseau.
+            if (d.situe && !d.clos) {
+                Button(onClick = { modele.yAller(d) }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) { Text("Y aller") }
+            }
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 d.contactTelephone?.takeIf { it.isNotBlank() }?.let { numero ->
                     TextButton(onClick = { runCatching { contexte.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$numero"))) } }) { Text("Appeler") }

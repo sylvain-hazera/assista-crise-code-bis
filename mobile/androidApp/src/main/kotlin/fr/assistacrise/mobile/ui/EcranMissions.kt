@@ -139,7 +139,7 @@ fun EcranMissions(modele: ModeleApplication, compte: Compte) {
                         Text(t.equipe?.nom ?: "Autres missions", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
                     }
                     items(t.missions, key = { "$cle-${it.mission.mission.id}" }) { m ->
-                        CarteMission(m.mission, m.dossiers, modele::ouvrirDossier) { ouverte = m.mission.mission.id }
+                        CarteMission(m.mission, m.dossiers, modele::ouvrirDossier, modele::yAller) { ouverte = m.mission.mission.id }
                     }
                     // Des dossiers confiés à une équipe qui n'a aucune mission en cours : on le dit, on ne le cache pas.
                     if (t.sansMission.isNotEmpty()) item(key = "sans-mission-$cle") {
@@ -147,7 +147,7 @@ fun EcranMissions(modele: ModeleApplication, compte: Compte) {
                             Column(Modifier.padding(vertical = 12.dp)) {
                                 Text("${t.equipe?.nom ?: "Équipe"} : aucune mission en cours", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp))
                                 Text("Ces dossiers lui sont confiés sans mission. Signalez-le à votre encadrement.", style = MaterialTheme.typography.bodySmall, color = Attente, modifier = Modifier.padding(horizontal = 16.dp))
-                                t.sansMission.forEach { d -> LigneDossier(d, Modifier.fillMaxWidth().clickable { modele.ouvrirDossier(d.id) }.padding(horizontal = 16.dp, vertical = 8.dp)) }
+                                t.sansMission.forEach { d -> LigneDossierAller(d, { modele.ouvrirDossier(d.id) }) { modele.yAller(d) } }
                             }
                         }
                     }
@@ -164,6 +164,7 @@ fun EcranMissions(modele: ModeleApplication, compte: Compte) {
             file = file,
             surPointEau = { etat -> modele.declarerPointEau(m.mission, etat); ouverte = null },
             surCarte = { ouverte = null; modele.aller(Ecran.CARTE) },
+            surYAller = { p -> ouverte = null; modele.yAller(fr.assistacrise.mobile.domaine.Destination(p.nom.ifBlank { "Point d'eau" }, p.latitude, p.longitude, "Point d'eau")) },
         )
     }
 }
@@ -213,7 +214,7 @@ private fun EtatVide(compte: Compte) {
 }
 
 @Composable
-private fun CarteMission(m: MissionAffichee, dossiers: List<Dossier>, ouvrirDossier: (String) -> Unit, surClic: () -> Unit) {
+private fun CarteMission(m: MissionAffichee, dossiers: List<Dossier>, ouvrirDossier: (String) -> Unit, yAller: (Dossier) -> Unit, surClic: () -> Unit) {
     Card(
         onClick = surClic,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -240,9 +241,19 @@ private fun CarteMission(m: MissionAffichee, dossiers: List<Dossier>, ouvrirDoss
         // Ce qu'il y a à faire dans cette mission : chaque ligne ouvre son dossier.
         if (dossiers.isNotEmpty()) {
             HorizontalDivider()
-            dossiers.forEach { d -> LigneDossier(d, Modifier.fillMaxWidth().clickable { ouvrirDossier(d.id) }.padding(horizontal = 16.dp, vertical = 8.dp)) }
+            dossiers.forEach { d -> LigneDossierAller(d, { ouvrirDossier(d.id) }) { yAller(d) } }
             Spacer(Modifier.height(6.dp))
         }
+    }
+}
+
+/** Une ligne de dossier : la toucher l'ouvre ; « Y aller » s'il est situé et pas clos. */
+@Composable
+private fun LigneDossierAller(d: Dossier, ouvrir: () -> Unit, yAller: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = ouvrir).padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        LigneDossier(d, Modifier.weight(1f).padding(vertical = 4.dp))
+        if (d.latitude != null && d.longitude != null && !d.clos) TextButton(onClick = yAller) { Text("Y aller") }
     }
 }
 
@@ -261,7 +272,8 @@ private fun EtiquetteStatut(statut: StatutMission) {
 @Composable
 private fun DetailMission(m: MissionAffichee, peutPiloter: Boolean, surStatut: (StatutMission) -> Unit, surFermeture: () -> Unit,
                           file: List<fr.assistacrise.mobile.domaine.ActionEnAttente> = emptyList(),
-                          surPointEau: (fr.assistacrise.mobile.domaine.EtatPointEau) -> Unit = {}, surCarte: () -> Unit = {}) {
+                          surPointEau: (fr.assistacrise.mobile.domaine.EtatPointEau) -> Unit = {}, surCarte: () -> Unit = {},
+                          surYAller: (fr.assistacrise.mobile.domaine.PointEauMission) -> Unit = {}) {
     AlertDialog(
         onDismissRequest = surFermeture,
         title = { Text(m.mission.titre) },
@@ -288,6 +300,9 @@ private fun DetailMission(m: MissionAffichee, peutPiloter: Boolean, surStatut: (
                         Button(onClick = { surPointEau(geste) }, modifier = Modifier.fillMaxWidth().height(56.dp).padding(vertical = 3.dp)) {
                             Text(geste.bouton)
                         }
+                    }
+                    if (point.latitude != 0.0 || point.longitude != 0.0) {
+                        Button(onClick = { surYAller(point) }, modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) { Text("Y aller") }
                     }
                     OutlinedButton(onClick = surCarte, modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) { Text("Voir sur la carte") }
                 }

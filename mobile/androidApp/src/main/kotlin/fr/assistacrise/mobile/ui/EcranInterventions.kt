@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -64,10 +65,10 @@ fun EcranInterventions(modele: ModeleApplication) {
                 if (modele.horsLigne) item {
                     Text("Pas de réseau : voici les dossiers tels qu'ils étaient à la dernière lecture.", style = MaterialTheme.typography.bodySmall, color = Attente, modifier = Modifier.padding(4.dp))
                 }
-                items(parRadio, key = { "radio:" + it.annonce.numero }) { i -> CarteInterventionRadio(i) }
+                items(parRadio, key = { "radio:" + it.annonce.numero }) { i -> CarteInterventionRadio(i, modele::yAller) }
                 items(dossiers, key = { it.id }) { d ->
                     val jeDirige = equipes.firstOrNull { it.id == d.equipe }?.estDirigeePar(compte?.id) == true
-                    CarteDossier(d, jeDirige, { modele.ouvrirDossier(d.id) }) { modele.definirStatutDossier(d, it) }
+                    CarteDossier(d, jeDirige, { modele.ouvrirDossier(d.id) }, { modele.yAller(d) }) { modele.definirStatutDossier(d, it) }
                 }
                 item { Spacer(Modifier.height(24.dp)) }
             }
@@ -76,7 +77,7 @@ fun EcranInterventions(modele: ModeleApplication) {
 }
 
 @Composable
-private fun CarteInterventionRadio(i: ModeleApplication.InterventionRadio) {
+private fun CarteInterventionRadio(i: ModeleApplication.InterventionRadio, yAller: (fr.assistacrise.mobile.domaine.Destination) -> Unit) {
     val contexte = LocalContext.current
     val a = i.annonce
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
@@ -86,6 +87,8 @@ private fun CarteInterventionRadio(i: ModeleApplication.InterventionRadio) {
                 style = MaterialTheme.typography.bodyMedium)
             Text("Reçu par radio, à compléter : le détail arrivera avec le réseau.", style = MaterialTheme.typography.bodySmall, color = Attente)
             if (a.latitude != null && a.longitude != null) {
+                Button(onClick = { yAller(fr.assistacrise.mobile.domaine.Destination("Dossier ${a.numero}", a.latitude!!, a.longitude!!, "Dossier")) },
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Y aller") }
                 TextButton(onClick = {
                     runCatching { contexte.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:${a.latitude},${a.longitude}?q=${a.latitude},${a.longitude}"))) }
                 }) { Text("Itinéraire") }
@@ -95,7 +98,7 @@ private fun CarteInterventionRadio(i: ModeleApplication.InterventionRadio) {
 }
 
 @Composable
-private fun CarteDossier(d: Dossier, jeDirige: Boolean, ouvrir: () -> Unit, surStatut: (String) -> Unit) {
+private fun CarteDossier(d: Dossier, jeDirige: Boolean, ouvrir: () -> Unit, yAller: () -> Unit, surStatut: (String) -> Unit) {
     val contexte = LocalContext.current
     Card(onClick = ouvrir, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         Column(Modifier.padding(16.dp)) {
@@ -114,6 +117,9 @@ private fun CarteDossier(d: Dossier, jeDirige: Boolean, ouvrir: () -> Unit, surS
             d.contactNom?.takeIf { it.isNotBlank() }?.let { nom ->
                 Spacer(Modifier.height(8.dp))
                 Text("Sur place : $nom", style = MaterialTheme.typography.bodyMedium)
+            }
+            if (d.latitude != null && d.longitude != null && !d.clos) {
+                Button(onClick = yAller, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) { Text("Y aller") }
             }
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 d.contactTelephone?.takeIf { it.isNotBlank() }?.let { numero ->

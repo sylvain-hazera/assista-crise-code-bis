@@ -770,6 +770,26 @@ class ModeleApplication(private val app: Application) : ViewModel() {
     val cartesHorsLigne get() = app.cartes
 
     /** « Aller vers » a conduit jusqu'au point : on propose d'envoyer « Arrivé sur les lieux ». */
+    /**
+     * « Y aller » depuis un dossier ou une mission (17/12/2026) : la carte s'ouvre et lance le
+     * même guidage que son bouton « Aller » (par la route si les cartes d'itinéraire couvrent le
+     * trajet, sinon à vol d'oiseau, avec « Arrivé sur les lieux » à l'arrivée).
+     */
+    var allerDemande by mutableStateOf<fr.assistacrise.mobile.domaine.Destination?>(null); private set
+
+    fun yAller(d: fr.assistacrise.mobile.domaine.Destination) {
+        allerDemande = d
+        aller(Ecran.CARTE)
+    }
+
+    fun yAller(d: Dossier) {
+        val lat = d.latitude ?: return
+        val lon = d.longitude ?: return
+        yAller(fr.assistacrise.mobile.domaine.Destination(d.titre.ifBlank { "Dossier ${d.numero}" }, lat, lon, "Dossier", d.id))
+    }
+
+    fun allerPrise() { allerDemande = null }
+
     fun arriveSurLesLieux(dossierId: String?) {
         envoyerMessageTerrain(TypeMessageTerrain.ARRIVE, dossiers.value.firstOrNull { it.id == dossierId })
     }

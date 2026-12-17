@@ -2,6 +2,7 @@
 
 package fr.assistacrise.mobile.ui
 
+import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -799,6 +800,16 @@ fun EcranCarte(modele: ModeleApplication) {
     }
     // « Aller » (28/11/2026) : le navigateur par la route quand les cartes d'itinéraire couvrent
     // le départ et l'arrivée ; sinon, ou à la demande, le guidage à vol d'oiseau.
+    // « Y aller » demandé depuis un dossier ou une mission : on laisse au GPS quelques secondes
+    // pour donner le départ (sans lui, pas de calcul par la route), puis on lance le guidage.
+    modele.allerDemande?.let { d ->
+        LaunchedEffect(d) {
+            kotlinx.coroutines.withTimeoutOrNull(8_000) { androidx.compose.runtime.snapshotFlow { moi }.first { it != null } }
+            volDOiseau = false
+            destination = d
+            modele.allerPrise()
+        }
+    }
     destination?.let { d ->
         val depart = moi
         if (!volDOiseau && depart != null && modele.navigationPossible(d, depart)) {
