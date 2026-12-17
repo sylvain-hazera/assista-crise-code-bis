@@ -213,6 +213,10 @@ interface Onglet { lien: string; libelle: string; icone: string; avecCrise?: boo
     .voile-plus { position: fixed; inset: 0; z-index: 29; background: transparent; border: 0; }
     .menu-plus { position: fixed; right: 8px; bottom: calc(64px + env(safe-area-inset-bottom, 0px)); z-index: 30;
                  display: flex; flex-direction: column; min-width: 12rem; padding: 6px; border-radius: 12px;
+                 /* Plus d'entrées que d'écran (téléphone couché, grande police) : le menu défile seul. */
+                 max-height: calc(100dvh - 64px - env(safe-area-inset-bottom, 0px) - env(safe-area-inset-top, 0px) - 16px);
+                 overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; flex-wrap: nowrap;
+                 > * { flex-shrink: 0; }
                  background: var(--ac-surface, #fff); border: 1px solid var(--ac-border, #e5e7eb); box-shadow: 0 8px 24px rgba(0, 0, 0, .18);
                  a { display: flex; flex-direction: row; justify-content: flex-start; align-items: center; gap: 8px; min-height: 44px;
                      padding: 0 10px; border-radius: 8px; text-decoration: none; text-align: left; line-height: 1.2;
