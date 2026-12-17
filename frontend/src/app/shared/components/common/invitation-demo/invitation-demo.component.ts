@@ -6,8 +6,8 @@ import { AuthService } from '../../../../auth/services/auth.service';
  * les y invite, bien plus visible que l'interrupteur « Prod » de l'en-tête (demande de Sylvain
  * du 19/11/2026, après le déplacement des crises d'exercice en démonstration).
  *
- * Masquable pour la session seulement : il revient à la connexion suivante, mais ne gêne pas
- * une cellule qui travaille sur une vraie crise.
+ * Une fois cliqué (fermé ou « Aller en démonstration »), il ne revient plus sur ce navigateur
+ * (demande de Sylvain du 17/12/2026 : il revenait à chaque connexion).
  */
 @Component({
   selector: 'app-invitation-demo',
@@ -24,8 +24,8 @@ import { AuthService } from '../../../../auth/services/auth.service';
         <button type="button" class="aller" (click)="allerEnDemo()">
           <span class="material-icons" aria-hidden="true">arrow_forward</span> Aller en démonstration
         </button>
-        <button type="button" class="masquer" (click)="masquer()" title="Masquer jusqu'à la prochaine connexion"
-                aria-label="Masquer jusqu'à la prochaine connexion">
+        <button type="button" class="masquer" (click)="masquer()" title="Ne plus afficher"
+                aria-label="Ne plus afficher">
           <span class="material-icons" aria-hidden="true">close</span>
         </button>
       </div>
@@ -67,7 +67,7 @@ export class InvitationDemoComponent {
 
   constructor(private authService: AuthService) {
     try {
-      this.masquee = sessionStorage.getItem(InvitationDemoComponent.CLE) === '1';
+      this.masquee = localStorage.getItem(InvitationDemoComponent.CLE) === '1';
     } catch {
       this.masquee = false;
     }
@@ -78,13 +78,14 @@ export class InvitationDemoComponent {
   }
 
   allerEnDemo(): void {
+    this.masquer();
     this.authService.setEnvironment('DEMO');
   }
 
   masquer(): void {
     this.masquee = true;
     try {
-      sessionStorage.setItem(InvitationDemoComponent.CLE, '1');
+      localStorage.setItem(InvitationDemoComponent.CLE, '1');
     } catch {
       /* navigation privée : masqué pour cette page seulement */
     }

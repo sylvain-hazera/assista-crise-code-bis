@@ -7,7 +7,7 @@ describe('InvitationDemoComponent', () => {
   let auth: jasmine.SpyObj<AuthService>;
 
   function creer(accesDemo: boolean, zone: 'PROD' | 'DEMO') {
-    sessionStorage.removeItem('invitation_demo_masquee');
+    localStorage.removeItem('invitation_demo_masquee');
     auth = jasmine.createSpyObj('AuthService', ['canAccessDemo', 'getEnvironment', 'setEnvironment']);
     auth.canAccessDemo.and.returnValue(accesDemo);
     auth.getEnvironment.and.returnValue(zone);
@@ -19,7 +19,7 @@ describe('InvitationDemoComponent', () => {
     fixture.detectChanges();
   }
 
-  afterEach(() => sessionStorage.removeItem('invitation_demo_masquee'));
+  afterEach(() => localStorage.removeItem('invitation_demo_masquee'));
 
   it('invite en production un compte qui a accès à la démonstration, et y mène', () => {
     creer(true, 'PROD');
@@ -27,6 +27,7 @@ describe('InvitationDemoComponent', () => {
     expect(bouton).toBeTruthy();
     bouton.click();
     expect(auth.setEnvironment).toHaveBeenCalledWith('DEMO');
+    expect(localStorage.getItem('invitation_demo_masquee')).toBe('1');
   });
 
   it("ne s'affiche ni en démonstration ni pour un compte sans accès", () => {
@@ -37,11 +38,11 @@ describe('InvitationDemoComponent', () => {
     expect(fixture.nativeElement.querySelector('.invitation')).toBeNull();
   });
 
-  it('se masque pour la session', () => {
+  it('fermé, il ne revient plus, même à la connexion suivante', () => {
     creer(true, 'PROD');
     (fixture.nativeElement.querySelector('.masquer') as HTMLButtonElement).click();
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.invitation')).toBeNull();
-    expect(sessionStorage.getItem('invitation_demo_masquee')).toBe('1');
+    expect(localStorage.getItem('invitation_demo_masquee')).toBe('1');
   });
 });

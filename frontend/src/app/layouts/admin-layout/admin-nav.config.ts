@@ -51,6 +51,9 @@ export interface NavItem {
   rangeeAssociation?: boolean;
   /** Son nom quand elle est rangée dans « Mon association » (« Fiche de l'association »). */
   libelleAssociation?: string;
+  /** Visible aussi dans « Mon association » pour qui y a accès sans être côté association
+   * (l'administrateur, 17/12/2026) : l'entrée reste alors à sa place habituelle ET là. */
+  aussiAssociation?: boolean;
   visibilite?: VisibiliteNav;
   /** Pastille : le nombre de choses qui attendent sur cette page. */
   compteur?: CompteurNav;
@@ -228,7 +231,7 @@ export const NAV_ITEMS: NavItem[] = [
   { icon: 'speaker_phone', label: 'Alerte de la population', route: '/admin/pcs-alerte', groupe: 'preparation', sousGroupe: 'prep-moyens' },
   // Stock permanent de l'institution (core/stocks.py).
   // Ouvert aussi au bureau d'une association (16/12/2026) : son matériel, ses radios, ses bouteilles.
-  { icon: 'warehouse', label: 'Stocks', route: '/admin/stocks', groupe: 'preparation', sousGroupe: 'prep-moyens', visibilite: 'institutionnel-ou-bureau', rangeeAssociation: true },
+  { icon: 'warehouse', label: 'Stocks', route: '/admin/stocks', groupe: 'preparation', sousGroupe: 'prep-moyens', visibilite: 'institutionnel-ou-bureau', rangeeAssociation: true, aussiAssociation: true },
   // Catalogues : ramenés près des stocks (ils étaient en Administration).
   { icon: 'inventory_2', label: 'Matériel', route: '/admin/materiel', groupe: 'preparation', sousGroupe: 'prep-moyens' },
   { icon: 'playlist_add_check', label: 'Besoins', route: '/admin/besoins', groupe: 'preparation', sousGroupe: 'prep-moyens' },

@@ -181,7 +181,14 @@ export class AdminSidebarComponent {
    * affiche tout à plat, faute de pouvoir replier sans libellé) et à savoir si le cadre a
    * quelque chose à montrer. */
   itemsDuGroupe(id: GroupeNavId): NavItem[] {
-    return NAV_ITEMS.filter(item => this.groupeDe(item) === id && this.isNavItemVisible(item));
+    return NAV_ITEMS.filter(item => (this.groupeDe(item) === id || (id === 'association' && this.aussiDansAssociation(item)))
+      && this.isNavItemVisible(item));
+  }
+
+  /** Déjà à sa place ailleurs, montrée en plus dans « Mon association » (17/12/2026) : pour
+   * qui voit ce cadre sans être côté association, comme l'administrateur. */
+  private aussiDansAssociation(item: NavItem): boolean {
+    return !!item.aussiAssociation && !this.coteAssociation && !!this.authService.getCurrentUser()?.acces_membres_association;
   }
 
   /** Une association range son matériel dans « Mon association » (16/12/2026) : c'est là que
@@ -205,7 +212,7 @@ export class AdminSidebarComponent {
 
   /** Entrées affichées directement dans le cadre, avant les sous-cadres. */
   itemsDirectsDuGroupe(id: GroupeNavId): NavItem[] {
-    return this.itemsDuGroupe(id).filter(item => !this.sousGroupeDe(item));
+    return this.itemsDuGroupe(id).filter(item => !this.sousGroupeDe(item) || (id === 'association' && this.aussiDansAssociation(item)));
   }
 
   itemsDuSousGroupe(id: SousGroupeNavId): NavItem[] {

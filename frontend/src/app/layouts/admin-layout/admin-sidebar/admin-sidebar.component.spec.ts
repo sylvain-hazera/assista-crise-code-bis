@@ -58,6 +58,16 @@ describe('AdminSidebarComponent', () => {
     expect(component.itemsDuGroupe('preparation').map(i => i.route)).toContain('/admin/stocks');
   });
 
+  it('l’administrateur voit le stock dans « Préparation » et aussi dans « Mon association » (17/12/2026)', () => {
+    auth.isInstitutionalEffective.and.returnValue(true);
+    auth.getCurrentUser.and.returnValue({ institution_type_code: 'MAIRIE', acces_membres_association: true } as any);
+    expect(component.itemsDuGroupe('preparation').map(i => i.route)).toContain('/admin/stocks');
+    expect(component.itemsDirectsDuGroupe('association').map(i => i.route)).toContain('/admin/stocks');
+    // Une mairie sans accès à « Mon association » ne l'y voit pas.
+    auth.getCurrentUser.and.returnValue({ institution_type_code: 'MAIRIE' } as any);
+    expect(component.itemsDuGroupe('association').map(i => i.route)).not.toContain('/admin/stocks');
+  });
+
   it('chaque route du menu est unique', () => {
     const routes = NAV_ITEMS.map(i => i.route);
     expect(new Set(routes).size).toBe(routes.length);
