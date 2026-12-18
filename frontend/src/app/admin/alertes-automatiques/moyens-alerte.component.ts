@@ -2,17 +2,20 @@ import { Component, Input, OnChanges, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import {
-  AlertesAutomatiquesService, DiffusionAlerteRadio, MoyensAlerte, ProtocoleRadio,
+  AlertesAutomatiquesService, CanalAlerte, DiffusionAlerteRadio, MoyensAlerte, ProtocoleRadio,
 } from '../../services/alertes-automatiques.service';
+import { ChainePasserellesComponent } from './chaine-passerelles.component';
 
 /** « Moyens d'alerte » (18/12/2026) : la diffusion des alertes de la structure sur les canaux
- * MeshCore et Meshtastic de sa région et de son département, par les passerelles de la région ;
- * une structure peut y ajouter sa radio en secours. Un seul message par canal et par événement ;
- * non entendu en une minute, la passerelle suivante réémet (backend/core/alertes_radio.py). */
+ * MeshCore et Meshtastic. Les canaux proposés : ceux de la région et du département (catalogue
+ * réglé par l'administrateur), ceux installés sur les radios de la structure, et ceux qu'elle
+ * crée. Pour chaque canal, les passerelles qui l'émettent, dans l'ordre ; la structure peut les
+ * remplacer pour ses alertes. Un seul message par canal et par événement ; non entendu en une
+ * minute, la passerelle suivante réémet (backend/core/alertes_radio.py). */
 @Component({
   selector: 'app-moyens-alerte',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, ChainePasserellesComponent],
   templateUrl: './moyens-alerte.component.html',
   styleUrls: ['./moyens-alerte.component.scss'],
 })
@@ -22,19 +25,27 @@ export class MoyensAlerteComponent implements OnChanges {
   private service = inject(AlertesAutomatiquesService);
 
   moyens: MoyensAlerte | null = null;
-  /** Les canaux en cours d'édition, une ligne par canal. */
-  canaux: Record<ProtocoleRadio, string> = { MESHCORE: '', MESHTASTIC: '' };
+  /** Les canaux cochés, en cours d'édition. */
+  coches = new Set<string>();
   enCours: string | null = null;
   erreur: string | null = null;
   message: string | null = null;
   ajout: Record<ProtocoleRadio, string> = { MESHCORE: '', MESHTASTIC: '' };
+  /** Le canal dont on règle les passerelles. */
+  passerellesOuvertes: string | null = null;
+  /** Formulaire d'un canal propre : nouveau (par protocole) ou modifié. */
+  saisie: { protocole: ProtocoleRadio; id?: string; nom: string; cle: string; description: string } | null = null;
 
   readonly protocoles: { code: ProtocoleRadio; nom: string; champ: 'meshcore' | 'meshtastic'; aide: string }[] = [
     { code: 'MESHCORE', nom: 'MeshCore', champ: 'meshcore',
-      aide: 'Canaux publics « #nom » : la région (#fr-naq) et le département (#gironde).' },
+      aide: 'Public « #nom » : la clé vient du nom. Privé : collez sa clé (16 octets, hexadécimal ou base64).' },
     { code: 'MESHTASTIC', nom: 'Meshtastic', champ: 'meshtastic',
-      aide: 'Le canal départemental des nœuds (ex. « Gironde »), avec la clé déclarée dans les canaux Meshtastic, sinon la clé publique par défaut.' },
+      aide: 'Nom exact du canal des nœuds (11 caractères au plus). Sans clé : clé publique par défaut (AQ==).' },
   ];
+
+  readonly origines: Record<CanalAlerte['origine'], string> = {
+    REGION: 'région', STRUCTURE: 'votre canal', RADIO: 'sur vos radios',
+  };
 
   ngOnChanges(): void {
     if (this.institution) { this.charger(); }
@@ -50,79 +61,145 @@ export class MoyensAlerteComponent implements OnChanges {
 
   private appliquer(m: MoyensAlerte): void {
     this.moyens = m;
-    this.canaux = { MESHCORE: m.canaux.MESHCORE.join(', '), MESHTASTIC: m.canaux.MESHTASTIC.join(', ') };
+    this.coches = new Set(this.tousLesCanaux(m).filter(c => c.choisi).map(c => c.id));
     this.enCours = null;
   }
 
-  private regler(reglage: Parameters<AlertesAutomatiquesService['reglerMoyens']>[1], quoi: string): void {
+  private tousLesCanaux(m: MoyensAlerte | null = this.moyens): CanalAlerte[] {
+    return m ? [...m.canaux.MESHCORE, ...m.canaux.MESHTASTIC] : [];
+  }
+
+  private envoyer(quoi: string, requete: () => ReturnType<AlertesAutomatiquesService['moyens']>, reussi = 'Enregistré.',
+                  apres?: () => void): void {
     if (!this.institution) { return; }
     this.enCours = quoi;
     this.erreur = null;
     this.message = null;
-    this.service.reglerMoyens(this.institution, reglage).subscribe({
-      next: (m) => { this.appliquer(m); this.message = 'Enregistré.'; },
-      error: (e) => { this.enCours = null; this.erreur = e?.error?.detail || 'Enregistrement impossible.'; },
+    requete().subscribe({
+      next: (m) => { this.appliquer(m); this.message = reussi; apres?.(); },
+      error: (e) => { this.enCours = null; this.erreur = this.lireErreur(e, 'Enregistrement impossible.'); },
     });
   }
 
+  private lireErreur(e: any, defaut: string): string {
+    const err = e?.error;
+    if (!err) { return defaut; }
+    if (typeof err === 'string') { return err; }
+    const v = err.detail ?? err.nom ?? err.cle ?? err.canal ?? err.passerelles ?? err.compagnon ?? err.id;
+    return (Array.isArray(v) ? v[0] : v) || defaut;
+  }
+
   basculer(champ: 'meshcore' | 'meshtastic', actif: boolean): void {
-    this.regler({ [champ]: actif }, champ);
+    this.envoyer(champ, () => this.service.reglerMoyens(this.institution!, { [champ]: actif }));
   }
 
   changerNiveau(niveau: 'EXCEPTIONNEL' | 'TOUT'): void {
-    this.regler({ niveau }, 'niveau');
+    this.envoyer('niveau', () => this.service.reglerMoyens(this.institution!, { niveau }));
   }
 
-  enregistrerCanaux(protocole: ProtocoleRadio): void {
-    const liste = this.canaux[protocole].split(',').map(c => c.trim()).filter(Boolean);
-    this.regler(protocole === 'MESHCORE' ? { canaux_meshcore: liste } : { canaux_meshtastic: liste }, 'canaux-' + protocole);
+  // ── Choix des canaux ────────────────────────────────────────────────────────
+
+  cocher(canal: CanalAlerte, oui: boolean): void {
+    const s = new Set(this.coches);
+    if (oui) { s.add(canal.id); } else { s.delete(canal.id); }
+    this.coches = s;
   }
 
-  remettreParDefaut(protocole: ProtocoleRadio): void {
-    this.regler(protocole === 'MESHCORE' ? { canaux_meshcore: [] } : { canaux_meshtastic: [] }, 'canaux-' + protocole);
+  choixModifie(): boolean {
+    const avant = this.tousLesCanaux().filter(c => c.choisi).map(c => c.id).sort().join(',');
+    return avant !== [...this.coches].sort().join(',');
   }
 
-  canauxModifies(protocole: ProtocoleRadio): boolean {
-    return !!this.moyens && this.canaux[protocole] !== this.moyens.canaux[protocole].join(', ');
+  enregistrerChoix(): void {
+    const ids = [...this.coches];
+    this.envoyer('choix', () => this.service.reglerMoyens(this.institution!, { canaux: ids }), 'Canaux enregistrés.');
   }
 
-  parDefaut(protocole: ProtocoleRadio): boolean {
-    return !!this.moyens
-      && this.moyens.canaux[protocole].join(',') === this.moyens.canaux_par_defaut[protocole].join(',');
+  revenirAuxCanauxProposes(): void {
+    this.envoyer('choix', () => this.service.reglerMoyens(this.institution!, { canaux: null }),
+      'Retour aux canaux proposés par défaut.');
   }
 
-  essayer(protocole?: ProtocoleRadio): void {
+  nbChoisis(protocole: ProtocoleRadio): number {
+    return (this.moyens?.canaux[protocole] ?? []).filter(c => this.coches.has(c.id)).length;
+  }
+
+  // ── Canaux propres ──────────────────────────────────────────────────────────
+
+  nouveauCanal(protocole: ProtocoleRadio): void {
+    this.saisie = { protocole, nom: '', cle: '', description: '' };
+  }
+
+  modifierCanal(canal: CanalAlerte): void {
+    this.saisie = { protocole: canal.protocole, id: canal.id, nom: canal.nom, cle: '', description: canal.description };
+  }
+
+  enregistrerSaisie(): void {
+    const s = this.saisie;
+    if (!s || !s.nom.trim()) { return; }
+    const corps: Record<string, string> = { protocole: s.protocole, nom: s.nom.trim(), description: s.description };
+    if (s.id) { corps['id'] = s.id; }
+    // Nouvelle clé : seulement si saisie (vide à la modification = inchangée).
+    if (s.cle.trim() || !s.id) { corps['cle'] = s.cle.trim(); }
+    this.envoyer('saisie', () => this.service.enregistrerCanal(this.institution!, corps),
+      s.id ? 'Canal modifié.' : 'Canal ajouté et choisi.', () => this.saisie = null);
+  }
+
+  retirerCanal(canal: CanalAlerte): void {
+    this.envoyer('retrait-' + canal.id, () => this.service.retirerCanal(this.institution!, canal.id),
+      canal.origine === 'RADIO' ? 'Canal masqué : il ne sera plus proposé.' : 'Canal retiré.');
+  }
+
+  remettreCanal(canal: CanalAlerte): void {
+    this.envoyer('retrait-' + canal.id, () => this.service.retirerCanal(this.institution!, canal.id, true), 'Canal remis.');
+  }
+
+  // ── Passerelles d'un canal ──────────────────────────────────────────────────
+
+  ouvrirPasserelles(canal: CanalAlerte): void {
+    this.passerellesOuvertes = this.passerellesOuvertes === canal.id ? null : canal.id;
+  }
+
+  enregistrerPasserelles(canal: CanalAlerte, ids: string[]): void {
+    this.envoyer('passerelles', () => this.service.passerellesDuCanal(this.institution!, canal.id, ids),
+      ids.length ? `Passerelles de ${canal.nom} enregistrées.` : `${canal.nom} suit à nouveau le réglage de la région.`);
+  }
+
+  resumeChaine(canal: CanalAlerte): string {
+    return (canal.chaine ?? []).slice(0, 3).map(r => r.nom).join(' → ') || 'aucune passerelle';
+  }
+
+  // ── Essais ──────────────────────────────────────────────────────────────────
+
+  essayer(essai: { protocole?: ProtocoleRadio; canal?: string; passerelle?: string } = {}): void {
     if (!this.institution) { return; }
     this.enCours = 'essai';
     this.erreur = null;
     this.message = null;
-    this.service.essaiRadio(this.institution, protocole).subscribe({
+    this.service.essaiRadio(this.institution, essai).subscribe({
       next: (r) => {
         this.appliquer(r);
-        this.message = r.diffusions.length
-          ? `Essai parti sur ${r.diffusions.length} ${r.diffusions.length > 1 ? 'canaux' : 'canal'} ; vérifié dans une minute.`
+        const n = r.essai.length;
+        const par = r.essai.map(d => d.passerelles[0]?.nom).filter(Boolean).join(', ');
+        this.message = n
+          ? `Essai parti sur ${n} ${n > 1 ? 'canaux' : 'canal'}${par ? ' (par ' + par + ')' : ''} ; écho vérifié dans une minute.`
           : 'Aucun canal à essayer.';
       },
-      error: (e) => { this.enCours = null; this.erreur = e?.error?.detail || 'Essai impossible.'; },
+      error: (e) => { this.enCours = null; this.erreur = this.lireErreur(e, 'Essai impossible.'); },
     });
   }
 
+  // ── Secours dans la chaîne de la région ─────────────────────────────────────
+
   ajouterPasserelle(protocole: ProtocoleRadio): void {
-    if (!this.institution || !this.ajout[protocole]) { return; }
-    this.enCours = 'ajout-' + protocole;
-    this.service.ajouterPasserelle(this.institution, protocole, this.ajout[protocole]).subscribe({
-      next: (m) => { this.ajout[protocole] = ''; this.appliquer(m); },
-      error: (e) => { this.enCours = null; this.erreur = e?.error?.compagnon || 'Ajout impossible.'; },
-    });
+    if (!this.ajout[protocole]) { return; }
+    const id = this.ajout[protocole];
+    this.envoyer('ajout-' + protocole, () => this.service.ajouterPasserelle(this.institution!, protocole, id),
+      'Radio ajoutée en secours.', () => this.ajout[protocole] = '');
   }
 
   retirerPasserelle(id: string): void {
-    if (!this.institution) { return; }
-    this.enCours = 'retrait';
-    this.service.retirerPasserelle(this.institution, id).subscribe({
-      next: (m) => this.appliquer(m),
-      error: () => { this.enCours = null; this.erreur = 'Retrait impossible.'; },
-    });
+    this.envoyer('retrait', () => this.service.retirerPasserelle(this.institution!, id), 'Radio retirée.');
   }
 
   libelleStatut(d: DiffusionAlerteRadio): string {

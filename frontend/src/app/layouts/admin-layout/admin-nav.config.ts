@@ -283,6 +283,8 @@ export const NAV_ITEMS: NavItem[] = [
   // Jusqu'où porte un site (backend/core/relief_radio.py).
   { icon: 'cell_tower', label: 'Planification radio', route: '/admin/couverture-radio', groupe: 'communications', visibilite: 'radio', avance: true },
   // Boîtiers déployés sur site (satellite/README.md) : une machine, pas un poste radio.
+  // Catalogue des canaux où partent les alertes automatiques, et leurs passerelles (18/12/2026).
+  { icon: 'podcasts', label: "Canaux d'alerte radio", route: '/admin/canaux-alerte-radio', groupe: 'communications', visibilite: 'admin-plateforme' },
   { icon: 'router', label: 'Satellites', route: '/admin/satellites', groupe: 'communications', visibilite: 'institutionnel-ou-bureau', rangeeAssociation: true },
 
   // Sous-cadre MeshCore

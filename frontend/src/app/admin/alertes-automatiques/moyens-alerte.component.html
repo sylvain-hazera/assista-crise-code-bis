@@ -4,10 +4,10 @@
     <p class="etat">Chargement…</p>
   } @else {
     <p class="aide">
-      Les alertes de la structure partent aussi sur les canaux radio de
-      {{ moyens.region.nom || 'sa région' }} et de son département, par les passerelles de la région.
-      Un seul message par canal et par événement, même si plusieurs structures sont alertées. Si aucune autre radio
-      ne l'entend dans la minute, la passerelle suivante le réémet.
+      Les alertes de la structure partent aussi sur des canaux radio : ceux de
+      {{ moyens.region.nom || 'sa région' }} et de son département, ceux installés sur vos radios, ou les vôtres.
+      Un seul message par canal et par événement, même si plusieurs structures sont alertées. Chaque canal part par
+      ses passerelles, dans l'ordre : si aucune autre radio ne l'entend dans la minute, la suivante le réémet.
     </p>
 
     @if (erreur) { <p class="bandeau erreur" role="alert">{{ erreur }}</p> }
@@ -21,34 +21,106 @@
                     [disabled]="enCours === 'niveau'" (change)="changerNiveau('TOUT')"> Toutes</label>
     </fieldset>
 
-    <div class="protocoles">
-      @for (p of protocoles; track p.code) {
-        <article class="protocole" [attr.data-protocole]="p.code" [class.actif]="moyens[p.champ]">
-          <header>
-            <label class="option">
-              <input type="checkbox" [checked]="moyens[p.champ]" [disabled]="enCours === p.champ"
-                     (change)="basculer(p.champ, $any($event.target).checked)">
-              Diffuser sur {{ p.nom }}
-            </label>
-          </header>
-          <label class="champ">
-            <span>Canaux</span>
-            <input type="text" [(ngModel)]="canaux[p.code]" [attr.aria-label]="'Canaux ' + p.nom"
-                   [placeholder]="moyens.canaux_par_defaut[p.code].join(', ')">
+    @for (p of protocoles; track p.code) {
+      <article class="protocole" [attr.data-protocole]="p.code" [class.actif]="moyens[p.champ]">
+        <header>
+          <label class="option">
+            <input type="checkbox" [checked]="moyens[p.champ]" [disabled]="enCours === p.champ"
+                   (change)="basculer(p.champ, $any($event.target).checked)">
+            Diffuser sur {{ p.nom }}
           </label>
-          <p class="aide">{{ p.aide }}
-            @if (parDefaut(p.code)) { <em>Canaux par défaut.</em> }
-          </p>
-          <div class="actions">
-            @if (canauxModifies(p.code)) {
-              <button type="button" class="btn-petit" [disabled]="enCours === 'canaux-' + p.code" (click)="enregistrerCanaux(p.code)">Enregistrer les canaux</button>
-            }
-            @if (!parDefaut(p.code)) {
-              <button type="button" class="lien" (click)="remettreParDefaut(p.code)">Revenir aux canaux par défaut</button>
-            }
-          </div>
+          <span class="compte">{{ nbChoisis(p.code) }} canal(aux) choisi(s)</span>
+        </header>
 
-          <h3>Passerelles {{ moyens.region.nom }}</h3>
+        <div class="table-defile">
+          <table class="canaux">
+            <thead>
+              <tr><th scope="col">Diffuser</th><th scope="col">Canal</th><th scope="col">Passerelles, dans l'ordre</th><th scope="col"><span class="sr-only">Actions</span></th></tr>
+            </thead>
+            <tbody>
+              @for (c of moyens.canaux[p.code]; track c.id) {
+                <tr [class.coche]="coches.has(c.id)">
+                  <td><input type="checkbox" [checked]="coches.has(c.id)" (change)="cocher(c, $any($event.target).checked)"
+                             [attr.aria-label]="'Diffuser sur ' + c.nom"></td>
+                  <td>
+                    <span class="nom-canal">{{ c.nom }}</span>
+                    <span class="pastille" [attr.data-origine]="c.origine">{{ origines[c.origine] }}{{ c.departement ? ' ' + c.departement : '' }}</span>
+                    @if (c.prive) { <span class="pastille prive">privé</span> }
+                    @if (c.description) { <div class="aide">{{ c.description }}</div> }
+                    @if (c.installe_sur?.length) { <div class="aide">Installé sur {{ c.installe_sur!.join(', ') }}</div> }
+                  </td>
+                  <td>
+                    <span class="chaine-resume">{{ resumeChaine(c) }}</span>
+                    @if (c.reglage === 'STRUCTURE') { <span class="pastille">votre réglage</span> }
+                    @else if (c.reglage === 'REGION') { <span class="pastille">réglé pour ce canal</span> }
+                    @if (c.chaine?.length) { <div class="aide">{{ c.chaine![0].pourquoi }}</div> }
+                  </td>
+                  <td class="actions-ligne">
+                    <button type="button" class="lien" (click)="ouvrirPasserelles(c)"
+                            [attr.aria-expanded]="passerellesOuvertes === c.id">Passerelles</button>
+                    <button type="button" class="lien" [disabled]="enCours === 'essai'"
+                            (click)="essayer({ canal: c.id })">Essai</button>
+                    @if (c.origine !== 'REGION') {
+                      @if (c.origine === 'STRUCTURE') {
+                        <button type="button" class="lien" (click)="modifierCanal(c)">Modifier</button>
+                      }
+                      <button type="button" class="lien danger" [disabled]="enCours === 'retrait-' + c.id"
+                              (click)="retirerCanal(c)">Retirer</button>
+                    }
+                  </td>
+                </tr>
+                @if (passerellesOuvertes === c.id) {
+                  <tr class="editeur">
+                    <td colspan="4">
+                      <p class="aide">Pour vos alertes sur {{ c.nom }} : vos radios ou celles de la région, dans l'ordre.
+                        Sans réglage, la chaîne de la région s'applique (et les radios où le canal est installé).</p>
+                      <app-chaine-passerelles [choix]="moyens.choix_passerelles[p.code]" [valeur]="c.mes_passerelles ?? []"
+                                              [occupe]="enCours === 'passerelles'"
+                                              libelleEffacer="Revenir au réglage de la région"
+                                              (enregistrer)="enregistrerPasserelles(c, $event)"
+                                              (fermer)="passerellesOuvertes = null"></app-chaine-passerelles>
+                      @if (c.chaine?.length) {
+                        <p class="aide">Aujourd'hui :
+                          @for (r of c.chaine!; track r.id; let dernier = $last) {
+                            <span [title]="r.pourquoi">{{ r.nom }}</span>@if (!dernier) { → }
+                          }
+                        </p>
+                      }
+                    </td>
+                  </tr>
+                }
+              } @empty {
+                <tr><td colspan="4" class="vide">Aucun canal {{ p.nom }} proposé pour la région.</td></tr>
+              }
+            </tbody>
+          </table>
+        </div>
+
+        @if (saisie?.protocole === p.code) {
+          <form class="saisie" (ngSubmit)="enregistrerSaisie()">
+            <label><span>Nom</span>
+              <input name="nom" [(ngModel)]="saisie!.nom" required [attr.maxlength]="p.code === 'MESHTASTIC' ? 11 : 30"></label>
+            <label><span>Clé {{ saisie!.id ? '(vide = inchangée)' : '(vide = canal public)' }}</span>
+              <input name="cle" [(ngModel)]="saisie!.cle" autocomplete="off" spellcheck="false" class="mono"></label>
+            <label class="large"><span>Description</span>
+              <input name="description" [(ngModel)]="saisie!.description" maxlength="200"></label>
+            <p class="aide large">{{ p.aide }}</p>
+            <div class="actions">
+              <button type="submit" class="btn-petit" [disabled]="enCours === 'saisie' || !saisie!.nom.trim()">
+                {{ saisie!.id ? 'Enregistrer' : 'Ajouter le canal' }}</button>
+              <button type="button" class="lien" (click)="saisie = null">Annuler</button>
+            </div>
+          </form>
+        } @else {
+          <div class="actions">
+            <button type="button" class="lien" (click)="nouveauCanal(p.code)">+ Ajouter un canal {{ p.nom }}</button>
+            <button type="button" class="lien" [disabled]="enCours === 'essai' || !nbChoisis(p.code)"
+                    (click)="essayer({ protocole: p.code })">Essai sur les canaux choisis</button>
+          </div>
+        }
+
+        <details class="region">
+          <summary>Chaîne de la région {{ moyens.region.nom }} ({{ moyens.passerelles[p.code].length }})</summary>
           <ol class="passerelles">
             @for (g of moyens.passerelles[p.code]; track g.id) {
               <li>
@@ -69,22 +141,41 @@
           @if (moyens.mes_radios[p.code].length) {
             <div class="ajout">
               <select [(ngModel)]="ajout[p.code]" [attr.aria-label]="'Ajouter une radio ' + p.nom + ' en secours'">
-                <option value="">Ajouter une de nos radios en secours…</option>
+                <option value="">Ajouter une de nos radios en secours de la région…</option>
                 @for (r of moyens.mes_radios[p.code]; track r.id) { <option [value]="r.id">{{ r.nom }}</option> }
               </select>
               <button type="button" class="btn-petit" [disabled]="!ajout[p.code] || enCours === 'ajout-' + p.code"
                       (click)="ajouterPasserelle(p.code)">Ajouter</button>
             </div>
           }
-        </article>
-      }
-    </div>
+        </details>
+      </article>
+    }
+
+    @if (choixModifie() || moyens.canaux_choisis) {
+      <div class="actions barre-choix">
+        @if (choixModifie()) {
+          <button type="button" class="btn-primaire" [disabled]="enCours === 'choix'" (click)="enregistrerChoix()">Enregistrer les canaux choisis</button>
+        }
+        @if (moyens.canaux_choisis) {
+          <button type="button" class="lien" [disabled]="enCours === 'choix'" (click)="revenirAuxCanauxProposes()">Revenir aux canaux proposés par défaut</button>
+        }
+      </div>
+    }
+
+    @if (moyens.canaux_retires.length) {
+      <p class="aide">Canaux de vos radios masqués :
+        @for (c of moyens.canaux_retires; track c.id) {
+          {{ c.nom }} <button type="button" class="lien" (click)="remettreCanal(c)">remettre</button>
+        }
+      </p>
+    }
 
     <div class="apercu">
       <h3>Aperçu du message</h3>
       <pre>{{ moyens.apercu }}</pre>
       <button type="button" class="btn-secondaire" [disabled]="enCours === 'essai' || (!moyens.meshcore && !moyens.meshtastic)"
-              (click)="essayer()">Envoyer un essai</button>
+              (click)="essayer()">Envoyer un essai sur tous les canaux choisis</button>
       @if (!moyens.meshcore && !moyens.meshtastic) {
         <span class="aide">Cochez MeshCore ou Meshtastic pour essayer.</span>
       }

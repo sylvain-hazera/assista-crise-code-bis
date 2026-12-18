@@ -49,10 +49,41 @@ export interface PasserelleAlerte {
   secours: boolean;
   a_nous: boolean;
 }
+/** Une passerelle radio, et la raison de sa place dans la chaîne d'un canal. */
+export interface RadioAlerte {
+  id: string;
+  nom: string;
+  etat: string;
+  institution: string;
+  origine?: 'STRUCTURE' | 'CANAL' | 'INSTALLE' | 'REGION' | 'REPLI';
+  pourquoi?: string;
+}
+/** Un canal d'alerte : du catalogue de la région, propre à la structure, ou repris de ses radios. */
+export interface CanalAlerte {
+  id: string;
+  protocole: ProtocoleRadio;
+  nom: string;
+  description: string;
+  departement: string;
+  origine: 'REGION' | 'STRUCTURE' | 'RADIO';
+  prive: boolean;
+  par_defaut: boolean;
+  repli: boolean;
+  actif: boolean;
+  choisi?: boolean;
+  reglage?: 'STRUCTURE' | 'REGION' | null;
+  mes_passerelles?: string[];
+  installe_sur?: string[];
+  chaine?: RadioAlerte[];
+  /** Catalogue (administrateur). */
+  passerelles?: RadioAlerte[];
+  structures?: number;
+}
 export interface DiffusionAlerteRadio {
   id: string;
   protocole: ProtocoleRadio;
   canal: string;
+  canal_id?: string | null;
   statut: 'EN_COURS' | 'ENTENDUE' | 'NON_CONFIRMEE';
   essai: boolean;
   texte: string;
@@ -66,13 +97,38 @@ export interface MoyensAlerte {
   meshcore: boolean;
   meshtastic: boolean;
   niveau: 'EXCEPTIONNEL' | 'TOUT';
-  canaux: Record<ProtocoleRadio, string[]>;
-  canaux_par_defaut: Record<ProtocoleRadio, string[]>;
+  departement?: string;
+  canaux_choisis: boolean;
+  canaux: Record<ProtocoleRadio, CanalAlerte[]>;
+  canaux_retires: CanalAlerte[];
   passerelles: Record<ProtocoleRadio, PasserelleAlerte[]>;
   repli: Record<ProtocoleRadio, string[]>;
-  mes_radios: Record<ProtocoleRadio, { id: string; nom: string }[]>;
+  mes_radios: Record<ProtocoleRadio, RadioAlerte[]>;
+  choix_passerelles: Record<ProtocoleRadio, RadioAlerte[]>;
   apercu: string;
   diffusions: DiffusionAlerteRadio[];
+}
+/** Le catalogue d'une région (page administrateur « Canaux d'alerte radio »). */
+export interface CatalogueCanauxAlerte {
+  region: { code: string; nom: string };
+  regions: { code: string; nom: string }[];
+  departements: { code: string; nom: string }[];
+  canaux: Record<ProtocoleRadio, CanalAlerte[]>;
+  chaine: Record<ProtocoleRadio, PasserelleAlerte[]>;
+  candidates: Record<ProtocoleRadio, RadioAlerte[]>;
+}
+export interface CanalAlerteSaisi {
+  id?: string;
+  region?: string;
+  protocole?: ProtocoleRadio;
+  nom?: string;
+  /** Hexadécimal ou base64 ; vide = canal public. Jamais relue. */
+  cle?: string;
+  departement?: string;
+  description?: string;
+  par_defaut?: boolean;
+  repli?: boolean;
+  actif?: boolean;
 }
 
 /** Ce que chacun reçoit des alertes automatiques, canal par canal. */
@@ -205,14 +261,52 @@ export class AlertesAutomatiquesService {
     return this.http.get<MoyensAlerte>(`${this.api}/moyens/`, { params: new HttpParams().set('institution', institution) });
   }
 
+  /** `canaux` : les identifiants choisis ; `null` = revenir aux canaux proposés par défaut. */
   reglerMoyens(institution: string, reglage: Partial<{ meshcore: boolean; meshtastic: boolean; niveau: string;
-    canaux_meshcore: string[]; canaux_meshtastic: string[] }>): Observable<MoyensAlerte> {
+    canaux: string[] | null }>): Observable<MoyensAlerte> {
     return this.http.post<MoyensAlerte>(`${this.api}/moyens/`, { institution, ...reglage });
   }
 
-  essaiRadio(institution: string, protocole?: ProtocoleRadio): Observable<MoyensAlerte & { diffusions: DiffusionAlerteRadio[] }> {
-    return this.http.post<MoyensAlerte & { diffusions: DiffusionAlerteRadio[] }>(`${this.api}/moyens/essai/`,
-      { institution, protocole });
+  essaiRadio(institution: string, essai: { protocole?: ProtocoleRadio; canal?: string; passerelle?: string } = {}):
+      Observable<MoyensAlerte & { essai: DiffusionAlerteRadio[] }> {
+    return this.http.post<MoyensAlerte & { essai: DiffusionAlerteRadio[] }>(`${this.api}/moyens/essai/`,
+      { institution, ...essai });
+  }
+
+  /** Un canal propre à la structure : créé (sans id) ou modifié. */
+  enregistrerCanal(institution: string, canal: CanalAlerteSaisi): Observable<MoyensAlerte> {
+    return this.http.post<MoyensAlerte>(`${this.api}/moyens/canal/`, { institution, ...canal });
+  }
+
+  retirerCanal(institution: string, id: string, remettre = false): Observable<MoyensAlerte> {
+    let params = new HttpParams().set('institution', institution).set('id', id);
+    if (remettre) { params = params.set('remettre', '1'); }
+    return this.http.delete<MoyensAlerte>(`${this.api}/moyens/canal/`, { params });
+  }
+
+  /** Les passerelles d'un canal pour les alertes de la structure ; [] = réglage de la région. */
+  passerellesDuCanal(institution: string, canal: string, passerelles: string[]): Observable<MoyensAlerte> {
+    return this.http.post<MoyensAlerte>(`${this.api}/moyens/canal/passerelles/`, { institution, canal, passerelles });
+  }
+
+  catalogue(region: string): Observable<CatalogueCanauxAlerte> {
+    return this.http.get<CatalogueCanauxAlerte>(`${environment.apiUrl}/canaux-alerte-radio/`,
+      { params: new HttpParams().set('region', region) });
+  }
+
+  enregistrerCanalCatalogue(canal: CanalAlerteSaisi): Observable<CatalogueCanauxAlerte> {
+    return this.http.post<CatalogueCanauxAlerte>(`${environment.apiUrl}/canaux-alerte-radio/`, canal);
+  }
+
+  supprimerCanalCatalogue(id: string): Observable<CatalogueCanauxAlerte> {
+    return this.http.delete<CatalogueCanauxAlerte>(`${environment.apiUrl}/canaux-alerte-radio/`,
+      { params: new HttpParams().set('id', id) });
+  }
+
+  /** Les passerelles d'un canal du catalogue, ou (sans canal) la chaîne de la région. */
+  passerellesCatalogue(reglage: { region?: string; protocole?: ProtocoleRadio; canal?: string; passerelles: string[] }):
+      Observable<CatalogueCanauxAlerte> {
+    return this.http.post<CatalogueCanauxAlerte>(`${environment.apiUrl}/canaux-alerte-radio/passerelles/`, reglage);
   }
 
   ajouterPasserelle(institution: string, protocole: ProtocoleRadio, compagnon: string): Observable<MoyensAlerte> {

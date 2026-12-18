@@ -149,6 +149,7 @@ export const ADMIN_ROUTES: Routes = [
   { path: 'couverture-radio', loadComponent: () => import('./couverture-radio/couverture-radio.component').then(m => m.CouvertureRadioComponent), canActivate: [radioGuard] },
   // Un satellite est une machine, pas un poste radio : il heberge aussi la synchronisation et
   // les sauvegardes. Garde institutionnelle, comme avant.
+  { path: 'canaux-alerte-radio', loadComponent: () => import('./canaux-alerte-radio/canaux-alerte-radio.component').then(m => m.CanauxAlerteRadioComponent), canActivate: [adminPlateformeGuard] },
   { path: 'satellites', loadComponent: () => import('./satellites/satellites.component').then(m => m.SatellitesComponent), canActivate: [institutionnelOuBureauGuard] },
 
   // ── Administration ──

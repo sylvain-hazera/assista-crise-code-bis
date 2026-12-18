@@ -1,0 +1,126 @@
+<section class="page" aria-labelledby="titre-canaux-alerte">
+  <header class="entete">
+    <div>
+      <h1 id="titre-canaux-alerte">Canaux d'alerte radio</h1>
+      <p class="aide">
+        Les canaux MeshCore et Meshtastic où partent les alertes automatiques, région par région, et les passerelles
+        qui les émettent, dans l'ordre. Les structures choisissent leurs canaux dans ce catalogue (avec ceux de leurs
+        propres radios) et peuvent remplacer les passerelles pour leurs alertes.
+      </p>
+    </div>
+    <label class="choix-region">
+      <span>Région</span>
+      <select [ngModel]="region" (ngModelChange)="changerRegion($event)" aria-label="Région">
+        @for (r of catalogue?.regions ?? []; track r.code) { <option [value]="r.code">{{ r.nom }}</option> }
+      </select>
+    </label>
+  </header>
+
+  @if (erreur) { <p class="bandeau erreur" role="alert">{{ erreur }}</p> }
+  @if (message) { <p class="bandeau succes" role="status">{{ message }}</p> }
+
+  @if (!catalogue) {
+    <p class="etat">Chargement…</p>
+  } @else {
+    @for (p of protocoles; track p.code) {
+      <article class="protocole" [attr.data-protocole]="p.code">
+        <h2>{{ p.nom }} — {{ catalogue.region.nom }}</h2>
+
+        <div class="table-defile">
+          <table class="canaux">
+            <thead>
+              <tr>
+                <th scope="col">Canal</th><th scope="col">Département</th>
+                <th scope="col" title="Coché d'office pour les structures concernées">Par défaut</th>
+                <th scope="col" title="Si ses passerelles ne l'ont pas fait entendre, essayer celles de la région">Repli</th>
+                <th scope="col">Actif</th><th scope="col">Passerelles du canal</th><th scope="col">Choisi par</th>
+                <th scope="col"><span class="sr-only">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (c of catalogue.canaux[p.code]; track c.id) {
+                <tr [class.inactif]="!c.actif">
+                  <td>
+                    <span class="nom-canal">{{ c.nom }}</span>
+                    @if (c.prive) { <span class="pastille prive">privé</span> }
+                    @if (c.description) { <div class="aide">{{ c.description }}</div> }
+                  </td>
+                  <td>{{ c.departement ? nomDepartement(c.departement) + ' (' + c.departement + ')' : 'toute la région' }}</td>
+                  <td><input type="checkbox" [checked]="c.par_defaut" [disabled]="enCours === 'ligne-' + c.id"
+                             (change)="basculer(c, 'par_defaut', $any($event.target).checked)" [attr.aria-label]="c.nom + ' par défaut'"></td>
+                  <td><input type="checkbox" [checked]="c.repli" [disabled]="enCours === 'ligne-' + c.id"
+                             (change)="basculer(c, 'repli', $any($event.target).checked)" [attr.aria-label]="c.nom + ' : repli sur la région'"></td>
+                  <td><input type="checkbox" [checked]="c.actif" [disabled]="enCours === 'ligne-' + c.id"
+                             (change)="basculer(c, 'actif', $any($event.target).checked)" [attr.aria-label]="c.nom + ' actif'"></td>
+                  <td>{{ resume(c) || 'chaîne de la région' }}</td>
+                  <td class="nombre">{{ c.structures || '—' }}</td>
+                  <td class="actions-ligne">
+                    <button type="button" class="lien" (click)="basculerOuvert(c.id)" [attr.aria-expanded]="ouvert === c.id">Passerelles</button>
+                    <button type="button" class="lien" (click)="modifier(c)">Modifier</button>
+                    <button type="button" class="lien danger" [disabled]="enCours === 'ligne-' + c.id" (click)="supprimer(c)">Supprimer</button>
+                  </td>
+                </tr>
+                @if (ouvert === c.id) {
+                  <tr class="editeur"><td colspan="8">
+                    <app-chaine-passerelles [choix]="catalogue.candidates[p.code]" [valeur]="idsPasserelles(c)"
+                                            [occupe]="enCours === 'passerelles'"
+                                            vide="Aucune : le canal part par la chaîne de la région."
+                                            libelleEffacer="Utiliser la chaîne de la région"
+                                            (enregistrer)="passerellesDuCanal(c, $event)" (fermer)="ouvert = null"></app-chaine-passerelles>
+                  </td></tr>
+                }
+              } @empty {
+                <tr><td colspan="8" class="vide">Aucun canal {{ p.nom }} pour cette région.</td></tr>
+              }
+            </tbody>
+          </table>
+        </div>
+
+        @if (saisie?.protocole === p.code) {
+          <form class="saisie" (ngSubmit)="enregistrer()">
+            <label><span>Nom</span>
+              <input name="nom" [(ngModel)]="saisie!.nom" required [attr.maxlength]="p.code === 'MESHTASTIC' ? 11 : 30"></label>
+            <label><span>Clé {{ saisie!.id ? '(vide = inchangée)' : '(vide = canal public)' }}</span>
+              <input name="cle" [(ngModel)]="saisie!.cle" autocomplete="off" spellcheck="false" class="mono"></label>
+            <label><span>Département</span>
+              <select name="departement" [(ngModel)]="saisie!.departement">
+                <option value="">Toute la région</option>
+                @for (d of catalogue.departements; track d.code) { <option [value]="d.code">{{ d.nom }} ({{ d.code }})</option> }
+              </select></label>
+            <label class="large"><span>Description</span>
+              <input name="description" [(ngModel)]="saisie!.description" maxlength="200"></label>
+            <label class="case"><input type="checkbox" name="par_defaut" [(ngModel)]="saisie!.par_defaut"> Proposé par défaut</label>
+            <label class="case"><input type="checkbox" name="repli" [(ngModel)]="saisie!.repli"> Repli sur la chaîne de la région</label>
+            <p class="aide large">{{ p.aide }}</p>
+            <div class="actions large">
+              <button type="submit" class="btn-petit" [disabled]="enCours === 'saisie' || !saisie!.nom?.trim()">
+                {{ saisie!.id ? 'Enregistrer' : 'Ajouter le canal' }}</button>
+              <button type="button" class="lien" (click)="saisie = null">Annuler</button>
+            </div>
+          </form>
+        } @else {
+          <button type="button" class="lien" (click)="nouveau(p.code)">+ Ajouter un canal {{ p.nom }}</button>
+        }
+
+        <div class="chaine-region">
+          <h3>Chaîne de la région</h3>
+          <p class="aide">Pour les canaux sans passerelles propres, et en repli : la première émet, la suivante réémet
+            si personne ne l'a entendue dans la minute. Les radios ajoutées en secours par une structure y figurent.</p>
+          <ol class="resume">
+            @for (g of catalogue.chaine[p.code]; track g.id) {
+              <li>{{ g.nom }} <span class="etat-radio" [attr.data-etat]="g.etat">{{ g.etat === 'CONNECTE' ? 'connectée' : 'hors ligne' }}</span>
+                @if (g.secours) { <span class="pastille">secours</span> }</li>
+            } @empty { <li class="vide">Aucune passerelle.</li> }
+          </ol>
+          @if (ouvert === 'chaine-' + p.code) {
+            <app-chaine-passerelles [choix]="catalogue.candidates[p.code]" [valeur]="idsChaine(p.code)"
+                                    [occupe]="enCours === 'passerelles'" vide="Aucune passerelle."
+                                    (enregistrer)="chaineRegion(p.code, $event)" (fermer)="ouvert = null"></app-chaine-passerelles>
+          } @else {
+            <button type="button" class="lien" (click)="basculerOuvert('chaine-' + p.code)">Modifier la chaîne</button>
+          }
+        </div>
+      </article>
+    }
+  }
+</section>

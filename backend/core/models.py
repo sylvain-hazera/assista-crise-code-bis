@@ -4158,13 +4158,14 @@ class PreferencesAlertes(models.Model):
 
 class MoyensAlerteRadio(EnvironmentScopedModel):
     """Diffusion des alertes d'une structure sur les canaux radio de sa région et de son
-    département (18/12/2026, core/alertes_radio.py). Canaux vides = ceux par défaut."""
+    département (18/12/2026, core/alertes_radio.py). Tant que `canaux_choisis` est faux, ce sont
+    les canaux proposés par défaut du catalogue (CanalAlerte.par_defaut)."""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     institution = models.OneToOneField("Institution", on_delete=models.CASCADE, related_name="moyens_alerte_radio")
     meshcore = models.BooleanField(default=False)
     meshtastic = models.BooleanField(default=False)
-    canaux_meshcore = models.JSONField(default=list, blank=True)
-    canaux_meshtastic = models.JSONField(default=list, blank=True)
+    canaux_choisis = models.BooleanField(default=False)
+    canaux = models.ManyToManyField("CanalAlerte", blank=True, related_name="+")
     #: EXCEPTIONNEL (par défaut) ou TOUT.
     niveau = models.CharField(max_length=12, default="EXCEPTIONNEL")
     modifie_le = models.DateTimeField(auto_now=True)
@@ -4172,6 +4173,51 @@ class MoyensAlerteRadio(EnvironmentScopedModel):
 
 
 PROTOCOLES_RADIO = [("MESHCORE", "MeshCore"), ("MESHTASTIC", "Meshtastic")]
+
+
+class CanalAlerte(EnvironmentScopedModel):
+    """Un canal radio où partent les alertes (18/12/2026, seconde demande de Sylvain : « mapper un
+    canal à une ou plusieurs passerelles, modifier les canaux, en ajouter, en enlever »).
+
+    Sans `institution` : le catalogue de la région, réglé par l'administrateur (page « Canaux
+    d'alerte radio »). Avec : un canal propre à une structure. `cle_hex` vide = canal public :
+    MeshCore `#nom` (clé dérivée du nom), Meshtastic clé par défaut (AQ==). Ses passerelles :
+    PasserelleAlerte.canal ; `repli` : si aucune ne l'a fait entendre, celles de la région."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    protocole = models.CharField(max_length=10, choices=PROTOCOLES_RADIO)
+    nom = models.CharField(max_length=40)
+    region_code = models.CharField(max_length=3, blank=True, default="")
+    departement_code = models.CharField(max_length=3, blank=True, default="")
+    institution = models.ForeignKey("Institution", on_delete=models.CASCADE, null=True, blank=True,
+                                    related_name="canaux_alerte")
+    #: Clé d'un canal privé saisi à la main (chiffrée, jamais renvoyée par l'API).
+    cle_hex = EncryptedTextField(max_length=64, null=True, blank=True)
+    #: Canal repris d'une radio de la structure (seconde précision de Sylvain, 18/12/2026 : « le
+    #: catalogue se nourrit des canaux mis sur les passerelles de l'institution + les canaux
+    #: généralistes ») : la clé reste celle du canal de la radio.
+    canal_meshcore = models.ForeignKey("CanalMeshCore", on_delete=models.CASCADE, null=True, blank=True,
+                                       related_name="+")
+    canal_meshtastic = models.ForeignKey("CanalMeshtastic", on_delete=models.CASCADE, null=True, blank=True,
+                                         related_name="+")
+    description = models.CharField(max_length=200, blank=True, default="")
+    par_defaut = models.BooleanField(default=False)
+    repli = models.BooleanField(default=True)
+    actif = models.BooleanField(default=True)
+    date_creation = models.DateTimeField(auto_now_add=True)
+    modifie_le = models.DateTimeField(auto_now=True)
+    modifie_par = models.ForeignKey("User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+
+    class Meta:
+        ordering = ["protocole", "departement_code", "nom"]
+        constraints = [
+            models.UniqueConstraint(fields=["environment", "protocole", "region_code", "nom"],
+                                    condition=models.Q(institution__isnull=True), name="uq_canal_alerte_region"),
+            models.UniqueConstraint(fields=["environment", "protocole", "institution", "nom"],
+                                    condition=models.Q(institution__isnull=False), name="uq_canal_alerte_structure"),
+        ]
+
+    def __str__(self):
+        return f"{self.get_protocole_display()} {self.nom}"
 
 
 class PasserelleAlerte(EnvironmentScopedModel):
@@ -4188,6 +4234,12 @@ class PasserelleAlerte(EnvironmentScopedModel):
     ordre = models.PositiveSmallIntegerField(default=0)
     actif = models.BooleanField(default=True)
     ajoutee_par = models.ForeignKey("Institution", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    #: Passerelle d'un canal précis (sinon : toute la région).
+    canal = models.ForeignKey("CanalAlerte", on_delete=models.CASCADE, null=True, blank=True,
+                              related_name="passerelles")
+    #: Réglage propre à une structure : pour ses alertes, remplace celui de l'administrateur.
+    institution = models.ForeignKey("Institution", on_delete=models.CASCADE, null=True, blank=True,
+                                    related_name="passerelles_alerte")
     date_creation = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -4211,6 +4263,8 @@ class DiffusionAlerteRadio(EnvironmentScopedModel):
     texte = models.TextField()
     alerte = models.ForeignKey("AlerteNaturelle", on_delete=models.SET_NULL, null=True, blank=True,
                                related_name="diffusions_radio")
+    canal_alerte = models.ForeignKey("CanalAlerte", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    institution = models.ForeignKey("Institution", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
     passerelles = models.JSONField(default=list, blank=True)
     messages = models.JSONField(default=list, blank=True)
     statut = models.CharField(max_length=14, default=EN_COURS)
