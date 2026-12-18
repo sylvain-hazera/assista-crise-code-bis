@@ -33,8 +33,20 @@ def _institution(request, institution_id, ecriture=False):
 
 
 def _mes_institutions(request):
-    """Les collectivités où l'appelant est membre actif (contact principal d'abord), puis la sienne."""
+    """Les collectivités où l'appelant est membre actif (contact principal d'abord), puis la sienne.
+
+    Un administrateur placé dans une institution (sélecteur) : celle-là d'abord, puis ses filles
+    (18/12/2026 : placé dans l'Ordre de Malte 42, la page ouvrait sa propre structure et
+    répondait 403)."""
     from .models import ContactInstitution
+    from .perimetre_admin import admin_voit_tout, est_administrateur, institution_regardee, institutions_descendantes
+
+    if est_administrateur(request) and not admin_voit_tout(request):
+        regardee = institution_regardee(request)
+        if regardee is not None:
+            filles = (Institution.objects.filter(pk__in=institutions_descendantes({regardee.id}) - {regardee.id})
+                      .order_by("nom"))
+            return [regardee, *filles]
 
     contacts = (ContactInstitution.objects.filter(utilisateur=request.user, actif=True)
                 .select_related("institution").order_by("-contact_principal"))

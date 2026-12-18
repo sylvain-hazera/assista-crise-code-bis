@@ -179,3 +179,23 @@ class TestApi:
         assert reponse.status_code in (403, 404)
         malte.refresh_from_db()
         assert malte.alertes_departements_voisins is False
+
+
+def test_l_administrateur_place_dans_l_association_la_regle(create_user, malte, mairie):
+    """18/12/2026 : placé dans l'Ordre de Malte 42, l'administrateur voyait sa propre structure
+    et prenait un 403 ; il règle maintenant celle qu'il regarde."""
+    admin = create_user(username="admin-alertes@test.fr", email="admin-alertes@test.fr", type="ADMIN")
+    admin.institution = mairie
+    admin.save()
+    client = APIClient()
+    client.force_authenticate(admin)
+    regard = {"HTTP_X_PERIMETRE": str(malte.id)}
+    matrice = client.get(URL, **regard)
+    assert matrice.status_code == 200, matrice.content
+    assert matrice.json()["institution"]["id"] == str(malte.id)
+    assert [c["id"] for c in matrice.json()["choix"]] == [str(malte.id)]
+    assert client.post(URL + "options/", {"voisins": True}, format="json", **regard).status_code == 200
+    assert client.post(URL + "toutes/", {"actif": True}, format="json", **regard).status_code == 200
+    assert RegleAlerte.objects.filter(institution=malte, actif=True).count() > 1
+    malte.refresh_from_db()
+    assert malte.alertes_departements_voisins is True
