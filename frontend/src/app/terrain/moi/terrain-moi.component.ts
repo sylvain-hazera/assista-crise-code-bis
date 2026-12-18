@@ -8,10 +8,12 @@ import { HorsLigneService } from '../hors-ligne.service';
 import { SuiviTerrainService } from '../position/suivi-terrain.service';
 import { DegatsService } from '../degats/degats.service';
 
+import { PreferencesAlertesComponent } from '../../shared/components/common/preferences-alertes/preferences-alertes.component';
+
 /** Mon compte, côté terrain : ma fiche, mes réglages, l'installation, la déconnexion. */
 @Component({
   selector: 'app-terrain-moi',
-  imports: [RouterLink],
+  imports: [RouterLink, PreferencesAlertesComponent],
   template: `
     <h1>{{ prenom() }}</h1>
     <nav class="liste">
@@ -38,6 +40,7 @@ import { DegatsService } from '../degats/degats.service';
         <button type="button" class="secondaire" (click)="suivi.consentir()">Partager ma position en mission</button>
       }
     </section>
+    <app-preferences-alertes></app-preferences-alertes>
     @if (!installable.estInstallee()) {
       <section class="installer">
         <h2>Installer l'application</h2>

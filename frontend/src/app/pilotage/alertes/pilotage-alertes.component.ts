@@ -7,6 +7,8 @@ import { AppNotification } from '../../shared/models/notification.model';
 import { pollWhileVisible } from '../../shared/utils/polling.util';
 import { NotificationsPousseesService } from '../../terrain/notifications-poussees.service';
 
+import { PreferencesAlertesComponent } from '../../shared/components/common/preferences-alertes/preferences-alertes.component';
+
 /**
  * Les alertes du poste de pilotage : les notifications du site (nouvelle demande, dossier,
  * vigilance…), en grand, avec leur fiche. Et, sur l'iPad installé, « Me prévenir sur cet iPad »
@@ -15,7 +17,7 @@ import { NotificationsPousseesService } from '../../terrain/notifications-pousse
  */
 @Component({
   selector: 'app-pilotage-alertes',
-  imports: [DatePipe],
+  imports: [DatePipe, PreferencesAlertesComponent],
   template: `
     <h1>Alertes</h1>
     @switch (poussees.etat()) {
@@ -70,6 +72,7 @@ import { NotificationsPousseesService } from '../../terrain/notifications-pousse
         </li>
       }
     </ul>
+    <app-preferences-alertes></app-preferences-alertes>
   `,
   styles: [`
     h1 { font-size: 1.4rem; margin: 0 0 12px; }

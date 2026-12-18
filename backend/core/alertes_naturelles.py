@@ -1111,11 +1111,17 @@ def _prevenir(regle, alerte, maintenant):
     tempo, cause = quand(alerte), (alerte.tempo or {}).get("cause")
     texte = " ".join(t for t in (f"{tempo}." if tempo else "", f"Déclenchée par : {cause}." if cause else "",
                                  alerte.detail) if t)
-    for personne in personnes:
-        prevenir(personne, alerte.titre, texte, urgent=urgent,
-                 lien=f"/admin/alertes-automatiques?alerte={alerte.id}", institution=regle.institution,
-                 environment=regle.environment)
-    bilan = {"personnes": len(personnes), "courriels": 0, "radio": 0}
+    choix = preferences_de(personnes)
+    notifiees = 0
+    if regle.application:
+        for personne in personnes:
+            if not accepte(choix, personne, "application", alerte.niveau):
+                continue
+            prevenir(personne, alerte.titre, texte, urgent=urgent,
+                     lien=f"/admin/alertes-automatiques?alerte={alerte.id}", institution=regle.institution,
+                     environment=regle.environment)
+            notifiees += 1
+    bilan = {"personnes": len(personnes), "notifications": notifiees, "courriels": 0, "radio": 0, "canaux": 0}
     # Une règle de la zone de démonstration ne sort pas de la démonstration (Sylvain,
     # 16/12/2026, après l'alerte « Rafales à Larrau » de la « Mairie de Tests. » partie par
     # vrai courriel à dix-huit personnes) : la notification, rangée en DEMO, et rien d'autre --
@@ -1125,14 +1131,35 @@ def _prevenir(regle, alerte, maintenant):
         bilan["demo"] = True
         return bilan
     if regle.email:
-        bilan["courriels"] = _courriel(regle, alerte, personnes)
+        bilan["courriels"] = _courriel(regle, alerte, [p for p in personnes
+                                                       if accepte(choix, p, "courriel", alerte.niveau)])
     phenomene = PAR_CODE[regle.phenomene]
     if urgent and regle.radio_si_exceptionnel and phenomene.radio:
         try:
-            bilan["radio"] = _radio(regle, alerte, personnes)
+            bilan["radio"] = _radio(regle, alerte, [p for p in personnes if accepte(choix, p, "radio", alerte.niveau)])
         except Exception:
             logger.exception("Alerte naturelle : radio non déposée (alerte %s).", alerte.id)
+    # Canaux radio de la région et du département (18/12/2026, core/alertes_radio.py).
+    if phenomene.radio:
+        try:
+            from .alertes_radio import diffuser
+            bilan["canaux"] = diffuser(regle, alerte)
+        except Exception:
+            logger.exception("Alerte naturelle : canaux radio non servis (alerte %s).", alerte.id)
     return bilan
+
+
+def preferences_de(personnes):
+    """Les choix de réception des personnes (PreferencesAlertes), par identifiant."""
+    from .models import PreferencesAlertes
+
+    return {p.utilisateur_id: p for p in PreferencesAlertes.objects.filter(utilisateur__in=[x.pk for x in personnes])}
+
+
+def accepte(choix, personne, canal, niveau):
+    """Sans choix enregistré, une personne reçoit tout (18/12/2026)."""
+    preference = choix.get(personne.pk)
+    return preference is None or preference.accepte(canal, niveau)
 
 
 def evaluer(phenomenes=None, maintenant=None, contexte=None):

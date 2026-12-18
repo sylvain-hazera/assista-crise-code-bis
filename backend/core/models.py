@@ -4073,6 +4073,8 @@ class Departement(models.Model):
     code = models.CharField(max_length=3, primary_key=True)
     nom = models.CharField(max_length=80)
     limitrophes = models.ManyToManyField("self", symmetrical=True, blank=True)
+    #: Code INSEE de la région (18/12/2026) : choisit les passerelles radio des alertes.
+    region_code = models.CharField(max_length=3, blank=True, default="")
 
     class Meta:
         ordering = ["code"]
@@ -4100,6 +4102,8 @@ class RegleAlerte(EnvironmentScopedModel):
     phenomene = models.CharField(max_length=30)
     actif = models.BooleanField(default=False)
     seuils = models.JSONField(default=dict, blank=True)
+    #: Modes d'envoi (18/12/2026) : notification (site et application), courriel, radio directe.
+    application = models.BooleanField(default=True)
     email = models.BooleanField(default=True)
     radio_si_exceptionnel = models.BooleanField(default=True)
     silence_nuit = models.BooleanField(default=True)
@@ -4124,6 +4128,99 @@ class RegleAlerte(EnvironmentScopedModel):
 
     def __str__(self):
         return f"{self.phenomene} — {self.institution.nom} ({'active' if self.actif else 'inactive'})"
+
+
+class NiveauReceptionAlerte(models.TextChoices):
+    """Ce qu'une personne veut recevoir d'un canal (18/12/2026)."""
+    TOUT = "TOUT", "Toutes les alertes"
+    EXCEPTIONNEL = "EXCEPTIONNEL", "Les alertes exceptionnelles seulement"
+    RIEN = "RIEN", "Rien"
+
+
+class PreferencesAlertes(models.Model):
+    """Les choix d'une personne pour les alertes automatiques, canal par canal (18/12/2026) :
+    notification (site et applications), courriel, radio. Absente = tout recevoir."""
+    utilisateur = models.OneToOneField("User", on_delete=models.CASCADE, primary_key=True,
+                                       related_name="preferences_alertes")
+    application = models.CharField(max_length=12, choices=NiveauReceptionAlerte.choices,
+                                   default=NiveauReceptionAlerte.TOUT)
+    courriel = models.CharField(max_length=12, choices=NiveauReceptionAlerte.choices,
+                                default=NiveauReceptionAlerte.TOUT)
+    radio = models.CharField(max_length=12, choices=NiveauReceptionAlerte.choices,
+                             default=NiveauReceptionAlerte.TOUT)
+    modifie_le = models.DateTimeField(auto_now=True)
+
+    def accepte(self, canal, niveau):
+        choix = getattr(self, canal)
+        return choix == NiveauReceptionAlerte.TOUT or (choix == NiveauReceptionAlerte.EXCEPTIONNEL
+                                                       and niveau == "EXCEPTIONNEL")
+
+
+class MoyensAlerteRadio(EnvironmentScopedModel):
+    """Diffusion des alertes d'une structure sur les canaux radio de sa région et de son
+    département (18/12/2026, core/alertes_radio.py). Canaux vides = ceux par défaut."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    institution = models.OneToOneField("Institution", on_delete=models.CASCADE, related_name="moyens_alerte_radio")
+    meshcore = models.BooleanField(default=False)
+    meshtastic = models.BooleanField(default=False)
+    canaux_meshcore = models.JSONField(default=list, blank=True)
+    canaux_meshtastic = models.JSONField(default=list, blank=True)
+    #: EXCEPTIONNEL (par défaut) ou TOUT.
+    niveau = models.CharField(max_length=12, default="EXCEPTIONNEL")
+    modifie_le = models.DateTimeField(auto_now=True)
+    modifie_par = models.ForeignKey("User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+
+
+PROTOCOLES_RADIO = [("MESHCORE", "MeshCore"), ("MESHTASTIC", "Meshtastic")]
+
+
+class PasserelleAlerte(EnvironmentScopedModel):
+    """Une passerelle qui émet les alertes radio d'une région, dans l'ordre (18/12/2026). La
+    première émet ; si aucune autre ne l'entend dans la minute, la suivante réémet. Une structure
+    peut y ajouter la sienne en secours (`ajoutee_par`)."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    region_code = models.CharField(max_length=3)
+    protocole = models.CharField(max_length=10, choices=PROTOCOLES_RADIO)
+    compagnon_meshcore = models.ForeignKey("CompagnonMeshCore", on_delete=models.CASCADE, null=True, blank=True,
+                                           related_name="alertes_regionales")
+    compagnon_meshtastic = models.ForeignKey("CompagnonMeshtastic", on_delete=models.CASCADE, null=True, blank=True,
+                                             related_name="alertes_regionales")
+    ordre = models.PositiveSmallIntegerField(default=0)
+    actif = models.BooleanField(default=True)
+    ajoutee_par = models.ForeignKey("Institution", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    date_creation = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["region_code", "protocole", "ordre", "date_creation"]
+
+    @property
+    def compagnon(self):
+        return self.compagnon_meshcore if self.protocole == "MESHCORE" else self.compagnon_meshtastic
+
+
+class DiffusionAlerteRadio(EnvironmentScopedModel):
+    """Une alerte sur un canal radio : un seul message par canal et par événement, quel que soit
+    le nombre de structures alertées (18/12/2026). `passerelles` : celles qui l'ont émise, dans
+    l'ordre ; `messages` : les messages de canal correspondants."""
+    EN_COURS, ENTENDUE, NON_CONFIRMEE = "EN_COURS", "ENTENDUE", "NON_CONFIRMEE"
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    protocole = models.CharField(max_length=10, choices=PROTOCOLES_RADIO)
+    canal = models.CharField(max_length=40)
+    cle = models.CharField(max_length=160)
+    region_code = models.CharField(max_length=3, blank=True, default="")
+    texte = models.TextField()
+    alerte = models.ForeignKey("AlerteNaturelle", on_delete=models.SET_NULL, null=True, blank=True,
+                               related_name="diffusions_radio")
+    passerelles = models.JSONField(default=list, blank=True)
+    messages = models.JSONField(default=list, blank=True)
+    statut = models.CharField(max_length=14, default=EN_COURS)
+    essai = models.BooleanField(default=False)
+    date_creation = models.DateTimeField(auto_now_add=True)
+    entendue_le = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["protocole", "canal", "cle", "environment"],
+                                               name="uq_diffusion_alerte_radio")]
 
 
 class AlerteNaturelle(EnvironmentScopedModel):
@@ -10645,6 +10742,10 @@ class MessageCanalMeshCore(EnvironmentScopedModel):
     )
 
     contact_pubkey_hex = models.CharField(max_length=64, null=True, blank=True)
+
+    #: Radio qui doit émettre ce message (18/12/2026, alertes radio) ; vide = choix habituel.
+    compagnon = models.ForeignKey("CompagnonMeshCore", on_delete=models.SET_NULL, null=True, blank=True,
+                                  related_name="messages_canal_cibles")
 
     contenu = EncryptedTextField()
 

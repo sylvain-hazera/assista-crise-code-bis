@@ -64,7 +64,7 @@ def _par_defaut(request):
 def _regle_en_dict(regle):
     if regle is None:
         return None
-    return {"id": str(regle.id), "actif": regle.actif, "seuils": regle._valeurs(), "email": regle.email,
+    return {"id": str(regle.id), "actif": regle.actif, "seuils": regle._valeurs(), "application": regle.application, "email": regle.email,
             "radio_si_exceptionnel": regle.radio_si_exceptionnel, "silence_nuit": regle.silence_nuit,
             "destinataires": regle.destinataires, "modifie_le": regle.modifie_le}
 
@@ -222,7 +222,7 @@ class RegleAlerteView(APIView):
             regle.seuils = alertes_naturelles.valider_seuils(phenomene, request.data.get("seuils", regle.seuils))
         except (TypeError, ValueError) as erreur:
             raise ValidationError({"seuils": str(erreur)})
-        for champ in ("actif", "email", "radio_si_exceptionnel", "silence_nuit"):
+        for champ in ("actif", "application", "email", "radio_si_exceptionnel", "silence_nuit"):
             if champ in request.data:
                 setattr(regle, champ, bool(request.data[champ]))
         if request.data.get("destinataires") in dict(RegleAlerte.DESTINATAIRES):

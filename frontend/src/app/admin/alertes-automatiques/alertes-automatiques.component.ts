@@ -6,6 +6,7 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import {
   AlerteNaturelle, AlertesAutomatiquesService, MatriceAlertes, PhenomeneAlerte, PorteeAlerte, RegleAlerte,
 } from '../../services/alertes-automatiques.service';
+import { MoyensAlerteComponent } from './moyens-alerte.component';
 import { CarteAlerteComponent } from '../../shared/components/common/carte-alerte/carte-alerte.component';
 
 /** Ce que l'écran édite pour une ligne : la règle enregistrée, ou les valeurs conseillées. */
@@ -15,6 +16,7 @@ interface Ligne {
   alerte: number;
   exceptionnel: number;
   reglages: Record<string, number>;
+  application: boolean;
   email: boolean;
   radio: boolean;
   nuit: boolean;
@@ -28,7 +30,7 @@ interface Ligne {
 @Component({
   selector: 'app-alertes-automatiques',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, CarteAlerteComponent],
+  imports: [CommonModule, FormsModule, RouterLink, CarteAlerteComponent, MoyensAlerteComponent],
   templateUrl: './alertes-automatiques.component.html',
   styleUrl: './alertes-automatiques.component.scss',
 })
@@ -131,7 +133,7 @@ export class AlertesAutomatiquesComponent implements OnInit, OnDestroy {
       for (const nom of Object.keys(p.reglages)) { reglages[nom] = valeurs[nom]; }
       const ligne: Ligne = {
         phenomene: p, actif: regle?.actif ?? false, alerte: valeurs['alerte'], exceptionnel: valeurs['exceptionnel'],
-        reglages, email: regle?.email ?? true, radio: p.radio_possible && (regle?.radio_si_exceptionnel ?? true),
+        reglages, application: regle?.application ?? true, email: regle?.email ?? true, radio: p.radio_possible && (regle?.radio_si_exceptionnel ?? true),
         nuit: regle?.silence_nuit ?? true, modifiee: false, enregistree: !!regle,
       };
       parFamille.set(p.famille, [...(parFamille.get(p.famille) ?? []), ligne]);
@@ -208,7 +210,7 @@ export class AlertesAutomatiquesComponent implements OnInit, OnDestroy {
     this.enCours = ligne.phenomene.code;
     this.erreur = null;
     const regle: Partial<RegleAlerte> = {
-      actif: ligne.actif, email: ligne.email, radio_si_exceptionnel: ligne.radio, silence_nuit: ligne.nuit,
+      actif: ligne.actif, application: ligne.application, email: ligne.email, radio_si_exceptionnel: ligne.radio, silence_nuit: ligne.nuit,
       seuils: { alerte: Number(ligne.alerte), exceptionnel: Number(ligne.exceptionnel), ...ligne.reglages },
     };
     const portee = this.portee;

@@ -1,0 +1,111 @@
+<section class="moyens" aria-labelledby="titre-moyens">
+  <h2 id="titre-moyens">Moyens d'alerte : canaux radio</h2>
+  @if (!moyens) {
+    <p class="etat">Chargement…</p>
+  } @else {
+    <p class="aide">
+      Les alertes de la structure partent aussi sur les canaux radio de
+      {{ moyens.region.nom || 'sa région' }} et de son département, par les passerelles de la région.
+      Un seul message par canal et par événement, même si plusieurs structures sont alertées. Si aucune autre radio
+      ne l'entend dans la minute, la passerelle suivante le réémet.
+    </p>
+
+    @if (erreur) { <p class="bandeau erreur" role="alert">{{ erreur }}</p> }
+    @if (message) { <p class="bandeau succes" role="status">{{ message }}</p> }
+
+    <fieldset class="niveau">
+      <legend>Quelles alertes</legend>
+      <label><input type="radio" name="niveau-radio" value="EXCEPTIONNEL" [checked]="moyens.niveau === 'EXCEPTIONNEL'"
+                    [disabled]="enCours === 'niveau'" (change)="changerNiveau('EXCEPTIONNEL')"> Exceptionnelles seulement</label>
+      <label><input type="radio" name="niveau-radio" value="TOUT" [checked]="moyens.niveau === 'TOUT'"
+                    [disabled]="enCours === 'niveau'" (change)="changerNiveau('TOUT')"> Toutes</label>
+    </fieldset>
+
+    <div class="protocoles">
+      @for (p of protocoles; track p.code) {
+        <article class="protocole" [attr.data-protocole]="p.code" [class.actif]="moyens[p.champ]">
+          <header>
+            <label class="option">
+              <input type="checkbox" [checked]="moyens[p.champ]" [disabled]="enCours === p.champ"
+                     (change)="basculer(p.champ, $any($event.target).checked)">
+              Diffuser sur {{ p.nom }}
+            </label>
+          </header>
+          <label class="champ">
+            <span>Canaux</span>
+            <input type="text" [(ngModel)]="canaux[p.code]" [attr.aria-label]="'Canaux ' + p.nom"
+                   [placeholder]="moyens.canaux_par_defaut[p.code].join(', ')">
+          </label>
+          <p class="aide">{{ p.aide }}
+            @if (parDefaut(p.code)) { <em>Canaux par défaut.</em> }
+          </p>
+          <div class="actions">
+            @if (canauxModifies(p.code)) {
+              <button type="button" class="btn-petit" [disabled]="enCours === 'canaux-' + p.code" (click)="enregistrerCanaux(p.code)">Enregistrer les canaux</button>
+            }
+            @if (!parDefaut(p.code)) {
+              <button type="button" class="lien" (click)="remettreParDefaut(p.code)">Revenir aux canaux par défaut</button>
+            }
+          </div>
+
+          <h3>Passerelles {{ moyens.region.nom }}</h3>
+          <ol class="passerelles">
+            @for (g of moyens.passerelles[p.code]; track g.id) {
+              <li>
+                <span class="nom">{{ g.nom }}</span>
+                <span class="etat-radio" [attr.data-etat]="g.etat">{{ g.etat === 'CONNECTE' ? 'connectée' : (g.etat ? 'hors ligne' : '—') }}</span>
+                @if (g.secours) { <span class="pastille">secours</span> }
+                @if (g.a_nous) {
+                  <button type="button" class="lien" [disabled]="enCours === 'retrait'" (click)="retirerPasserelle(g.id)">Retirer</button>
+                }
+              </li>
+            } @empty {
+              <li class="vide">Aucune passerelle désignée pour la région.</li>
+            }
+          </ol>
+          @if (moyens.repli[p.code].length) {
+            <p class="aide">À défaut : {{ moyens.repli[p.code].join(', ') }}.</p>
+          }
+          @if (moyens.mes_radios[p.code].length) {
+            <div class="ajout">
+              <select [(ngModel)]="ajout[p.code]" [attr.aria-label]="'Ajouter une radio ' + p.nom + ' en secours'">
+                <option value="">Ajouter une de nos radios en secours…</option>
+                @for (r of moyens.mes_radios[p.code]; track r.id) { <option [value]="r.id">{{ r.nom }}</option> }
+              </select>
+              <button type="button" class="btn-petit" [disabled]="!ajout[p.code] || enCours === 'ajout-' + p.code"
+                      (click)="ajouterPasserelle(p.code)">Ajouter</button>
+            </div>
+          }
+        </article>
+      }
+    </div>
+
+    <div class="apercu">
+      <h3>Aperçu du message</h3>
+      <pre>{{ moyens.apercu }}</pre>
+      <button type="button" class="btn-secondaire" [disabled]="enCours === 'essai' || (!moyens.meshcore && !moyens.meshtastic)"
+              (click)="essayer()">Envoyer un essai</button>
+      @if (!moyens.meshcore && !moyens.meshtastic) {
+        <span class="aide">Cochez MeshCore ou Meshtastic pour essayer.</span>
+      }
+    </div>
+
+    @if (moyens.diffusions.length) {
+      <div class="diffusions">
+        <h3>Dernières diffusions de la région</h3>
+        <ul>
+          @for (d of moyens.diffusions; track d.id) {
+            <li [attr.data-statut]="d.statut">
+              <span class="quand">{{ d.date | date:'dd/MM HH:mm' }}</span>
+              <span class="canal">{{ nomProtocole(d.protocole) }} {{ d.canal }}</span>
+              @if (d.essai) { <span class="pastille">essai</span> }
+              <span class="statut">{{ libelleStatut(d) }}</span>
+              <span class="par">par {{ d.passerelles.length ? d.passerelles[d.passerelles.length - 1].nom : '—' }}
+                @if (d.passerelles.length > 1) { (réémise {{ d.passerelles.length - 1 }} fois) }</span>
+            </li>
+          }
+        </ul>
+      </div>
+    }
+  }
+</section>

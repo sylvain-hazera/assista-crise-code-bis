@@ -31,7 +31,7 @@ const matrice = (): MatriceAlertes => ({
     phenomene({ code: 'VIGILANCE_METEO', libelle: 'Vigilance Météo-France', famille: 'Météo', unite: 'couleur',
                 conseille: { alerte: 3, exceptionnel: 4 }, minimum: 2, maximum: 5, reglages: {},
                 echelle: { '2': 'jaune', '3': 'orange', '4': 'rouge', '5': 'violet' },
-                regle: { id: 'r1', actif: true, seuils: { alerte: 3, exceptionnel: 4 }, email: true, radio_si_exceptionnel: true,
+                regle: { id: 'r1', actif: true, seuils: { alerte: 3, exceptionnel: 4 }, application: true, email: true, radio_si_exceptionnel: true,
                          silence_nuit: true, destinataires: 'CONTACTS' } }),
     phenomene({ code: 'RESTRICTIONS_EAU', libelle: "Restrictions d'eau", famille: 'Eau', radio_possible: false, reglages: {},
                 source: { perime: true } }),
@@ -143,7 +143,7 @@ describe('Alertes automatiques (24/11/2026)', () => {
     avecDepartement.options!.departement.actif = true;
     avecDepartement.perimetre_departement = { niveau: 'departement', code: '42', communes: 320, libelle: 'département Loire (42)' };
     avecDepartement.phenomenes[0].regle = { id: 'r9', actif: true, seuils: { alerte: 3, exceptionnel: 4, rayon_km: 20 },
-      email: true, radio_si_exceptionnel: true, silence_nuit: true, destinataires: 'CONTACTS' };
+      application: true, email: true, radio_si_exceptionnel: true, silence_nuit: true, destinataires: 'CONTACTS' };
     requete.flush(avecDepartement);
     fixture.detectChanges();
     // Ouvert sur l'onglet du département : la ligne Séisme y est encore inactive, aux valeurs conseillées.

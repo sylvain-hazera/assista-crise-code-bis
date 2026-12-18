@@ -39,6 +39,9 @@ from .views_pcs import (
     AbonnementAlerteView, AlertesPopulationView, CollectivitesAlerteView, DicrimView, EnjeuxExposesView, GeorisquesView, RapportGeorisquesView, ZonagesOfficielsView,
     CoucheCartoView, CouchesCartoView, ImportQuartiersView, CarroyageSecoursView, RecevoirRapportView, DocumentPCSView, KitPapierPCCView, DossierPCSView, AstreintePCSViewSet, ExercicePCSViewSet, FichesConseilView, FonctionPCSViewSet, MoyenAlertePCSViewSet, PieceJointePCSViewSet, RevisionPCSView,
 )
+from .views_alertes_radio import (
+    EssaiAlerteRadioView, MesPreferencesAlertesView, MoyensAlerteView, PasserelleSecoursView,
+)
 from .views_alertes_naturelles import (  # noqa: E402
     AlerteNaturelleView, AlertesAutomatiquesView, CriseDepuisAlerteView, DisponibilitesDepuisAlerteView,
     RegleAlerteView, ToutesReglesAlerteView, OptionsAlertesView, AlertesHistoriqueView, AlertesSurLaCarteView,
@@ -579,6 +582,10 @@ urlpatterns = [
     path('alertes-automatiques/regle/', RegleAlerteView.as_view(), name='alertes-automatiques-regle'),
     path('alertes-automatiques/options/', OptionsAlertesView.as_view(), name='alertes-automatiques-options'),
     path('alertes-automatiques/toutes/', ToutesReglesAlerteView.as_view(), name='alertes-automatiques-toutes'),
+    path('alertes-automatiques/moyens/', MoyensAlerteView.as_view(), name='alertes-automatiques-moyens'),
+    path('alertes-automatiques/moyens/essai/', EssaiAlerteRadioView.as_view(), name='alertes-automatiques-essai-radio'),
+    path('alertes-automatiques/moyens/passerelle/', PasserelleSecoursView.as_view(), name='alertes-automatiques-passerelle'),
+    path('mes-preferences-alertes/', MesPreferencesAlertesView.as_view(), name='mes-preferences-alertes'),
     path('alertes-automatiques/historique/', AlertesHistoriqueView.as_view(), name='alertes-automatiques-historique'),
     path('alertes-automatiques/carte/', AlertesSurLaCarteView.as_view(), name='alertes-automatiques-carte'),
     path('alertes-automatiques/<uuid:alerte_id>/', AlerteNaturelleView.as_view(), name='alerte-naturelle'),

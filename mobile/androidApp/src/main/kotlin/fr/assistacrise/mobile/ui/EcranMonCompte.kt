@@ -44,6 +44,7 @@ import fr.assistacrise.mobile.Ecran
 import fr.assistacrise.mobile.ModeleApplication
 import fr.assistacrise.mobile.Photographe
 import fr.assistacrise.mobile.domaine.Compte
+import fr.assistacrise.mobile.domaine.PreferencesAlertes
 import fr.assistacrise.mobile.domaine.Profil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -64,6 +65,7 @@ fun EcranMonCompte(modele: ModeleApplication, compte: Compte) {
             Identite(modele, compte)
             Connexion(modele, compte)
             AlertesDeLaCommune(modele)
+            AlertesAutomatiques(modele)
             Documents(modele)
         }
     }
@@ -155,6 +157,33 @@ private fun AlertesDeLaCommune(modele: ModeleApplication) {
         Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(collectivite.nom, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f).padding(top = 12.dp))
             TextButton(onClick = { modele.sAbonnerAuxAlertes(collectivite.id) { recherche = "" } }) { Text("M'abonner") }
+        }
+    }
+}
+
+/** Ce que je reçois des alertes automatiques, canal par canal (18/12/2026), comme sur le site. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AlertesAutomatiques(modele: ModeleApplication) {
+    LaunchedEffect(Unit) { modele.chargerPreferencesAlertes() }
+    Section("Alertes automatiques : ce que je reçois")
+    Text(
+        "Orages, séismes, crues… envoyées par votre structure. Choisissez pour chaque moyen : toutes, " +
+            "les exceptionnelles seulement, ou aucune.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    modele.erreurPreferencesAlertes?.let { Text(it, color = Refus, style = MaterialTheme.typography.bodyMedium) }
+    val choix = modele.preferencesAlertes ?: return
+    PreferencesAlertes.CANAUX.forEach { (canal, libelle) ->
+        Text(libelle, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 10.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PreferencesAlertes.NIVEAUX.forEach { (niveau, nom) ->
+                FilterChip(
+                    selected = choix.niveau(canal) == niveau,
+                    onClick = { if (!modele.horsLigne) modele.reglerPreferenceAlertes(canal, niveau) },
+                    label = { Text(nom) },
+                )
+            }
         }
     }
 }

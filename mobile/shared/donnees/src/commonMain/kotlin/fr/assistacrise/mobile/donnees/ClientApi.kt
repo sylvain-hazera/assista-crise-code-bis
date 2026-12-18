@@ -1,6 +1,7 @@
 package fr.assistacrise.mobile.donnees
 
 import fr.assistacrise.mobile.domaine.AbonnementAlerte
+import fr.assistacrise.mobile.domaine.PreferencesAlertes
 import fr.assistacrise.mobile.domaine.Collectivite
 import fr.assistacrise.mobile.domaine.Champs
 import fr.assistacrise.mobile.domaine.Commentaire
@@ -1049,6 +1050,19 @@ class ClientApi(
 
     suspend fun seDesabonnerDesAlertes(idCollectivite: String): Reponse<Unit> =
         authentifie(HttpMethod.Delete, "alertes-population/abonnement/?institution=$idCollectivite").sansValeur()
+
+    // ── Alertes automatiques : ce que je reçois, canal par canal (18/12/2026). ──
+
+    suspend fun mesPreferencesAlertes(): Reponse<PreferencesAlertes> =
+        authentifie(HttpMethod.Get, "mes-preferences-alertes/").transformer {
+            json.decodeFromJsonElement(PreferencesAlertes.serializer(), it)
+        }
+
+    /** `canal` : application, courriel ou radio ; `niveau` : TOUT, EXCEPTIONNEL ou RIEN. */
+    suspend fun reglerPreferenceAlertes(canal: String, niveau: String): Reponse<PreferencesAlertes> =
+        authentifie(HttpMethod.Post, "mes-preferences-alertes/", buildJsonObject { put(canal, niveau) }).transformer {
+            json.decodeFromJsonElement(PreferencesAlertes.serializer(), it)
+        }
 
     /** Dit au serveur où en sont ces notifications. Lire la liste, seul, n'accuse rien. */
     suspend fun accuser(etape: Etape, ids: Collection<String>): Reponse<Unit> =

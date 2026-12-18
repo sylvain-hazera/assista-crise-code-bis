@@ -1,5 +1,6 @@
 package fr.assistacrise.mobile
 
+import fr.assistacrise.mobile.domaine.PreferencesAlertes
 import fr.assistacrise.mobile.domaine.TypeMessageTerrain
 import fr.assistacrise.mobile.domaine.Constat
 import fr.assistacrise.mobile.donnees.DepotDegats
@@ -2221,6 +2222,30 @@ class ModeleApplication(private val app: Application) : ViewModel() {
                 is Reponse.Ok -> chargerAbonnementsAlerte()
                 is Reponse.Refus -> erreurAbonnement = r.message
                 is Reponse.Injoignable -> erreurAbonnement = "Pas de réseau : vous êtes toujours abonné."
+            }
+        }
+    }
+
+    // ── Alertes automatiques : ce que je reçois (18/12/2026) ───────────────────────────────
+    var preferencesAlertes by mutableStateOf<PreferencesAlertes?>(null); private set
+    var erreurPreferencesAlertes by mutableStateOf<String?>(null); private set
+
+    fun chargerPreferencesAlertes() {
+        viewModelScope.launch {
+            when (val r = app.api.mesPreferencesAlertes()) {
+                is Reponse.Ok -> { preferencesAlertes = r.valeur; erreurPreferencesAlertes = null }
+                is Reponse.Refus -> erreurPreferencesAlertes = r.message
+                is Reponse.Injoignable -> erreurPreferencesAlertes = "Pas de réseau : vos choix ne peuvent pas être lus pour l'instant."
+            }
+        }
+    }
+
+    fun reglerPreferenceAlertes(canal: String, niveau: String) {
+        viewModelScope.launch {
+            when (val r = app.api.reglerPreferenceAlertes(canal, niveau)) {
+                is Reponse.Ok -> { preferencesAlertes = r.valeur; erreurPreferencesAlertes = null }
+                is Reponse.Refus -> erreurPreferencesAlertes = r.message
+                is Reponse.Injoignable -> erreurPreferencesAlertes = "Pas de réseau : votre choix n'est pas enregistré."
             }
         }
     }

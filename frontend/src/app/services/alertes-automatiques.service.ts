@@ -8,6 +8,8 @@ export interface RegleAlerte {
   id: string;
   actif: boolean;
   seuils: Record<string, number>;
+  /** Modes d'envoi (18/12/2026) : notification (site et applications), courriel, radio directe. */
+  application: boolean;
   email: boolean;
   radio_si_exceptionnel: boolean;
   silence_nuit: boolean;
@@ -35,6 +37,52 @@ export interface PhenomeneAlerte {
 }
 
 export type PorteeAlerte = 'SECTEUR' | 'DEPARTEMENT';
+
+/** Moyens d'alerte radio d'une structure (18/12/2026, backend/core/alertes_radio.py). */
+export type ProtocoleRadio = 'MESHCORE' | 'MESHTASTIC';
+export interface PasserelleAlerte {
+  id: string;
+  compagnon: string | null;
+  nom: string;
+  etat: string | null;
+  ordre: number;
+  secours: boolean;
+  a_nous: boolean;
+}
+export interface DiffusionAlerteRadio {
+  id: string;
+  protocole: ProtocoleRadio;
+  canal: string;
+  statut: 'EN_COURS' | 'ENTENDUE' | 'NON_CONFIRMEE';
+  essai: boolean;
+  texte: string;
+  passerelles: { id: string; nom: string; le: string }[];
+  date: string;
+  entendue_le: string | null;
+}
+export interface MoyensAlerte {
+  institution: string;
+  region: { code: string; nom: string };
+  meshcore: boolean;
+  meshtastic: boolean;
+  niveau: 'EXCEPTIONNEL' | 'TOUT';
+  canaux: Record<ProtocoleRadio, string[]>;
+  canaux_par_defaut: Record<ProtocoleRadio, string[]>;
+  passerelles: Record<ProtocoleRadio, PasserelleAlerte[]>;
+  repli: Record<ProtocoleRadio, string[]>;
+  mes_radios: Record<ProtocoleRadio, { id: string; nom: string }[]>;
+  apercu: string;
+  diffusions: DiffusionAlerteRadio[];
+}
+
+/** Ce que chacun reçoit des alertes automatiques, canal par canal. */
+export type NiveauReception = 'TOUT' | 'EXCEPTIONNEL' | 'RIEN';
+export interface PreferencesAlertes {
+  application: NiveauReception;
+  courriel: NiveauReception;
+  radio: NiveauReception;
+  choix?: { valeur: NiveauReception; libelle: string }[];
+}
 
 export interface AlerteNaturelle {
   id: string;
@@ -153,6 +201,37 @@ export class AlertesAutomatiquesService {
   }
 
   /** Les alertes récentes des collectivités de l'appelant, avec leur carte (grande carte). */
+  moyens(institution: string): Observable<MoyensAlerte> {
+    return this.http.get<MoyensAlerte>(`${this.api}/moyens/`, { params: new HttpParams().set('institution', institution) });
+  }
+
+  reglerMoyens(institution: string, reglage: Partial<{ meshcore: boolean; meshtastic: boolean; niveau: string;
+    canaux_meshcore: string[]; canaux_meshtastic: string[] }>): Observable<MoyensAlerte> {
+    return this.http.post<MoyensAlerte>(`${this.api}/moyens/`, { institution, ...reglage });
+  }
+
+  essaiRadio(institution: string, protocole?: ProtocoleRadio): Observable<MoyensAlerte & { diffusions: DiffusionAlerteRadio[] }> {
+    return this.http.post<MoyensAlerte & { diffusions: DiffusionAlerteRadio[] }>(`${this.api}/moyens/essai/`,
+      { institution, protocole });
+  }
+
+  ajouterPasserelle(institution: string, protocole: ProtocoleRadio, compagnon: string): Observable<MoyensAlerte> {
+    return this.http.post<MoyensAlerte>(`${this.api}/moyens/passerelle/`, { institution, protocole, compagnon });
+  }
+
+  retirerPasserelle(institution: string, id: string): Observable<MoyensAlerte> {
+    return this.http.delete<MoyensAlerte>(`${this.api}/moyens/passerelle/`,
+      { params: new HttpParams().set('institution', institution).set('id', id) });
+  }
+
+  mesPreferences(): Observable<PreferencesAlertes> {
+    return this.http.get<PreferencesAlertes>(`${environment.apiUrl}/mes-preferences-alertes/`);
+  }
+
+  reglerMesPreferences(choix: Partial<PreferencesAlertes>): Observable<PreferencesAlertes> {
+    return this.http.post<PreferencesAlertes>(`${environment.apiUrl}/mes-preferences-alertes/`, choix);
+  }
+
   surLaCarte(heures = 12): Observable<{ heures: number; alertes: AlerteNaturelle[] }> {
     return this.http.get<{ heures: number; alertes: AlerteNaturelle[] }>(`${this.api}/carte/`, { params: { heures } });
   }

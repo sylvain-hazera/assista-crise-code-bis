@@ -2,7 +2,7 @@ from django.contrib import admin
 
 from django.contrib.gis.admin import GISModelAdmin
 from .models import (
-    Departement,
+    Departement, DiffusionAlerteRadio, PasserelleAlerte,
     User, Crisis, Request, Offer, Information,
     RequestType, OfferType, InformationType,
     InstitutionType,
@@ -124,6 +124,24 @@ class ContactMeshCoreAdmin(GISModelAdmin):
 @admin.register(Departement)
 class DepartementAdmin(admin.ModelAdmin):
     """Table des départements limitrophes (18/12/2026) : se corrige ici, symétriquement."""
-    list_display = ("code", "nom")
+    list_display = ("code", "nom", "region_code")
+    list_filter = ("region_code",)
     search_fields = ("code", "nom")
     filter_horizontal = ("limitrophes",)
+
+
+@admin.register(PasserelleAlerte)
+class PasserelleAlerteAdmin(admin.ModelAdmin):
+    """Passerelles des alertes radio par région, dans l'ordre (18/12/2026, core/alertes_radio.py)."""
+    list_display = ("region_code", "protocole", "compagnon_meshcore", "compagnon_meshtastic", "ordre", "actif",
+                    "ajoutee_par", "environment")
+    list_filter = ("region_code", "protocole", "actif", "environment")
+    list_editable = ("ordre", "actif")
+    raw_id_fields = ("ajoutee_par",)
+
+
+@admin.register(DiffusionAlerteRadio)
+class DiffusionAlerteRadioAdmin(admin.ModelAdmin):
+    list_display = ("date_creation", "protocole", "canal", "statut", "essai", "region_code")
+    list_filter = ("protocole", "statut", "essai", "region_code")
+    readonly_fields = [f.name for f in DiffusionAlerteRadio._meta.fields]

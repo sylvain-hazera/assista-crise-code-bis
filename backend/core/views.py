@@ -23296,16 +23296,20 @@ def _messages_bruts_meshcore(queryset, compagnon_id, canal_id=None):
     moi = next((c for c in compagnons if str(c.id) == str(compagnon_id)), None)
     if moi is None or moi.brut_refuse:
         return []
+    # Un message désigné pour une radio (alertes radio, 18/12/2026) part en brut par elle si le
+    # canal n'a pas d'emplacement sur elle ; les autres suivent la règle habituelle.
     qs = queryset.filter(
         direction=DirectionMessageMesh.SORTANT, statut=StatutMessageMesh.EN_ATTENTE,
         date_creation__gte=timezone.now() - FRAICHEUR_EMISSION_BRUTE,
-    ).exclude(canal__provisions__compagnon__actif=True).exclude(
-        canal__nom="Public").select_related('canal__institution', 'expediteur')
+    ).filter(
+        (Q(compagnon__isnull=True) & ~Q(canal__provisions__compagnon__actif=True))
+        | (Q(compagnon_id=moi.id) & ~Q(canal__provisions__compagnon_id=moi.id))
+    ).exclude(canal__nom="Public").select_related('canal__institution', 'expediteur').distinct()
     if canal_id:
         qs = qs.filter(canal_id=canal_id)
     sortie = []
     for m in qs:
-        emetteur = _emetteur_brut(m.canal, compagnons)
+        emetteur = moi if m.compagnon_id == moi.id else _emetteur_brut(m.canal, compagnons)
         if emetteur is None or emetteur.id != moi.id:
             continue
         cle = _cle_canal_meshcore(m.canal)
@@ -24007,13 +24011,16 @@ class MessageCanalMeshCoreViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelV
         qs = self.get_queryset().filter(
             direction=DirectionMessageMesh.SORTANT, statut=StatutMessageMesh.EN_ATTENTE,
             canal__provisions__compagnon_id=compagnon_id,
-        ).select_related('canal__institution').prefetch_related('canal__provisions__compagnon').distinct()
+        ).filter(Q(compagnon__isnull=True) | Q(compagnon_id=compagnon_id)).select_related(
+            'canal__institution').prefetch_related('canal__provisions__compagnon').distinct()
         if canal_id:
             qs = qs.filter(canal_id=canal_id)
 
         resultat = []
         for m in qs:
-            provision = _provision_designee(m.canal)
+            # Message désigné pour cette radio (alertes radio, 18/12/2026) : son emplacement à elle.
+            provision = (next((p for p in m.canal.provisions.all() if str(p.compagnon_id) == str(compagnon_id)), None)
+                         if m.compagnon_id else _provision_designee(m.canal))
             if provision is None or str(provision.compagnon_id) != str(compagnon_id):
                 continue
             prefixe = _prefixe_expediteur_mesh_sortant(m.expediteur, m.canal.institution)

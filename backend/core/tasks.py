@@ -363,3 +363,12 @@ def diffuser_activation_pcs_task(crise_id, commune_id, evenement, detail, cle, a
     """Pré-alerte, activation ou suivi d'un PCS : prévient les partenaires abonnés (core/diffusion_pcs.py)."""
     from .diffusion_pcs import diffuser
     return diffuser(crise_id, commune_id, evenement, detail, cle, auteur_id)
+
+
+@shared_task(acks_late=True, time_limit=120, soft_time_limit=100)
+def verifier_diffusion_alerte_radio_task(diffusion_id):
+    """Une minute après l'émission d'une alerte sur un canal radio : entendue, ou réémise par la
+    passerelle suivante (core/alertes_radio.py, 18/12/2026)."""
+    from .alertes_radio import verifier
+
+    return verifier(diffusion_id)

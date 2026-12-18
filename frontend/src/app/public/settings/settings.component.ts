@@ -40,10 +40,13 @@ import { TelephonePipe } from '../../shared/pipes/telephone.pipe';
 import { AbonnementAlertesComponent } from '../../shared/components/common/abonnement-alertes/abonnement-alertes.component';
 import { MesAnimauxComponent } from '../mes-animaux/mes-animaux.component';
 
+import { PreferencesAlertesComponent } from '../../shared/components/common/preferences-alertes/preferences-alertes.component';
+
 @Component({
   selector: 'app-settings',
   standalone: true,
   imports: [TelephonePipe, CommonModule, ReactiveFormsModule, FormsModule, RouterLink, AbonnementAlertesComponent,
+    PreferencesAlertesComponent,
             MesJustificatifsComponent, MesAnimauxComponent],
   templateUrl: './settings.component.html',
   styleUrls: ['./settings.component.scss']
