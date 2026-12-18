@@ -19,6 +19,13 @@ def test_seules_les_fiches_actives_reelles_et_joignables_ont_un_pont():
     assert sorted(sv.fiches_a_servir(FICHES, {"TCP", "SERIE"})) == ["b", "s", "x"]
 
 
+def test_une_fiche_tenue_par_un_satellite_vivant_n_a_pas_de_pont_central():
+    """18/12/2026 : SH3 est tenue par le satellite de BURDIGALA ; s'il se tait, le central la reprend."""
+    sh3 = {**FICHES[1], "satellite": "sat-1", "satellite_actif": True}
+    assert sorted(sv.fiches_a_servir([FICHES[0], sh3], {"TCP"})) == ["b"]
+    assert sorted(sv.fiches_a_servir([FICHES[0], {**sh3, "satellite_actif": False}], {"TCP"})) == ["b", "s"]
+
+
 def test_chaque_pont_recoit_son_identite_et_rien_d_un_autre(tmp_path):
     base = {"DJANGO_API_URL": "http://backend:8000/api", "COMPAGNON_ID": "ancien", "MESHCORE_TCP_HOST": "10.255.255.42",
             "OBSERVATEUR_MQTT_HOTE": "autre", "PONTS_INTERVALLE": "60"}

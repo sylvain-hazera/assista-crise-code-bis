@@ -9903,6 +9903,21 @@ class CompagnonMeshCore(EnvironmentScopedModel):
     #: messages de canal repassent par un emplacement installé (03/12/2026, core/emission_meshcore.py).
     brut_refuse = models.BooleanField(default=False)
 
+    #: Tenue par un satellite (18/12/2026) : un nœud TCP n'accepte qu'un client. Le satellite du
+    #: site s'y connecte ; le central (meshcore-bridge/superviseur.py) s'abstient tant que ce
+    #: satellite donne signe de vie, et la reprend s'il se tait (SATELLITE_MUET_APRES).
+    satellite = models.ForeignKey("Satellite", on_delete=models.SET_NULL, null=True, blank=True,
+                                  related_name="compagnons_meshcore_tenus")
+
+    SATELLITE_MUET_APRES = datetime.timedelta(minutes=5)
+
+    @staticmethod
+    def tenue_par_un_satellite_vivant(compagnon, maintenant=None):
+        satellite = compagnon.satellite if compagnon.satellite_id else None
+        if satellite is None or satellite.statut_enrolement != "APPROUVE" or satellite.dernier_contact is None:
+            return False
+        return (maintenant or timezone.now()) - satellite.dernier_contact <= CompagnonMeshCore.SATELLITE_MUET_APRES
+
     date_creation = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):

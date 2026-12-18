@@ -76,6 +76,33 @@ apparaît **« Actif »** environ une minute plus tard.
 > lancer d'abord `docker compose --profile full build backend frontend` pour voir si la
 > construction passe, et ajouter du swap si elle échoue par manque de mémoire.
 
+### Machine sans systemd, git ni python3 : NAS QNAP, Synology (18/12/2026)
+
+Seul Docker est requis. L'installeur tourne dans l'image des outils (`Dockerfile.agent`), et
+**l'agent de mise à jour pilotée par le central est installé dès la première installation**,
+dans le conteneur `assista-satellite-agent` (hors du projet compose, relancé avec la machine) :
+
+```bash
+cd /share/CACHEDEV1_DATA          # un volume de données du NAS
+docker run --rm -v "$PWD:$PWD" -w "$PWD" alpine/git clone https://github.com/sylvain-hazera/assista-crise-code-bis.git
+sh assista-crise-code-bis/satellite/installer-nas.sh installer <JETON>
+```
+
+Les autres commandes passent de la même façon : `sh .../installer-nas.sh demarrer`, `etat`, etc.
+Sur une machine Linux ordinaire sans systemd, `installer.sh` installe le même conteneur.
+
+### Nœud MeshCore joint par le réseau (18/12/2026)
+
+Le satellite peut tenir un nœud MeshCore en TCP (SH3 pour BURDIGALA) plutôt qu'une radio USB :
+
+```bash
+./installer.sh relier-noeud-tcp <identifiant de la passerelle> <hôte> [port]
+```
+
+Côté central, rattacher la passerelle au satellite (champ « satellite » de la fiche) : un nœud
+TCP n'accepte qu'un client, et le central cesse de s'y connecter tant que le satellite donne
+signe de vie. S'il se tait plus de cinq minutes, le central la reprend (secours), puis la rend.
+
 ### Ancien parcours (installations commencées avant le 20/10/2026)
 
 `./installer.sh enroler <jeton> <nom> <gw|full>`, validation (identifiants affichés une seule

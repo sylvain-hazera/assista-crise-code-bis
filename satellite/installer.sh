@@ -341,7 +341,10 @@ ports_publies() {
     #
     # Conséquence à connaître : un noeud Meshtastic deja configure pour 1883 devra etre
     # reconfigure sur le port publie. La valeur retenue est affichee et ecrite dans .env.
-    for cle_defaut_service in BACKEND_PORT:8010:backend WEB_PORT:80:frontend MQTT_PORT:1883:mosquitto; do
+    # MESHCORE_PROXY_PORT ajouté le 18/12/2026 : sur le NAS de BURDIGALA, le 5050 local est tenu
+    # par un service QNAP (cc3-fastcgi) ; le proxy MeshCore, en réseau hôte, ne pouvait l'avoir.
+    for cle_defaut_service in BACKEND_PORT:8010:backend WEB_PORT:80:frontend MQTT_PORT:1883:mosquitto \
+                              MESHCORE_PROXY_PORT:5050:meshcore-proxy; do
         IFS=: read -r cle defaut service <<< "$cle_defaut_service"
         actuel="$(valeur_env "$cle")"; actuel="${actuel:-$defaut}"
         if port_occupe "$actuel" && [ -z "$(cd "$REPERTOIRE_SCRIPT" && docker compose ps -q "$service" 2>/dev/null)" ]; then
@@ -543,8 +546,8 @@ installer_agent_maj() {
     # N'échoue JAMAIS l'installation : sans agent, le satellite fonctionne, il se met
     # seulement à jour à la main.
     garder_cle_signature
-    if ! command -v systemctl >/dev/null 2>&1 || [ ! -d /run/systemd/system ]; then
-        log "systemd absent : pas de mise à jour à distance sur cette machine (mise à jour : $0 mettre-a-jour)."
+    if [ "${ASSISTA_AGENT_CONTENEUR:-}" = 1 ] || ! command -v systemctl >/dev/null 2>&1 || [ ! -d /run/systemd/system ]; then
+        installer_agent_conteneur
         return 0
     fi
     local utilisateur dossier_unites service minuteur
@@ -597,6 +600,39 @@ WantedBy=timers.target"
     else
         log "  Agent NON installé (droits insuffisants). Le satellite fonctionne ; pour le"
         log "  mettre à jour à distance, relancer sur place : $0 demarrer"
+    fi
+}
+
+installer_agent_conteneur() {
+    # Sans systemd (NAS QNAP/Synology, installer-nas.sh ; 18/12/2026, satellite de BURDIGALA) :
+    # l'agent tourne en boucle dans le conteneur `assista-satellite-agent`, HORS du projet compose
+    # (une mise à jour remplace les conteneurs du projet, jamais celui-ci), relancé avec la
+    # machine (--restart unless-stopped). Le dépôt et le socket Docker y sont montés au même
+    # chemin que sur la machine. Idempotent ; n'échoue jamais l'installation.
+    if [ "${ASSISTA_AGENT_EN_SERVICE:-}" = 1 ]; then
+        return 0   # appelé par l'agent lui-même pendant une mise à jour : il ne se remplace pas
+    fi
+    local depot image actuelle
+    depot="$(cd "$REPERTOIRE_SCRIPT/.." && pwd)"
+    log "Agent de mise à jour à distance (conteneur, machine sans systemd)..."
+    if ! docker build -q -f "$REPERTOIRE_SCRIPT/Dockerfile.agent" -t assista-satellite-agent "$REPERTOIRE_SCRIPT" >/dev/null 2>&1; then
+        log "  Agent NON installé (image non construite). Le satellite fonctionne ; mise à jour sur place : $0 mettre-a-jour"
+        return 0
+    fi
+    image="$(docker image inspect -f '{{.Id}}' assista-satellite-agent 2>/dev/null)"
+    actuelle="$(docker inspect -f '{{.Image}} {{.State.Running}}' assista-satellite-agent 2>/dev/null || true)"
+    if [ "$actuelle" = "$image true" ]; then
+        return 0
+    fi
+    docker rm -f assista-satellite-agent >/dev/null 2>&1 || true
+    if docker run -d --name assista-satellite-agent --restart unless-stopped --network host \
+        -v "$depot:$depot" -v /var/run/docker.sock:/var/run/docker.sock -w "$REPERTOIRE_SCRIPT" \
+        -e ASSISTA_AGENT_EN_SERVICE=1 -e ASSISTA_HOTE_NOM="${ASSISTA_HOTE_NOM:-$(hostname)}" \
+        assista-satellite-agent >/dev/null; then
+        log "  Agent en service (conteneur assista-satellite-agent) : ce satellite peut être mis à jour"
+        log "  depuis la page Satellites. Journal : docker logs assista-satellite-agent"
+    else
+        log "  Agent NON installé (conteneur refusé). Le satellite fonctionne ; mise à jour sur place : $0 mettre-a-jour"
     fi
 }
 
@@ -842,6 +878,10 @@ print(json.dumps(r[0]) if r else "")' "$radios" 2>/dev/null || true)"
                -e "s|^MESHCORE_COMPAGNON_ID=.*|MESHCORE_COMPAGNON_ID=$compagnon|" "$FICHIER_ENV"
         rm -f "$REPERTOIRE_SCRIPT/.sans_noeud"
         log "  MeshCore    : $device${compagnon:+ (enregistré au central)}"
+    elif [ "$(valeur_env MESHCORE_CONNEXION_TYPE)" = "TCP" ] && [ -n "$(valeur_env MESHCORE_TCP_HOST)" ]; then
+        # Nœud joint par le réseau (relier-noeud-tcp) : aucune radio USB à chercher, on le garde.
+        rm -f "$REPERTOIRE_SCRIPT/.sans_noeud"
+        log "  MeshCore    : nœud réseau $(valeur_env MESHCORE_TCP_HOST):$(valeur_env MESHCORE_TCP_PORT) conservé"
     elif [ "$(valeur_env MESHCORE_CONNEXION_TYPE)" = "SERIE" ] && [ -e "$(valeur_env MESHCORE_SERIE_DEVICE)" ]; then
         # Non reconnue au sondage mais déjà configurée et présente : on garde la configuration
         # plutôt que de couper une radio qui fonctionnait.
@@ -895,7 +935,7 @@ phase_installer() {
     else
         [ -n "$jeton" ] || erreur "Usage : $0 installer <JETON>  (jeton et commande complète : page Satellites du central)"
         local central_url="${CENTRAL_URL:-https://assista-crise.fr}"
-        nom="${nom:-$(hostname)}"
+        nom="${nom:-${ASSISTA_HOTE_NOM:-$(hostname)}}"
         log "Enrôlement de « $nom » auprès de $central_url..."
         local reponse code corps
         reponse="$(curl -sS -w '\n%{http_code}' -X POST "${central_url%/}/api/satellites/enroler/" \
@@ -1001,6 +1041,25 @@ EOF
     log "Satellites du central d'ici une minute. Radio branchée plus tard : $0 connecter-noeud"
 }
 
+phase_relier_noeud_tcp() {
+    # relier-noeud-tcp <compagnon_id> <hôte> [port] (18/12/2026) : le satellite tient un nœud
+    # MeshCore joint par le réseau (SH3 pour BURDIGALA) au lieu d'une radio branchée en USB.
+    # Sans question. Le device série pointe sur /dev/null : docker compose refuse un service dont
+    # le device n'existe pas, et un NAS n'a pas de /dev/ttyUSB0. Côté central, rattacher la fiche
+    # au satellite (champ « satellite » de la passerelle) pour que le central s'en écarte.
+    local compagnon="${1:-}" hote="${2:-}" port="${3:-5000}"
+    [ -n "$compagnon" ] && [ -n "$hote" ] || erreur "Usage : $0 relier-noeud-tcp <identifiant de la passerelle> <hôte> [port]"
+    [ -f "$FICHIER_ENV" ] || erreur "$FICHIER_ENV introuvable — installez d'abord : $0 installer <JETON>"
+    fixer_env MESHCORE_CONNEXION_TYPE TCP
+    fixer_env MESHCORE_TCP_HOST "$hote"
+    fixer_env MESHCORE_TCP_PORT "$port"
+    fixer_env MESHCORE_SERIE_DEVICE /dev/null
+    fixer_env MESHCORE_COMPAGNON_ID "$compagnon"
+    rm -f "$REPERTOIRE_SCRIPT/.sans_noeud"
+    log "Nœud MeshCore relié en TCP : $hote:$port (passerelle $compagnon)."
+    phase_demarrer
+}
+
 phase_connecter_noeud() {
     # Radio branchée après l'installation : même détection automatique que `installer`
     # (MeshCore et/ou Meshtastic), puis recréation des seuls services radio concernés.
@@ -1057,6 +1116,11 @@ case "${1:-}" in
         verifier_prerequis
         phase_connecter_noeud
         ;;
+    relier-noeud-tcp)
+        verifier_prerequis
+        shift
+        phase_relier_noeud_tcp "$@"
+        ;;
     acces-web)
         afficher_acces_web
         ;;
@@ -1073,6 +1137,7 @@ case "${1:-}" in
         echo "  $0 installer            # reprendre une installation interrompue"
         echo "  $0 reinitialiser        # repartir de zéro : autre profil ou autre collectivité (puis installer <JETON>)"
         echo "  $0 connecter-noeud      # radio branchée après l'installation"
+        echo "  $0 relier-noeud-tcp <passerelle> <hôte> [port]  # nœud MeshCore joint par le réseau"
         echo "  $0 demarrer             # redémarrer sans récupérer le code"
         echo "  $0 acces-web            # URL de l'application et compte admin local (profil full)"
         echo "  $0 etat                 # état du satellite : IP, URL, central, version, mises à jour"

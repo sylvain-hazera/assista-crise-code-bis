@@ -56,6 +56,10 @@ def fiches_a_servir(fiches, types=None):
             continue
         if type_cx == "TCP" and not f.get("tcp_host"):
             continue
+        # Tenue par un satellite vivant (18/12/2026) : un nœud TCP n'accepte qu'un client, c'est
+        # le satellite du site qui s'y connecte. S'il se tait, le central la reprend.
+        if f.get("satellite") and f.get("satellite_actif"):
+            continue
         voulues[str(f["id"])] = f
     return voulues
 

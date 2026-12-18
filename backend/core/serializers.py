@@ -4410,6 +4410,13 @@ class CompagnonMeshCoreSerializer(serializers.ModelSerializer):
     institution_nom = serializers.CharField(source='institution.nom', read_only=True, default=None)
     latitude = serializers.SerializerMethodField()
     longitude = serializers.SerializerMethodField()
+    #: Le satellite qui la tient est vivant (18/12/2026) : le central ne s'y connecte pas.
+    satellite_actif = serializers.SerializerMethodField()
+    satellite_nom = serializers.CharField(source='satellite.nom', read_only=True, default=None)
+
+    def get_satellite_actif(self, obj):
+        from .models import CompagnonMeshCore as _C
+        return _C.tenue_par_un_satellite_vivant(obj)
 
     class Meta:
         model = CompagnonMeshCore
