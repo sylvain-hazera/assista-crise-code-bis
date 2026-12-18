@@ -53,7 +53,7 @@ class EchecBrevo(Exception):
 
 
 def envoyer_email_brevo(cle_api, expediteur_email, expediteur_nom, sujet, message,
-                        destinataires, reply_to=None):
+                        destinataires, reply_to=None, pieces_jointes=None):
     """Envoie un email texte et renvoie le `messageId` de Brevo.
 
     Lève `EchecBrevo` sur tout refus, panne réseau ou réponse inattendue. L'appelant décide quoi
@@ -82,6 +82,11 @@ def envoyer_email_brevo(cle_api, expediteur_email, expediteur_nom, sujet, messag
     }
     if reply_to:
         charge["replyTo"] = {"email": reply_to}
+    if pieces_jointes:
+        # [(nom, octets, type)] : Brevo les prend en base64, à côté du texte (18/12/2026).
+        import base64
+        charge["attachment"] = [{"name": nom, "content": base64.b64encode(octets).decode("ascii")}
+                                for nom, octets, _type in pieces_jointes]
 
     try:
         reponse = requests.post(

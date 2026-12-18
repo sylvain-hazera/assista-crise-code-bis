@@ -56,15 +56,42 @@
               <span class="alerte-titre">{{ a.titre }}</span>
               <span class="alerte-date">{{ a.emise_le | date:'dd/MM HH:mm' }}</span>
             </button>
-            @if (ouverte?.id === a.id) {
+            @if (ouverte && ouverte.id === a.id) {
               <div class="alerte-fiche">
+                <p class="type">
+                  <span class="pastille" [attr.data-niveau]="a.niveau">{{ a.niveau === 'EXCEPTIONNEL' ? 'Exceptionnel' : 'Alerte' }}</span>
+                  <strong>{{ a.phenomene_libelle }}</strong> · {{ a.famille }} · émise le {{ a.emise_le | date:'dd/MM/yyyy à HH:mm' }}
+                </p>
+                @if (ouverte.quand) {
+                  <p class="quand"><span class="material-icons" aria-hidden="true">schedule</span> {{ ouverte.quand }}</p>
+                }
+                @if (ouverte.cause) { <p class="cause"><strong>Déclenchée par :</strong> {{ ouverte.cause }}</p> }
+                @if (ouverte.pourquoi) { <p class="pourquoi">{{ ouverte.pourquoi }}</p> }
+                @if (ouverte.declencheurs?.length) {
+                  <h3 class="sous-titre">Ce qui a été relevé</h3>
+                  <ul class="declencheurs">
+                    @for (d of ouverte.declencheurs; track $index) { <li>{{ d }}</li> }
+                  </ul>
+                }
                 @if (a.detail) { <p class="detail">{{ a.detail }}</p> }
+                @if (ouverte.carte?.features?.length || (ouverte.latitude !== null && ouverte.longitude !== null)) {
+                  <app-carte-alerte [carte]="ouverte.carte" [latitude]="ouverte.latitude" [longitude]="ouverte.longitude"
+                                    [titre]="ouverte.titre"></app-carte-alerte>
+                  @if (!ouverte.carte?.features?.length) {
+                    <p class="aide">Alerte émise avant le 18/12/2026 ou sans contour : seul son point est connu.</p>
+                  }
+                }
                 <p class="bilan">
                   {{ a.phenomene_libelle }} · prévenus : {{ a.bilan.personnes ?? 0 }} personne(s)
                   @if (a.bilan.courriels) { · {{ a.bilan.courriels }} courriel(s) }
                   @if (a.bilan.radio) { · {{ a.bilan.radio }} message(s) radio direct(s) }
                 </p>
                 <div class="gestes">
+                  @if (ouverte.carte?.features?.length || ouverte.latitude !== null) {
+                    <a class="btn-secondaire" routerLink="/admin/carte" [queryParams]="{ alerte: a.id }">
+                      <span class="material-icons">map</span> Voir sur la grande carte
+                    </a>
+                  }
                   @if (a.crise) {
                     <span class="lien-fait">Crise ouverte : {{ a.crise_nom }}</span>
                   } @else {

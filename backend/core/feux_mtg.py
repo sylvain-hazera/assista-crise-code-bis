@@ -239,7 +239,9 @@ def contexte(feu, cellules, eclairs, potentiel, maintenant):
             orage = {"identifiant": c.identifiant, "distance_km": round(distance, 1),
                      "au_dessus": distance == 0, "intensite_max_mmh": round(c.max_mmh),
                      "eclairs": c.eclairs, "rafale_descendante": bool(c.doppler_divergence),
-                     "rotation": bool(c.doppler_rotation), "grele": bool(c.doppler_grele)}
+                     "rotation": bool(c.doppler_rotation),
+                     # Le verdict, pas la présence de l'examen (18/12/2026, core/alerte_orage.py).
+                     "grele": bool((c.doppler_grele or {}).get("probable"))}
     proches = sum(1 for lat, lon in eclairs if _km(feu["latitude"], feu["longitude"], lat, lon) <= RAYON_ECLAIRS_KM)
     # Une puissance qui s'effondre sous un orage : le nuage cache sans doute le feu.
     courbe = [(datetime.datetime.fromisoformat(c), p) for c, p, _n in feu["courbe"]]

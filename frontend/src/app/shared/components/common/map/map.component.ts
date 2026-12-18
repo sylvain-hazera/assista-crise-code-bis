@@ -3,7 +3,7 @@ import { HttpClient } from '@angular/common/http';
 import { environment } from '../../../../../environments/environment';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { styleCarte } from '../../../utils/carte-style';
 import maplibregl from 'maplibre-gl';
 import * as turf from '@turf/turf';
@@ -32,6 +32,8 @@ import {
   StationCarburant,
   VentPrevu, sensDeCirculation, technologiesCoupees, variationEau, PointEau } from '../../../models/veille.model';
 import * as dessinOrages from './orages-carte';
+import * as dessinAlerte from '../../../utils/alerte-carte';
+import { AlerteNaturelle, AlertesAutomatiquesService } from '../../../../services/alertes-automatiques.service';
 import {
   calquesDuPas, construireFrise, ecartLisible, PasFrise, rangDeLInstant, rangMaintenant,
 } from './frise-temps';
@@ -96,6 +98,9 @@ interface LayerVisibility {
   /** Potentiel d'orage de feu (20/11/2026), nos estimations : une image par heure de l'après-midi,
    * aujourd'hui et demain. */
   potentielOrageFeu: boolean;
+  /** Alertes automatiques de la collectivité depuis 24 h (18/12/2026), avec l'orage tel qu'il
+   * était à l'heure de l'alerte. */
+  alertesAutomatiques: boolean;
   /** Massifs colorés par risque d'avalanche (bulletins de Météo-France). */
   avalanche: boolean;
   /** Arrêtés de circulation des collectivités (DiaLog) : fermetures, poids lourds, alternats. */
@@ -223,6 +228,7 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
     foyersActifs: false,
     feuxSuivis: false,
     potentielOrageFeu: false,
+    alertesAutomatiques: true,
     avalanche: false,
     arretesCirculation: false,
     circulation: false,
@@ -318,6 +324,109 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
       this.loadNoeudsMeshCore();
       this.loadNoeudsMeshtastic();
     }
+    // Alertes automatiques (18/12/2026) : celles des dernières 24 h, et celle qu'on vient ouvrir
+    // (?alerte=…, depuis la fiche de l'alerte ou le lien du courriel).
+    const alerteDemandee = this.route?.snapshot.queryParamMap.get('alerte') ?? null;
+    if (!this.visiteur && this.authService.isLoggedIn()) {
+      this.layerVisibility.alertesAutomatiques = this.isInstitutional || !!alerteDemandee;
+      if (this.layerVisibility.alertesAutomatiques) this.chargerAlertesAutomatiques();
+      if (alerteDemandee) this.ouvrirAlerte(alerteDemandee);
+    } else {
+      this.layerVisibility.alertesAutomatiques = false;
+    }
+  }
+
+  // ── Alertes automatiques (18/12/2026) ───────────────────────────────────────────────────
+
+  private route = inject(ActivatedRoute, { optional: true });
+  private alertesService = inject(AlertesAutomatiquesService);
+  alertesAutomatiques: AlerteNaturelle[] = [];
+  get alertesAutomatiquesVisibles(): boolean { return this.authService.isLoggedIn() && (this.isInstitutional || this.alertesAutomatiques.length > 0); }
+  private alertesAutomatiquesChargees = false;
+  /** Cellule de l'alerte ouverte, à choisir dès que les orages en cours sont lus. */
+  private celluleAChoisir: string | null = null;
+
+  private chargerAlertesAutomatiques(): void {
+    this.alertesAutomatiquesChargees = true;
+    this.alertesService.surLaCarte(24).subscribe({
+      next: (reponse) => {
+        this.alertesAutomatiques = reponse.alertes;
+        this.runWhenMapReady(() => this.poserAlertesAutomatiques());
+      },
+      error: () => { this.alertesAutomatiquesChargees = false; },
+    });
+  }
+
+  /** Toutes les alertes en une source ; chaque objet porte l'alerte (titre, niveau, id). */
+  private poserAlertesAutomatiques(): void {
+    if (!this.map) return;
+    const features: GeoJSON.Feature[] = [];
+    for (const a of this.alertesAutomatiques) {
+      const donnees = dessinAlerte.carteOuPoint(a.carte, a.latitude, a.longitude, a.titre);
+      for (const f of donnees?.features ?? []) {
+        if (f.properties?.['role'] === 'perimetre') continue;
+        features.push({ ...f, properties: { ...f.properties, alerte: a.id, alerte_titre: a.titre, alerte_niveau: a.niveau,
+                                            alerte_heure: a.emise_le, alerte_quand: a.quand ?? '' } });
+      }
+    }
+    const premierTexte = this.map.getStyle().layers?.find(calque => calque.type === 'symbol')?.id;
+    const nouvelle = !this.map.getSource('alertes-auto');
+    dessinAlerte.poser(this.map, 'alertes-auto', { type: 'FeatureCollection', features }, premierTexte);
+    if (nouvelle) {
+      for (const id of ['alertes-auto-contour', 'alertes-auto-lieu', 'alertes-auto-couloir']) {
+        this.map.on('click', id, (e) => this.bulleAlerte(e));
+        this.map.on('mouseenter', id, () => { this.map!.getCanvas().style.cursor = 'pointer'; });
+        this.map.on('mouseleave', id, () => { this.map!.getCanvas().style.cursor = ''; });
+      }
+    }
+    this.appliquerVisibiliteAlertes();
+  }
+
+  private appliquerVisibiliteAlertes(): void {
+    for (const id of dessinAlerte.calques('alertes-auto')) this.applyLayerVisibility(id, this.layerVisibility.alertesAutomatiques);
+  }
+
+  private bulleAlerte(e: maplibregl.MapLayerMouseEvent): void {
+    const p = e.features?.[0]?.properties ?? {};
+    if (!p['alerte']) return;
+    const heure = p['alerte_heure'] ? new Date(p['alerte_heure']).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+    const html = `<strong>${p['alerte_niveau'] === 'EXCEPTIONNEL' ? 'Alerte exceptionnelle' : 'Alerte'} — ${this.echapper(heure)}</strong>`
+      + `<br>${this.echapper(String(p['alerte_titre'] ?? ''))}`
+      + (p['alerte_quand'] ? `<br><em>${this.echapper(String(p['alerte_quand']))}</em>` : '')
+      + '<br><small>L\'orage tel qu\'il était à l\'heure de l\'alerte.</small>'
+      + `<br><a href="/admin/alertes-automatiques?alerte=${encodeURIComponent(String(p['alerte']))}">Ouvrir l'alerte</a>`;
+    new maplibregl.Popup({ maxWidth: '320px' }).setLngLat(e.lngLat).setHTML(html).addTo(this.map!);
+  }
+
+  /** Ouvre une alerte sur la carte : son phénomène allumé, la carte cadrée sur elle, et la
+   * cellule choisie si elle est encore suivie. */
+  private ouvrirAlerte(id: string): void {
+    this.alertesService.alerte(id).subscribe({
+      next: (alerte) => {
+        if (!this.alertesAutomatiques.some(a => a.id === alerte.id)) {
+          this.alertesAutomatiques = [...this.alertesAutomatiques, alerte];
+        }
+        const calques: Partial<Record<string, Partial<LayerVisibility>>> = {
+          ORAGES: { orages: true, oragesEstimations: true, pluieRadar: true },
+          FOUDRE: { eclairs: true }, PLUIE: { pluieRadar: true }, SEISME: { seismes: true },
+          RADIOACTIVITE: { radioactivite: true }, CRUES: { hauteursEau: true, vigilanceCrues: true },
+          MONTEE_EAU: { hauteursEau: true }, SURCOTE: { niveauxMer: true }, FOYERS: { foyersActifs: true },
+          FEU_SUIVI: { feuxSuivis: true }, ORAGE_FEU: { potentielOrageFeu: true }, ZONES_BRULEES: { zonesBrulees: true },
+          AVALANCHE: { avalanche: true }, QUALITE_AIR: { qualiteAir: true }, RAFALES: { rafales: true }, HIVER: { hiver: true },
+        };
+        Object.assign(this.layerVisibility, { alertesAutomatiques: true }, calques[alerte.phenomene] ?? {});
+        this.celluleAChoisir = alerte.carte?.cellule ?? null;
+        this.layersPanelOpen = true;
+        this.runWhenMapReady(() => {
+          this.poserAlertesAutomatiques();
+          const donnees = dessinAlerte.carteOuPoint(alerte.carte, alerte.latitude, alerte.longitude, alerte.titre);
+          const bornes = donnees ? dessinAlerte.emprise(donnees) : null;
+          if (bornes && this.map) this.map.fitBounds(bornes, { padding: 80, maxZoom: 11, duration: 0 });
+          this.onLayerToggle();
+        });
+      },
+      error: () => {},
+    });
   }
 
   /** Ré-applique la visibilité des calques sans recharger, sauf l'annuaire bénévoles et les relais
@@ -384,6 +493,10 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
     this.applyLayerVisibility('points-eau-layer', this.layerVisibility.pointsEau);
     this.applyLayerVisibility('seismes-layer', this.layerVisibility.seismes);
     this.applyLayerVisibility('radioactivite-layer', this.layerVisibility.radioactivite);
+    if (this.layerVisibility.alertesAutomatiques && !this.alertesAutomatiquesChargees && this.authService.isLoggedIn()) {
+      this.chargerAlertesAutomatiques();
+    }
+    this.appliquerVisibiliteAlertes();
     this.basculerPrevisions();
     this.basculerVent();
     this.rafraichirVeille();
@@ -1650,6 +1763,12 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
     this.cellulesOrages = cellules;
     if (this.celluleSelectionnee && !cellules.some(c => c.identifiant === this.celluleSelectionnee)) {
       this.celluleSelectionnee = null;
+    }
+    // L'orage d'une alerte ouverte, s'il est encore suivi : choisi, avec sa trajectoire actuelle.
+    if (this.celluleAChoisir) {
+      const voulue = this.celluleAChoisir;
+      this.celluleAChoisir = null;
+      if (cellules.some(c => c.identifiant === voulue)) this.runWhenMapReady(() => this.choisirCellule(voulue));
     }
     this.runWhenMapReady(() => {
       if (!this.map) return;

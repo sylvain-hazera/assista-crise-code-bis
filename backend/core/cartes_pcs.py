@@ -181,7 +181,7 @@ IGN_WMS = "https://data.geopf.fr/wms-r"
 _DERNIER_FOND = [0.0]
 
 
-def fond_ign(lon_min, lat_min, lon_max, lat_max, largeur_px, hauteur_px):
+def fond_ign(lon_min, lat_min, lon_max, lat_max, largeur_px, hauteur_px, delai=25):
     """Le Plan IGN de cette emprise, en une image (service public de la Géoplateforme, sans clé).
 
     Seule l'emprise de la carte part vers l'IGN — un rectangle autour de la commune —, jamais
@@ -203,7 +203,7 @@ def fond_ign(lon_min, lat_min, lon_max, lat_max, largeur_px, hauteur_px):
         "BBOX": f"{lat_min},{lon_min},{lat_max},{lon_max}",
     })
     try:
-        with urllib.request.urlopen(f"{IGN_WMS}?{parametres}", timeout=25) as reponse:
+        with urllib.request.urlopen(f"{IGN_WMS}?{parametres}", timeout=delai) as reponse:
             if "image" not in (reponse.headers.get("Content-Type") or ""):
                 return None
             return reponse.read()

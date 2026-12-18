@@ -57,7 +57,7 @@ def _regle_en_dict(regle):
             "destinataires": regle.destinataires, "modifie_le": regle.modifie_le}
 
 
-def alerte_en_dict(alerte):
+def alerte_en_dict(alerte, complet=True):
     phenomene = alertes_naturelles.PAR_CODE.get(alerte.phenomene)
     return {
         "id": str(alerte.id), "phenomene": alerte.phenomene, "phenomene_libelle": phenomene.libelle if phenomene else alerte.phenomene,
@@ -69,7 +69,27 @@ def alerte_en_dict(alerte):
         "crise_nom": alerte.crise.name if alerte.crise_id else None,
         "campagne": str(alerte.campagne_id) if alerte.campagne_id else None,
         "type_crise": phenomene.type_crise if phenomene else "AUTRE",
+        # 18/12/2026 : ce qui a réellement déclenché l'alerte, pourquoi ce niveau, et la carte du
+        # phénomène à l'heure de l'alerte (vide pour les alertes d'avant).
+        # Liste (complet=False) : sans la carte ni le pourquoi, lus à l'ouverture de l'alerte.
+        "declencheurs": alerte.declencheurs or [],
+        # « Détecté à l'instant », « prévu dans 3 h, vers 15h00 » (18/12/2026).
+        "quand": alertes_naturelles.quand(alerte),
+        "cause": (alerte.tempo or {}).get("cause", ""),
+        "a_une_carte": bool(alerte.carte) or alerte.lieu is not None,
+        **({"pourquoi": _pourquoi(alerte), "carte": alerte.carte} if complet else {}),
     }
+
+
+def _pourquoi(alerte):
+    from .models import RegleAlerte
+
+    regle = RegleAlerte.objects.filter(institution_id=alerte.institution_id, phenomene=alerte.phenomene,
+                                       environment=alerte.environment).first()
+    try:
+        return alertes_naturelles.pourquoi(regle, alerte)
+    except Exception:
+        return ""
 
 
 def matrice(request, institution):
@@ -103,7 +123,7 @@ def matrice(request, institution):
         "perimetre": ({"niveau": perimetre.niveau, "code": perimetre.code, "communes": len(perimetre.communes)}
                       if perimetre else None),
         "phenomenes": lignes,
-        "alertes": [alerte_en_dict(a) for a in alertes],
+        "alertes": [alerte_en_dict(a, complet=False) for a in alertes],
     }
 
 
@@ -175,6 +195,30 @@ def _alerte(request, alerte_id):
                                environment=get_active_environment(request))
     _institution(request, alerte.institution_id)
     return alerte
+
+
+class AlertesSurLaCarteView(APIView):
+    """GET /api/alertes-automatiques/carte/?heures=24 (18/12/2026) : les alertes récentes des
+    collectivités de l'appelant, avec leur carte, pour la couche « Alertes automatiques » de la
+    grande carte. `institution` : une seule collectivité (contrôlée comme le reste)."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        try:
+            heures = min(max(int(request.query_params.get("heures", 24)), 1), 24 * 7)
+        except ValueError:
+            heures = 24
+        if request.query_params.get("institution"):
+            institutions = [_institution(request, request.query_params["institution"]).pk]
+        else:
+            institutions = [i.pk for i in _mes_institutions(request)]
+        alertes = (AlerteNaturelle.objects
+                   .filter(institution_id__in=institutions, environment=get_active_environment(request),
+                           emise_le__gte=timezone.now() - datetime.timedelta(hours=heures))
+                   .select_related("crise")[:100])
+        return Response({"heures": heures, "alertes": [
+            {**alerte_en_dict(a, complet=False), "carte": a.carte} for a in alertes
+            if a.carte or a.lieu is not None]})
 
 
 class AlerteNaturelleView(APIView):

@@ -4116,6 +4116,13 @@ class AlerteNaturelle(EnvironmentScopedModel):
     crise = models.ForeignKey("Crisis", on_delete=models.SET_NULL, null=True, blank=True, related_name="alertes_naturelles")
     campagne = models.ForeignKey("CampagneDisponibilite", on_delete=models.SET_NULL, null=True, blank=True,
                                  related_name="alertes_naturelles")
+    # Ce qui a réellement déclenché l'alerte, une ligne par fait relevé (18/12/2026), et la carte
+    # du phénomène à l'heure de l'alerte (GeoJSON, `role` sur chaque objet) : la source, elle,
+    # ne garde souvent que le dernier relevé (core/alerte_orage.py).
+    declencheurs = models.JSONField(default=list, blank=True)
+    carte = models.JSONField(null=True, blank=True)
+    # Le tempo : relevé à telle heure, prévu à telle heure (core/alertes_naturelles.texte_tempo).
+    tempo = models.JSONField(default=dict, blank=True)
 
     class Meta:
         indexes = [models.Index(fields=["institution", "phenomene", "cle"])]

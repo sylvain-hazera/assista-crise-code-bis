@@ -91,6 +91,7 @@ def perimetre_de_manifestation(manifestation):
 
 def _approche(perimetre, maintenant):
     """Orages que nos estimations voient atteindre la zone dans l'heure, sans y être déjà."""
+    from . import alerte_orage
     from .models import CelluleOrage
 
     codes = perimetre.codes
@@ -103,15 +104,16 @@ def _approche(perimetre, maintenant):
         if not atteintes:
             continue
         premiere = atteintes[0]
-        violent = bool(cellule.grele_prevue or cellule.doppler_rotation or cellule.doppler_grele)
+        # Les signes réellement relevés, nommés (18/12/2026) : plus de « grêle ou rotation ».
+        signes = alerte_orage.signes_violents(cellule)
         dans = f"dans {premiere['dans_min']} min environ" if premiere.get("dans_min") is not None else "dans l'heure"
         evenements.append(an.Evenement(
             cle=f"approche-{cellule.identifiant}", valeur=round(cellule.max_mmh),
-            titre=f"Orage en approche de {premiere.get('nom', premiere['code'])}, {dans} ({cellule.max_mmh:.0f} mm/h"
-                  f"{', grêle ou rotation' if violent else ''})",
+            titre=f"{an.cause_courte(signes)} : orage en approche de {an.nom_commune(premiere.get('nom'), premiere['code'])}, "
+                  f"{dans}, {cellule.max_mmh:.0f} mm/h",
             detail="Notre estimation si la cellule garde sa vitesse et sa direction, pas une prévision. "
                    "Source : radars Météo-France.",
-            latitude=cellule.centre.y, longitude=cellule.centre.x, au_moins=an.EXCEPTIONNEL if violent else None))
+            latitude=cellule.centre.y, longitude=cellule.centre.x, au_moins=an.EXCEPTIONNEL if signes else None))
     return evenements
 
 
@@ -159,6 +161,10 @@ def veille_de(perimetre, maintenant=None):
             for e in lus:
                 # Sous le plus petit seuil réglable : du bruit (micro-séisme, quelques gouttes).
                 if e.valeur < minimum:
+                    continue
+                # L'orage en approche du détecteur des alertes (18/12/2026) : la rubrique a déjà
+                # le sien (APPROCHE), formulé pour le terrain.
+                if code == "ORAGES" and e.nature == "estime":
                     continue
                 evenements.append({"phenomene": code, "niveau": _niveau(code, e), "titre": e.titre,
                                    "detail": e.detail, "valeur": e.valeur})

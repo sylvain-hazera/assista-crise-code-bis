@@ -127,7 +127,7 @@ def audit_log(
         return None
 
 
-def send_mail_logged(request, subject, message, from_email, recipient_list, reply_to=None, **kwargs):
+def send_mail_logged(request, subject, message, from_email, recipient_list, reply_to=None, pieces_jointes=None, **kwargs):
     """Enveloppe django.core.mail.send_mail : journalise systématiquement l'envoi (ou l'échec)
     dans la main courante — une vraie main courante ne doit pas laisser passer les emails
     envoyés sans trace, au même titre que les actions qu'ils accompagnent. Utilisée directement
@@ -152,9 +152,12 @@ def send_mail_logged(request, subject, message, from_email, recipient_list, repl
 
     succes = True
     try:
-        if reply_to:
+        if reply_to or pieces_jointes:
+            # Pièces jointes (18/12/2026, carte d'une alerte automatique) : [(nom, octets, type)].
             fail_silently = kwargs.pop("fail_silently", False)
             email = EmailMessage(subject, message, from_email, recipient_list, reply_to=reply_to, **kwargs)
+            for nom, octets, type_mime in pieces_jointes or ():
+                email.attach(nom, octets, type_mime)
             resultat = email.send(fail_silently=fail_silently)
         else:
             resultat = django_send_mail(subject, message, from_email, recipient_list, **kwargs)

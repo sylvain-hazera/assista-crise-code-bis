@@ -51,6 +51,25 @@ export interface AlerteNaturelle {
   crise_nom: string | null;
   campagne: string | null;
   type_crise: string;
+  /** Ce qui a réellement été relevé, une ligne par fait (18/12/2026). */
+  declencheurs?: string[];
+  /** Le tempo : « Détecté à l'instant (relevé de 10h40) », « Prévu dans 3 h, vers 15h00 ». */
+  quand?: string;
+  /** Ce qui déclenche, en une phrase : le signe de violence, sinon la mesure qui franchit le seuil. */
+  cause?: string;
+  /** Pourquoi ce niveau : la valeur relevée face aux seuils de la règle (alerte ouverte seulement). */
+  pourquoi?: string;
+  /** La carte du phénomène à l'heure de l'alerte (alerte ouverte, ou couche de la grande carte). */
+  carte?: CarteAlerte | null;
+  a_une_carte?: boolean;
+}
+
+/** GeoJSON gardé avec l'alerte ; `role` : couloir, contour, trace, centre, sous_la_pluie,
+ * atteinte, perimetre. */
+export interface CarteAlerte extends GeoJSON.FeatureCollection {
+  cellule?: string;
+  zone?: string;
+  heure_image?: string | null;
 }
 
 export interface MatriceAlertes {
@@ -87,6 +106,11 @@ export class AlertesAutomatiquesService {
 
   toutes(institution: string, actif: boolean): Observable<MatriceAlertes> {
     return this.http.post<MatriceAlertes>(`${this.api}/toutes/`, { institution, actif });
+  }
+
+  /** Les alertes récentes des collectivités de l'appelant, avec leur carte (grande carte). */
+  surLaCarte(heures = 24): Observable<{ heures: number; alertes: AlerteNaturelle[] }> {
+    return this.http.get<{ heures: number; alertes: AlerteNaturelle[] }>(`${this.api}/carte/`, { params: { heures } });
   }
 
   alerte(id: string): Observable<AlerteNaturelle> {

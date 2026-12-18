@@ -68,10 +68,10 @@ class TestVeilleTerrain:
         titres = [e["titre"] for e in orages["evenements"]]
         assert len(titres) == 2
         # Le plus grave d'abord : grêle en approche, exceptionnel.
-        assert titres[0].startswith("Orage en approche de Saint-Étienne, dans 25 min environ (65 mm/h, grêle")
+        assert titres[0] == "Grêle prévue par Météo-France : orage en approche de Saint-Étienne (42), dans 25 min environ, 65 mm/h"
         assert orages["evenements"][0]["niveau"] == "EXCEPTIONNEL"
         assert "pas une prévision" in orages["evenements"][0]["detail"]
-        assert titres[1].startswith("Orage intense sur Saint-Étienne (35 mm/h")
+        assert titres[1] == "Pluie intense : orage sur Saint-Étienne (42), 35 mm/h"
         assert orages["evenements"][1]["niveau"] == "ALERTE"
 
     def test_seisme_proche_et_micro_seisme_ecarte(self, monde):

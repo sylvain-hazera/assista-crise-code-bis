@@ -100,4 +100,29 @@ describe('Alertes automatiques (24/11/2026)', () => {
     expect(navigation).toHaveBeenCalledWith(['/admin/campagnes-disponibilite'],
                                             { queryParams: { institution: 'i1', campagne: 'c9' } });
   });
+
+  it('une alerte ouverte dit quand, pourquoi, ce qui a été relevé, et mène à la grande carte (18/12/2026)', () => {
+    const fixture = creer();
+    (fixture.nativeElement.querySelector('.alerte-ligne') as HTMLButtonElement).click();
+    http.expectOne(`${api}/a1/`).flush({
+      ...alerte, phenomene: 'ORAGES', phenomene_libelle: 'Orages intenses (radar)', famille: 'Météo',
+      titre: 'Orage intense sur Lanton (33) (43 mm/h, grêle prévue par Météo-France)',
+      quand: 'Détecté à l’instant (relevé de 08h10), sur Lanton (33) en ce moment',
+      cause: 'Grêle prévue par Météo-France (modèle AROME-PI)',
+      pourquoi: 'Relevé : 43 mm/h, au-dessus de votre seuil d’alerte (30 mm/h).',
+      declencheurs: ['Pluie de 43 mm/h au plus fort', 'Grêle prévue par Météo-France (modèle AROME-PI)'],
+      carte: { type: 'FeatureCollection', features: [
+        { type: 'Feature', geometry: { type: 'Point', coordinates: [-1.05, 44.7] }, properties: { role: 'centre' } }] },
+    });
+    fixture.detectChanges();
+    const page = fixture.nativeElement as HTMLElement;
+    expect(page.querySelector('.quand')?.textContent).toContain('Détecté à l’instant (relevé de 08h10)');
+    expect(page.querySelector('.cause')?.textContent).toContain('Déclenchée par : Grêle prévue par Météo-France');
+    expect(page.querySelector('.pourquoi')?.textContent).toContain('43 mm/h');
+    expect([...page.querySelectorAll('.declencheurs li')].map(e => e.textContent?.trim()))
+      .toEqual(['Pluie de 43 mm/h au plus fort', 'Grêle prévue par Météo-France (modèle AROME-PI)']);
+    expect(page.querySelector('app-carte-alerte')).not.toBeNull();
+    const lien = [...page.querySelectorAll('a')].find(a => a.textContent?.includes('Voir sur la grande carte'));
+    expect(lien?.getAttribute('href')).toBe('/admin/carte?alerte=a1');
+  });
 });

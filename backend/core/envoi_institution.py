@@ -37,7 +37,7 @@ def configuration_envoi(institution):
 
 
 def envoyer_email_pour_institution(request, institution, sujet, message, destinataires,
-                                   reply_to=None):
+                                   reply_to=None, pieces_jointes=None):
     """Tente l'envoi par l'API de l'institution.
 
     Renvoie `(True, messageId)` si l'API a pris le message, `(False, motif)` si elle a échoué
@@ -58,6 +58,7 @@ def envoyer_email_pour_institution(request, institution, sujet, message, destina
             message=message,
             destinataires=destinataires,
             reply_to=reply_to or institution.email_reply_to or None,
+            pieces_jointes=pieces_jointes,
         )
     except EchecBrevo as echec:
         _noter_echec_email(config, echec.detail)

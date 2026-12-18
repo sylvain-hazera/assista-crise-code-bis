@@ -99,3 +99,13 @@ h2 { font-size: 1.05rem; margin: 0 0 .5rem; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 @media (prefers-reduced-motion: reduce) { .interrupteur, .interrupteur span { transition: none; } }
+
+// Fiche d'une alerte (18/12/2026) : le type, le pourquoi, ce qui a été relevé, la carte.
+.type { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.pourquoi { margin: 0; font-weight: 600; }
+.sous-titre { margin: .25rem 0 0; font-size: .9rem; }
+.declencheurs { margin: 0; padding-left: 1.2rem; display: flex; flex-direction: column; gap: .15rem; line-height: 1.4; }
+.gestes a.btn-secondaire { display: inline-flex; align-items: center; gap: .3rem; text-decoration: none; }
+.quand { margin: 0; display: flex; align-items: center; gap: .35rem; font-weight: 600; color: var(--ac-primary, #1d4ed8);
+  .material-icons { font-size: 1.1rem; } }
+.cause { margin: 0; }

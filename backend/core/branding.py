@@ -149,7 +149,7 @@ def get_mail_branding(institution):
     }
 
 
-def send_branded_mail(request, institution, subject, message, recipient_list, **kwargs):
+def send_branded_mail(request, institution, subject, message, recipient_list, pieces_jointes=None, **kwargs):
     """Variante de send_mail_logged (core/audit.py) qui personnalise le sujet/la signature/le
     Reply-To selon l'institution fournie -- `message` doit se terminer par un marqueur
     "{signature}" que cette fonction remplace (voir les appelants) plutôt que de supposer où la
@@ -193,7 +193,7 @@ def send_branded_mail(request, institution, subject, message, recipient_list, **
 
     envoye, detail = envoyer_email_pour_institution(
         request, institution, subject, message_final, list(recipient_list),
-        reply_to=branding["reply_to"],
+        reply_to=branding["reply_to"], pieces_jointes=pieces_jointes,
     )
     if envoye:
         # Journalisé ici parce que cet envoi ne traverse pas send_mail_logged : sans cela,
@@ -220,7 +220,7 @@ def send_branded_mail(request, institution, subject, message, recipient_list, **
 
     return send_mail_logged(
         request, subject=subject, message=message_final, from_email=None,
-        recipient_list=recipient_list, reply_to=reply_to, **kwargs,
+        recipient_list=recipient_list, reply_to=reply_to, pieces_jointes=pieces_jointes, **kwargs,
     )
 
 

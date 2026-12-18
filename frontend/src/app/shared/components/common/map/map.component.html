@@ -230,6 +230,13 @@
         </button>
       </div>
       @if (!modeOuvert) {
+      @if (!visiteur && alertesAutomatiquesVisibles) {
+      <label class="layer-toggle-item" title="Les alertes automatiques de votre collectivité depuis 24 h, avec l'orage tel qu'il était à l'heure de l'alerte : contour, couloir et trace.">
+        <input type="checkbox" [(ngModel)]="layerVisibility.alertesAutomatiques" (ngModelChange)="onLayerToggle()">
+        <span class="layer-dot alertes-auto-dot"></span>
+        Alertes automatiques (24 h)@if (layerVisibility.alertesAutomatiques) { <small>&nbsp;{{ alertesAutomatiques.length }}</small> }
+      </label>
+      }
       <label class="layer-toggle-item">
         <input type="checkbox" [(ngModel)]="layerVisibility.crises" (ngModelChange)="onLayerToggle()">
         <span class="layer-dot crises-dot"></span>

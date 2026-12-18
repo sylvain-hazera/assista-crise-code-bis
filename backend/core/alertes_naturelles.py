@@ -55,6 +55,22 @@ class Evenement:
     #: Heure de l'événement lui-même, quand la source la donne (séisme) : écrite dans le message
     #: radio (04/12/2026), sinon l'heure de détection.
     heure: datetime.datetime | None = None
+    #: Ce qui a réellement été relevé, une ligne par fait (18/12/2026) ; et la carte du
+    #: phénomène à cet instant (GeoJSON), gardée avec l'alerte.
+    declencheurs: list = field(default_factory=list)
+    carte: dict | None = None
+    #: Le tempo (18/12/2026, « prévu dans 3 h », « détecté à l'instant ») : `observe` (relevé
+    #: à `observe_le`), `estime` (notre estimation : relevé à `observe_le`, attendu chez nous
+    #: à `attendu_le`) ou `prevu` (prévision de la source, de `attendu_le` à `jusqu_le`).
+    nature: str | None = None
+    observe_le: datetime.datetime | None = None
+    attendu_le: datetime.datetime | None = None
+    jusqu_le: datetime.datetime | None = None
+    #: Où, en quelques mots, pour la phrase du tempo (« sur Lanton en ce moment »).
+    ou: str = ""
+    #: Ce qui déclenche, en une phrase avec sa valeur et sa source (le signe de violence s'il y
+    #: en a un, sinon la mesure qui franchit le seuil).
+    cause: str = ""
 
 
 @dataclass
@@ -96,6 +112,89 @@ def distance_km(lat1, lon1, lat2, lon2):
     return 2 * 6371.0 * math.asin(math.sqrt(a))
 
 
+def departement_du_code(code):
+    """Le département d'un code commune INSEE : 33229 -> 33, 2A004 -> 2A, 97411 -> 974."""
+    code = str(code or "")
+    return code[:3] if code.startswith("97") or code.startswith("98") else code[:2]
+
+
+def nom_commune(nom, code=None, departement=None):
+    """« Saint-Sauveur (33) » (Sylvain, 18/12/2026 : « je n'ai même pas le numéro du
+    département ») : un nom de commune seul est ambigu."""
+    dep = departement or departement_du_code(code)
+    return f"{nom or code} ({dep})" if dep else (nom or code or "")
+
+
+def _nom(commune):
+    """Le nom d'un tuple de périmètre (code, nom, lat, lon, département)."""
+    return nom_commune(commune[1], commune[0], commune[4] if len(commune) > 4 else None)
+
+
+def _duree(minutes):
+    minutes = max(0, round(minutes))
+    if minutes < 60:
+        return f"{minutes} min"
+    heures, reste = divmod(minutes, 60)
+    if heures >= 6 or reste < 8:
+        return f"{heures + (1 if reste >= 45 else 0)} h"
+    return f"{heures} h {reste:02d}"
+
+
+def _heure(instant, reference):
+    local, ref = timezone.localtime(instant), timezone.localtime(reference)
+    texte = f"{local:%H}h{local:%M}"
+    if local.date() == ref.date():
+        return texte
+    if local.date() == ref.date() + datetime.timedelta(days=1):
+        return f"demain {texte}"
+    return f"le {local:%d/%m} {texte}"
+
+
+def tempo_en_dict(evenement):
+    """Gardé avec l'alerte (champ `tempo`) : le tempo, et la cause en une phrase."""
+    if not evenement.nature and not evenement.cause:
+        return {}
+    return {"nature": evenement.nature, "ou": evenement.ou or "", "cause": evenement.cause or "",
+            **{cle: getattr(evenement, cle).isoformat() for cle in ("observe_le", "attendu_le", "jusqu_le")
+               if getattr(evenement, cle) is not None}}
+
+
+def texte_tempo(tempo, emise_le):
+    """Le tempo en une phrase, à l'heure de l'alerte (18/12/2026) : « Détecté à l'instant
+    (relevé de 10h40), sur Lanton en ce moment », « Prévu dans 3 h, vers 15h00, jusqu'à 18h00 »,
+    « … ; atteindrait Lanton dans ~20 min ». Vide si la source ne dit pas l'heure."""
+    if not tempo or not tempo.get("nature"):
+        return ""
+
+    def lire(cle):
+        return datetime.datetime.fromisoformat(tempo[cle]) if tempo.get(cle) else None
+
+    observe, attendu, jusqu = lire("observe_le"), lire("attendu_le"), lire("jusqu_le")
+    ou = f", {tempo['ou']}" if tempo.get("ou") else ""
+    if tempo["nature"] == "prevu":
+        if attendu is None:
+            return f"Prévu{ou}"
+        ecart = (attendu - emise_le).total_seconds() / 60
+        if ecart <= 10:
+            phrase = "En cours ou imminent" + (f", jusqu'à {_heure(jusqu, emise_le)}" if jusqu else "")
+        else:
+            phrase = f"Prévu dans {_duree(ecart)}, vers {_heure(attendu, emise_le)}"
+            if jusqu:
+                phrase += f", jusqu'à {_heure(jusqu, emise_le)}"
+        return phrase + ou + " (prévision)"
+    if observe is None:
+        return ""
+    age = (emise_le - observe).total_seconds() / 60
+    detecte = (f"Détecté à l'instant (relevé de {_heure(observe, emise_le)})" if age <= 12
+               else f"Détecté il y a {_duree(age)} (relevé de {_heure(observe, emise_le)})")
+    if tempo["nature"] == "estime" and attendu is not None:
+        dans = (attendu - emise_le).total_seconds() / 60
+        return (f"{detecte} ; atteindrait {tempo.get('ou') or 'le territoire'} "
+                + (f"dans ~{_duree(dans)}, vers {_heure(attendu, emise_le)}" if dans > 2 else "d'un instant à l'autre")
+                + " (notre estimation, s'il garde sa trajectoire)")
+    return detecte + ou
+
+
 def perimetre_de(institution):
     """Le périmètre de la collectivité, ou None si elle n'en a pas (ni commune, ni secteur)."""
     from .geo_lookup import communes_de_secteur
@@ -125,9 +224,9 @@ def _lieu(perimetre, latitude, longitude):
     commune = perimetre.plus_proche(latitude, longitude)
     d = distance_km(latitude, longitude, commune[2], commune[3])
     if d < 1:
-        return f"à {commune[1]}"
+        return f"à {_nom(commune)}"
     from .lieu_radio import direction
-    return f"à {d:.0f} km {direction(commune[2], commune[3], latitude, longitude)} de {commune[1]}"
+    return f"à {d:.0f} km {direction(commune[2], commune[3], latitude, longitude)} de {_nom(commune)}"
 
 
 # ── Les détecteurs ────────────────────────────────────────────────────────────
@@ -155,7 +254,7 @@ def _seismes(perimetre, regle, maintenant, contexte):
             cle=f"seisme-{s['event_id']}", valeur=round(float(s["magnitude"]), 1),
             titre=f"Séisme de magnitude {float(s['magnitude']):.1f} {_lieu(perimetre, s['latitude'], s['longitude'])}",
             detail="Source : BCSF-Rénass / EMSC.", latitude=s["latitude"], longitude=s["longitude"],
-            heure=s.get("date"),
+            heure=s.get("date"), nature="observe" if s.get("date") else None, observe_le=s.get("date"),
             # Fort et tout proche : exceptionnel même un demi-degré sous le seuil.
             au_moins=EXCEPTIONNEL if d <= 30 and s["magnitude"] >= regle.seuil(EXCEPTIONNEL) - 0.5 else None))
     return evenements
@@ -195,7 +294,7 @@ def _vigilance_meteo(perimetre, regle, maintenant, contexte):
             evenements.append(Evenement(
                 cle=f"vigilance-{ligne.departement_code}-{phenomene}-{debut.date() if debut else maintenant.date()}",
                 valeur=niveau["couleur"], titre=texte.split(" - ", 1)[0],
-                detail=texte))
+                detail=texte, nature="prevu", attendu_le=debut, jusqu_le=niveau.get("fin")))
     return evenements
 
 
@@ -228,7 +327,7 @@ def _montee_eau(perimetre, regle, maintenant, contexte):
             cle=f"montee-{station.code}", valeur=round(station.variation_3h_cm),
             titre=f"{station.cours_eau or 'Cours d’eau'} à {station.nom} : +{station.variation_3h_cm:.0f} cm en 3 h",
             detail=f"Hauteur mesurée : {station.hauteur_m:.2f} m. Source : Hub'Eau." if station.hauteur_m is not None else "Source : Hub'Eau.",
-            latitude=station.location.y, longitude=station.location.x))
+            latitude=station.location.y, longitude=station.location.x, nature="observe", observe_le=station.hauteur_le))
     return evenements
 
 
@@ -245,7 +344,8 @@ def _surcote(perimetre, regle, maintenant, contexte):
         evenements.append(Evenement(
             cle=f"surcote-{maregraphe.code}", valeur=maregraphe.surcote_cm,
             titre=f"Mer au-dessus de la marée prévue à {maregraphe.nom} : +{maregraphe.surcote_cm} cm",
-            detail="Source : Shom, réseau REFMAR.", latitude=maregraphe.location.y, longitude=maregraphe.location.x))
+            detail="Source : Shom, réseau REFMAR.", latitude=maregraphe.location.y, longitude=maregraphe.location.x,
+            nature="observe", observe_le=maregraphe.niveau_le))
     return evenements
 
 
@@ -266,23 +366,70 @@ def _restrictions_eau(perimetre, regle, maintenant, contexte):
 
 
 def _orages(perimetre, regle, maintenant, contexte):
+    from . import alerte_orage
     from .models import CelluleOrage
 
     codes = perimetre.codes
     evenements = []
     for cellule in CelluleOrage.objects.filter(heure_image__gte=maintenant - datetime.timedelta(minutes=20)):
         touchees = [c for c in cellule.communes_touchees or [] if c.get("code") in codes]
-        if not touchees:
+        # Pas encore là, mais sur la trajectoire dans l'heure (18/12/2026, « prévu dans… ») :
+        # notre estimation, annoncée comme telle, sous une clé à part pour que l'arrivée soit
+        # redite.
+        atteintes = sorted((c for c in cellule.communes_estimees or [] if c.get("code") in codes),
+                           key=lambda c: c.get("dans_min") or 0)
+        if not touchees and not atteintes:
             continue
-        violent = bool(cellule.grele_prevue or cellule.doppler_rotation or cellule.doppler_grele)
-        noms = ", ".join(c.get("nom", c["code"]) for c in touchees[:4])
-        evenements.append(Evenement(
-            cle=f"orage-{cellule.identifiant}", valeur=round(cellule.max_mmh),
-            titre=f"Orage intense sur {noms} ({cellule.max_mmh:.0f} mm/h{', grêle ou rotation' if violent else ''})",
-            detail=(f"Se déplace vers {cellule.cap_deg}° à {cellule.vitesse_kmh} km/h. " if cellule.cap_deg is not None and cellule.vitesse_kmh else "")
-            + "Source : radars Météo-France.",
-            latitude=cellule.centre.y, longitude=cellule.centre.x, au_moins=EXCEPTIONNEL if violent else None))
+        # Les signes réellement relevés, nommés (18/12/2026) : plus de « grêle ou rotation ».
+        signes = alerte_orage.signes_violents(cellule)
+        # La cause d'abord (« pluie intense ou grêle ou rotation ? », Sylvain, 18/12/2026).
+        cause = cause_courte(signes)
+        precis = f"{cellule.max_mmh:.0f} mm/h"
+        commun = dict(
+            valeur=round(cellule.max_mmh), latitude=cellule.centre.y, longitude=cellule.centre.x,
+            au_moins=EXCEPTIONNEL if signes else None, declencheurs=alerte_orage.declencheurs(cellule, codes),
+            carte=alerte_orage.instantane(cellule, perimetre), observe_le=cellule.heure_image,
+            cause=(signes[0] if signes else alerte_orage.declencheurs(cellule, codes)[0]),
+            detail=(f"Se déplace vers {orages_vers(cellule.cap_deg)} à {cellule.vitesse_kmh} km/h. "
+                    if cellule.cap_deg is not None and cellule.vitesse_kmh else "") + "Source : radars Météo-France.")
+        if touchees:
+            noms = ", ".join(nom_commune(c.get("nom"), c["code"]) for c in touchees[:4])
+            evenements.append(Evenement(cle=f"orage-{cellule.identifiant}", titre=f"{cause} : orage sur {noms}, {precis}",
+                                        nature="observe", ou=f"sur {noms} en ce moment", **commun))
+        else:
+            premiere = atteintes[0]
+            dans = premiere.get("dans_min")
+            nom = nom_commune(premiere.get("nom"), premiere["code"])
+            evenements.append(Evenement(
+                cle=f"orage-approche-{cellule.identifiant}",
+                titre=f"{cause} : orage en approche de {nom}" + (f", dans ~{dans} min" if dans is not None else "") + f", {precis}",
+                nature="estime", ou=nom,
+                attendu_le=cellule.heure_image + datetime.timedelta(minutes=dans) if dans is not None else None,
+                **commun))
     return evenements
+
+
+def orages_vers(cap):
+    from .orages import vers
+    return f"{vers(cap)} ({cap}°)"
+
+
+def cause_courte(signes):
+    """La cause d'un orage en tête de titre : « Grêle prévue par Météo-France », « Pluie intense »."""
+    cause = _signe_court(signes) if signes else "Pluie intense"
+    return cause[:1].upper() + cause[1:]
+
+
+def _signe_court(signes):
+    """Le premier signe de violence, en quelques mots, pour un titre (« grêle prévue par Météo-France »)."""
+    premier = signes[0]
+    for cle, court in (("Rotation", "rotation au Doppler"), ("débris", "débris, tornade probable"),
+                       ("double polarisation", "grêle détectée au radar"), ("Grêle probable", "grêle probable au radar"),
+                       ("Grêle prévue", "grêle prévue par Météo-France")):
+        if cle in premier:
+            reste = len(signes) - 1
+            return court + (f" et {reste} autre{'s' if reste > 1 else ''} signe{'s' if reste > 1 else ''}" if reste else "")
+    return premier
 
 
 def _foudre(perimetre, regle, maintenant, contexte):
@@ -290,7 +437,7 @@ def _foudre(perimetre, regle, maintenant, contexte):
 
     rayon = regle.reglage("rayon_km")
     impacts = [i for i in ImpactFoudre.objects.filter(instant__gte=maintenant - datetime.timedelta(minutes=15),
-                                                      location__within=perimetre.polygone(rayon)).only("location")
+                                                      location__within=perimetre.polygone(rayon)).only("location", "instant")
                if perimetre.distance_km(i.location.y, i.location.x) <= rayon]
     if not impacts:
         return []
@@ -298,7 +445,8 @@ def _foudre(perimetre, regle, maintenant, contexte):
     return [Evenement(cle=f"foudre-{heure:%Y%m%d%H}", valeur=len(impacts),
                       titre=f"Foudre : {len(impacts)} impact(s) à moins de {rayon:.0f} km en 15 minutes",
                       detail="Source : EUMETSAT (MTG).",
-                      latitude=impacts[0].location.y, longitude=impacts[0].location.x)]
+                      latitude=impacts[0].location.y, longitude=impacts[0].location.x,
+                      nature="observe", observe_le=max(i.instant for i in impacts))]
 
 
 def _rangs(png, points):
@@ -342,9 +490,9 @@ def _rafales(perimetre, regle, maintenant, contexte):
     if not pire:
         return []
     return [Evenement(cle=f"rafales-{maintenant:%Y%m%d}", valeur=pire,
-                      titre=f"Rafales de {pire} km/h ou plus prévues à {ou[1]}",
+                      titre=f"Rafales de {pire} km/h ou plus prévues à {_nom(ou)}",
                       detail=f"Vers {timezone.localtime(quand):%H h %M}. Source : Météo-France (prévision immédiate).",
-                      latitude=ou[2], longitude=ou[3])]
+                      latitude=ou[2], longitude=ou[3], nature="prevu", attendu_le=quand, ou=f"à {_nom(ou)}")]
 
 
 #: Gravité des précipitations d'hiver, du plus bénin au plus dangereux (échelle des seuils).
@@ -357,18 +505,18 @@ def _precipitations_hiver(perimetre, regle, maintenant, contexte):
 
     libelles = {cle: libelle for cle, libelle, _t, _c in precipitations_hiver.FAMILLES}
     points = [(c[2], c[3]) for c in perimetre.communes]
-    pire, famille, ou = 0, None, None
+    pire, famille, ou, quand = 0, None, None, None
     for image in _images_a_venir(ImagePrecipitationHiver, maintenant, 6):
         for rang, commune in zip(_rangs(bytes(image.image), points), perimetre.communes):
             cle = precipitations_hiver.FAMILLES[rang - 1][0] if rang else ""
             if GRAVITE_HIVER.get(cle, 0) > pire:
-                pire, famille, ou = GRAVITE_HIVER[cle], cle, commune
+                pire, famille, ou, quand = GRAVITE_HIVER[cle], cle, commune, image.echeance
     if not pire:
         return []
     return [Evenement(cle=f"hiver-{famille}-{maintenant:%Y%m%d}", valeur=pire,
-                      titre=f"{libelles[famille]} prévue à {ou[1]}",
+                      titre=f"{libelles[famille]} prévue à {_nom(ou)}",
                       detail="Dans les six heures. Source : Météo-France (prévision immédiate).",
-                      latitude=ou[2], longitude=ou[3])]
+                      latitude=ou[2], longitude=ou[3], nature="prevu", attendu_le=quand, ou=f"à {_nom(ou)}")]
 
 
 def _pluie(perimetre, regle, maintenant, contexte):
@@ -387,9 +535,10 @@ def _pluie(perimetre, regle, maintenant, contexte):
         return []
     commune = noms[pire.commune_code]
     return [Evenement(cle=f"pluie-{pire.commune_code}-{maintenant:%Y%m%d%H}", valeur=round(pire.mm_1h),
-                      titre=f"Pluie intense à {commune[1]} : {pire.mm_1h:.0f} mm en 1 h",
+                      titre=f"Pluie intense à {_nom(commune)} : {pire.mm_1h:.0f} mm en 1 h",
                       detail=f"{pire.mm_3h:.0f} mm en 3 h, {pire.mm_24h:.0f} mm en 24 h. Source : radars Météo-France.",
-                      latitude=commune[2], longitude=commune[3])]
+                      latitude=commune[2], longitude=commune[3], nature="observe", observe_le=derniere,
+                      ou=f"à {_nom(commune)}")]
 
 
 def _foyers(perimetre, regle, maintenant, contexte):
@@ -406,7 +555,8 @@ def _foyers(perimetre, regle, maintenant, contexte):
     return [Evenement(cle=f"foyers-{maille}-{maintenant:%Y%m%d}", valeur=len(foyers),
                       titre=f"Feu possible : {len(foyers)} détection(s) satellite {_lieu(perimetre, proche.location.y, proche.location.x)}",
                       detail="Écobuages et brûlages donnent aussi des détections : à vérifier. Source : NASA FIRMS.",
-                      latitude=proche.location.y, longitude=proche.location.x)]
+                      latitude=proche.location.y, longitude=proche.location.x,
+                      nature="observe", observe_le=max(f.date for f in foyers))]
 
 
 def _feu_suivi(perimetre, regle, maintenant, contexte):
@@ -422,7 +572,8 @@ def _feu_suivi(perimetre, regle, maintenant, contexte):
             cle=f"feu-mtg-{feu.identifiant}", valeur=round(feu.puissance_max_mw),
             titre=f"Feu suivi par satellite {_lieu(perimetre, feu.centre.y, feu.centre.x)} ({feu.puissance_max_mw:.0f} MW)",
             detail="Source : EUMETSAT LSA SAF (MTG), toutes les dix minutes.",
-            latitude=feu.centre.y, longitude=feu.centre.x, au_moins=EXCEPTIONNEL if d <= 5 else None))
+            latitude=feu.centre.y, longitude=feu.centre.x, au_moins=EXCEPTIONNEL if d <= 5 else None,
+            nature="observe", observe_le=feu.dernier_vu))
     return evenements
 
 
@@ -437,7 +588,9 @@ def _danger_feu(perimetre, regle, maintenant, contexte):
         evenements.append(Evenement(
             cle=f"danger-feu-{ligne.departement_code}-{ligne.niveau_demain}-{maintenant:%Y%m%d}", valeur=ligne.niveau_demain,
             titre=f"Danger de feu de forêt {meteo_forets.NIVEAUX.get(ligne.niveau_demain, '')} demain ({ligne.departement_code})",
-            detail="Source : Météo-France, météo des forêts."))
+            detail="Source : Météo-France, météo des forêts.", nature="prevu",
+            attendu_le=timezone.localtime(maintenant).replace(hour=0, minute=0, second=0, microsecond=0)
+            + datetime.timedelta(days=1)))
     return evenements
 
 
@@ -457,9 +610,9 @@ def _orage_feu(perimetre, regle, maintenant, contexte):
     if not pire:
         return []
     return [Evenement(cle=f"orage-feu-{maintenant:%Y%m%d}", valeur=pire,
-                      titre=f"Potentiel d'orage de feu {orages_de_feu.LIBELLES.get(pire)} vers {ou[1]}",
+                      titre=f"Potentiel d'orage de feu {orages_de_feu.LIBELLES.get(pire)} vers {_nom(ou)}",
                       detail=f"Échéance {timezone.localtime(quand):%d/%m %H h}. Estimation Assista-Crise (modèle ARPEGE).",
-                      latitude=ou[2], longitude=ou[3])]
+                      latitude=ou[2], longitude=ou[3], nature="prevu", attendu_le=quand, ou=f"vers {_nom(ou)}")]
 
 
 def _zones_brulees(perimetre, regle, maintenant, contexte):
@@ -726,6 +879,76 @@ def _radio(regle, alerte, personnes):
     return deposes
 
 
+def _valeur_lisible(phenomene, valeur):
+    if valeur is None:
+        return "?"
+    if phenomene.echelle and round(valeur) in phenomene.echelle:
+        return phenomene.echelle[round(valeur)]
+    return f"{valeur:g} {phenomene.unite}".strip()
+
+
+def pourquoi(regle, alerte):
+    """Pourquoi ce niveau, en une phrase : la valeur relevée face aux seuils de la règle."""
+    phenomene = PAR_CODE.get(alerte.phenomene)
+    if phenomene is None or regle is None:
+        return ""
+    valeur = _valeur_lisible(phenomene, alerte.valeur)
+    seuil_a = _valeur_lisible(phenomene, regle.seuil(ALERTE))
+    seuil_e = _valeur_lisible(phenomene, regle.seuil(EXCEPTIONNEL))
+    if alerte.niveau == EXCEPTIONNEL and alerte.valeur is not None and alerte.valeur < regle.seuil(EXCEPTIONNEL):
+        return (f"Relevé : {valeur}, au-dessus de votre seuil d'alerte ({seuil_a}). Exceptionnelle sans atteindre "
+                f"votre seuil exceptionnel ({seuil_e}) : un signe de violence a été relevé (voir ci-dessous).")
+    if alerte.niveau == EXCEPTIONNEL:
+        return f"Relevé : {valeur}, au-delà de votre seuil exceptionnel ({seuil_e})."
+    return f"Relevé : {valeur}, au-delà de votre seuil d'alerte ({seuil_a}) ; exceptionnel à partir de {seuil_e}."
+
+
+def quand(alerte):
+    return texte_tempo(alerte.tempo or {}, alerte.emise_le)
+
+
+def _corps_courriel(regle, alerte, lien, carte_jointe):
+    phenomene = PAR_CODE.get(alerte.phenomene)
+    lignes = [alerte.titre, ""]
+    tempo = quand(alerte)
+    if tempo:
+        lignes.append(f"Quand : {tempo}")
+    cause = (alerte.tempo or {}).get("cause")
+    if cause:
+        lignes.append(f"Déclenchée par : {cause}")
+    lignes += [f"Type : {phenomene.libelle if phenomene else alerte.phenomene} — "
+               f"{'ALERTE EXCEPTIONNELLE' if alerte.niveau == EXCEPTIONNEL else 'alerte'}",
+               f"Alerte émise le {timezone.localtime(alerte.emise_le):%d/%m/%Y à %H:%M}"]
+    raison = pourquoi(regle, alerte)
+    if raison:
+        lignes.append(raison)
+    if alerte.declencheurs:
+        lignes += ["", "Ce qui a été relevé :"] + [f"- {d}" for d in alerte.declencheurs]
+    if alerte.detail:
+        lignes += ["", alerte.detail]
+    if alerte.lieu is not None:
+        lignes += ["", f"Position : {alerte.lieu.y:.4f} N, {alerte.lieu.x:.4f} E"]
+    if carte_jointe:
+        lignes += ["", "La carte de l'orage à l'heure de l'alerte est en pièce jointe : contour en rouge, couloir "
+                       "qu'il balaierait en une heure en orange, trace des dernières images en noir."]
+    lignes += ["", f"Voir l'alerte et sa carte, ouvrir une crise ou demander les disponibilités : {lien}", "",
+               "{signature}"]
+    return "\n".join(lignes)
+
+
+def _image_carte(alerte):
+    """La carte en PNG pour le courriel, ou None (pas de carte, ou dessin impossible)."""
+    if not alerte.carte:
+        return None
+    try:
+        from .carte_alerte import dessiner
+        heure = timezone.localtime(alerte.emise_le)
+        return dessiner(alerte.carte, titre=f"{heure:%d/%m %H:%M} — {alerte.titre}")
+    except Exception:
+        logger.exception("Alerte naturelle : carte non dessinée (alerte %s).", alerte.id)
+        return None
+
+
 def _courriel(regle, alerte, personnes):
     from django.conf import settings
 
@@ -733,13 +956,16 @@ def _courriel(regle, alerte, personnes):
 
     lien = f"{settings.SERVER_URL.rstrip('/')}/admin/alertes-automatiques?alerte={alerte.id}"
     sujet = f"{'ALERTE EXCEPTIONNELLE' if alerte.niveau == EXCEPTIONNEL else 'Alerte'} — {alerte.titre}"
-    corps = (f"{alerte.titre}\n\n{alerte.detail}\n\nVoir l'alerte, ouvrir une crise ou demander les disponibilités : "
-             f"{lien}\n\n{{signature}}")
     adresses = sorted({p.email for p in personnes if p.email and "@" in p.email})
+    image = _image_carte(alerte) if adresses else None
+    corps = _corps_courriel(regle, alerte, lien, carte_jointe=image is not None)
+    pieces = ([(f"carte-alerte-{timezone.localtime(alerte.emise_le):%Y%m%d-%H%M}.png", image, "image/png")]
+              if image else None)
     envoyes = 0
     for adresse in adresses:
         try:
-            send_branded_mail(None, regle.institution, sujet, corps, [adresse], fail_silently=False)
+            send_branded_mail(None, regle.institution, sujet, corps, [adresse], fail_silently=False,
+                              pieces_jointes=pieces)
             envoyes += 1
         except Exception:
             logger.exception("Alerte naturelle : courriel non parti (alerte %s).", alerte.id)
@@ -759,8 +985,11 @@ def _prevenir(regle, alerte, maintenant):
     except Exception:
         logger.exception("Alerte naturelle : associations des manifestations non ajoutées (alerte %s).", alerte.id)
     urgent = alerte.niveau == EXCEPTIONNEL
+    tempo, cause = quand(alerte), (alerte.tempo or {}).get("cause")
+    texte = " ".join(t for t in (f"{tempo}." if tempo else "", f"Déclenchée par : {cause}." if cause else "",
+                                 alerte.detail) if t)
     for personne in personnes:
-        prevenir(personne, alerte.titre, alerte.detail, urgent=urgent,
+        prevenir(personne, alerte.titre, texte, urgent=urgent,
                  lien=f"/admin/alertes-automatiques?alerte={alerte.id}", institution=regle.institution,
                  environment=regle.environment)
     bilan = {"personnes": len(personnes), "courriels": 0, "radio": 0}
@@ -833,7 +1062,9 @@ def evaluer(phenomenes=None, maintenant=None, contexte=None):
             alerte = AlerteNaturelle.objects.create(
                 institution=regle.institution, phenomene=phenomene.code, cle=evenement.cle[:120], niveau=niveau,
                 valeur=evenement.valeur, titre=evenement.titre[:200], detail=evenement.detail, lieu=point,
-                emise_le=maintenant, environment=regle.environment)
+                emise_le=maintenant, environment=regle.environment,
+                declencheurs=list(evenement.declencheurs or []), carte=evenement.carte,
+                tempo=tempo_en_dict(evenement))
             # Pas un champ : sert seulement au message radio de cette prévenance (04/12/2026).
             alerte.heure_evenement = evenement.heure or maintenant
             try:

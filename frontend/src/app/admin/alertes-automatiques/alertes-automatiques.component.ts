@@ -1,11 +1,12 @@
 import { Component, OnInit, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute, Router } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 
 import {
   AlerteNaturelle, AlertesAutomatiquesService, MatriceAlertes, PhenomeneAlerte, RegleAlerte,
 } from '../../services/alertes-automatiques.service';
+import { CarteAlerteComponent } from '../../shared/components/common/carte-alerte/carte-alerte.component';
 
 /** Ce que l'écran édite pour une ligne : la règle enregistrée, ou les valeurs conseillées. */
 interface Ligne {
@@ -27,7 +28,7 @@ interface Ligne {
 @Component({
   selector: 'app-alertes-automatiques',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, RouterLink, CarteAlerteComponent],
   templateUrl: './alertes-automatiques.component.html',
   styleUrl: './alertes-automatiques.component.scss',
 })
@@ -166,14 +167,24 @@ export class AlertesAutomatiquesComponent implements OnInit {
     });
   }
 
+  /** L'alerte ouverte se relit en entier : sa carte et le pourquoi ne viennent pas avec la liste. */
   ouvrir(alerte: AlerteNaturelle): void {
-    this.ouverte = this.ouverte?.id === alerte.id ? null : alerte;
+    if (this.ouverte?.id === alerte.id) { this.ouverte = null; return; }
+    this.ouverte = alerte;
+    this.completer(alerte.id);
   }
 
   private ouvrirParId(id: string): void {
     const connue = this.matrice?.alertes.find(a => a.id === id);
-    if (connue) { this.ouverte = connue; return; }
-    this.service.alerte(id).subscribe({ next: (alerte) => this.ouverte = alerte, error: () => {} });
+    if (connue) this.ouverte = connue;
+    this.completer(id);
+  }
+
+  private completer(id: string): void {
+    this.service.alerte(id).subscribe({
+      next: (complete) => { if (!this.ouverte || this.ouverte.id === id) this.ouverte = complete; },
+      error: () => {},
+    });
   }
 
   /** La déclaration de crise habituelle, préremplie : rien n'est créé avant qu'on la valide. */
