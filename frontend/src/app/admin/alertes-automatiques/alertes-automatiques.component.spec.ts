@@ -24,6 +24,8 @@ const alerte: AlerteNaturelle = {
 const matrice = (): MatriceAlertes => ({
   institution: { id: 'i1', nom: 'Mairie de Saint-Étienne' }, choix: [{ id: 'i1', nom: 'Mairie de Saint-Étienne' }],
   perimetre: { niveau: 'commune', code: '42218', communes: 1 },
+  options: { voisins: { possible: false, actif: false, departements: [] },
+             departement: { possible: true, actif: false, nom: 'Loire (42)' } },
   phenomenes: [
     phenomene({}),
     phenomene({ code: 'VIGILANCE_METEO', libelle: 'Vigilance Météo-France', famille: 'Météo', unite: 'couleur',
@@ -124,5 +126,53 @@ describe('Alertes automatiques (24/11/2026)', () => {
     expect(page.querySelector('app-carte-alerte')).not.toBeNull();
     const lien = [...page.querySelectorAll('a')].find(a => a.textContent?.includes('Voir sur la grande carte'));
     expect(lien?.getAttribute('href')).toBe('/admin/carte?alerte=a1');
+  });
+
+  it('une commune voit les alertes sur le département, avec ses propres seuils (18/12/2026)', () => {
+    const fixture = creer();
+    const page = fixture.nativeElement as HTMLElement;
+    expect(page.querySelector('.portees')).toBeNull();
+    const caseDepartement = page.querySelector('input[name="departement"]') as HTMLInputElement;
+    expect(caseDepartement.closest('label')?.textContent).toContain('Voir les alertes sur le département Loire (42)');
+    caseDepartement.click();
+    const requete = http.expectOne(`${api}/options/`);
+    expect(requete.request.body).toEqual({ institution: 'i1', departement: true });
+    const avecDepartement = matrice();
+    avecDepartement.options!.departement.actif = true;
+    avecDepartement.perimetre_departement = { niveau: 'departement', code: '42', communes: 320, libelle: 'département Loire (42)' };
+    avecDepartement.phenomenes[0].regle = { id: 'r9', actif: true, seuils: { alerte: 3, exceptionnel: 4, rayon_km: 20 },
+      email: true, radio_si_exceptionnel: true, silence_nuit: true, destinataires: 'CONTACTS' };
+    requete.flush(avecDepartement);
+    fixture.detectChanges();
+    // Ouvert sur l'onglet du département : la ligne Séisme y est encore inactive, aux valeurs conseillées.
+    expect(fixture.componentInstance.portee).toBe('DEPARTEMENT');
+    const onglets = [...page.querySelectorAll('.portees [role="tab"]')].map(o => o.textContent?.trim());
+    expect(onglets).toEqual(['Ma commune', 'Le département Loire (42)']);
+    const seisme = fixture.componentInstance.familles[0].lignes[0];
+    expect(seisme.actif).toBeFalse();
+    expect(seisme.alerte).toBe(3.5);
+    (page.querySelector('[data-code="SEISME"] .interrupteur') as HTMLButtonElement).click();
+    const regle = http.expectOne(`${api}/regle/`);
+    expect(regle.request.body).toEqual(jasmine.objectContaining({ phenomene: 'SEISME', portee: 'DEPARTEMENT', actif: true }));
+    regle.flush({ id: 'r10', actif: true, seuils: { alerte: 3.5, exceptionnel: 4.5, rayon_km: 100 }, email: true,
+                  radio_si_exceptionnel: true, silence_nuit: true, destinataires: 'CONTACTS' });
+    // L'onglet de la commune garde ses seuils à elle.
+    fixture.componentInstance.changerPortee('SECTEUR');
+    expect(fixture.componentInstance.familles[0].lignes[0].alerte).toBe(3);
+  });
+
+  it('une structure départementale coche les départements voisins (18/12/2026)', () => {
+    const fixture = creer();
+    const page = fixture.nativeElement as HTMLElement;
+    const departementale = matrice();
+    departementale.options = { voisins: { possible: true, actif: false, departements: ['Allier (03)', 'Haute-Loire (43)'] },
+                               departement: { possible: false, actif: false, nom: 'Loire (42)' } };
+    fixture.componentInstance['appliquer'](departementale);
+    fixture.detectChanges();
+    expect(page.querySelector('input[name="departement"]')).toBeNull();
+    expect(page.querySelector('.au-dela')?.textContent).toContain('Allier (03), Haute-Loire (43)');
+    (page.querySelector('input[name="voisins"]') as HTMLInputElement).click();
+    const requete = http.expectOne(`${api}/options/`);
+    expect(requete.request.body).toEqual({ institution: 'i1', voisins: true });
   });
 });

@@ -2,6 +2,7 @@ from django.contrib import admin
 
 from django.contrib.gis.admin import GISModelAdmin
 from .models import (
+    Departement,
     User, Crisis, Request, Offer, Information,
     RequestType, OfferType, InformationType,
     InstitutionType,
@@ -118,3 +119,11 @@ class MessageCanalMeshCoreAdmin(admin.ModelAdmin):
 class ContactMeshCoreAdmin(GISModelAdmin):
     list_display = ('nom', 'type_contact', 'compagnon', 'pubkey_hex', 'date_synchronisation')
     list_filter = ('type_contact', 'compagnon')
+
+
+@admin.register(Departement)
+class DepartementAdmin(admin.ModelAdmin):
+    """Table des départements limitrophes (18/12/2026) : se corrige ici, symétriquement."""
+    list_display = ("code", "nom")
+    search_fields = ("code", "nom")
+    filter_horizontal = ("limitrophes",)

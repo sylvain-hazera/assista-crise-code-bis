@@ -12,7 +12,7 @@ from rest_framework.views import APIView
 
 from . import alertes_naturelles
 from .audit import audit_log
-from .models import AlerteNaturelle, Institution, RegleAlerte
+from .models import AlerteNaturelle, Institution, PorteeAlerte, RegleAlerte
 from .permissions import INSTITUTIONAL_TYPES, get_active_environment, get_effective_role
 
 
@@ -65,6 +65,7 @@ def alerte_en_dict(alerte, complet=True):
         "unite": phenomene.unite if phenomene else "", "titre": alerte.titre, "detail": alerte.detail,
         "latitude": alerte.lieu.y if alerte.lieu else None, "longitude": alerte.lieu.x if alerte.lieu else None,
         "emise_le": alerte.emise_le, "bilan": alerte.bilan or {}, "institution": str(alerte.institution_id),
+        "portee": alerte.portee,
         "crise": str(alerte.crise_id) if alerte.crise_id else None,
         "crise_nom": alerte.crise.name if alerte.crise_id else None,
         "campagne": str(alerte.campagne_id) if alerte.campagne_id else None,
@@ -85,7 +86,7 @@ def _pourquoi(alerte):
     from .models import RegleAlerte
 
     regle = RegleAlerte.objects.filter(institution_id=alerte.institution_id, phenomene=alerte.phenomene,
-                                       environment=alerte.environment).first()
+                                       portee=alerte.portee, environment=alerte.environment).first()
     try:
         return alertes_naturelles.pourquoi(regle, alerte)
     except Exception:
@@ -96,7 +97,7 @@ def matrice(request, institution):
     from . import sources_ouvertes
 
     environment = get_active_environment(request)
-    regles = {r.phenomene: r for r in RegleAlerte.objects.filter(institution=institution, environment=environment)}
+    regles = {(r.phenomene, r.portee): r for r in RegleAlerte.objects.filter(institution=institution, environment=environment)}
     dernieres = {}
     alertes = list(AlerteNaturelle.objects.filter(institution=institution, environment=environment)
                    .select_related("crise")[:60])
@@ -112,7 +113,9 @@ def matrice(request, institution):
             "pas": p.pas, "radio_possible": p.radio,
             "reglages": {nom: {"defaut": d, "minimum": mi, "maximum": ma} for nom, (d, mi, ma) in p.reglages.items()},
             "echelle": {str(k): v for k, v in (p.echelle or {}).items()},
-            "source": source, "regle": _regle_en_dict(regles.get(p.code)), "derniere_alerte": dernieres.get(p.code),
+            "source": source, "regle": _regle_en_dict(regles.get((p.code, "SECTEUR"))),
+            "regle_departement": _regle_en_dict(regles.get((p.code, "DEPARTEMENT"))),
+            "derniere_alerte": dernieres.get(p.code),
         })
     choix = _mes_institutions(request)
     if institution.pk not in {i.pk for i in choix}:
@@ -120,11 +123,41 @@ def matrice(request, institution):
     return {
         "institution": {"id": str(institution.id), "nom": institution.nom},
         "choix": [{"id": str(i.pk), "nom": i.nom} for i in choix],
-        "perimetre": ({"niveau": perimetre.niveau, "code": perimetre.code, "communes": len(perimetre.communes)}
-                      if perimetre else None),
+        "perimetre": _perimetre_en_dict(perimetre),
+        "perimetre_departement": _perimetre_en_dict(alertes_naturelles.perimetre_de(institution, "DEPARTEMENT")),
+        "options": _options(institution),
         "phenomenes": lignes,
         "alertes": [alerte_en_dict(a, complet=False) for a in alertes],
     }
+
+
+def _perimetre_en_dict(perimetre):
+    if perimetre is None:
+        return None
+    return {"niveau": perimetre.niveau, "code": perimetre.code, "communes": len(perimetre.communes),
+            "departements": perimetre.departements, "libelle": alertes_naturelles.libelle_perimetre(perimetre)}
+
+
+def _options(institution):
+    """Au-delà du secteur (18/12/2026) : les départements voisins pour une structure
+    départementale, tout le département (seuils à part) pour une commune."""
+    departement = alertes_naturelles.departement_de(institution)
+    voisins = alertes_naturelles.departements_voisins(departement)
+    return {
+        "voisins": {"possible": alertes_naturelles.peut_voir_voisins(institution),
+                    "actif": institution.alertes_departements_voisins,
+                    "departements": [alertes_naturelles.nom_departement(d) for d in voisins]},
+        "departement": {"possible": alertes_naturelles.peut_voir_departement(institution),
+                        "actif": institution.alertes_departement,
+                        "nom": alertes_naturelles.nom_departement(departement) if departement else ""},
+    }
+
+
+def _portee(request):
+    portee = request.data.get("portee") or PorteeAlerte.SECTEUR
+    if portee not in PorteeAlerte.values:
+        raise ValidationError({"portee": "Portée inconnue."})
+    return portee
 
 
 class AlertesAutomatiquesView(APIView):
@@ -147,8 +180,10 @@ class RegleAlerteView(APIView):
         if phenomene is None:
             raise ValidationError({"phenomene": "Phénomène inconnu."})
         environment = get_active_environment(request)
-        regle = RegleAlerte.objects.filter(institution=institution, phenomene=phenomene.code, environment=environment).first() \
-            or RegleAlerte(institution=institution, phenomene=phenomene.code, environment=environment)
+        portee = _portee(request)
+        regle = RegleAlerte.objects.filter(institution=institution, phenomene=phenomene.code, portee=portee,
+                                           environment=environment).first() \
+            or RegleAlerte(institution=institution, phenomene=phenomene.code, portee=portee, environment=environment)
         try:
             regle.seuils = alertes_naturelles.valider_seuils(phenomene, request.data.get("seuils", regle.seuils))
         except (TypeError, ValueError) as erreur:
@@ -161,9 +196,40 @@ class RegleAlerteView(APIView):
         regle.modifie_par = request.user
         regle.save()
         audit_log(request=request, action_code="MODIFICATION", objet_type="RegleAlerte", objet_id=regle.id,
-                  commentaire=f"Alerte automatique « {phenomene.libelle} » {'activée' if regle.actif else 'désactivée'} "
-                              f"pour {institution.nom}", institution=institution)
+                  commentaire=f"Alerte automatique « {phenomene.libelle} »"
+                              f"{' (département)' if portee == PorteeAlerte.DEPARTEMENT else ''} "
+                              f"{'activée' if regle.actif else 'désactivée'} pour {institution.nom}", institution=institution)
         return Response(_regle_en_dict(regle))
+
+
+class OptionsAlertesView(APIView):
+    """POST {institution, voisins?, departement?} (18/12/2026) : une structure départementale
+    coche les alertes des départements voisins ; une commune, les alertes sur tout son
+    département (avec les seuils de ses règles « département »)."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        institution = _institution(request, request.data.get("institution"), ecriture=True)
+        changes = []
+        if "voisins" in request.data:
+            if not alertes_naturelles.peut_voir_voisins(institution):
+                raise ValidationError({"voisins": "Réservé aux structures départementales."})
+            institution.alertes_departements_voisins = bool(request.data["voisins"])
+            changes.append(("alertes_departements_voisins", "alertes des départements voisins",
+                            institution.alertes_departements_voisins))
+        if "departement" in request.data:
+            if not alertes_naturelles.peut_voir_departement(institution):
+                raise ValidationError({"departement": "Réservé aux communes et intercommunalités."})
+            institution.alertes_departement = bool(request.data["departement"])
+            changes.append(("alertes_departement", "alertes sur le département", institution.alertes_departement))
+        if not changes:
+            raise ValidationError({"detail": "Rien à changer."})
+        institution.save(update_fields=[champ for champ, _, _ in changes])
+        for _, libelle, actif in changes:
+            audit_log(request=request, action_code="MODIFICATION", objet_type="Institution", objet_id=institution.id,
+                      commentaire=f"Alertes automatiques : {libelle} {'activées' if actif else 'coupées'} "
+                                  f"({institution.nom})", institution=institution)
+        return Response(matrice(request, institution))
 
 
 class ToutesReglesAlerteView(APIView):
@@ -174,12 +240,14 @@ class ToutesReglesAlerteView(APIView):
         institution = _institution(request, request.data.get("institution"), ecriture=True)
         actif = bool(request.data.get("actif"))
         environment = get_active_environment(request)
+        portee = _portee(request)
         for p in alertes_naturelles.CATALOGUE:
-            regle = RegleAlerte.objects.filter(institution=institution, phenomene=p.code, environment=environment).first()
+            regle = RegleAlerte.objects.filter(institution=institution, phenomene=p.code, portee=portee,
+                                               environment=environment).first()
             if regle is None:
                 if not actif:
                     continue
-                regle = RegleAlerte(institution=institution, phenomene=p.code, environment=environment,
+                regle = RegleAlerte(institution=institution, phenomene=p.code, portee=portee, environment=environment,
                                     seuils=alertes_naturelles.valeurs_conseillees(p))
             regle.actif = actif
             regle.modifie_par = request.user

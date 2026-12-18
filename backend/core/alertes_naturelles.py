@@ -78,6 +78,8 @@ class Perimetre:
     niveau: str
     code: str
     communes: list = field(default_factory=list)      # [(code, nom, latitude, longitude, departement)]
+    #: Les départements voisins ajoutés au secteur (structure départementale qui l'a coché).
+    voisins: list = field(default_factory=list)
 
     @property
     def codes(self):
@@ -195,25 +197,102 @@ def texte_tempo(tempo, emise_le):
     return detecte + ou
 
 
-def perimetre_de(institution):
-    """Le périmètre de la collectivité, ou None si elle n'en a pas (ni commune, ni secteur)."""
+def niveau_de_secteur(institution):
+    """Le niveau du secteur surveillé : celui de la structure ; pour une association, son échelon
+    d'intervention quand il est plus large que sa commune (18/12/2026 : l'Ordre de Malte 42
+    intervient sur la Loire, pas seulement à Saint-Étienne)."""
+    from .institution_attachment import est_type_associatif
+
+    niveau = institution.secteur_niveau_effectif or "commune"
+    type_ = getattr(institution, "type", None)
+    echelon = (getattr(institution, "echelon_intervention", "") or "").lower()
+    if type_ and est_type_associatif(type_.code) and echelon in ("epci", "departement"):
+        niveau = echelon
+    return niveau if niveau in NIVEAUX_LOCAUX else "commune"
+
+
+def departement_de(institution):
+    return institution.departement_code or (departement_du_code(institution.commune_code)
+                                            if institution.commune_code else "")
+
+
+def departements_voisins(code):
+    """Les départements limitrophes, lus dans la table de référence Departement."""
+    from .models import Departement
+
+    if not code:
+        return []
+    return sorted(Departement.objects.filter(limitrophes__code=code).values_list("code", flat=True))
+
+
+def nom_departement(code):
+    """« Loire (42) »."""
+    from .models import Departement
+
+    nom = Departement.objects.filter(code=code).values_list("nom", flat=True).first()
+    return f"{nom} ({code})" if nom else str(code or "")
+
+
+def peut_voir_voisins(institution):
+    """Une structure départementale peut cocher « alertes des départements voisins »."""
+    return niveau_de_secteur(institution) == "departement" and bool(departement_de(institution))
+
+
+def peut_voir_departement(institution):
+    """Une commune (ou une intercommunalité) peut voir les alertes sur tout son département."""
+    return niveau_de_secteur(institution) in ("commune", "epci") and bool(departement_de(institution))
+
+
+def perimetre_de(institution, portee="SECTEUR"):
+    """Le périmètre surveillé par les règles de cette portée, ou None (ni commune, ni secteur, ou
+    portée non ouverte). SECTEUR : le secteur de la structure, plus les départements voisins si
+    une structure départementale l'a coché. DEPARTEMENT : tout le département d'une commune qui
+    l'a demandé (ses règles ont leurs propres seuils)."""
+    from django.db.models import Q
+
     from .geo_lookup import communes_de_secteur
     from .models import Commune
 
-    niveau = institution.secteur_niveau_effectif or "commune"
-    if niveau not in NIVEAUX_LOCAUX:
-        niveau = "commune"
+    if portee == "DEPARTEMENT":
+        if not (institution.alertes_departement and peut_voir_departement(institution)):
+            return None
+        departement = departement_de(institution)
+        communes = _communes(Commune.objects.filter(departement_code=departement))
+        return Perimetre("departement", departement, communes) if communes else None
+    niveau = niveau_de_secteur(institution)
     code = {"commune": institution.commune_code, "epci": institution.epci_code,
-            "departement": institution.departement_code, "region": institution.region_code}.get(niveau)
+            "departement": departement_de(institution), "region": institution.region_code}.get(niveau)
     if not code:
         niveau, code = "commune", institution.commune_code
     if not code:
         return None
     codes = [code] if niveau == "commune" else (communes_de_secteur(niveau, code) or [])
-    communes = [(c.code, c.nom or c.code, c.centre_latitude, c.centre_longitude, c.departement_code or "")
-                for c in Commune.objects.filter(code__in=codes).exclude(centre_latitude=None)
-                .exclude(centre_longitude=None).only("code", "nom", "centre_latitude", "centre_longitude", "departement_code")]
-    return Perimetre(niveau, code, communes) if communes else None
+    filtre, voisins = Q(code__in=codes), []
+    if niveau == "departement" and institution.alertes_departements_voisins:
+        voisins = departements_voisins(code)
+        filtre |= Q(departement_code__in=voisins)
+    communes = _communes(Commune.objects.filter(filtre))
+    return Perimetre(niveau, code, communes, voisins) if communes else None
+
+
+def _communes(requete):
+    return [(c.code, c.nom or c.code, c.centre_latitude, c.centre_longitude, c.departement_code or "")
+            for c in requete.exclude(centre_latitude=None).exclude(centre_longitude=None)
+            .only("code", "nom", "centre_latitude", "centre_longitude", "departement_code")]
+
+
+def libelle_perimetre(perimetre):
+    """« Loire (42) et départements voisins : Allier (03), … », « commune Saint-Étienne (42) »."""
+    if perimetre is None:
+        return ""
+    if perimetre.niveau == "departement":
+        texte = f"département {nom_departement(perimetre.code)}"
+        if perimetre.voisins:
+            texte += " et départements voisins : " + ", ".join(nom_departement(d) for d in perimetre.voisins)
+        return texte
+    if perimetre.niveau == "commune" and len(perimetre.communes) == 1:
+        return f"commune {_nom(perimetre.communes[0])}"
+    return f"{perimetre.niveau} {perimetre.code}"
 
 
 def _recent(instant, maintenant, duree):
@@ -895,6 +974,12 @@ def pourquoi(regle, alerte):
     valeur = _valeur_lisible(phenomene, alerte.valeur)
     seuil_a = _valeur_lisible(phenomene, regle.seuil(ALERTE))
     seuil_e = _valeur_lisible(phenomene, regle.seuil(EXCEPTIONNEL))
+    if getattr(alerte, "portee", "SECTEUR") == "DEPARTEMENT":
+        return _pourquoi_seuils(alerte, regle, valeur, seuil_a, seuil_e).replace("votre seuil", "votre seuil pour le département")
+    return _pourquoi_seuils(alerte, regle, valeur, seuil_a, seuil_e)
+
+
+def _pourquoi_seuils(alerte, regle, valeur, seuil_a, seuil_e):
     if alerte.niveau == EXCEPTIONNEL and alerte.valeur is not None and alerte.valeur < regle.seuil(EXCEPTIONNEL):
         return (f"Relevé : {valeur}, au-dessus de votre seuil d'alerte ({seuil_a}). Exceptionnelle sans atteindre "
                 f"votre seuil exceptionnel ({seuil_e}) : un signe de violence a été relevé (voir ci-dessous).")
@@ -1035,13 +1120,14 @@ def evaluer(phenomenes=None, maintenant=None, contexte=None):
                                           and sources_ouvertes.est_perime(phenomene.source, maintenant))
         if perimees[phenomene.source] and not contexte.get("seismes"):
             continue
-        if regle.institution_id not in perimetres:
+        cle_perimetre = (regle.institution_id, regle.portee)
+        if cle_perimetre not in perimetres:
             try:
-                perimetres[regle.institution_id] = perimetre_de(regle.institution)
+                perimetres[cle_perimetre] = perimetre_de(regle.institution, regle.portee)
             except Exception:
                 logger.exception("Alerte naturelle : périmètre illisible (institution %s).", regle.institution_id)
-                perimetres[regle.institution_id] = None
-        perimetre = perimetres[regle.institution_id]
+                perimetres[cle_perimetre] = None
+        perimetre = perimetres[cle_perimetre]
         if perimetre is None:
             continue
         try:
@@ -1064,7 +1150,7 @@ def evaluer(phenomenes=None, maintenant=None, contexte=None):
                 valeur=evenement.valeur, titre=evenement.titre[:200], detail=evenement.detail, lieu=point,
                 emise_le=maintenant, environment=regle.environment,
                 declencheurs=list(evenement.declencheurs or []), carte=evenement.carte,
-                tempo=tempo_en_dict(evenement))
+                tempo=tempo_en_dict(evenement), portee=regle.portee)
             # Pas un champ : sert seulement au message radio de cette prévenance (04/12/2026).
             alerte.heure_evenement = evenement.heure or maintenant
             try:

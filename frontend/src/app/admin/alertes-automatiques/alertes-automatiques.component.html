@@ -35,13 +35,42 @@
     <p class="resume">
       <strong>{{ matrice.institution.nom }}</strong> —
       @if (matrice.perimetre) {
-        périmètre : {{ matrice.perimetre.niveau }} {{ matrice.perimetre.code }}
+        périmètre : {{ matrice.perimetre.libelle || (matrice.perimetre.niveau + ' ' + matrice.perimetre.code) }}
         ({{ matrice.perimetre.communes }} commune{{ matrice.perimetre.communes > 1 ? 's' : '' }}) ·
       } @else {
         <span class="alerte-texte">aucun périmètre connu (commune de la collectivité non renseignée) : rien ne sera détecté ·</span>
       }
+      @if (matrice.perimetre_departement) {
+        département : {{ matrice.perimetre_departement.libelle }} ({{ matrice.perimetre_departement.communes }} communes) ·
+      }
       {{ actives }} alerte{{ actives > 1 ? 's' : '' }} active{{ actives > 1 ? 's' : '' }} sur {{ total }}
+      {{ portee === 'DEPARTEMENT' ? 'pour le département' : '' }}
     </p>
+
+    @if (matrice.options; as options) {
+      @if (options.voisins.possible || options.departement.possible) {
+        <section class="au-dela" aria-label="Au-delà de votre secteur">
+          @if (options.voisins.possible) {
+            <label class="option">
+              <input type="checkbox" name="voisins" [ngModel]="options.voisins.actif"
+                     (ngModelChange)="changerOption('voisins', $event)" [disabled]="enCours === 'options'">
+              Alertes des départements voisins
+            </label>
+            <span class="aide">
+              {{ options.voisins.departements.join(', ') }}, avec les mêmes seuils que votre département.
+            </span>
+          }
+          @if (options.departement.possible) {
+            <label class="option">
+              <input type="checkbox" name="departement" [ngModel]="options.departement.actif"
+                     (ngModelChange)="changerOption('departement', $event)" [disabled]="enCours === 'options'">
+              Voir les alertes sur le département {{ options.departement.nom }}
+            </label>
+            <span class="aide">Avec des seuils à part, réglés dans l'onglet « Le département ».</span>
+          }
+        </section>
+      }
+    }
 
     <section class="historique" aria-labelledby="titre-historique">
       <h2 id="titre-historique">Dernières alertes</h2>
@@ -54,6 +83,7 @@
             <button type="button" class="alerte-ligne" (click)="ouvrir(a)" [attr.aria-expanded]="ouverte?.id === a.id">
               <span class="pastille" [attr.data-niveau]="a.niveau">{{ a.niveau === 'EXCEPTIONNEL' ? 'Exceptionnel' : 'Alerte' }}</span>
               <span class="alerte-titre">{{ a.titre }}</span>
+              @if (a.portee === 'DEPARTEMENT') { <span class="portee-alerte">département</span> }
               <span class="alerte-date">{{ a.emise_le | date:'dd/MM HH:mm' }}</span>
             </button>
             @if (ouverte && ouverte.id === a.id) {
@@ -115,6 +145,23 @@
 
     <section aria-labelledby="titre-matrice">
       <h2 id="titre-matrice">Réglages par phénomène</h2>
+      @if (matrice.options?.departement?.actif) {
+        <div class="portees" role="tablist" aria-label="Seuils">
+          <button type="button" role="tab" [attr.aria-selected]="portee === 'SECTEUR'" (click)="changerPortee('SECTEUR')">
+            {{ matrice.perimetre?.niveau === 'commune' ? 'Ma commune' : 'Mon secteur' }}
+          </button>
+          <button type="button" role="tab" [attr.aria-selected]="portee === 'DEPARTEMENT'" (click)="changerPortee('DEPARTEMENT')">
+            Le département {{ matrice.options?.departement?.nom }}
+          </button>
+        </div>
+        <p class="aide-portee">
+          @if (portee === 'DEPARTEMENT') {
+            Ces seuils valent pour tout le département, au-delà de votre secteur. Un même événement ne donne qu'une alerte.
+          } @else {
+            Ces seuils valent pour votre secteur.
+          }
+        </p>
+      }
       <div class="table-defilante">
         <table class="matrice">
           <thead>

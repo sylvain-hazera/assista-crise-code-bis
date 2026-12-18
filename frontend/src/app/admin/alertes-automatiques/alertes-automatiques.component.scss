@@ -11,6 +11,26 @@
 h2 { font-size: 1.05rem; margin: 0 0 .5rem; }
 .resume { margin: 0; color: var(--ac-text, #374151); }
 .alerte-texte { color: #b45309; }
+.au-dela {
+  margin: 0; display: grid; grid-template-columns: auto 1fr; align-items: center; gap: .35rem 1rem;
+  .option { display: inline-flex; align-items: center; gap: .45rem; font-weight: 600; }
+  .aide { color: var(--ac-text-muted, #6b7280); font-size: .85rem; }
+  @media (max-width: 640px) { grid-template-columns: 1fr; }
+}
+.portees {
+  display: inline-flex; gap: 0; margin: 0 0 .4rem; border: 1px solid var(--ac-border, #d1d5db); border-radius: 6px; overflow: hidden;
+  button {
+    border: 0; background: transparent; padding: .4rem .9rem; cursor: pointer; color: inherit; font: inherit;
+    & + button { border-left: 1px solid var(--ac-border, #d1d5db); }
+    &[aria-selected="true"] { background: var(--ac-primary, #1d4ed8); color: #fff; font-weight: 600; }
+    &:focus-visible { outline: 2px solid var(--ac-primary, #1d4ed8); outline-offset: -2px; }
+  }
+}
+.aide-portee { margin: 0 0 .5rem; color: var(--ac-text-muted, #6b7280); font-size: .85rem; }
+.portee-alerte {
+  font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; padding: .05rem .4rem;
+  border-radius: 4px; background: var(--ac-surface-2, #eef2ff); color: var(--ac-text, #374151);
+}
 .etat, .vide { color: var(--ac-text-muted, #6b7280); margin: 0; }
 
 .bandeau {

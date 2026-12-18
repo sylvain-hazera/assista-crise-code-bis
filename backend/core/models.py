@@ -1682,6 +1682,13 @@ class Institution(EnvironmentScopedModel):
     secteur_niveau_effectif = models.CharField(max_length=20, null=True, blank=True)
     secteur_nom = models.CharField(max_length=255, null=True, blank=True)
 
+    #: Alertes automatiques au-delà du secteur (18/12/2026). Structure départementale : les
+    #: alertes des départements voisins (table Departement), mêmes seuils. Commune (ou
+    #: intercommunalité) : les alertes sur tout son département, avec ses propres seuils (les
+    #: règles de portée DEPARTEMENT).
+    alertes_departements_voisins = models.BooleanField(default=False)
+    alertes_departement = models.BooleanField(default=False)
+
     #: Jusqu'où une association peut être sollicitée, ou proposer elle-même son intervention
     #: (26/11/2026) : un échelon compté depuis la commune du siège. Par défaut, elle-même (sa
     #: commune). Changé librement par son bureau. Voir core/adhesion_association.py.
@@ -4060,6 +4067,27 @@ class ConfigurationAlerteVigilance(EnvironmentScopedModel):
         return f"Alerte vigilance {self.institution.nom} ({'active' if self.actif else 'inactive'})"
 
 
+class Departement(models.Model):
+    """Table de référence des départements et de leurs départements limitrophes (18/12/2026),
+    corrigeable dans l'admin Django. Sert aux alertes des départements voisins."""
+    code = models.CharField(max_length=3, primary_key=True)
+    nom = models.CharField(max_length=80)
+    limitrophes = models.ManyToManyField("self", symmetrical=True, blank=True)
+
+    class Meta:
+        ordering = ["code"]
+
+    def __str__(self):
+        return f"{self.nom} ({self.code})"
+
+
+class PorteeAlerte(models.TextChoices):
+    """Où une règle d'alerte regarde (18/12/2026) : le secteur de la structure, ou, pour une
+    commune, tout son département avec des seuils à part."""
+    SECTEUR = "SECTEUR", "Son secteur"
+    DEPARTEMENT = "DEPARTEMENT", "Le département"
+
+
 class RegleAlerte(EnvironmentScopedModel):
     """Une ligne de la matrice des alertes automatiques d'une collectivité : un phénomène naturel,
     ses deux seuils et comment prévenir (core/alertes_naturelles.py, 24/11/2026). Les seuils et
@@ -4076,12 +4104,13 @@ class RegleAlerte(EnvironmentScopedModel):
     radio_si_exceptionnel = models.BooleanField(default=True)
     silence_nuit = models.BooleanField(default=True)
     destinataires = models.CharField(max_length=12, choices=DESTINATAIRES, default="CONTACTS")
+    portee = models.CharField(max_length=12, choices=PorteeAlerte.choices, default=PorteeAlerte.SECTEUR)
     modifie_le = models.DateTimeField(auto_now=True)
     modifie_par = models.ForeignKey("User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
 
     class Meta:
-        constraints = [models.UniqueConstraint(fields=["institution", "phenomene", "environment"],
-                                               name="uq_regle_alerte_institution_phenomene")]
+        constraints = [models.UniqueConstraint(fields=["institution", "phenomene", "portee", "environment"],
+                                               name="uq_regle_alerte_institution_phenomene_portee")]
 
     def _valeurs(self):
         from .alertes_naturelles import PAR_CODE, valeurs_conseillees
@@ -4123,6 +4152,8 @@ class AlerteNaturelle(EnvironmentScopedModel):
     carte = models.JSONField(null=True, blank=True)
     # Le tempo : relevé à telle heure, prévu à telle heure (core/alertes_naturelles.texte_tempo).
     tempo = models.JSONField(default=dict, blank=True)
+    #: La règle qui l'a émise : le secteur, ou le département (règle à seuils à part, 18/12/2026).
+    portee = models.CharField(max_length=12, choices=PorteeAlerte.choices, default=PorteeAlerte.SECTEUR)
 
     class Meta:
         indexes = [models.Index(fields=["institution", "phenomene", "cle"])]

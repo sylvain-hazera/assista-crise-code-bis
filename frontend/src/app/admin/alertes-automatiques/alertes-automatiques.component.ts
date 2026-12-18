@@ -4,7 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 
 import {
-  AlerteNaturelle, AlertesAutomatiquesService, MatriceAlertes, PhenomeneAlerte, RegleAlerte,
+  AlerteNaturelle, AlertesAutomatiquesService, MatriceAlertes, PhenomeneAlerte, PorteeAlerte, RegleAlerte,
 } from '../../services/alertes-automatiques.service';
 import { CarteAlerteComponent } from '../../shared/components/common/carte-alerte/carte-alerte.component';
 
@@ -45,6 +45,8 @@ export class AlertesAutomatiquesComponent implements OnInit {
   message: string | null = null;
   enCours: string | null = null;
   ouverte: AlerteNaturelle | null = null;
+  /** La matrice affichée : celle du secteur, ou celle du département (seuils à part). */
+  portee: PorteeAlerte = 'SECTEUR';
 
   readonly libellesReglages: Record<string, string> = { rayon_km: 'Rayon (km)' };
 
@@ -78,19 +80,50 @@ export class AlertesAutomatiquesComponent implements OnInit {
   private appliquer(matrice: MatriceAlertes): void {
     this.matrice = matrice;
     this.institution = matrice.institution.id;
+    if (!matrice.options?.departement.actif) { this.portee = 'SECTEUR'; }
     const parFamille = new Map<string, Ligne[]>();
     for (const p of matrice.phenomenes) {
-      const valeurs = { ...p.conseille, ...(p.regle?.seuils ?? {}) };
+      const regle = this.regleDe(p);
+      const valeurs = { ...p.conseille, ...(regle?.seuils ?? {}) };
       const reglages: Record<string, number> = {};
       for (const nom of Object.keys(p.reglages)) { reglages[nom] = valeurs[nom]; }
       const ligne: Ligne = {
-        phenomene: p, actif: p.regle?.actif ?? false, alerte: valeurs['alerte'], exceptionnel: valeurs['exceptionnel'],
-        reglages, email: p.regle?.email ?? true, radio: p.radio_possible && (p.regle?.radio_si_exceptionnel ?? true),
-        nuit: p.regle?.silence_nuit ?? true, modifiee: false, enregistree: !!p.regle,
+        phenomene: p, actif: regle?.actif ?? false, alerte: valeurs['alerte'], exceptionnel: valeurs['exceptionnel'],
+        reglages, email: regle?.email ?? true, radio: p.radio_possible && (regle?.radio_si_exceptionnel ?? true),
+        nuit: regle?.silence_nuit ?? true, modifiee: false, enregistree: !!regle,
       };
       parFamille.set(p.famille, [...(parFamille.get(p.famille) ?? []), ligne]);
     }
     this.familles = [...parFamille.entries()].map(([nom, lignes]) => ({ nom, lignes }));
+  }
+
+  private regleDe(p: PhenomeneAlerte): RegleAlerte | null {
+    return (this.portee === 'DEPARTEMENT' ? p.regle_departement : p.regle) ?? null;
+  }
+
+  changerPortee(portee: PorteeAlerte): void {
+    if (!this.matrice || portee === this.portee) { return; }
+    this.portee = portee;
+    this.message = null;
+    this.appliquer(this.matrice);
+  }
+
+  /** Départements voisins (structure départementale) ou département (commune), 18/12/2026. */
+  changerOption(nom: 'voisins' | 'departement', actif: boolean): void {
+    if (!this.institution) { return; }
+    this.enCours = 'options';
+    this.erreur = null;
+    this.service.options(this.institution, { [nom]: actif }).subscribe({
+      next: (matrice) => {
+        if (nom === 'departement') { this.portee = actif ? 'DEPARTEMENT' : 'SECTEUR'; }
+        this.appliquer(matrice);
+        this.enCours = null;
+        this.message = nom === 'voisins'
+          ? (actif ? 'Les alertes des départements voisins sont ajoutées.' : 'Les départements voisins ne sont plus surveillés.')
+          : (actif ? 'Alertes sur le département : réglez leurs seuils ci-dessous.' : 'Les alertes sur le département sont coupées.');
+      },
+      error: (e) => { this.erreur = e?.error?.voisins ?? e?.error?.departement ?? 'Réglage non enregistré.'; this.enCours = null; },
+    });
   }
 
   get actives(): number {
@@ -136,11 +169,12 @@ export class AlertesAutomatiquesComponent implements OnInit {
       actif: ligne.actif, email: ligne.email, radio_si_exceptionnel: ligne.radio, silence_nuit: ligne.nuit,
       seuils: { alerte: Number(ligne.alerte), exceptionnel: Number(ligne.exceptionnel), ...ligne.reglages },
     };
-    this.service.enregistrer(this.institution, ligne.phenomene.code, regle).subscribe({
+    const portee = this.portee;
+    this.service.enregistrer(this.institution, ligne.phenomene.code, regle, portee).subscribe({
       next: (enregistree) => {
         ligne.modifiee = false;
         ligne.enregistree = true;
-        ligne.phenomene.regle = enregistree;
+        if (portee === 'DEPARTEMENT') { ligne.phenomene.regle_departement = enregistree; } else { ligne.phenomene.regle = enregistree; }
         this.enCours = null;
         this.message = `${ligne.phenomene.libelle} : ${enregistree.actif ? 'alerte active' : 'alerte coupée'}.`;
       },
@@ -157,7 +191,7 @@ export class AlertesAutomatiquesComponent implements OnInit {
       return;
     }
     this.enCours = 'tout';
-    this.service.toutes(this.institution, actif).subscribe({
+    this.service.toutes(this.institution, actif, this.portee).subscribe({
       next: (matrice) => {
         this.appliquer(matrice);
         this.enCours = null;

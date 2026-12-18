@@ -29,11 +29,16 @@ export interface PhenomeneAlerte {
   echelle: Record<string, string>;
   source: { source?: string; releve_le?: string | null; perime?: boolean };
   regle: RegleAlerte | null;
+  /** La règle « département » d'une commune, à seuils à part (18/12/2026). */
+  regle_departement?: RegleAlerte | null;
   derniere_alerte: string | null;
 }
 
+export type PorteeAlerte = 'SECTEUR' | 'DEPARTEMENT';
+
 export interface AlerteNaturelle {
   id: string;
+  portee?: PorteeAlerte;
   phenomene: string;
   phenomene_libelle: string;
   famille: string;
@@ -72,10 +77,28 @@ export interface CarteAlerte extends GeoJSON.FeatureCollection {
   heure_image?: string | null;
 }
 
+export interface PerimetreAlertes {
+  niveau: string;
+  code: string;
+  communes: number;
+  departements?: string[];
+  libelle?: string;
+}
+
+/** Au-delà du secteur (18/12/2026) : les départements voisins (structure départementale), tout
+ * le département avec des seuils à part (commune, intercommunalité). */
+export interface OptionsAlertes {
+  voisins: { possible: boolean; actif: boolean; departements: string[] };
+  departement: { possible: boolean; actif: boolean; nom: string };
+}
+
 export interface MatriceAlertes {
   institution: { id: string; nom: string };
   choix: { id: string; nom: string }[];
-  perimetre: { niveau: string; code: string; communes: number } | null;
+  perimetre: PerimetreAlertes | null;
+  /** Tout le département d'une commune qui l'a demandé (18/12/2026). */
+  perimetre_departement?: PerimetreAlertes | null;
+  options?: OptionsAlertes;
   phenomenes: PhenomeneAlerte[];
   alertes: AlerteNaturelle[];
 }
@@ -100,12 +123,17 @@ export class AlertesAutomatiquesService {
     return this.http.get<MatriceAlertes>(`${this.api}/`, { params });
   }
 
-  enregistrer(institution: string, phenomene: string, regle: Partial<RegleAlerte>): Observable<RegleAlerte> {
-    return this.http.post<RegleAlerte>(`${this.api}/regle/`, { institution, phenomene, ...regle });
+  enregistrer(institution: string, phenomene: string, regle: Partial<RegleAlerte>,
+              portee: PorteeAlerte = 'SECTEUR'): Observable<RegleAlerte> {
+    return this.http.post<RegleAlerte>(`${this.api}/regle/`, { institution, phenomene, portee, ...regle });
   }
 
-  toutes(institution: string, actif: boolean): Observable<MatriceAlertes> {
-    return this.http.post<MatriceAlertes>(`${this.api}/toutes/`, { institution, actif });
+  toutes(institution: string, actif: boolean, portee: PorteeAlerte = 'SECTEUR'): Observable<MatriceAlertes> {
+    return this.http.post<MatriceAlertes>(`${this.api}/toutes/`, { institution, actif, portee });
+  }
+
+  options(institution: string, choix: { voisins?: boolean; departement?: boolean }): Observable<MatriceAlertes> {
+    return this.http.post<MatriceAlertes>(`${this.api}/options/`, { institution, ...choix });
   }
 
   /** Les alertes récentes des collectivités de l'appelant, avec leur carte (grande carte). */

@@ -41,7 +41,7 @@ from .views_pcs import (
 )
 from .views_alertes_naturelles import (  # noqa: E402
     AlerteNaturelleView, AlertesAutomatiquesView, CriseDepuisAlerteView, DisponibilitesDepuisAlerteView,
-    RegleAlerteView, ToutesReglesAlerteView, AlertesSurLaCarteView,
+    RegleAlerteView, ToutesReglesAlerteView, OptionsAlertesView, AlertesSurLaCarteView,
 )
 from .views_circuit_eau import (  # noqa: E402
     ActiverCircuitEauView, CarteCodisPublicView, CircuitEauView, EtatActivationPointEauView, LienCodisView,
@@ -577,6 +577,7 @@ urlpatterns = [
     path('circuit-eau/activer/', ActiverCircuitEauView.as_view(), name='circuit-eau-activer'),
     path('alertes-automatiques/', AlertesAutomatiquesView.as_view(), name='alertes-automatiques'),
     path('alertes-automatiques/regle/', RegleAlerteView.as_view(), name='alertes-automatiques-regle'),
+    path('alertes-automatiques/options/', OptionsAlertesView.as_view(), name='alertes-automatiques-options'),
     path('alertes-automatiques/toutes/', ToutesReglesAlerteView.as_view(), name='alertes-automatiques-toutes'),
     path('alertes-automatiques/carte/', AlertesSurLaCarteView.as_view(), name='alertes-automatiques-carte'),
     path('alertes-automatiques/<uuid:alerte_id>/', AlerteNaturelleView.as_view(), name='alerte-naturelle'),
