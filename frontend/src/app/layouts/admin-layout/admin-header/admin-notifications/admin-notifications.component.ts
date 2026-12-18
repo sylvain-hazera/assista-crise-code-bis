@@ -119,7 +119,18 @@ export class AdminNotificationsComponent implements OnInit, OnDestroy {
     });
   }
 
-  retourALaListe(): void {
+  /** Acquitte d'un coup toutes les notifications non lues. */
+  toutMarquerCommeLu(): void {
+    this.notificationService.markAllAsRead().subscribe({
+      next: () => {
+        this.notifications = this.notifications.map(n => n.lu ? n : { ...n, lu: true });
+        if (this.dernierResume) { this.dernierResume = { ...this.dernierResume, count_non_lues: 0 }; }
+      },
+      error: () => {},
+    });
+  }
+
+    retourALaListe(): void {
     this.fiche = null;
   }
 

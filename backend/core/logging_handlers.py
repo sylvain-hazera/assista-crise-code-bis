@@ -26,14 +26,13 @@ _local = threading.local()
 
 
 def _autorise(cle_message) -> bool:
-    """Vrai si cette alerte peut partir (cache partagé entre processus)."""
-    from django.core.cache import cache
+    """Vrai si cette alerte peut partir. Partagé entre tous les processus (core/une_fois.py) :
+    jusqu'au 18/12/2026 le cache était celui de chaque processus, et le garde-fou ne tenait pas."""
+    from .une_fois import compter, premiere_fois
 
-    if not cache.add(f"alerte-erreur:{cle_message}", 1, FENETRE_S):
+    if not premiere_fois(f"alerte-erreur:{cle_message}", FENETRE_S):
         return False
-    cle = f"alerte-erreur-compte:{int(time.time() // FENETRE_S)}"
-    cache.add(cle, 0, FENETRE_S)
-    return cache.incr(cle) <= PLAFOND_PAR_FENETRE
+    return compter(f"alerte-erreur:{int(time.time() // FENETRE_S)}", FENETRE_S) <= PLAFOND_PAR_FENETRE
 
 
 class AlerteAdministrateursHandler(logging.Handler):

@@ -23,4 +23,9 @@ export class NotificationService {
   markAsRead(id: string): Observable<AppNotification> {
     return this.http.patch<AppNotification>(`${this.apiUrl}/${id}/`, { lu: true });
   }
+
+  /** « Tout marquer comme lu » : acquitte d'un coup toutes ses notifications. */
+  markAllAsRead(): Observable<{ lues: number }> {
+    return this.http.post<{ lues: number }>(`${this.apiUrl}/tout-lire/`, {});
+  }
 }

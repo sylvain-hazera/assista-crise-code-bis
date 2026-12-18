@@ -58,6 +58,15 @@
     font-weight: 600;
   }
 
+  .tout-lu {
+    margin-left: auto; margin-right: .5rem; display: inline-flex; align-items: center; gap: .3rem;
+    background: none; border: 1px solid var(--ac-border, #e0e0e0); border-radius: 4px; cursor: pointer;
+    padding: .25rem .55rem; font: inherit; font-size: .82rem; color: var(--ac-primary, #1d4ed8);
+    .material-icons { font-size: 1rem; }
+    &:hover { background-color: var(--ac-surface-2, #f5f5f5); }
+    &:focus-visible { outline: 2px solid var(--ac-primary, #1d4ed8); outline-offset: 2px; }
+  }
+
   .close-btn {
     background: none;
     border: none;

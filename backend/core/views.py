@@ -6739,6 +6739,10 @@ def _signaler_sos_mesh(
     return alerte
 
 
+#: Une coupure de passerelle signalée au plus une fois par heure (voir _alerter_panne_companion).
+FENETRE_ALERTE_PANNE_COMPANION_S = 3600
+
+
 def _alerter_panne_companion(request, compagnon, en_panne: bool) -> None:
     """Notifie un changement d'état de connexion d'un companion -- appelé seulement sur un vrai
     changement d'état (edge-triggered, voir rapporter_etat des deux protocoles) pour ne jamais
@@ -6749,6 +6753,23 @@ def _alerter_panne_companion(request, compagnon, en_panne: bool) -> None:
     watchdog de santé radio de meshcore-bot (github.com/agessaman/meshcore-bot), demande
     utilisateur du 10/10."""
     from .notifications_application import prevenir
+    from .une_fois import existe, oublier, premiere_fois
+
+    # Passerelle qui décroche et raccroche en boucle (18/12/2026 : SH3, une alerte par minute) :
+    # une coupure signalée au plus une fois par heure ; le retour, seulement si sa coupure l'a été.
+    marque = f"panne-companion:{compagnon.connexion_type}:{compagnon.pk}"
+    if en_panne and not premiere_fois(marque, FENETRE_ALERTE_PANNE_COMPANION_S):
+        logger.info("Companion %s « %s » de nouveau hors ligne (déjà signalé dans l'heure).",
+                    compagnon.connexion_type, compagnon.nom)
+        return
+    if not en_panne:
+        if not existe(marque):
+            logger.info("Companion %s « %s » reconnecté (coupure non signalée).", compagnon.connexion_type, compagnon.nom)
+            return
+        if not premiere_fois(marque + ":retour", FENETRE_ALERTE_PANNE_COMPANION_S):
+            logger.info("Companion %s « %s » reconnecté (retour déjà signalé dans l'heure).",
+                        compagnon.connexion_type, compagnon.nom)
+            return
 
     if en_panne:
         logger.error(
@@ -16268,6 +16289,12 @@ class NotificationViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
             derniere_notification_le=Max('date_creation'),
         )
         return Response(agg)
+
+    @action(detail=False, methods=['post'], url_path='tout-lire')
+    def tout_lire(self, request):
+        """« Tout marquer comme lu » (18/12/2026) : acquitte d'un coup toutes ses notifications."""
+        lues = self.get_queryset().filter(lu=False).update(lu=True)
+        return Response({'lues': lues})
 
 
 def _peut_emettre_demande_mobilisation(request, institution) -> bool:
