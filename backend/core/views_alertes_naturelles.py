@@ -69,6 +69,13 @@ def _regle_en_dict(regle):
             "destinataires": regle.destinataires, "modifie_le": regle.modifie_le}
 
 
+def _etat_en_dict(alerte):
+    """En cours, terminée, ou ancienne (plus de deux heures après sa fin : grisée sur la carte)."""
+    code, fin, minutes = alertes_naturelles.etat(alerte)
+    return {"etat": code, "fin_le": fin, "terminee_depuis_min": minutes, "suivi_le": alerte.suivi_le,
+            "etat_texte": alertes_naturelles.texte_etat(alerte)}
+
+
 def alerte_en_dict(alerte, complet=True):
     phenomene = alertes_naturelles.PAR_CODE.get(alerte.phenomene)
     return {
@@ -78,6 +85,7 @@ def alerte_en_dict(alerte, complet=True):
         "latitude": alerte.lieu.y if alerte.lieu else None, "longitude": alerte.lieu.x if alerte.lieu else None,
         "emise_le": alerte.emise_le, "bilan": alerte.bilan or {}, "institution": str(alerte.institution_id),
         "portee": alerte.portee,
+        **_etat_en_dict(alerte),
         "crise": str(alerte.crise_id) if alerte.crise_id else None,
         "crise_nom": alerte.crise.name if alerte.crise_id else None,
         "campagne": str(alerte.campagne_id) if alerte.campagne_id else None,

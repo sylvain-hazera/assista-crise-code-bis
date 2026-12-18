@@ -39,6 +39,12 @@ export type PorteeAlerte = 'SECTEUR' | 'DEPARTEMENT';
 export interface AlerteNaturelle {
   id: string;
   portee?: PorteeAlerte;
+  /** Suivi (18/12/2026) : en cours, terminée, ou ancienne (plus de 2 h après sa fin, grisée). */
+  etat?: 'en_cours' | 'terminee' | 'ancienne';
+  etat_texte?: string;
+  fin_le?: string | null;
+  suivi_le?: string | null;
+  terminee_depuis_min?: number;
   phenomene: string;
   phenomene_libelle: string;
   famille: string;

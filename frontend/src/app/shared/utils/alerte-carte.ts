@@ -13,6 +13,26 @@ const ROUGE = '#b91c1c';
 const ORANGE = '#ea580c';
 const SOMBRE = '#1e293b';
 const GRIS = '#64748b';
+/** Une alerte terminée depuis plus de deux heures (18/12/2026) : tout son dessin passe en gris. */
+const GRIS_ANCIEN = '#94a3b8';
+
+export type EtatAlerte = 'en_cours' | 'terminee' | 'ancienne';
+
+/** Pose l'état de l'alerte sur chacun de ses objets, pour les couleurs de `poser`. */
+export function avecEtat(donnees: GeoJSON.FeatureCollection, etat: EtatAlerte | undefined): GeoJSON.FeatureCollection {
+  if (!etat) return donnees;
+  return { ...donnees, features: donnees.features.map(f => ({ ...f, properties: { ...f.properties, etat } })) };
+}
+
+/** La couleur selon l'état : grise pour une alerte ancienne. */
+function teinte(couleur: string): maplibregl.ExpressionSpecification {
+  return ['case', ['==', ['get', 'etat'], 'ancienne'], GRIS_ANCIEN, couleur];
+}
+
+/** L'opacité selon l'état : atténuée pour une alerte terminée, plus encore pour une ancienne. */
+function attenue(opacite: number): maplibregl.ExpressionSpecification {
+  return ['case', ['==', ['get', 'etat'], 'ancienne'], opacite * 0.45, ['==', ['get', 'etat'], 'terminee'], opacite * 0.6, opacite];
+}
 
 /** Ajoute la flèche de déplacement (15 minutes de trajet) à partir du centre. */
 export function avecFleche(carte: GeoJSON.FeatureCollection): GeoJSON.FeatureCollection {
@@ -42,7 +62,7 @@ export function carteOuPoint(carte: GeoJSON.FeatureCollection | null | undefined
 
 /** Les identifiants des calques posés par `poser`, pour les montrer, cacher ou retirer. */
 export function calques(prefixe: string): string[] {
-  return ['couloir', 'couloir-bord', 'contour', 'contour-bord', 'trace', 'fleche', 'pointe', 'perimetre', 'communes', 'lieu', 'etiquettes']
+  return ['passe', 'couloir', 'couloir-bord', 'contour', 'contour-bord', 'trace', 'fleche', 'pointe', 'perimetre', 'communes', 'lieu', 'etiquettes']
     .map(n => `${prefixe}-${n}`);
 }
 
@@ -54,18 +74,21 @@ export function poser(map: maplibregl.Map, prefixe: string, donnees: GeoJSON.Fea
   const role = (r: string | string[]): maplibregl.ExpressionSpecification =>
     Array.isArray(r) ? ['in', ['get', 'role'], ['literal', r]] : ['==', ['get', 'role'], r];
   const ajouter = (calque: maplibregl.LayerSpecification) => map.addLayer(calque, avant && map.getLayer(avant) ? avant : undefined);
+  // Les contours précédents de l'orage suivi : sa traîne, du plus ancien au plus récent.
+  ajouter({ id: `${prefixe}-passe`, type: 'line', source: prefixe, filter: role('passe'),
+            paint: { 'line-color': teinte(ROUGE), 'line-width': 1.2, 'line-opacity': attenue(0.45) } });
   ajouter({ id: `${prefixe}-couloir`, type: 'fill', source: prefixe, filter: role('couloir'),
-            paint: { 'fill-color': ORANGE, 'fill-opacity': 0.16 } });
+            paint: { 'fill-color': teinte(ORANGE), 'fill-opacity': attenue(0.16) } });
   ajouter({ id: `${prefixe}-couloir-bord`, type: 'line', source: prefixe, filter: role('couloir'),
-            paint: { 'line-color': ORANGE, 'line-width': 2, 'line-dasharray': [3, 2] } });
+            paint: { 'line-color': teinte(ORANGE), 'line-width': 2, 'line-dasharray': [3, 2], 'line-opacity': attenue(1) } });
   ajouter({ id: `${prefixe}-contour`, type: 'fill', source: prefixe, filter: role('contour'),
-            paint: { 'fill-color': ROUGE, 'fill-opacity': 0.4 } });
+            paint: { 'fill-color': teinte(ROUGE), 'fill-opacity': attenue(0.4) } });
   ajouter({ id: `${prefixe}-contour-bord`, type: 'line', source: prefixe, filter: role('contour'),
-            paint: { 'line-color': ROUGE, 'line-width': 2.5 } });
+            paint: { 'line-color': teinte(ROUGE), 'line-width': 2.5, 'line-opacity': attenue(1) } });
   ajouter({ id: `${prefixe}-trace`, type: 'line', source: prefixe, filter: role('trace'),
-            paint: { 'line-color': SOMBRE, 'line-width': 2.5, 'line-opacity': 0.85 } });
+            paint: { 'line-color': teinte(SOMBRE), 'line-width': 2.5, 'line-opacity': attenue(0.85) } });
   ajouter({ id: `${prefixe}-fleche`, type: 'line', source: prefixe, filter: role('fleche'),
-            paint: { 'line-color': SOMBRE, 'line-width': 4 } });
+            paint: { 'line-color': teinte(SOMBRE), 'line-width': 4, 'line-opacity': attenue(1) } });
   if (!map.hasImage('alerte-fleche') && typeof document !== 'undefined') {
     const toile = document.createElement('canvas');
     toile.width = toile.height = 32;
@@ -78,17 +101,20 @@ export function poser(map: maplibregl.Map, prefixe: string, donnees: GeoJSON.Fea
   ajouter({ id: `${prefixe}-pointe`, type: 'symbol', source: prefixe, filter: role('pointe'),
             layout: { 'icon-image': 'alerte-fleche', 'icon-size': 0.6, 'icon-rotate': ['get', 'cap'],
                       'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true },
-            paint: { 'icon-color': SOMBRE } });
+            paint: { 'icon-color': teinte(SOMBRE), 'icon-opacity': attenue(1) } });
   ajouter({ id: `${prefixe}-perimetre`, type: 'circle', source: prefixe, filter: role('perimetre'),
             paint: { 'circle-color': GRIS, 'circle-radius': 2.5, 'circle-opacity': 0.7 } });
   ajouter({ id: `${prefixe}-communes`, type: 'circle', source: prefixe, filter: role(['sous_la_pluie', 'atteinte']),
             paint: {
-              'circle-color': ['case', ['==', ['get', 'role'], 'sous_la_pluie'], ROUGE, ['get', 'chez_nous'], ORANGE, GRIS],
+              'circle-color': ['case', ['==', ['get', 'etat'], 'ancienne'], GRIS_ANCIEN,
+                               ['==', ['get', 'role'], 'sous_la_pluie'], ROUGE, ['get', 'chez_nous'], ORANGE, GRIS],
+              'circle-opacity': attenue(1),
               'circle-radius': ['case', ['get', 'chez_nous'], 6, 3.5],
               'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1.5,
             } });
   ajouter({ id: `${prefixe}-lieu`, type: 'circle', source: prefixe, filter: role('lieu'),
-            paint: { 'circle-color': ROUGE, 'circle-radius': 8, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 } });
+            paint: { 'circle-color': teinte(ROUGE), 'circle-opacity': attenue(1), 'circle-radius': 8,
+                     'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 } });
   ajouter({ id: `${prefixe}-etiquettes`, type: 'symbol', source: prefixe,
             filter: ['all', role(['sous_la_pluie', 'atteinte']), ['==', ['get', 'chez_nous'], true]],
             layout: {

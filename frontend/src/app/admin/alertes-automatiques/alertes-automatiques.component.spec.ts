@@ -113,11 +113,13 @@ describe('Alertes automatiques (24/11/2026)', () => {
       cause: 'Grêle prévue par Météo-France (modèle AROME-PI)',
       pourquoi: 'Relevé : 43 mm/h, au-dessus de votre seuil d’alerte (30 mm/h).',
       declencheurs: ['Pluie de 43 mm/h au plus fort', 'Grêle prévue par Météo-France (modèle AROME-PI)'],
+      etat: 'en_cours', etat_texte: 'En cours (relevé de 08h20)', suivi_le: '2026-12-18T08:22:00Z',
       carte: { type: 'FeatureCollection', features: [
         { type: 'Feature', geometry: { type: 'Point', coordinates: [-1.05, 44.7] }, properties: { role: 'centre' } }] },
     });
     fixture.detectChanges();
     const page = fixture.nativeElement as HTMLElement;
+    expect(page.querySelector('.etat-suivi')?.textContent).toMatch(/En cours \(relevé de 08h20\)\s+· la carte suit l'événement/);
     expect(page.querySelector('.quand')?.textContent).toContain('Détecté à l’instant (relevé de 08h10)');
     expect(page.querySelector('.cause')?.textContent).toContain('Déclenchée par : Grêle prévue par Météo-France');
     expect(page.querySelector('.pourquoi')?.textContent).toContain('43 mm/h');

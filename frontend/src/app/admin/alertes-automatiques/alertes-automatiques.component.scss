@@ -129,3 +129,10 @@ h2 { font-size: 1.05rem; margin: 0 0 .5rem; }
 .quand { margin: 0; display: flex; align-items: center; gap: .35rem; font-weight: 600; color: var(--ac-primary, #1d4ed8);
   .material-icons { font-size: 1.1rem; } }
 .cause { margin: 0; }
+
+.etat-suivi {
+  display: flex; align-items: center; gap: .35rem; margin: 0; font-size: .9rem; color: var(--ac-text, #374151);
+  .material-icons { font-size: 1.1rem; }
+  &[data-etat="en_cours"] { color: #b91c1c; font-weight: 600; }
+  &[data-etat="ancienne"] { color: var(--ac-text-muted, #6b7280); }
+}

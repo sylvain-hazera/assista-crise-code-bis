@@ -4154,6 +4154,11 @@ class AlerteNaturelle(EnvironmentScopedModel):
     tempo = models.JSONField(default=dict, blank=True)
     #: La règle qui l'a émise : le secteur, ou le département (règle à seuils à part, 18/12/2026).
     portee = models.CharField(max_length=12, choices=PorteeAlerte.choices, default=PorteeAlerte.SECTEUR)
+    #: Suivi de l'événement (18/12/2026) : `fin_le` = dernier instant où il était encore là (dernière
+    #: image radar de l'orage, dernier passage du satellite sur le feu, fin de la prévision) ;
+    #: `suivi_le` = dernière mise à jour de la carte (core/suivi_alertes.py).
+    fin_le = models.DateTimeField(null=True, blank=True)
+    suivi_le = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         indexes = [models.Index(fields=["institution", "phenomene", "cle"])]

@@ -346,8 +346,21 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
   /** Cellule de l'alerte ouverte, à choisir dès que les orages en cours sont lus. */
   private celluleAChoisir: string | null = null;
 
+  /** Relecture toutes les deux minutes tant que la couche est allumée : les orages suivis
+   * avancent, les alertes vieillissent (grisées deux heures après leur fin), 18/12/2026. */
+  private minuterieAlertes: ReturnType<typeof setInterval> | null = null;
+
   private chargerAlertesAutomatiques(): void {
     this.alertesAutomatiquesChargees = true;
+    if (!this.minuterieAlertes) {
+      this.minuterieAlertes = setInterval(() => {
+        if (this.layerVisibility.alertesAutomatiques && this.authService.isLoggedIn()) this.relireAlertesAutomatiques();
+      }, 120_000);
+    }
+    this.relireAlertesAutomatiques();
+  }
+
+  private relireAlertesAutomatiques(): void {
     this.alertesService.surLaCarte(24).subscribe({
       next: (reponse) => {
         this.alertesAutomatiques = reponse.alertes;
@@ -366,7 +379,8 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
       for (const f of donnees?.features ?? []) {
         if (f.properties?.['role'] === 'perimetre') continue;
         features.push({ ...f, properties: { ...f.properties, alerte: a.id, alerte_titre: a.titre, alerte_niveau: a.niveau,
-                                            alerte_heure: a.emise_le, alerte_quand: a.quand ?? '' } });
+                                            alerte_heure: a.emise_le, alerte_quand: a.quand ?? '',
+                                            etat: a.etat ?? 'en_cours', alerte_etat: a.etat_texte ?? '' } });
       }
     }
     const premierTexte = this.map.getStyle().layers?.find(calque => calque.type === 'symbol')?.id;
@@ -393,7 +407,7 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
     const html = `<strong>${p['alerte_niveau'] === 'EXCEPTIONNEL' ? 'Alerte exceptionnelle' : 'Alerte'} — ${this.echapper(heure)}</strong>`
       + `<br>${this.echapper(String(p['alerte_titre'] ?? ''))}`
       + (p['alerte_quand'] ? `<br><em>${this.echapper(String(p['alerte_quand']))}</em>` : '')
-      + '<br><small>L\'orage tel qu\'il était à l\'heure de l\'alerte.</small>'
+      + (p['alerte_etat'] ? `<br><small>${this.echapper(String(p['alerte_etat']))}</small>` : '')
       + `<br><a href="/admin/alertes-automatiques?alerte=${encodeURIComponent(String(p['alerte']))}">Ouvrir l'alerte</a>`;
     new maplibregl.Popup({ maxWidth: '320px' }).setLngLat(e.lngLat).setHTML(html).addTo(this.map!);
   }
@@ -2204,6 +2218,7 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
     if (this.resizeObserver) this.resizeObserver.disconnect();
     this.arreterAnimationPrevision();
     if (this.rafraichissementPrevision) clearInterval(this.rafraichissementPrevision);
+    if (this.minuterieAlertes) clearInterval(this.minuterieAlertes);
     this.animationVent?.arreter();
     if (this.rafraichissementVent) clearInterval(this.rafraichissementVent);
     if (this.rafraichissementOrages) clearInterval(this.rafraichissementOrages);

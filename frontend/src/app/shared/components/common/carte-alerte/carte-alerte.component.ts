@@ -23,6 +23,7 @@ import * as dessin from '../../../utils/alerte-carte';
         <span class="cle couloir"></span> couloir s'il garde sa trajectoire (1 h, estimation)
         <span class="cle trace"></span> trace et direction
         <span class="cle atteinte"></span> communes atteintes, avec le délai
+        <span class="cle passe"></span> contours précédents (suivi)
       </p>
     }`,
   styles: [`
@@ -32,7 +33,8 @@ import * as dessin from '../../../utils/alerte-carte';
     .legende { display: flex; flex-wrap: wrap; gap: .25rem .9rem; align-items: center; margin: .35rem 0 0; }
     .cle { display: inline-block; width: .8rem; height: .8rem; border-radius: 2px; margin-right: -.6rem; vertical-align: middle; }
     .contour { background: #b91c1c; } .couloir { background: #fed7aa; border: 1px dashed #ea580c; }
-    .trace { background: #1e293b; height: .2rem; } .atteinte { background: #ea580c; border-radius: 50%; }`],
+    .trace { background: #1e293b; height: .2rem; } .atteinte { background: #ea580c; border-radius: 50%; }
+    .passe { background: transparent; border: 1px solid #b91c1c; opacity: .6; }`],
 })
 export class CarteAlerteComponent implements AfterViewInit, OnChanges, OnDestroy {
   @ViewChild('conteneur', { static: true }) conteneur!: ElementRef<HTMLDivElement>;
@@ -40,10 +42,12 @@ export class CarteAlerteComponent implements AfterViewInit, OnChanges, OnDestroy
   @Input() latitude: number | null = null;
   @Input() longitude: number | null = null;
   @Input() titre = '';
+  @Input() etat: dessin.EtatAlerte | undefined;
 
   indisponible = false;
   private map: maplibregl.Map | null = null;
   private prete = false;
+  private cadree = false;
 
   constructor(private detection: ChangeDetectorRef) {}
 
@@ -72,8 +76,10 @@ export class CarteAlerteComponent implements AfterViewInit, OnChanges, OnDestroy
     if (!map) return;
     const donnees = dessin.carteOuPoint(this.carte, this.latitude, this.longitude, this.titre);
     if (!donnees) { dessin.retirer(map, 'alerte'); return; }
-    dessin.poser(map, 'alerte', donnees);
+    dessin.poser(map, 'alerte', dessin.avecEtat(donnees, this.etat));
+    // Cadrée une fois : un rafraîchissement du suivi ne fait pas sauter la vue.
+    if (this.cadree) return;
     const bornes = dessin.emprise(donnees);
-    if (bornes) map.fitBounds(bornes, { padding: 36, maxZoom: 11, duration: 0 });
+    if (bornes) { map.fitBounds(bornes, { padding: 36, maxZoom: 11, duration: 0 }); this.cadree = true; }
   }
 }

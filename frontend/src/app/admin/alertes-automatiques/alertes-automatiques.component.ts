@@ -1,4 +1,4 @@
-import { Component, OnInit, inject } from '@angular/core';
+import { Component, OnDestroy, OnInit, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
@@ -32,7 +32,7 @@ interface Ligne {
   templateUrl: './alertes-automatiques.component.html',
   styleUrl: './alertes-automatiques.component.scss',
 })
-export class AlertesAutomatiquesComponent implements OnInit {
+export class AlertesAutomatiquesComponent implements OnInit, OnDestroy {
   private service = inject(AlertesAutomatiquesService);
   private router = inject(Router);
   private route = inject(ActivatedRoute, { optional: true });
@@ -47,6 +47,7 @@ export class AlertesAutomatiquesComponent implements OnInit {
   ouverte: AlerteNaturelle | null = null;
   /** La matrice affichée : celle du secteur, ou celle du département (seuils à part). */
   portee: PorteeAlerte = 'SECTEUR';
+  private minuterie: ReturnType<typeof setInterval> | null = null;
 
   readonly libellesReglages: Record<string, string> = { rayon_km: 'Rayon (km)' };
 
@@ -54,6 +55,14 @@ export class AlertesAutomatiquesComponent implements OnInit {
     const parametres = this.route?.snapshot.queryParamMap;
     this.institution = parametres?.get('institution') ?? null;
     this.charger(parametres?.get('alerte') ?? null);
+    // L'alerte ouverte dont l'événement dure se relit toutes les deux minutes : sa carte le suit.
+    this.minuterie = setInterval(() => {
+      if (this.ouverte?.etat === 'en_cours') this.completer(this.ouverte.id);
+    }, 120_000);
+  }
+
+  ngOnDestroy(): void {
+    if (this.minuterie) clearInterval(this.minuterie);
   }
 
   charger(alerteAOuvrir: string | null = null): void {

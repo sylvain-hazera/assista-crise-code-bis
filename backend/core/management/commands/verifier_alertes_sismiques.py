@@ -280,6 +280,9 @@ class Command(BaseCommand):
         # à chaque cycle de deux minutes, qu'il y ait eu un séisme ou non.
         alertes = alertes_naturelles.evaluer(alertes_naturelles.PHENOMENES_RAPIDES,
                                              contexte={"seismes": evenements if repondu else None})
+        # Puis le suivi des alertes déjà émises : l'orage avance, le feu bouge (18/12/2026).
+        from core import suivi_alertes
+        suivi_alertes.suivre()
 
         if not repondu:
             self.stdout.write(f"Alertes sismiques : aucune des deux API n'a répondu ; {len(alertes)} alerte(s) automatique(s).")

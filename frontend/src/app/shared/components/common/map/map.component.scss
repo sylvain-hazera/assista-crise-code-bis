@@ -388,3 +388,12 @@
   }
   .mention { color: var(--ac-text-muted, #6b7280); font-style: italic; }
 }
+
+.legende-alertes-auto {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .7rem; margin: -.1rem 0 .35rem 1.6rem;
+  font-size: .75rem; color: var(--ac-text-muted, #6b7280);
+  .cle { display: inline-block; width: .75rem; height: .75rem; border-radius: 2px; margin-right: -.45rem; }
+  .en-cours { background: #b91c1c; }
+  .terminee { background: rgba(185, 28, 28, .45); }
+  .ancienne { background: #94a3b8; }
+}

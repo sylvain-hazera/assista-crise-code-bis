@@ -161,6 +161,44 @@ def tempo_en_dict(evenement):
                if getattr(evenement, cle) is not None}}
 
 
+def fin_de(evenement, maintenant):
+    """Jusqu'à quand l'événement est là, à l'émission (18/12/2026) : la fin de la prévision, sinon
+    le relevé où on l'a vu ; le suivi (core/suivi_alertes.py) la repousse tant qu'il dure."""
+    if evenement.nature == "prevu":
+        return evenement.jusqu_le or evenement.attendu_le or maintenant
+    return evenement.observe_le or maintenant
+
+
+#: Après sa fin, une alerte reste « terminée » deux heures, puis devient « ancienne » (grisée sur
+#: la carte). Tant que l'événement a été vu il y a moins d'un quart d'heure, elle est « en cours ».
+EN_COURS_TOLERANCE = datetime.timedelta(minutes=15)
+ANCIENNE_APRES = datetime.timedelta(hours=2)
+
+
+def etat(alerte, maintenant=None):
+    """(« en_cours » | « terminee » | « ancienne », fin, minutes depuis la fin)."""
+    maintenant = maintenant or timezone.now()
+    fin = alerte.fin_le
+    if fin is None:
+        tempo = alerte.tempo or {}
+        brut = tempo.get("jusqu_le") or tempo.get("observe_le")
+        fin = datetime.datetime.fromisoformat(brut) if brut else alerte.emise_le
+    depuis = maintenant - fin
+    if depuis <= EN_COURS_TOLERANCE:
+        return "en_cours", fin, 0
+    minutes = round(depuis.total_seconds() / 60)
+    return ("terminee" if depuis <= ANCIENNE_APRES else "ancienne"), fin, minutes
+
+
+def texte_etat(alerte, maintenant=None):
+    """« En cours (suivi au relevé de 14h20) », « Terminée depuis 3 h 10 »."""
+    maintenant = maintenant or timezone.now()
+    code, fin, minutes = etat(alerte, maintenant)
+    if code == "en_cours":
+        return f"En cours (relevé de {_heure(fin, maintenant)})" if alerte.suivi_le else "En cours"
+    return f"Terminée depuis {_duree(minutes)} (dernier relevé {_heure(fin, maintenant)})"
+
+
 def texte_tempo(tempo, emise_le):
     """Le tempo en une phrase, à l'heure de l'alerte (18/12/2026) : « Détecté à l'instant
     (relevé de 10h40), sur Lanton en ce moment », « Prévu dans 3 h, vers 15h00, jusqu'à 18h00 »,
@@ -1150,7 +1188,7 @@ def evaluer(phenomenes=None, maintenant=None, contexte=None):
                 valeur=evenement.valeur, titre=evenement.titre[:200], detail=evenement.detail, lieu=point,
                 emise_le=maintenant, environment=regle.environment,
                 declencheurs=list(evenement.declencheurs or []), carte=evenement.carte,
-                tempo=tempo_en_dict(evenement), portee=regle.portee)
+                tempo=tempo_en_dict(evenement), portee=regle.portee, fin_le=fin_de(evenement, maintenant))
             # Pas un champ : sert seulement au message radio de cette prévenance (04/12/2026).
             alerte.heure_evenement = evenement.heure or maintenant
             try:
