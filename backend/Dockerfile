@@ -1,5 +1,7 @@
 
 FROM python:3.10-slim@sha256:6ff506466f8b1e981719b468cc0023b8ef000b983cdec0eafe119d01f379e31d
+# Lien lent ou instable (satellite de BURDIGALA, 18/12/2026) : attendre et réessayer.
+ENV PIP_DEFAULT_TIMEOUT=120 PIP_RETRIES=10
 
 # Variables d'environnement pour éviter les fichiers .pyc et logs bufférisés
 ENV PYTHONDONTWRITEBYTECODE 1
