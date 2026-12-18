@@ -84,7 +84,10 @@ def _modele(nom):
 def selection(institution, environnement):
     """{clé JSON: queryset} de ce que reçoit un satellite de `institution`."""
     m = _modele
-    compagnons_mc = m("CompagnonMeshCore").objects.filter(environment=environnement, institution=institution)
+    # Avec les radios TENUES par un satellite de l'institution (18/12/2026 : SH3, sans institution,
+    # tenue par le satellite de BURDIGALA ; son pont local ne trouvait pas sa fiche).
+    compagnons_mc = m("CompagnonMeshCore").objects.filter(environment=environnement).filter(
+        Q(institution=institution) | Q(satellite__institution=institution)).distinct()
     compagnons_mt = m("CompagnonMeshtastic").objects.filter(environment=environnement, institution=institution)
     return {
         "equipes": m("Team").objects.filter(environment=environnement)
@@ -93,7 +96,8 @@ def selection(institution, environnement):
         "compagnons_meshtastic": compagnons_mt,
         "relais_meshcore": m("RelaisMeshCore").objects.filter(environment=environnement)
             .filter(Q(institution=institution) | Q(institution__isnull=True)),
-        "canaux_meshcore": m("CanalMeshCore").objects.filter(environment=environnement, institution=institution),
+        "canaux_meshcore": m("CanalMeshCore").objects.filter(environment=environnement).filter(
+            Q(institution=institution) | Q(provisions__compagnon__in=compagnons_mc)).distinct(),
         "canaux_meshtastic": m("CanalMeshtastic").objects.filter(environment=environnement, institution=institution),
         "provisions_canaux_meshcore": m("ProvisionCanalMeshCore").objects.filter(
             compagnon__in=compagnons_mc, canal__environment=environnement),

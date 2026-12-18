@@ -241,3 +241,20 @@ class TestDemoSurLeSatellite:
         # Les adresses (core/sync_adresses.py) : la liste des communes, puis les changements.
         assert demandees == [("comptes", None), ("adresses", None), ("adresses", None),
                              ("donnees", "PROD"), ("donnees", "DEMO")]
+
+
+@pytest.mark.django_db
+def test_la_radio_tenue_par_le_satellite_lui_est_copiee_avec_ses_canaux(create_user, institution):
+    """18/12/2026 : SH3, sans institution, tenue par le satellite de BURDIGALA. Son pont local ne
+    trouvait pas sa fiche (« Fiche du compagnon introuvable »)."""
+    satellite = _satellite(create_user, institution)
+    sh3 = CompagnonMeshCore.objects.create(nom="FR40SAUG-SH3", connexion_type="TCP", tcp_host="10.255.255.48",
+                                           satellite=satellite)
+    autre = CompagnonMeshCore.objects.create(nom="Bureau", connexion_type="TCP", tcp_host="10.0.0.1")
+    naq = CanalMeshCore.objects.create(nom="#fr-naq", cle_partagee_hex="ab" * 16)
+    CanalMeshCore.objects.create(nom="#ailleurs", cle_partagee_hex="cd" * 16)
+    ProvisionCanalMeshCore.objects.create(canal=naq, compagnon=sh3, canal_idx=1)
+    donnees = referentiel_pour_satellite(institution, "PROD")
+    assert [c["id"] for c in donnees["compagnons_meshcore"]] == [str(sh3.id)]
+    assert str(autre.id) not in str(donnees["compagnons_meshcore"])
+    assert [c["nom"] for c in donnees["canaux_meshcore"]] == ["#fr-naq"]
