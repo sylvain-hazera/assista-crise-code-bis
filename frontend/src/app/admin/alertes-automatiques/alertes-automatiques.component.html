@@ -73,81 +73,40 @@
     }
 
     <section class="historique" aria-labelledby="titre-historique">
-      <h2 id="titre-historique">Dernières alertes</h2>
+      <h2 id="titre-historique">Alertes des {{ matrice.fenetre_heures ?? 12 }} dernières heures</h2>
       @if (!matrice.alertes.length) {
-        <p class="vide">Aucune alerte émise pour l'instant.</p>
+        <p class="vide">Aucune alerte depuis {{ matrice.fenetre_heures ?? 12 }} h.</p>
       }
       <ul class="alertes">
         @for (a of matrice.alertes; track a.id) {
-          <li class="alerte" [attr.data-niveau]="a.niveau" [class.ouverte]="ouverte?.id === a.id">
-            <button type="button" class="alerte-ligne" (click)="ouvrir(a)" [attr.aria-expanded]="ouverte?.id === a.id">
-              <span class="pastille" [attr.data-niveau]="a.niveau">{{ a.niveau === 'EXCEPTIONNEL' ? 'Exceptionnel' : 'Alerte' }}</span>
-              <span class="alerte-titre">{{ a.titre }}</span>
-              @if (a.portee === 'DEPARTEMENT') { <span class="portee-alerte">département</span> }
-              <span class="alerte-date">{{ a.emise_le | date:'dd/MM HH:mm' }}</span>
-            </button>
-            @if (ouverte && ouverte.id === a.id) {
-              <div class="alerte-fiche">
-                <p class="type">
-                  <span class="pastille" [attr.data-niveau]="a.niveau">{{ a.niveau === 'EXCEPTIONNEL' ? 'Exceptionnel' : 'Alerte' }}</span>
-                  <strong>{{ a.phenomene_libelle }}</strong> · {{ a.famille }} · émise le {{ a.emise_le | date:'dd/MM/yyyy à HH:mm' }}
-                </p>
-                @if (ouverte.etat_texte) {
-                  <p class="etat-suivi" [attr.data-etat]="ouverte.etat">
-                    <span class="material-icons" aria-hidden="true">{{ ouverte.etat === 'en_cours' ? 'radar' : 'history' }}</span>
-                    {{ ouverte.etat_texte }}
-                    @if (ouverte.etat === 'en_cours' && ouverte.suivi_le) { · la carte suit l'événement }
-                  </p>
-                }
-                @if (ouverte.quand) {
-                  <p class="quand"><span class="material-icons" aria-hidden="true">schedule</span> {{ ouverte.quand }}</p>
-                }
-                @if (ouverte.cause) { <p class="cause"><strong>Déclenchée par :</strong> {{ ouverte.cause }}</p> }
-                @if (ouverte.pourquoi) { <p class="pourquoi">{{ ouverte.pourquoi }}</p> }
-                @if (ouverte.declencheurs?.length) {
-                  <h3 class="sous-titre">Ce qui a été relevé</h3>
-                  <ul class="declencheurs">
-                    @for (d of ouverte.declencheurs; track $index) { <li>{{ d }}</li> }
-                  </ul>
-                }
-                @if (a.detail) { <p class="detail">{{ a.detail }}</p> }
-                @if (ouverte.carte?.features?.length || (ouverte.latitude !== null && ouverte.longitude !== null)) {
-                  <app-carte-alerte [carte]="ouverte.carte" [latitude]="ouverte.latitude" [longitude]="ouverte.longitude"
-                                    [titre]="ouverte.titre" [etat]="ouverte.etat"></app-carte-alerte>
-                  @if (!ouverte.carte?.features?.length) {
-                    <p class="aide">Alerte émise avant le 18/12/2026 ou sans contour : seul son point est connu.</p>
-                  }
-                }
-                <p class="bilan">
-                  {{ a.phenomene_libelle }} · prévenus : {{ a.bilan.personnes ?? 0 }} personne(s)
-                  @if (a.bilan.courriels) { · {{ a.bilan.courriels }} courriel(s) }
-                  @if (a.bilan.radio) { · {{ a.bilan.radio }} message(s) radio direct(s) }
-                </p>
-                <div class="gestes">
-                  @if (ouverte.carte?.features?.length || ouverte.latitude !== null) {
-                    <a class="btn-secondaire" routerLink="/admin/carte" [queryParams]="{ alerte: a.id }">
-                      <span class="material-icons">map</span> Voir sur la grande carte
-                    </a>
-                  }
-                  @if (a.crise) {
-                    <span class="lien-fait">Crise ouverte : {{ a.crise_nom }}</span>
-                  } @else {
-                    <button type="button" class="btn-primary" (click)="ouvrirUneCrise(a)">
-                      <span class="material-icons">add_alert</span> Ouvrir une crise
-                    </button>
-                  }
-                  <button type="button" class="btn-secondaire" [disabled]="enCours === 'dispo-' + a.id"
-                          (click)="demanderDisponibilites(a)">
-                    <span class="material-icons">how_to_reg</span>
-                    {{ a.campagne ? 'Voir la demande de disponibilités' : 'Préparer le déclenchement : demander les disponibilités' }}
-                  </button>
-                </div>
-                <p class="aide">Rien ne part d'office : la crise et la demande s'ouvrent pour être relues avant validation.</p>
-              </div>
-            }
-          </li>
+          <ng-container *ngTemplateOutlet="ligneAlerte; context: { $implicit: a }"></ng-container>
         }
       </ul>
+      @if (matrice.alertes_anciennes) {
+        <p class="lien-historique">
+          <button type="button" class="lien" (click)="basculerHistorique()" [attr.aria-expanded]="historiqueOuvert">
+            <span class="material-icons" aria-hidden="true">history</span>
+            @if (historiqueOuvert) { Masquer l'historique } @else {
+              Historique : {{ matrice.alertes_anciennes }} alerte{{ matrice.alertes_anciennes > 1 ? 's' : '' }} plus ancienne{{ matrice.alertes_anciennes > 1 ? 's' : '' }}
+            }
+          </button>
+        </p>
+      }
+      @if (historiqueOuvert) {
+        <section class="liste-historique" aria-label="Historique des alertes">
+          <ul class="alertes">
+            @if (ouverteHorsListes; as seule) {
+              <ng-container *ngTemplateOutlet="ligneAlerte; context: { $implicit: seule }"></ng-container>
+            }
+            @for (a of historique; track a.id) {
+              <ng-container *ngTemplateOutlet="ligneAlerte; context: { $implicit: a }"></ng-container>
+            }
+          </ul>
+          @if (historiqueSuivant) {
+            <button type="button" class="btn-secondaire" [disabled]="enCours === 'historique'" (click)="chargerHistorique(true)">Plus anciennes</button>
+          }
+        </section>
+      }
     </section>
 
     <section aria-labelledby="titre-matrice">
@@ -265,3 +224,73 @@
     </section>
   }
 </div>
+
+<ng-template #ligneAlerte let-a>
+<li class="alerte" [attr.data-niveau]="a.niveau" [class.ouverte]="ouverte?.id === a.id">
+  <button type="button" class="alerte-ligne" (click)="ouvrir(a)" [attr.aria-expanded]="ouverte?.id === a.id">
+    <span class="pastille" [attr.data-niveau]="a.niveau">{{ a.niveau === 'EXCEPTIONNEL' ? 'Exceptionnel' : 'Alerte' }}</span>
+    <span class="alerte-titre">{{ a.titre }}</span>
+    @if (a.portee === 'DEPARTEMENT') { <span class="portee-alerte">département</span> }
+    <span class="alerte-date">{{ a.emise_le | date:'dd/MM HH:mm' }}</span>
+  </button>
+  @if (ouverte && ouverte.id === a.id) {
+    <div class="alerte-fiche">
+      <p class="type">
+        <span class="pastille" [attr.data-niveau]="a.niveau">{{ a.niveau === 'EXCEPTIONNEL' ? 'Exceptionnel' : 'Alerte' }}</span>
+        <strong>{{ a.phenomene_libelle }}</strong> · {{ a.famille }} · émise le {{ a.emise_le | date:'dd/MM/yyyy à HH:mm' }}
+      </p>
+      @if (ouverte.etat_texte) {
+        <p class="etat-suivi" [attr.data-etat]="ouverte.etat">
+          <span class="material-icons" aria-hidden="true">{{ ouverte.etat === 'en_cours' ? 'radar' : 'history' }}</span>
+          {{ ouverte.etat_texte }}
+          @if (ouverte.etat === 'en_cours' && ouverte.suivi_le) { · la carte suit l'événement }
+        </p>
+      }
+      @if (ouverte.quand) {
+        <p class="quand"><span class="material-icons" aria-hidden="true">schedule</span> {{ ouverte.quand }}</p>
+      }
+      @if (ouverte.cause) { <p class="cause"><strong>Déclenchée par :</strong> {{ ouverte.cause }}</p> }
+      @if (ouverte.pourquoi) { <p class="pourquoi">{{ ouverte.pourquoi }}</p> }
+      @if (ouverte.declencheurs?.length) {
+        <h3 class="sous-titre">Ce qui a été relevé</h3>
+        <ul class="declencheurs">
+          @for (d of ouverte.declencheurs; track $index) { <li>{{ d }}</li> }
+        </ul>
+      }
+      @if (a.detail) { <p class="detail">{{ a.detail }}</p> }
+      @if (ouverte.carte?.features?.length || (ouverte.latitude !== null && ouverte.longitude !== null)) {
+        <app-carte-alerte [carte]="ouverte.carte" [latitude]="ouverte.latitude" [longitude]="ouverte.longitude"
+                          [titre]="ouverte.titre" [etat]="ouverte.etat"></app-carte-alerte>
+        @if (!ouverte.carte?.features?.length) {
+          <p class="aide">Alerte émise avant le 18/12/2026 ou sans contour : seul son point est connu.</p>
+        }
+      }
+      <p class="bilan">
+        {{ a.phenomene_libelle }} · prévenus : {{ a.bilan.personnes ?? 0 }} personne(s)
+        @if (a.bilan.courriels) { · {{ a.bilan.courriels }} courriel(s) }
+        @if (a.bilan.radio) { · {{ a.bilan.radio }} message(s) radio direct(s) }
+      </p>
+      <div class="gestes">
+        @if (ouverte.carte?.features?.length || ouverte.latitude !== null) {
+          <a class="btn-secondaire" routerLink="/admin/carte" [queryParams]="{ alerte: a.id }">
+            <span class="material-icons">map</span> Voir sur la grande carte
+          </a>
+        }
+        @if (a.crise) {
+          <span class="lien-fait">Crise ouverte : {{ a.crise_nom }}</span>
+        } @else {
+          <button type="button" class="btn-primary" (click)="ouvrirUneCrise(a)">
+            <span class="material-icons">add_alert</span> Ouvrir une crise
+          </button>
+        }
+        <button type="button" class="btn-secondaire" [disabled]="enCours === 'dispo-' + a.id"
+                (click)="demanderDisponibilites(a)">
+          <span class="material-icons">how_to_reg</span>
+          {{ a.campagne ? 'Voir la demande de disponibilités' : 'Préparer le déclenchement : demander les disponibilités' }}
+        </button>
+      </div>
+      <p class="aide">Rien ne part d'office : la crise et la demande s'ouvrent pour être relues avant validation.</p>
+    </div>
+  }
+</li>
+</ng-template>

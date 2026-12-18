@@ -231,16 +231,17 @@
       </div>
       @if (!modeOuvert) {
       @if (!visiteur && alertesAutomatiquesVisibles) {
-      <label class="layer-toggle-item" title="Les alertes automatiques de votre collectivité depuis 24 h. Un orage ou un feu encore suivi est redessiné à chaque relevé (contours précédents en traîne) ; une alerte terminée depuis plus de 2 h passe en gris.">
+      <label class="layer-toggle-item" title="Les alertes automatiques de votre collectivité depuis 12 h ; les plus anciennes sont dans l'historique. Un orage ou un feu encore suivi est redessiné à chaque relevé (contours précédents en traîne) ; une alerte terminée depuis plus de 2 h passe en gris.">
         <input type="checkbox" [(ngModel)]="layerVisibility.alertesAutomatiques" (ngModelChange)="onLayerToggle()">
         <span class="layer-dot alertes-auto-dot"></span>
-        Alertes automatiques (24 h)@if (layerVisibility.alertesAutomatiques) { <small>&nbsp;{{ alertesAutomatiques.length }}</small> }
+        Alertes automatiques (12 h)@if (layerVisibility.alertesAutomatiques) { <small>&nbsp;{{ alertesAutomatiques.length }}</small> }
       </label>
       @if (layerVisibility.alertesAutomatiques) {
         <p class="legende-alertes-auto">
           <span class="cle en-cours"></span> en cours
           <span class="cle terminee"></span> terminée
           <span class="cle ancienne"></span> terminée depuis plus de 2 h
+          <a routerLink="/admin/alertes-automatiques" [queryParams]="{ historique: 1 }">Historique</a>
         </p>
       }
       }

@@ -147,8 +147,22 @@ def matrice(request, institution):
         "perimetre_departement": _perimetre_en_dict(alertes_naturelles.perimetre_de(institution, "DEPARTEMENT")),
         "options": _options(institution),
         "phenomenes": lignes,
-        "alertes": [alerte_en_dict(a, complet=False) for a in alertes],
+        # 18/12/2026 : seules les alertes des douze dernières heures sont affichées ; les autres
+        # restent lisibles dans l'historique (AlertesHistoriqueView), ouvert par un lien.
+        "alertes": [alerte_en_dict(a, complet=False) for a in alertes if a.emise_le >= _limite_recente()],
+        "alertes_anciennes": AlerteNaturelle.objects.filter(institution=institution, environment=environment,
+                                                            emise_le__lt=_limite_recente()).count(),
+        "fenetre_heures": FENETRE_RECENTE_H,
     }
+
+
+#: Au-delà, une alerte ne s'affiche plus (carte, liste) : elle passe dans l'historique (18/12/2026).
+FENETRE_RECENTE_H = 12
+HISTORIQUE_PAR_PAGE = 50
+
+
+def _limite_recente():
+    return timezone.now() - datetime.timedelta(hours=FENETRE_RECENTE_H)
 
 
 def _perimetre_en_dict(perimetre):
@@ -293,9 +307,9 @@ class AlertesSurLaCarteView(APIView):
 
     def get(self, request):
         try:
-            heures = min(max(int(request.query_params.get("heures", 24)), 1), 24 * 7)
+            heures = min(max(int(request.query_params.get("heures", FENETRE_RECENTE_H)), 1), 24 * 7)
         except ValueError:
-            heures = 24
+            heures = FENETRE_RECENTE_H
         if request.query_params.get("institution"):
             institutions = [_institution(request, request.query_params["institution"]).pk]
         else:
@@ -307,6 +321,30 @@ class AlertesSurLaCarteView(APIView):
         return Response({"heures": heures, "alertes": [
             {**alerte_en_dict(a, complet=False), "carte": a.carte} for a in alertes
             if a.carte or a.lieu is not None]})
+
+
+class AlertesHistoriqueView(APIView):
+    """GET /api/alertes-automatiques/historique/?institution=&avant=<iso> (18/12/2026) : les
+    alertes de plus de douze heures, de la plus récente à la plus ancienne, par pages de 50.
+    `suivant` : la valeur `avant` de la page d'après (absente à la dernière)."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        institution = _institution(request, request.query_params.get("institution"))
+        limite = _limite_recente()
+        avant = request.query_params.get("avant")
+        if avant:
+            try:
+                limite = min(limite, datetime.datetime.fromisoformat(avant.replace("Z", "+00:00")))
+            except ValueError:
+                raise ValidationError({"avant": "Date illisible."})
+        alertes = list(AlerteNaturelle.objects.filter(institution=institution, environment=get_active_environment(request),
+                                                      emise_le__lt=limite)
+                       .select_related("crise").order_by("-emise_le")[:HISTORIQUE_PAR_PAGE + 1])
+        suite = len(alertes) > HISTORIQUE_PAR_PAGE
+        alertes = alertes[:HISTORIQUE_PAR_PAGE]
+        return Response({"alertes": [alerte_en_dict(a, complet=False) for a in alertes],
+                         "suivant": alertes[-1].emise_le.isoformat() if suite else None})
 
 
 class AlerteNaturelleView(APIView):

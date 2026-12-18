@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { HttpTestingController } from '@angular/common/http/testing';
-import { Router } from '@angular/router';
+import { ActivatedRoute, Router, convertToParamMap } from '@angular/router';
 import { environment } from '../../../environments/environment';
 import { fournisseursDeTest } from '../../testing/test-providers';
 import { AlerteNaturelle, MatriceAlertes, PhenomeneAlerte } from '../../services/alertes-automatiques.service';
@@ -176,5 +176,47 @@ describe('Alertes automatiques (24/11/2026)', () => {
     (page.querySelector('input[name="voisins"]') as HTMLInputElement).click();
     const requete = http.expectOne(`${api}/options/`);
     expect(requete.request.body).toEqual({ institution: 'i1', voisins: true });
+  });
+
+  it('au-delà de 12 h, les alertes sont dans l’historique, ouvert par un lien (18/12/2026)', () => {
+    TestBed.configureTestingModule({ providers: [...fournisseursDeTest()] });
+    http = TestBed.inject(HttpTestingController);
+    const fixture = TestBed.createComponent(AlertesAutomatiquesComponent);
+    fixture.detectChanges();
+    http.expectOne(`${api}/`).flush({ ...matrice(), alertes: [], alertes_anciennes: 51, fenetre_heures: 12 });
+    fixture.detectChanges();
+    const page = fixture.nativeElement as HTMLElement;
+    expect(page.querySelector('#titre-historique')?.textContent).toContain('Alertes des 12 dernières heures');
+    expect(page.querySelector('.vide')?.textContent).toContain('Aucune alerte depuis 12 h');
+    const lien = page.querySelector('.lien-historique button') as HTMLButtonElement;
+    expect(lien.textContent).toContain('Historique : 51 alertes plus anciennes');
+    lien.click();
+    http.expectOne(r => r.url === `${api}/historique/` && r.params.get('institution') === 'i1')
+      .flush({ alertes: [alerte], suivant: '2026-11-20T08:00:00Z' });
+    fixture.detectChanges();
+    expect(page.querySelectorAll('.liste-historique li.alerte').length).toBe(1);
+    (page.querySelector('.liste-historique .btn-secondaire') as HTMLButtonElement).click();
+    http.expectOne(r => r.url === `${api}/historique/` && r.params.get('avant') === '2026-11-20T08:00:00Z')
+      .flush({ alertes: [{ ...alerte, id: 'a2' }], suivant: null });
+    fixture.detectChanges();
+    expect(page.querySelectorAll('.liste-historique li.alerte').length).toBe(2);
+    expect(page.querySelector('.liste-historique .btn-secondaire')).toBeNull();
+  });
+
+  it('le lien d’un courriel vers une alerte de plus de 12 h l’ouvre en tête de l’historique', () => {
+    TestBed.configureTestingModule({ providers: [...fournisseursDeTest(),
+      { provide: ActivatedRoute, useValue: { snapshot: { queryParamMap: convertToParamMap({ alerte: 'vieille' }) } } }] });
+    http = TestBed.inject(HttpTestingController);
+    const fixture = TestBed.createComponent(AlertesAutomatiquesComponent);
+    fixture.detectChanges();
+    http.expectOne(`${api}/`).flush({ ...matrice(), alertes: [alerte], alertes_anciennes: 80, fenetre_heures: 12 });
+    http.expectOne(r => r.url === `${api}/historique/`).flush({ alertes: [], suivant: '2026-11-01T00:00:00Z' });
+    http.expectOne(`${api}/vieille/`).flush({ ...alerte, id: 'vieille', titre: 'Séisme du mois dernier' });
+    fixture.detectChanges();
+    const page = fixture.nativeElement as HTMLElement;
+    const lignes = page.querySelectorAll('.liste-historique li.alerte');
+    expect(lignes.length).toBe(1);
+    expect(lignes[0].classList).toContain('ouverte');
+    expect(lignes[0].textContent).toContain('Séisme du mois dernier');
   });
 });

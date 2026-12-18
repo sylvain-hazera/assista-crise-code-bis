@@ -48,6 +48,10 @@ export class AlertesAutomatiquesComponent implements OnInit, OnDestroy {
   /** La matrice affichée : celle du secteur, ou celle du département (seuils à part). */
   portee: PorteeAlerte = 'SECTEUR';
   private minuterie: ReturnType<typeof setInterval> | null = null;
+  /** L'historique (alertes de plus de 12 h), ouvert par un lien, chargé par pages. */
+  historiqueOuvert = false;
+  historique: AlerteNaturelle[] = [];
+  historiqueSuivant: string | null = null;
 
   readonly libellesReglages: Record<string, string> = { rayon_km: 'Rayon (km)' };
 
@@ -55,6 +59,7 @@ export class AlertesAutomatiquesComponent implements OnInit, OnDestroy {
     const parametres = this.route?.snapshot.queryParamMap;
     this.institution = parametres?.get('institution') ?? null;
     this.charger(parametres?.get('alerte') ?? null);
+    if (parametres?.get('historique')) { this.historiqueOuvert = true; }
     // L'alerte ouverte dont l'événement dure se relit toutes les deux minutes : sa carte le suit.
     this.minuterie = setInterval(() => {
       if (this.ouverte?.etat === 'en_cours') this.completer(this.ouverte.id);
@@ -72,6 +77,7 @@ export class AlertesAutomatiquesComponent implements OnInit, OnDestroy {
         this.appliquer(matrice);
         this.chargement = false;
         if (alerteAOuvrir) { this.ouvrirParId(alerteAOuvrir); }
+        if (this.historiqueOuvert && !this.historique.length && matrice.alertes_anciennes) { this.chargerHistorique(); }
       },
       error: (e) => {
         this.erreur = e?.error?.detail ?? e?.error?.institution ?? 'Impossible de charger les alertes automatiques.';
@@ -80,9 +86,36 @@ export class AlertesAutomatiquesComponent implements OnInit, OnDestroy {
     });
   }
 
+  /** L'alerte ouverte par un lien quand elle n'est ni récente ni dans les pages d'historique chargées. */
+  get ouverteHorsListes(): AlerteNaturelle | null {
+    const o = this.ouverte;
+    if (!o || this.matrice?.alertes.some(a => a.id === o.id) || this.historique.some(a => a.id === o.id)) return null;
+    return o;
+  }
+
+  basculerHistorique(): void {
+    this.historiqueOuvert = !this.historiqueOuvert;
+    if (this.historiqueOuvert && !this.historique.length) this.chargerHistorique();
+  }
+
+  chargerHistorique(suite = false): void {
+    if (!this.institution || this.enCours === 'historique') { return; }
+    this.enCours = 'historique';
+    this.service.historique(this.institution, suite ? this.historiqueSuivant : null).subscribe({
+      next: (page) => {
+        this.historique = suite ? [...this.historique, ...page.alertes] : page.alertes;
+        this.historiqueSuivant = page.suivant;
+        this.enCours = null;
+      },
+      error: () => { this.erreur = 'Historique illisible.'; this.enCours = null; },
+    });
+  }
+
   changerInstitution(id: string): void {
     this.institution = id;
     this.ouverte = null;
+    this.historique = [];
+    this.historiqueSuivant = null;
     this.charger();
   }
 
@@ -220,6 +253,8 @@ export class AlertesAutomatiquesComponent implements OnInit, OnDestroy {
   private ouvrirParId(id: string): void {
     const connue = this.matrice?.alertes.find(a => a.id === id);
     if (connue) this.ouverte = connue;
+    // Lien d'un courriel vers une alerte de plus de 12 h : elle s'affiche en tête de l'historique.
+    else if (!this.historiqueOuvert) { this.historiqueOuvert = true; this.chargerHistorique(); }
     this.completer(id);
   }
 

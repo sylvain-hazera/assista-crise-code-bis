@@ -7,7 +7,7 @@
 # dans le conteneur `assista-satellite-agent` (redémarré seul avec la machine).
 #
 # Usage, dans le dossier où cloner le dépôt (sur un volume de données du NAS) :
-#   docker run --rm -v "$PWD:$PWD" -w "$PWD" alpine/git clone https://github.com/sylvain-hazera/assista-crise-code-bis.git
+#   docker run --rm -v "$PWD:$PWD" -w "$PWD" alpine/git clone --depth 1 https://github.com/sylvain-hazera/assista-crise-code-bis.git
 #   sh assista-crise-code-bis/satellite/installer-nas.sh installer <JETON>
 # Toute autre commande d'installer.sh passe de la même façon (demarrer, etat, acces-web...).
 set -eu

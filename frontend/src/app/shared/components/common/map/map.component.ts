@@ -361,7 +361,7 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   private relireAlertesAutomatiques(): void {
-    this.alertesService.surLaCarte(24).subscribe({
+    this.alertesService.surLaCarte(12).subscribe({
       next: (reponse) => {
         this.alertesAutomatiques = reponse.alertes;
         this.runWhenMapReady(() => this.poserAlertesAutomatiques());

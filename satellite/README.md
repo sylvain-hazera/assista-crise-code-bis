@@ -84,7 +84,7 @@ dans le conteneur `assista-satellite-agent` (hors du projet compose, relancé av
 
 ```bash
 cd /share/CACHEDEV1_DATA          # un volume de données du NAS
-docker run --rm -v "$PWD:$PWD" -w "$PWD" alpine/git clone https://github.com/sylvain-hazera/assista-crise-code-bis.git
+docker run --rm -v "$PWD:$PWD" -w "$PWD" alpine/git clone --depth 1 https://github.com/sylvain-hazera/assista-crise-code-bis.git
 sh assista-crise-code-bis/satellite/installer-nas.sh installer <JETON>
 ```
 

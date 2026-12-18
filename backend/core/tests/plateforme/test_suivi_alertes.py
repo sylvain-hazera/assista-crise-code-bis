@@ -119,3 +119,36 @@ def test_l_api_donne_l_etat(create_user, mairie):
     client.force_authenticate(personne)
     (donnee,) = client.get("/api/alertes-automatiques/carte/").json()["alertes"]
     assert donnee["etat"] == "ancienne" and donnee["etat_texte"].startswith("Terminée depuis 3 h")
+
+
+def test_douze_heures_affichees_le_reste_dans_l_historique(create_user, mairie):
+    """18/12/2026 : au-delà de 12 h, une alerte quitte la carte et la liste, et se lit dans l'historique."""
+    from core.views_alertes_naturelles import HISTORIQUE_PAR_PAGE
+
+    maintenant = timezone.now()
+    for i in range(HISTORIQUE_PAR_PAGE + 5):
+        AlerteNaturelle.objects.create(institution=mairie, phenomene="SEISME", cle=f"vieille-{i}", niveau="ALERTE",
+                                       titre=f"Ancienne {i}", emise_le=maintenant - datetime.timedelta(hours=13 + i))
+    AlerteNaturelle.objects.create(institution=mairie, phenomene="SEISME", cle="recente", niveau="ALERTE",
+                                   titre="Récente", emise_le=maintenant - datetime.timedelta(hours=1),
+                                   lieu=Point(-1.04, 44.70))
+    personne = create_user(username="histo@test.fr", email="histo@test.fr", type="AUT_LOCALE")
+    personne.institution = mairie
+    personne.save()
+    ContactInstitution.objects.create(institution=mairie, utilisateur=personne, actif=True, contact_principal=True)
+    client = APIClient()
+    client.force_authenticate(personne)
+
+    matrice = client.get("/api/alertes-automatiques/").json()
+    assert [a["titre"] for a in matrice["alertes"]] == ["Récente"]
+    assert matrice["alertes_anciennes"] == HISTORIQUE_PAR_PAGE + 5
+    assert [a["titre"] for a in client.get("/api/alertes-automatiques/carte/").json()["alertes"]] == ["Récente"]
+
+    page = client.get("/api/alertes-automatiques/historique/").json()
+    assert len(page["alertes"]) == HISTORIQUE_PAR_PAGE and page["alertes"][0]["titre"] == "Ancienne 0"
+    suite = client.get("/api/alertes-automatiques/historique/", {"avant": page["suivant"]}).json()
+    assert [a["titre"] for a in suite["alertes"]][-1] == f"Ancienne {HISTORIQUE_PAR_PAGE + 4}"
+    assert len(suite["alertes"]) == 5 and suite["suivant"] is None
+    # Une alerte de l'historique s'ouvre en entier (fiche, carte).
+    ancienne = page["alertes"][3]["id"]
+    assert client.get(f"/api/alertes-automatiques/{ancienne}/").status_code == 200

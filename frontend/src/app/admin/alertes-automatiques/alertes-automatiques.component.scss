@@ -136,3 +136,14 @@ h2 { font-size: 1.05rem; margin: 0 0 .5rem; }
   &[data-etat="en_cours"] { color: #b91c1c; font-weight: 600; }
   &[data-etat="ancienne"] { color: var(--ac-text-muted, #6b7280); }
 }
+
+.lien-historique {
+  margin: .5rem 0 0;
+  .lien {
+    display: inline-flex; align-items: center; gap: .3rem; border: 0; background: none; padding: 0; cursor: pointer;
+    color: var(--ac-primary, #1d4ed8); font: inherit; text-decoration: underline;
+    .material-icons { font-size: 1.05rem; text-decoration: none; }
+    &:focus-visible { outline: 2px solid var(--ac-primary, #1d4ed8); outline-offset: 2px; }
+  }
+}
+.liste-historique { margin-top: .5rem; display: grid; gap: .5rem; justify-items: start; }

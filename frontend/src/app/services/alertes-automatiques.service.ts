@@ -105,6 +105,9 @@ export interface MatriceAlertes {
   /** Tout le département d'une commune qui l'a demandé (18/12/2026). */
   perimetre_departement?: PerimetreAlertes | null;
   options?: OptionsAlertes;
+  /** 18/12/2026 : `alertes` = celles des `fenetre_heures` dernières heures ; le reste est dans l'historique. */
+  alertes_anciennes?: number;
+  fenetre_heures?: number;
   phenomenes: PhenomeneAlerte[];
   alertes: AlerteNaturelle[];
 }
@@ -142,8 +145,15 @@ export class AlertesAutomatiquesService {
     return this.http.post<MatriceAlertes>(`${this.api}/options/`, { institution, ...choix });
   }
 
+  /** Les alertes de plus de 12 h, par pages (`suivant` : la page d'après). */
+  historique(institution: string, avant?: string | null): Observable<{ alertes: AlerteNaturelle[]; suivant: string | null }> {
+    let params = new HttpParams().set('institution', institution);
+    if (avant) params = params.set('avant', avant);
+    return this.http.get<{ alertes: AlerteNaturelle[]; suivant: string | null }>(`${this.api}/historique/`, { params });
+  }
+
   /** Les alertes récentes des collectivités de l'appelant, avec leur carte (grande carte). */
-  surLaCarte(heures = 24): Observable<{ heures: number; alertes: AlerteNaturelle[] }> {
+  surLaCarte(heures = 12): Observable<{ heures: number; alertes: AlerteNaturelle[] }> {
     return this.http.get<{ heures: number; alertes: AlerteNaturelle[] }>(`${this.api}/carte/`, { params: { heures } });
   }
 
