@@ -23,5 +23,5 @@ TERMINAL=""
 # shellcheck disable=SC2086
 exec docker run --rm $TERMINAL --network host \
     -v "$DEPOT:$DEPOT" -v "$SOCKET:/var/run/docker.sock" -w "$SATELLITE" \
-    -e ASSISTA_HOTE_NOM="$(hostname)" -e ASSISTA_INSTALLATION_NAS=1 \
+    -e ASSISTA_HOTE_NOM="$(hostname)" -e ASSISTA_INSTALLATION_NAS=1 -e ASSISTA_SANS_CONSTRUCTION="${ASSISTA_SANS_CONSTRUCTION:-}" \
     assista-satellite-agent ./installer.sh "$@"

@@ -828,7 +828,12 @@ EOF
     fi
 
     log "Démarrage (profil $profil)..."
-    (cd "$REPERTOIRE_SCRIPT" && docker compose --profile "$profil" up -d --build "${scale_args[@]}")
+    # ASSISTA_SANS_CONSTRUCTION=1 (18/12/2026) : images déjà présentes, construites ailleurs et
+    # chargées (docker load). Le NAS de BURDIGALA ne sait pas construire l'interface : `npm install`
+    # y échoue toujours en ENOENT sur le système de fichiers de Docker (noyau QNAP 5.10).
+    local construire=(--build)
+    [ "${ASSISTA_SANS_CONSTRUCTION:-}" = 1 ] && construire=()
+    (cd "$REPERTOIRE_SCRIPT" && docker compose --profile "$profil" up -d "${construire[@]}" "${scale_args[@]}")
 
     installer_agent_maj
     installer_ecran auto

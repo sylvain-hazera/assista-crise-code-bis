@@ -89,6 +89,11 @@ sh assista-crise-code-bis/satellite/installer-nas.sh installer <JETON>
 ```
 
 Les autres commandes passent de la même façon : `sh .../installer-nas.sh demarrer`, `etat`, etc.
+
+Si le NAS ne sait pas construire une image (QNAP de BURDIGALA : `npm install` de l'interface
+échoue toujours en ENOENT), la construire sur une autre machine, la charger sur le NAS sous le
+même nom (`satellite-frontend`, via `docker save | ssh … docker load`), puis relancer sans
+construction : `ASSISTA_SANS_CONSTRUCTION=1 sh .../installer-nas.sh installer`.
 Sur une machine Linux ordinaire sans systemd, `installer.sh` installe le même conteneur.
 
 ### Nœud MeshCore joint par le réseau (18/12/2026)
