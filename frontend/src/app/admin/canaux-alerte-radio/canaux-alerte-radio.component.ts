@@ -85,12 +85,14 @@ export class CanauxAlerteRadioComponent implements OnInit {
   // ── Canaux ──────────────────────────────────────────────────────────────────
 
   nouveau(protocole: ProtocoleRadio): void {
-    this.saisie = { protocole, nom: '', cle: '', departement: '', description: '', par_defaut: false, repli: true, actif: true };
+    this.saisie = { protocole, nom: '', cle: '', departement: '', description: '', par_defaut: false, repli: true, actif: true,
+                    region_radio: '' };
   }
 
   modifier(c: CanalAlerte): void {
     this.saisie = { id: c.id, protocole: c.protocole, nom: c.nom, cle: '', departement: c.departement,
-                    description: c.description, par_defaut: c.par_defaut, repli: c.repli, actif: c.actif };
+                    description: c.description, par_defaut: c.par_defaut, repli: c.repli, actif: c.actif,
+                    region_radio: c.region_radio ?? '' };
   }
 
   enregistrer(): void {
@@ -99,12 +101,22 @@ export class CanauxAlerteRadioComponent implements OnInit {
     const corps: CanalAlerteSaisi = { ...s, nom: s.nom.trim(), region: this.region };
     if (s.id) { delete corps.protocole; delete corps.region; }
     if (!s.cle.trim()) { if (s.id) { delete corps.cle; } else { corps.cle = ''; } }
+    // Nouveau canal sans région saisie : le serveur prend celle de son département.
+    if (s.protocole !== 'MESHCORE' || (!s.id && !s.region_radio?.trim())) { delete corps.region_radio; }
     this.envoyer('saisie', () => this.service.enregistrerCanalCatalogue(corps),
       s.id ? 'Canal modifié.' : 'Canal ajouté.', () => this.saisie = null);
   }
 
   basculer(c: CanalAlerte, champ: 'par_defaut' | 'repli' | 'actif', valeur: boolean): void {
     this.envoyer('ligne-' + c.id, () => this.service.enregistrerCanalCatalogue({ id: c.id, [champ]: valeur }), 'Enregistré.');
+  }
+
+  /** Région radio MeshCore du canal (« fr-33 », avec ou sans « # » ; vide = région par défaut). */
+  regionRadio(c: CanalAlerte, valeur: string): void {
+    const region = valeur.trim().replace(/^#/, '').toLowerCase();
+    if (region === (c.region_radio ?? '')) { return; }
+    this.envoyer('ligne-' + c.id, () => this.service.enregistrerCanalCatalogue({ id: c.id, region_radio: region }),
+      region ? `${c.nom} : émis dans la région ${region}.` : `${c.nom} : région par défaut.`);
   }
 
   supprimer(c: CanalAlerte): void {

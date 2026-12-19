@@ -75,7 +75,8 @@ def _prive(canal):
 def canal_en_dict(canal, institution, environment, region, choisis=None, details=True):
     d = {"id": str(canal.id), "protocole": canal.protocole, "nom": canal.nom, "description": canal.description,
          "departement": canal.departement_code, "origine": _origine_canal(canal), "prive": _prive(canal),
-         "par_defaut": canal.par_defaut, "repli": canal.repli, "actif": canal.actif}
+         "par_defaut": canal.par_defaut, "repli": canal.repli, "actif": canal.actif,
+         "region_radio": canal.region_radio if canal.protocole == "MESHCORE" else ""}
     if choisis is not None:
         d["choisi"] = canal.id in choisis
     if details:
@@ -198,6 +199,23 @@ def _lire_canal_saisi(data, protocole, *, existant=None):
     return nom, cle
 
 
+def _regler_region_radio(canal, data, *, creation=False):
+    """La région radio MeshCore du canal (19/12/2026), saisie « fr-33 » ou « #fr-33 » ; à la
+    création sans saisie, celle que nomme le canal ou celle de son département."""
+    from .emission_meshcore import normaliser_region, region_par_defaut_du_canal
+
+    if canal.protocole != "MESHCORE":
+        canal.region_radio = ""
+        return
+    if "region_radio" in data:
+        try:
+            canal.region_radio = normaliser_region(str(data.get("region_radio") or ""))
+        except ValueError as e:
+            raise ValidationError({"region_radio": str(e)})
+    elif creation:
+        canal.region_radio = region_par_defaut_du_canal(canal.nom, canal.departement_code)
+
+
 class MoyensAlerteView(APIView):
     """GET ?institution= : les moyens d'alerte radio de la structure.
     POST {institution, meshcore?, meshtastic?, niveau?, canaux?: [id...]}."""
@@ -245,7 +263,7 @@ class MoyensAlerteView(APIView):
 
 class CanalStructureView(APIView):
     """Les canaux propres d'une structure.
-    POST {institution, id?, protocole, nom, cle?, description?} : crée ou modifie (un canal créé est
+    POST {institution, id?, protocole, nom, cle?, description?, region_radio?} : crée ou modifie (un canal créé est
     aussitôt choisi). DELETE ?institution=&id= : retire (un canal repris d'une radio est masqué,
     pour ne pas revenir au prochain relevé ; ?remettre=1 le remet)."""
     permission_classes = [permissions.IsAuthenticated]
@@ -279,6 +297,7 @@ class CanalStructureView(APIView):
             canal.description = str(request.data.get("description") or "")[:200]
         if "repli" in request.data:
             canal.repli = bool(request.data["repli"])
+        _regler_region_radio(canal, request.data, creation=existant is None)
         canal.actif, canal.modifie_par = True, request.user
         canal.save()
         moyens = alertes_radio.moyens_de(institution, environment)
@@ -441,9 +460,34 @@ def catalogue_en_dict(region, environment):
     }
 
 
+class RegionRadioCanalView(APIView):
+    """POST {institution, id, region_radio} : la région radio MeshCore d'un canal, depuis la page
+    de la structure (19/12/2026). Ses propres canaux : la structure ; ceux de la région (le
+    catalogue) : un administrateur seulement."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        institution = _institution(request, request.data.get("institution"), ecriture=True)
+        environment = get_active_environment(request)
+        canal = CanalAlerte.objects.filter(pk=request.data.get("id"), environment=environment).first()
+        if canal is None or canal.institution_id not in (None, institution.pk):
+            raise ValidationError({"id": "Canal inconnu."})
+        if canal.institution_id is None and not IsAdministrator().has_permission(request, self):
+            raise PermissionDenied("La région radio d'un canal de la région se règle par un administrateur.")
+        if canal.protocole != "MESHCORE":
+            raise ValidationError({"region_radio": "Seuls les canaux MeshCore ont une région radio."})
+        _regler_region_radio(canal, {"region_radio": request.data.get("region_radio")})
+        canal.modifie_par = request.user
+        canal.save(update_fields=["region_radio", "modifie_par"])
+        audit_log(request=request, action_code="MODIFICATION", objet_type="CanalAlerte", objet_id=canal.id,
+                  commentaire=f"{canal} : région radio « {canal.region_radio or 'par défaut'} ».",
+                  institution=institution)
+        return Response(moyens_en_dict(institution, environment))
+
+
 class CatalogueCanauxAlerteView(APIView):
     """Administrateur. GET ?region= : le catalogue. POST {region, id?, protocole, nom, cle?,
-    departement?, description?, par_defaut?, repli?, actif?} : crée ou modifie un canal.
+    departement?, description?, par_defaut?, repli?, actif?, region_radio?} : crée ou modifie un canal.
     DELETE ?id= : le supprime."""
     permission_classes = [IsAdministrator]
 
@@ -487,6 +531,7 @@ class CatalogueCanauxAlerteView(APIView):
         for champ in ("par_defaut", "repli", "actif"):
             if champ in request.data:
                 setattr(canal, champ, bool(request.data[champ]))
+        _regler_region_radio(canal, request.data, creation=existant is None)
         canal.modifie_par = request.user
         canal.save()
         audit_log(request=request, action_code="MODIFICATION" if existant else "CREATION", objet_type="CanalAlerte",

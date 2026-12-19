@@ -27,6 +27,11 @@ h3 { font-size: .92rem; margin: 0; }
   tr.inactif td { opacity: .55; }
   .nom-canal { font-family: ui-monospace, monospace; font-weight: 600; margin-right: .35rem; }
   .nombre { font-variant-numeric: tabular-nums; }
+  .region-radio {
+    white-space: nowrap; font-family: ui-monospace, monospace;
+    input { width: 6.5rem; font: inherit; padding: .1rem .3rem; margin-left: .1rem;
+      border: 1px solid var(--ac-border, #d1d5db); border-radius: 4px; background: transparent; color: inherit; }
+  }
   .aide { font-size: .78rem; }
   .actions-ligne { white-space: nowrap; display: flex; gap: .6rem; }
 }

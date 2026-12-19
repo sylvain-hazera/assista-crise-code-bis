@@ -91,3 +91,10 @@ h3 { font-size: .92rem; margin: .5rem 0 .25rem; }
 .lien.danger { color: #b91c1c; }
 .lien:disabled { opacity: .5; cursor: default; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+.region-radio {
+  font-size: .78rem; color: var(--ac-text-muted, #6b7280); margin-top: .15rem;
+  label { display: inline-flex; align-items: center; gap: .2rem; }
+  input { width: 6.5rem; font: inherit; font-family: ui-monospace, monospace; padding: .05rem .3rem;
+    border: 1px solid var(--ac-border, #d1d5db); border-radius: 4px; background: transparent; color: var(--ac-text, inherit); }
+}

@@ -41,7 +41,7 @@ from .views_pcs import (
 )
 from .views_alertes_radio import (
     EssaiAlerteRadioView, MesPreferencesAlertesView, MoyensAlerteView, PasserelleSecoursView,
-    CanalStructureView, CatalogueCanauxAlerteView, PasserellesCanalStructureView, PasserellesCatalogueView,
+    CanalStructureView, CatalogueCanauxAlerteView, PasserellesCanalStructureView, PasserellesCatalogueView, RegionRadioCanalView,
 )
 from .views_alertes_naturelles import (  # noqa: E402
     AlerteNaturelleView, AlertesAutomatiquesView, CriseDepuisAlerteView, DisponibilitesDepuisAlerteView,
@@ -588,6 +588,7 @@ urlpatterns = [
     path('alertes-automatiques/moyens/passerelle/', PasserelleSecoursView.as_view(), name='alertes-automatiques-passerelle'),
     path('alertes-automatiques/moyens/canal/', CanalStructureView.as_view(), name='alertes-automatiques-canal'),
     path('alertes-automatiques/moyens/canal/passerelles/', PasserellesCanalStructureView.as_view(), name='alertes-automatiques-canal-passerelles'),
+    path('alertes-automatiques/moyens/canal/region/', RegionRadioCanalView.as_view(), name='alertes-automatiques-canal-region'),
     path('canaux-alerte-radio/', CatalogueCanauxAlerteView.as_view(), name='canaux-alerte-radio'),
     path('canaux-alerte-radio/passerelles/', PasserellesCatalogueView.as_view(), name='canaux-alerte-radio-passerelles'),
     path('mes-preferences-alertes/', MesPreferencesAlertesView.as_view(), name='mes-preferences-alertes'),

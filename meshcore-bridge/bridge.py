@@ -505,10 +505,17 @@ def choisir_compagnon(fiches, nom):
     return trouvees[0] if trouvees else None
 
 
+#: Derrière un proxy (satellite, 19/12/2026) : la fiche porte l'adresse de la VRAIE radio, que
+#: seul le proxy doit joindre ; le pont, lui, garde l'adresse de son environnement (le proxy).
+#: Sans cela le pont et le proxy se disputaient la radio, qui n'accepte qu'un client TCP.
+CONNEXION_PAR_ENVIRONNEMENT = os.environ.get("MESHCORE_CONNEXION_PAR_ENVIRONNEMENT", "").strip().lower() in (
+    "1", "true", "oui", "yes")
+
+
 def parametres_connexion(fiche):
     """Type, adresse, port, périphérique série et adresse BLE : ceux de la fiche, sinon ceux de
-    l'environnement (secours)."""
-    fiche = fiche or {}
+    l'environnement (secours). Ceux de l'environnement seuls si MESHCORE_CONNEXION_PAR_ENVIRONNEMENT."""
+    fiche = {} if CONNEXION_PAR_ENVIRONNEMENT else (fiche or {})
     return {
         "type": (fiche.get("connexion_type") or CONNEXION_TYPE or "TCP").upper(),
         "tcp_host": fiche.get("tcp_host") or TCP_HOST,
@@ -1114,6 +1121,26 @@ async def envoyer_brut(meshcore, django, compagnon_id, message):
     logger.info("Message de canal %s émis en brut (empreinte %s).", message["id"], message.get("empreinte"))
 
 
+async def envoyer_dans_sa_region(meshcore, canal_idx, message):
+    """Envoie un message de canal par son emplacement, dans la région radio que le serveur a
+    indiquée (19/12/2026 : « #fr-naq » part dans la région fr-naq) : région posée le temps de
+    l'envoi (SET_FLOOD_SCOPE), puis retour à la région par défaut de la radio."""
+    region = (message.get("region") or "").strip().lstrip("#")
+    if not region:
+        return await meshcore.commands.send_chan_msg(canal_idx, message["contenu"])
+    try:
+        await meshcore.commands.set_flood_scope(region)
+    except Exception:
+        logger.exception("Région #%s non posée : envoi dans la région par défaut.", region)
+    try:
+        return await meshcore.commands.send_chan_msg(canal_idx, message["contenu"])
+    finally:
+        try:
+            await meshcore.commands.set_flood_scope(None)
+        except Exception:
+            logger.exception("Retour à la région par défaut impossible après #%s.", region)
+
+
 async def boucle_envoi_canaux(meshcore, django, compagnon_id):
     """Même principe que boucle_envoi, pour les messages de canal — nécessite que le canal
     soit déjà provisionné localement (canal_idx connu, voir boucle_provisionnement_canaux) ;
@@ -1129,7 +1156,7 @@ async def boucle_envoi_canaux(meshcore, django, compagnon_id):
                 if canal_idx is None:
                     continue
                 try:
-                    resultat = await meshcore.commands.send_chan_msg(canal_idx, message["contenu"])
+                    resultat = await envoyer_dans_sa_region(meshcore, canal_idx, message)
                     if resultat and resultat.type == EventType.ERROR:
                         await django.marquer_message_canal(message["id"], "ECHEC", erreur=str(resultat.payload))
                         logger.warning("Échec d'envoi du message de canal %s : %r", message["id"], resultat.payload)

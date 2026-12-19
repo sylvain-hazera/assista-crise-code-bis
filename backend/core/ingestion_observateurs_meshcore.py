@@ -162,7 +162,7 @@ def ingerer_paquet(message, environment=Environment.PROD, maintenant=None, tampo
     # Corrige au passage une erreur : un advert RELAYÉ était attribué à son auteur, alors que
     # l'observateur n'avait entendu que le dernier relais.
     from .observations_meshcore import IndexCles, _noter_echo, tirer_liaisons
-    _noter_echo(decode, maintenant)
+    _noter_echo(decode, maintenant, message.observateur)
     snr = _nombre(message.donnees.get("SNR"))
     tirer_liaisons(decode, snr, message.observateur, IndexCles.partage(environment), environment, maintenant,
                    tampon=tampon, resolus=message.donnees.get("chemin_resolu"))

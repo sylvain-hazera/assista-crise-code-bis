@@ -49,9 +49,14 @@ def oublier_cache():
     _cache.update(jusqu_a=0.0, empreintes={})
 
 
-def noter(decode, maintenant=None):
+#: Longueur des préfixes de clé gardés pour dire qui a entendu l'écho.
+PREFIXE_ENTENDU = 16
+ENTENDU_MAX = 40
+
+
+def noter(decode, maintenant=None, recepteur=None):
     """Si cette trame décodée est l'écho d'un de nos paquets, le note sur le message. Rend l'id
-    du message, ou None."""
+    du message, ou None. `recepteur` : clé de la radio ou de l'observateur qui l'a entendue."""
     from .emission_meshcore import empreinte_paquet
     from .models import MessageCanalMeshCore
 
@@ -70,7 +75,8 @@ def noter(decode, maintenant=None):
     chemin = decode.get("chemin") or {}
     sauts = int(chemin.get("nombre_sauts") or 0)
     relais = [s for s in chemin.get("sauts") or [] if s]
-    message = MessageCanalMeshCore.objects.filter(pk=pk).only("echo_le", "echo_sauts", "echo_relais").first()
+    message = MessageCanalMeshCore.objects.filter(pk=pk).only(
+        "echo_le", "echo_sauts", "echo_relais", "echo_entendu_par").first()
     if message is None:
         return None
     maj = {}
@@ -82,6 +88,10 @@ def noter(decode, maintenant=None):
     nouveaux = [r for r in relais if r not in connus]
     if nouveaux:
         maj["echo_relais"] = (connus + nouveaux)[:RELAIS_MAX]
+    qui = (recepteur or "").lower()[:PREFIXE_ENTENDU]
+    entendu_par = list(message.echo_entendu_par or [])
+    if len(qui) == PREFIXE_ENTENDU and qui not in entendu_par and len(entendu_par) < ENTENDU_MAX:
+        maj["echo_entendu_par"] = entendu_par + [qui]
     if maj:
         MessageCanalMeshCore.objects.filter(pk=pk).update(**maj)
     return pk

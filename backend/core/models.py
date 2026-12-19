@@ -4200,6 +4200,9 @@ class CanalAlerte(EnvironmentScopedModel):
     canal_meshtastic = models.ForeignKey("CanalMeshtastic", on_delete=models.CASCADE, null=True, blank=True,
                                          related_name="+")
     description = models.CharField(max_length=200, blank=True, default="")
+    #: Région radio MeshCore où émettre (19/12/2026 : « #gironde » dans fr-33, « #landes » dans
+    #: fr-40, « #fr-naq » dans fr-naq), sans « # ». Vide : la région par défaut de l'émission.
+    region_radio = models.CharField(max_length=30, blank=True, default="")
     par_defaut = models.BooleanField(default=False)
     repli = models.BooleanField(default=True)
     actif = models.BooleanField(default=True)
@@ -10819,6 +10822,12 @@ class MessageCanalMeshCore(EnvironmentScopedModel):
     echo_le = models.DateTimeField(null=True, blank=True)
     echo_sauts = models.PositiveSmallIntegerField(null=True, blank=True)
     echo_relais = models.JSONField(default=list, blank=True)
+    #: Qui a entendu l'écho (19/12/2026) : préfixes de clé (16 hex) de nos radios et des
+    #: observateurs. Une passerelle d'alerte suivante ne réémet que si elle-même ne l'a pas entendu.
+    echo_entendu_par = models.JSONField(default=list, blank=True)
+    #: Région radio où émettre ce message (19/12/2026, celle du canal d'alerte) ; vide : celle que
+    #: nomme le canal (#fr-naq), sinon la région par défaut.
+    region_radio = models.CharField(max_length=30, blank=True, default="")
     #: Bouton « Reçu » (03/12/2026) : référence courte de chaque trame du message (4 hex de
     #: l'empreinte de `cle_radio`, calculable par tout récepteur) et accusés reçus
     #: [{nom, le}] (« ✓ R-a3f2 » sur le même canal, core/accuses_radio.py).

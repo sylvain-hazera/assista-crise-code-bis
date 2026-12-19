@@ -70,6 +70,8 @@ export interface CanalAlerte {
   par_defaut: boolean;
   repli: boolean;
   actif: boolean;
+  /** MeshCore : région radio où il est émis, sans « # » (« fr-33 ») ; vide = région par défaut. */
+  region_radio?: string;
   choisi?: boolean;
   reglage?: 'STRUCTURE' | 'REGION' | null;
   mes_passerelles?: string[];
@@ -87,7 +89,8 @@ export interface DiffusionAlerteRadio {
   statut: 'EN_COURS' | 'ENTENDUE' | 'NON_CONFIRMEE';
   essai: boolean;
   texte: string;
-  passerelles: { id: string; nom: string; le: string }[];
+  /** Dans l'ordre ; `a_entendu` : passerelle qui avait déjà reçu le message, et ne l'a pas réémis. */
+  passerelles: { id: string; nom: string; le: string; a_entendu?: boolean }[];
   date: string;
   entendue_le: string | null;
 }
@@ -129,6 +132,7 @@ export interface CanalAlerteSaisi {
   par_defaut?: boolean;
   repli?: boolean;
   actif?: boolean;
+  region_radio?: string;
 }
 
 /** Ce que chacun reçoit des alertes automatiques, canal par canal. */
@@ -276,6 +280,11 @@ export class AlertesAutomatiquesService {
   /** Un canal propre à la structure : créé (sans id) ou modifié. */
   enregistrerCanal(institution: string, canal: CanalAlerteSaisi): Observable<MoyensAlerte> {
     return this.http.post<MoyensAlerte>(`${this.api}/moyens/canal/`, { institution, ...canal });
+  }
+
+  /** Région radio MeshCore d'un canal (« fr-33 » ; vide = région par défaut). */
+  reglerRegionRadio(institution: string, id: string, region_radio: string): Observable<MoyensAlerte> {
+    return this.http.post<MoyensAlerte>(`${this.api}/moyens/canal/region/`, { institution, id, region_radio });
   }
 
   retirerCanal(institution: string, id: string, remettre = false): Observable<MoyensAlerte> {

@@ -58,3 +58,40 @@ def test_api_injoignable_on_garde_l_identifiant(monkeypatch):
     monkeypatch.setattr(bridge, "COMPAGNON_ID", "7e94")
     assert asyncio.run(bridge.resoudre_compagnon(EnPanne({}, []))) is None
     assert bridge.COMPAGNON_ID == "7e94"
+
+
+def test_derriere_un_proxy_le_pont_garde_l_adresse_du_proxy(monkeypatch):
+    """19/12/2026 : sur un satellite, la fiche porte la vraie radio (pour le proxy) ; le pont,
+    lui, passe par le proxy -- sinon les deux se disputaient la radio."""
+    monkeypatch.setattr(bridge, "CONNEXION_PAR_ENVIRONNEMENT", True)
+    monkeypatch.setattr(bridge, "TCP_HOST", "127.0.0.1")
+    monkeypatch.setattr(bridge, "TCP_PORT", 5050)
+    monkeypatch.setattr(bridge, "CONNEXION_TYPE", "TCP")
+    p = bridge.parametres_connexion(FICHE)
+    assert (p["type"], p["tcp_host"], p["tcp_port"]) == ("TCP", "127.0.0.1", 5050)
+
+
+class _Commandes:
+    def __init__(self):
+        self.appels = []
+
+    async def set_flood_scope(self, scope):
+        self.appels.append(("region", scope))
+
+    async def send_chan_msg(self, idx, texte):
+        self.appels.append(("envoi", idx, texte))
+        return None
+
+
+class _MeshCore:
+    def __init__(self):
+        self.commands = _Commandes()
+
+
+def test_un_message_part_dans_la_region_indiquee_puis_la_radio_revient_a_la_sienne():
+    mc = _MeshCore()
+    asyncio.run(bridge.envoyer_dans_sa_region(mc, 3, {"contenu": "ALERTE", "region": "fr-naq"}))
+    assert mc.commands.appels == [("region", "fr-naq"), ("envoi", 3, "ALERTE"), ("region", None)]
+    mc = _MeshCore()
+    asyncio.run(bridge.envoyer_dans_sa_region(mc, 1, {"contenu": "Salut"}))
+    assert mc.commands.appels == [("envoi", 1, "Salut")]

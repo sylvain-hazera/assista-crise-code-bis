@@ -137,6 +137,9 @@ services:
       - MESHCORE_CONNEXION_TYPE=TCP
       - MESHCORE_TCP_HOST=127.0.0.1
       - MESHCORE_TCP_PORT=${MESHCORE_PROXY_PORT:-5050}
+      # La fiche du compagnon porte l'adresse de la vraie radio (pour le proxy) : le pont garde
+      # celle-ci, le proxy (meshcore-bridge/bridge.py, CONNEXION_PAR_ENVIRONNEMENT).
+      - MESHCORE_CONNEXION_PAR_ENVIRONNEMENT=1
       - DJANGO_API_URL=${CENTRAL_URL:-https://assista-crise.fr}/api
       - DJANGO_BRIDGE_EMAIL=${SATELLITE_EMAIL}
       - DJANGO_BRIDGE_PASSWORD=${SATELLITE_PASSWORD}

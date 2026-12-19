@@ -292,9 +292,15 @@ def chaine(region_code, protocole, environment, institution=None, canal=None):
 
     1. celles réglées pour le canal (« STRUCTURE » : choisies par la structure pour ses alertes,
        sinon « CANAL » : par l'administrateur) ; si le canal refuse le repli, rien d'autre ;
-    2. « INSTALLE » : les radios de la structure où le canal est installé ;
-    3. « REGION » : la chaîne de la région (avec les radios de secours des structures) ;
-    4. « REPLI » : les autres passerelles connectées, de la structure ou sans structure."""
+    2. « REGION » : la chaîne de la région (avec les radios de secours des structures) ;
+    3. « INSTALLE » : les radios de la structure où le canal est installé (en tête, avant la
+       région, pour un canal propre à la structure) ;
+    4. « REPLI » : les autres passerelles connectées, de la structure ou sans structure.
+
+    La chaîne de la région passe avant les radios de la structure (19/12/2026) : elle est réglée
+    par l'administrateur, passerelle la mieux relayée d'abord (SH5, relayée par SH2). Une radio
+    isolée de la structure (SH3, à 89 km, seule dans sa zone) ne doit pas émettre en premier :
+    elle n'émet qu'ensuite, si elle n'a pas entendu le message (voir `verifier`)."""
     from .models import PasserelleAlerte
     from .relais_navigateur import emetteurs
 
@@ -310,12 +316,17 @@ def chaine(region_code, protocole, environment, institution=None, canal=None):
         ajouter(reglees, "STRUCTURE" if qui == "STRUCTURE" else "CANAL")
         if reglees and not canal.repli:
             return ordre
+    # Le canal propre d'une structure (le sien, souvent privé) part d'abord par ses radios.
+    propre = canal is not None and canal.institution_id is not None
+    if propre:
         ajouter(radios_ou_installe(canal, institution, environment), "INSTALLE")
     region = PasserelleAlerte.objects.filter(region_code=region_code, protocole=protocole, actif=True,
                                              environment=environment, canal__isnull=True)
     ajouter(_chaine(region.filter(institution__isnull=True)), "REGION")
     if institution is not None:
         ajouter(_chaine(region.filter(institution=institution)), "REGION")
+    if canal is not None and not propre:
+        ajouter(radios_ou_installe(canal, institution, environment), "INSTALLE")
     modele = _modele(protocole)
     actifs = emetteurs(modele.objects.filter(actif=True, environment=environment))
     deja = [o for o, _ in ordre]
@@ -375,7 +386,7 @@ def _emettre(diffusion, compagnon):
         radio = _canal_meshtastic(diffusion.canal, diffusion.environment)
     if diffusion.protocole == "MESHCORE":
         message = MessageCanalMeshCore.objects.create(
-            canal=radio, compagnon=compagnon,
+            canal=radio, compagnon=compagnon, region_radio=getattr(diffusion.canal_alerte, "region_radio", "") or "",
             direction=DirectionMessageMesh.SORTANT, contenu=diffusion.texte, environment=diffusion.environment)
     else:
         message = MessageCanalMeshtastic.objects.create(
@@ -493,32 +504,64 @@ def _entendue(diffusion):
     return False
 
 
+def _a_entendu(diffusion, compagnon):
+    """Cette passerelle a-t-elle reçu elle-même le message ? MeshCore : l'écho d'un de nos
+    paquets entendu par sa radio (`echo_entendu_par`, core/echos_meshcore.py). Meshtastic : le
+    message reçu sur sa radio."""
+    from .models import DirectionMessageMesh, MessageCanalMeshCore, MessageCanalMeshtastic
+
+    if diffusion.protocole == "MESHCORE":
+        prefixe = (getattr(compagnon, "pubkey_hex", "") or "").lower()[:16]
+        if len(prefixe) < 16:
+            return False
+        return any(prefixe in (entendu or []) for entendu in MessageCanalMeshCore.objects.filter(
+            pk__in=diffusion.messages).values_list("echo_entendu_par", flat=True))
+    envoyes = list(MessageCanalMeshtastic.objects.filter(pk__in=diffusion.messages).select_related("canal"))
+    if not envoyes:
+        return False
+    extrait = diffusion.texte[:30]
+    return any(extrait in (m.contenu or "") for m in MessageCanalMeshtastic.objects.filter(
+        canal=envoyes[0].canal, compagnon=compagnon, direction=DirectionMessageMesh.ENTRANT,
+        date_creation__gte=diffusion.date_creation)[:200])
+
+
 def verifier(diffusion_id):
-    """Une minute après une émission : entendue, ou la passerelle suivante réémet."""
+    """Une minute après une émission, la passerelle suivante de la chaîne réémet si ELLE-MÊME
+    n'a pas reçu le message (19/12/2026) : une radio seule dans sa zone (SH3) le répète pour sa
+    zone, une radio qui l'a déjà reçu se tait. Ainsi de suite jusqu'au bout de la chaîne ;
+    la diffusion est alors « entendue » si un écho est revenu, sinon « non confirmée »."""
     from .models import DiffusionAlerteRadio, MessageCanalMeshCore, MessageCanalMeshtastic, StatutMessageMesh
 
     diffusion = DiffusionAlerteRadio.objects.filter(pk=diffusion_id).first()
     if diffusion is None or diffusion.statut != DiffusionAlerteRadio.EN_COURS:
         return None
-    if _entendue(diffusion):
-        diffusion.statut, diffusion.entendue_le = DiffusionAlerteRadio.ENTENDUE, timezone.now()
-        diffusion.save(update_fields=["statut", "entendue_le"])
-        return diffusion.statut
-    # Le message précédent, s'il n'est pas parti, ne part plus : la suivante le remplace.
+    champs = []
+    if diffusion.entendue_le is None and _entendue(diffusion):
+        diffusion.entendue_le = timezone.now()
+        champs.append("entendue_le")
+    # Le message précédent, s'il n'est pas parti en une minute, ne part plus.
     modele = MessageCanalMeshCore if diffusion.protocole == "MESHCORE" else MessageCanalMeshtastic
     modele.objects.filter(pk__in=diffusion.messages, statut=StatutMessageMesh.EN_ATTENTE).update(
-        statut=StatutMessageMesh.ECHEC, erreur="Non entendu en une minute : réémis par une autre passerelle.")
+        statut=StatutMessageMesh.ECHEC, erreur="Pas parti en une minute : la passerelle suivante prend le relais.")
     deja = {p["id"] for p in diffusion.passerelles}
     institution = diffusion.institution or (diffusion.alerte.institution if diffusion.alerte_id else None)
-    suivantes = [c for c in passerelles(diffusion.region_code, diffusion.protocole, diffusion.environment, institution,
-                                        diffusion.canal_alerte) if str(c.pk) not in deja]
-    if not suivantes:
-        diffusion.statut = DiffusionAlerteRadio.NON_CONFIRMEE
-        diffusion.save(update_fields=["statut"])
-        return diffusion.statut
-    _emettre(diffusion, suivantes[0])
-    _programmer(diffusion)
-    return "REEMISE"
+    for suivante in passerelles(diffusion.region_code, diffusion.protocole, diffusion.environment, institution,
+                                diffusion.canal_alerte):
+        if str(suivante.pk) in deja:
+            continue
+        if _a_entendu(diffusion, suivante):
+            diffusion.passerelles = [*diffusion.passerelles, {
+                "id": str(suivante.pk), "nom": suivante.nom, "le": timezone.now().isoformat(), "a_entendu": True}]
+            champs.append("passerelles")
+            continue
+        if champs:
+            diffusion.save(update_fields=sorted(set(champs)))
+        _emettre(diffusion, suivante)
+        _programmer(diffusion)
+        return "REEMISE"
+    diffusion.statut = DiffusionAlerteRadio.ENTENDUE if diffusion.entendue_le else DiffusionAlerteRadio.NON_CONFIRMEE
+    diffusion.save(update_fields=sorted({"statut", *champs}))
+    return diffusion.statut
 
 
 def diffusion_en_dict(d):

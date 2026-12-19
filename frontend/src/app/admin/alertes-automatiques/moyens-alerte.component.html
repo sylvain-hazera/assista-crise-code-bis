@@ -48,6 +48,17 @@
                     @if (c.prive) { <span class="pastille prive">privé</span> }
                     @if (c.description) { <div class="aide">{{ c.description }}</div> }
                     @if (c.installe_sur?.length) { <div class="aide">Installé sur {{ c.installe_sur!.join(', ') }}</div> }
+                    @if (c.protocole === 'MESHCORE') {
+                      <div class="region-radio">
+                        @if (peutReglerRegion(c)) {
+                          <label>Région radio <input [value]="c.region_radio || ''"
+                            placeholder="fr" maxlength="31" spellcheck="false" [disabled]="enCours === 'region-' + c.id"
+                            [attr.aria-label]="c.nom + ' : région radio'" (change)="reglerRegion(c, $any($event.target).value)"></label>
+                        } @else {
+                          Région radio {{ c.region_radio || 'par défaut' }}
+                        }
+                      </div>
+                    }
                   </td>
                   <td>
                     <span class="chaine-resume">{{ resumeChaine(c) }}</span>
@@ -191,8 +202,7 @@
               <span class="canal">{{ nomProtocole(d.protocole) }} {{ d.canal }}</span>
               @if (d.essai) { <span class="pastille">essai</span> }
               <span class="statut">{{ libelleStatut(d) }}</span>
-              <span class="par">par {{ d.passerelles.length ? d.passerelles[d.passerelles.length - 1].nom : '—' }}
-                @if (d.passerelles.length > 1) { (réémise {{ d.passerelles.length - 1 }} fois) }</span>
+              <span class="par">{{ parcours(d) }}</span>
             </li>
           }
         </ul>

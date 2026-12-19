@@ -189,6 +189,34 @@ class TestCanauxRadio:
         assert alertes_radio.verifier(d.pk) == "ENTENDUE"
         assert MessageCanalMeshCore.objects.count() == 2
 
+    def test_la_suivante_se_tait_si_elle_a_deja_recu_le_message(self, lanton, radios, catalogue):
+        """19/12/2026 : SH3 ne réémet que s'il n'a pas reçu le message lui-même."""
+        sh5, sh3, _ = radios
+        CompagnonMeshCore.objects.filter(pk=sh3.pk).update(pubkey_hex="8ee5d04d7d71e078" + "0" * 48)
+        d = alertes_radio.lancer(catalogue["gironde"], "k-sh3", "ALERTE essai", "75", "PROD", institution=lanton)
+        (premier,) = MessageCanalMeshCore.objects.all()
+        assert premier.compagnon_id == sh5.id
+        # L'écho de SH5 est revenu, entendu par SH3 et par un observateur.
+        MessageCanalMeshCore.objects.filter(pk=premier.pk).update(
+            statut=StatutMessageMesh.ENVOYE, echo_le=timezone.now(),
+            echo_entendu_par=["239cf2093274a4fd", "8ee5d04d7d71e078"])
+        assert alertes_radio.verifier(d.pk) == DiffusionAlerteRadio.ENTENDUE
+        assert MessageCanalMeshCore.objects.count() == 1                 # SH3 n'a pas réémis
+        d.refresh_from_db()
+        assert [(p["nom"], p.get("a_entendu", False)) for p in d.passerelles] == [
+            ("Bureau", False), ("FR40SAUG-SH3", True)]
+
+    def test_la_suivante_reemet_meme_si_l_echo_est_revenu_ailleurs(self, lanton, radios, catalogue):
+        """L'écho entendu par d'autres ne suffit pas : SH3, seul dans sa zone, répète pour elle."""
+        sh5, sh3, _ = radios
+        CompagnonMeshCore.objects.filter(pk=sh3.pk).update(pubkey_hex="8ee5d04d7d71e078" + "0" * 48)
+        d = alertes_radio.lancer(catalogue["gironde"], "k-sh3b", "ALERTE essai", "75", "PROD", institution=lanton)
+        MessageCanalMeshCore.objects.update(statut=StatutMessageMesh.ENVOYE, echo_le=timezone.now(),
+                                            echo_entendu_par=["239cf2093274a4fd"])
+        assert alertes_radio.verifier(d.pk) == "REEMISE"
+        assert MessageCanalMeshCore.objects.filter(compagnon=sh3).count() == 1
+        assert alertes_radio.verifier(d.pk) == DiffusionAlerteRadio.ENTENDUE
+
     def test_toutes_essayees_sans_echo_non_confirmee(self, lanton, radios, catalogue):
         d = alertes_radio.lancer(catalogue["naq"], "k", "ALERTE", "75", "PROD", institution=lanton)
         assert alertes_radio.verifier(d.pk) == "REEMISE"
@@ -211,6 +239,32 @@ class TestCanauxRadio:
         url = "/api/messages-canal-meshcore/a-envoyer/"
         assert [e["contenu"] for e in client.get(url, {"compagnon": str(sh5.id)}).json()] == ["ALERTE EXCEPTIONNELLE"]
         assert client.get(url, {"compagnon": str(sh3.id)}).json() == []
+
+    def test_une_alerte_part_en_brut_dans_la_region_de_son_canal(self, lanton, radios, create_user, catalogue):
+        """19/12/2026 : même si le canal a un emplacement sur la radio, l'alerte part en brut, dans
+        la région radio de son canal (« #fr-naq » dans fr-naq, « #gironde » dans fr-33)."""
+        from core.emission_meshcore import cle_region, code_region, region_du_canal
+        sh5, _, _ = radios
+        # Amorcées par la migration 0446 : la région nommée, sinon celle du département.
+        assert (catalogue["naq"].region_radio, catalogue["gironde"].region_radio,
+                catalogue["landes"].region_radio) == ("fr-naq", "fr-33", "fr-40")
+        canal_naq = alertes_radio.canal_radio(catalogue["naq"], "PROD")
+        ProvisionCanalMeshCore.objects.create(canal=canal_naq, compagnon=sh5, canal_idx=3)
+        alertes_radio.lancer(catalogue["naq"], "k-naq", "ALERTE EXCEPTIONNELLE", "75", "PROD", institution=lanton)
+        alertes_radio.lancer(catalogue["gironde"], "k-gir", "ALERTE EXCEPTIONNELLE", "75", "PROD", institution=lanton)
+        pont = create_user(username="pont2@test.fr", email="pont2@test.fr", type="UTIL_SIMPLE", compte_service_pont=True)
+        entrees = _client(pont).get("/api/messages-canal-meshcore/a-envoyer/", {"compagnon": str(sh5.id)}).json()
+        assert len(entrees) == 2 and all(e.get("paquet_hex") and "canal_idx" not in e for e in entrees)
+        par_canal = {MessageCanalMeshCore.objects.get(pk=e["id"]).canal.nom: bytes.fromhex(e["paquet_hex"])
+                     for e in entrees}
+        for nom, region in (("#fr-naq", "fr-naq"), ("#gironde", "fr-33")):
+            paquet = par_canal[nom]
+            assert paquet[0] & 0x03 == 0x00                         # inondation avec région
+            charge = paquet[6:]
+            assert paquet[1:3] == code_region(cle_region(region), 0x05, charge)
+        assert region_du_canal("#FR-NAQ", "fr") == "fr-naq" and region_du_canal("#landes", None) is None
+        # Codes ISO 3166-2 (règles de nommage Gaulix) : la Corse est fr-20r.
+        assert region_du_canal("#fr-cor", None) == "fr-20r"
 
     def test_un_canal_par_ses_passerelles_sans_repli(self, lanton, radios, catalogue):
         """#landes par SH3 seule : réglé par l'administrateur, sans repli sur la région."""
@@ -332,8 +386,10 @@ class TestMoyensAlerte:
         assert not mc["Lanton-PC"]["choisi"]                      # repris, mais pas proposé d'office
         assert mc["Lanton-PC"]["installe_sur"] == ["Radio de Lanton"]
         assert list(mc).count("#gironde") == 1                    # le canal généraliste n'est pas doublé
-        assert mc["#gironde"]["chaine"][0] == {**mc["#gironde"]["chaine"][0], "nom": "Radio de Lanton",
-                                               "origine": "INSTALLE"}
+        # Canal de la région : la chaîne de la région d'abord, puis la radio où il est installé.
+        assert [(c["nom"], c["origine"]) for c in mc["#gironde"]["chaine"][:3]] == [
+            ("Bureau", "REGION"), ("FR40SAUG-SH3", "REGION"), ("Radio de Lanton", "INSTALLE")]
+        assert mc["Lanton-PC"]["chaine"][0]["nom"] == "Radio de Lanton"
         assert [c["nom"] for c in r["canaux"]["MESHTASTIC"] if c["origine"] == "RADIO"] == ["LantonOps"]
 
         # Choisi, il part sur le canal de la radio (sa clé), par la radio où il est installé.
@@ -385,6 +441,39 @@ class TestCatalogueAdmin:
     def test_reserve_a_l_administrateur(self, create_user, lanton, catalogue):
         client = _client(_agent(create_user, lanton, "lanton-x"))
         assert client.get(CATALOGUE, {"region": "75"}).status_code == 403
+
+    def test_region_radio_par_canal(self, create_user, lanton, radios, catalogue):
+        """19/12/2026 : la région radio de chaque canal se règle ; un canal de la région, par un
+        administrateur seulement ; un canal de la structure, par elle."""
+        agent = _client(_agent(create_user, lanton, "lanton-reg"))
+        admin = _client(create_user(username="admin-reg@x.fr", email="admin-reg@x.fr", type="ADMIN"))
+        gironde = str(catalogue["gironde"].id)
+        url = MOYENS + "canal/region/"
+        assert agent.post(url, {"institution": str(lanton.pk), "id": gironde, "region_radio": "fr-naq"},
+                          format="json").status_code == 403
+        r = admin.post(url, {"institution": str(lanton.pk), "id": gironde, "region_radio": "#FR-NAQ"}, format="json")
+        assert r.status_code == 200
+        assert next(c for c in r.json()["canaux"]["MESHCORE"] if c["id"] == gironde)["region_radio"] == "fr-naq"
+        assert admin.post(url, {"institution": str(lanton.pk), "id": gironde, "region_radio": "fr 33 !"},
+                          format="json").status_code == 400
+        # Le catalogue aussi, et un canal créé prend la région de son département.
+        r = admin.post(CATALOGUE, {"id": gironde, "region_radio": "fr-33"}, format="json")
+        assert next(c for c in r.json()["canaux"]["MESHCORE"] if c["id"] == gironde)["region_radio"] == "fr-33"
+        r = admin.post(CATALOGUE, {"region": "75", "protocole": "MESHCORE", "nom": "#bassin-arcachon",
+                                   "departement": "33"}, format="json").json()
+        assert next(c for c in r["canaux"]["MESHCORE"] if c["nom"] == "#bassin-arcachon")["region_radio"] == "fr-33"
+
+        # Son propre canal : la structure le règle ; l'alerte part dans cette région.
+        r = agent.post(MOYENS + "canal/", {"institution": str(lanton.pk), "protocole": "MESHCORE",
+                                           "nom": "#lanton-alertes"}, format="json").json()
+        propre = next(c for c in r["canaux"]["MESHCORE"] if c["nom"] == "#lanton-alertes")
+        assert propre["region_radio"] == ""
+        r = agent.post(url, {"institution": str(lanton.pk), "id": propre["id"], "region_radio": "fr-33"},
+                       format="json")
+        assert r.status_code == 200
+        alertes_radio.lancer(CanalAlerte.objects.get(pk=propre["id"]), "k-reg", "ALERTE", "75", "PROD",
+                             institution=lanton)
+        assert MessageCanalMeshCore.objects.get().region_radio == "fr-33"
 
     def test_canaux_et_passerelles(self, create_user, radios, catalogue):
         sh5, sh3, _ = radios

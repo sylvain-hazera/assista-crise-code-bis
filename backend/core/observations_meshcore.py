@@ -227,11 +227,11 @@ def tirer_liaisons(decode, snr, recepteur, index, environment, maintenant, tampo
     return n
 
 
-def _noter_echo(decode, maintenant):
+def _noter_echo(decode, maintenant, recepteur=None):
     """L'écho d'un de nos messages émis en brut (core/echos_meshcore.py) : jamais bloquant."""
     try:
         from .echos_meshcore import noter
-        noter(decode, maintenant)
+        noter(decode, maintenant, recepteur)
     except Exception:
         logger.exception("Écho MeshCore non noté.")
 
@@ -256,7 +256,7 @@ def ingerer_trames(trames, recepteur, environment, maintenant=None, compteurs=No
             resume["illisibles"] += 1
             continue
         resume["decodees"] += 1
-        _noter_echo(decode, maintenant)
+        _noter_echo(decode, maintenant, recepteur)
         if compteurs is not None:
             nom = decode["entete"].get("nom_charge") or "INCONNU"
             compteurs[nom] = compteurs.get(nom, 0) + 1

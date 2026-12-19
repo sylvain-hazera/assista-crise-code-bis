@@ -19,7 +19,8 @@ const catalogue = (): CatalogueCanauxAlerte => ({
   canaux: {
     MESHCORE: [
       canal('k1', '#fr-naq', { structures: 3 }),
-      canal('k2', '#landes', { departement: '40', passerelles: [{ id: 'c3', nom: 'FR40SAUG-SH3', etat: 'CONNECTE', institution: '' }] }),
+      canal('k2', '#landes', { departement: '40', region_radio: 'fr-40',
+                               passerelles: [{ id: 'c3', nom: 'FR40SAUG-SH3', etat: 'CONNECTE', institution: '' }] }),
     ],
     MESHTASTIC: [canal('t1', 'Gironde', { protocole: 'MESHTASTIC', departement: '33' })],
   },
@@ -100,6 +101,19 @@ describe('Canaux d’alerte radio (administrateur, 18/12/2026)', () => {
     req = http.expectOne(api);
     expect(req.request.body).toEqual(jasmine.objectContaining({
       region: '75', protocole: 'MESHTASTIC', nom: 'NAQ-Secours', cle: 'ESIzRFVmd4iZqrvM3e7/AA==', repli: true }));
+  });
+
+  it('règle la région radio d’un canal MeshCore dans le tableau', () => {
+    const { fixture, page } = monter();
+    const champ = ligne(page, '#landes').querySelector('.region-radio input') as HTMLInputElement;
+    expect(champ.value).toBe('fr-40');
+    champ.value = '#fr-naq';
+    champ.dispatchEvent(new Event('change'));
+    const req = http.expectOne(api);
+    expect(req.request.body).toEqual({ id: 'k2', region_radio: 'fr-naq' });
+    req.flush(catalogue());
+    fixture.detectChanges();
+    expect(page.querySelector('[data-protocole="MESHTASTIC"] .region-radio input')).toBeNull();
   });
 
   it('change de région', () => {

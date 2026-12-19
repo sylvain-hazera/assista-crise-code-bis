@@ -31,6 +31,7 @@
             <thead>
               <tr>
                 <th scope="col">Canal</th><th scope="col">Département</th>
+                <th scope="col" title="Région MeshCore dans laquelle le message est émis (les répéteurs peuvent ne relayer que leur région)">Région radio</th>
                 <th scope="col" title="Coché d'office pour les structures concernées">Par défaut</th>
                 <th scope="col" title="Si ses passerelles ne l'ont pas fait entendre, essayer celles de la région">Repli</th>
                 <th scope="col">Actif</th><th scope="col">Passerelles du canal</th><th scope="col">Choisi par</th>
@@ -46,6 +47,13 @@
                     @if (c.description) { <div class="aide">{{ c.description }}</div> }
                   </td>
                   <td>{{ c.departement ? nomDepartement(c.departement) + ' (' + c.departement + ')' : 'toute la région' }}</td>
+                  <td class="region-radio">
+                    @if (c.protocole === 'MESHCORE') {
+                      <input [value]="c.region_radio || ''" placeholder="fr" maxlength="31"
+                        spellcheck="false" [disabled]="enCours === 'ligne-' + c.id" [attr.aria-label]="c.nom + ' : région radio'"
+                        (change)="regionRadio(c, $any($event.target).value)">
+                    } @else { — }
+                  </td>
                   <td><input type="checkbox" [checked]="c.par_defaut" [disabled]="enCours === 'ligne-' + c.id"
                              (change)="basculer(c, 'par_defaut', $any($event.target).checked)" [attr.aria-label]="c.nom + ' par défaut'"></td>
                   <td><input type="checkbox" [checked]="c.repli" [disabled]="enCours === 'ligne-' + c.id"
@@ -61,7 +69,7 @@
                   </td>
                 </tr>
                 @if (ouvert === c.id) {
-                  <tr class="editeur"><td colspan="8">
+                  <tr class="editeur"><td colspan="9">
                     <app-chaine-passerelles [choix]="catalogue.candidates[p.code]" [valeur]="idsPasserelles(c)"
                                             [occupe]="enCours === 'passerelles'"
                                             vide="Aucune : le canal part par la chaîne de la région."
@@ -70,7 +78,7 @@
                   </td></tr>
                 }
               } @empty {
-                <tr><td colspan="8" class="vide">Aucun canal {{ p.nom }} pour cette région.</td></tr>
+                <tr><td colspan="9" class="vide">Aucun canal {{ p.nom }} pour cette région.</td></tr>
               }
             </tbody>
           </table>
@@ -87,6 +95,11 @@
                 <option value="">Toute la région</option>
                 @for (d of catalogue.departements; track d.code) { <option [value]="d.code">{{ d.nom }} ({{ d.code }})</option> }
               </select></label>
+            @if (p.code === 'MESHCORE') {
+              <label><span>Région radio (vide = {{ saisie!.id ? 'région par défaut' : 'celle du département' }})</span>
+                <input name="region_radio" [(ngModel)]="saisie!.region_radio" placeholder="fr-33" maxlength="31"
+                       spellcheck="false" class="mono"></label>
+            }
             <label class="large"><span>Description</span>
               <input name="description" [(ngModel)]="saisie!.description" maxlength="200"></label>
             <label class="case"><input type="checkbox" name="par_defaut" [(ngModel)]="saisie!.par_defaut"> Proposé par défaut</label>

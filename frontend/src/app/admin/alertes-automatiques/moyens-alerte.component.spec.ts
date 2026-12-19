@@ -3,6 +3,7 @@ import { HttpTestingController } from '@angular/common/http/testing';
 import { environment } from '../../../environments/environment';
 import { fournisseursDeTest } from '../../testing/test-providers';
 import { CanalAlerte, MoyensAlerte } from '../../services/alertes-automatiques.service';
+import { AuthService } from '../../auth/services/auth.service';
 import { MoyensAlerteComponent } from './moyens-alerte.component';
 
 const api = `${environment.apiUrl}/alertes-automatiques/moyens`;
@@ -21,7 +22,7 @@ const moyens = (): MoyensAlerte => ({
   canaux: {
     MESHCORE: [
       canal('k1', '#fr-naq'),
-      canal('k2', '#gironde', { departement: '33', installe_sur: ['Radio du PC'] }),
+      canal('k2', '#gironde', { departement: '33', installe_sur: ['Radio du PC'], region_radio: 'fr-33' }),
       canal('k3', '#landes', { departement: '40', choisi: false }),
       canal('k4', 'Lanton-PC', { origine: 'RADIO', prive: true, choisi: false, par_defaut: false }),
       canal('k5', '#bassin', { origine: 'STRUCTURE' }),
@@ -49,14 +50,19 @@ const moyens = (): MoyensAlerte => ({
     id: 'd1', protocole: 'MESHCORE', canal: '#gironde', statut: 'ENTENDUE', essai: false, texte: 'ALERTE',
     passerelles: [{ id: 'c5', nom: 'Bureau', le: '' }, { id: 'c3', nom: 'FR40SAUG-SH3', le: '' }],
     date: '2026-12-18T13:05:00Z', entendue_le: '2026-12-18T13:06:00Z',
+  }, {
+    id: 'd2', protocole: 'MESHCORE', canal: '#fr-naq', statut: 'ENTENDUE', essai: false, texte: 'ALERTE',
+    passerelles: [{ id: 'c5', nom: 'Bureau', le: '' }, { id: 'c3', nom: 'FR40SAUG-SH3', le: '', a_entendu: true }],
+    date: '2026-12-18T13:05:00Z', entendue_le: '2026-12-18T13:05:30Z',
   }],
 });
 
 describe('Moyens d’alerte radio (18/12/2026)', () => {
   let http: HttpTestingController;
 
-  function monter() {
+  function monter(administrateur = false) {
     TestBed.configureTestingModule({ providers: [...fournisseursDeTest()] });
+    if (administrateur) { spyOn(TestBed.inject(AuthService), 'isAdminPlateforme').and.returnValue(true); }
     http = TestBed.inject(HttpTestingController);
     const fixture = TestBed.createComponent(MoyensAlerteComponent);
     fixture.componentInstance.institution = 'i1';
@@ -82,7 +88,10 @@ describe('Moyens d’alerte radio (18/12/2026)', () => {
     expect(ligne(page, '#fr-naq').textContent).not.toContain('Retirer');
     expect(ligne(page, '#bassin').textContent).toContain('Modifier');
     expect(page.querySelector('.apercu pre')?.textContent).toContain('ALERTE EXCEPTIONNELLE');
-    expect(page.querySelector('.diffusions li')?.textContent ?? '').toMatch(/FR40SAUG-SH3\s+\(réémise 1 fois\)/);
+    const diffusions = page.querySelectorAll('.diffusions li');
+    expect(diffusions[0].textContent).toContain('par Bureau, puis FR40SAUG-SH3');
+    // SH3 avait reçu le message : il ne l'a pas réémis.
+    expect(diffusions[1].textContent).toContain('par Bureau · déjà reçue par FR40SAUG-SH3');
     expect((page.querySelector('.apercu button') as HTMLButtonElement).disabled).toBeTrue();
   });
 
@@ -154,6 +163,31 @@ describe('Moyens d’alerte radio (18/12/2026)', () => {
     req.flush({ ...moyens(), essai: [moyens().diffusions[0]] });
     fixture.detectChanges();
     expect(page.querySelector('.bandeau.succes')?.textContent).toContain('Essai parti sur 1 canal (par Bureau)');
+  });
+
+  it('règle la région radio de ses canaux ; celle d’un canal de la région reste à l’administrateur', () => {
+    const { fixture, page } = monter();
+    expect(ligne(page, '#gironde').querySelector('.region-radio input')).toBeNull();
+    expect(ligne(page, '#gironde').querySelector('.region-radio')?.textContent).toContain('Région radio fr-33');
+    expect(page.querySelector('[data-protocole="MESHTASTIC"] .region-radio')).toBeNull();
+
+    const champ = ligne(page, '#bassin').querySelector('.region-radio input') as HTMLInputElement;
+    champ.value = '#FR-33';
+    champ.dispatchEvent(new Event('change'));
+    const req = http.expectOne(`${api}/canal/region/`);
+    expect(req.request.body).toEqual({ institution: 'i1', id: 'k5', region_radio: 'fr-33' });
+    req.flush(moyens());
+    fixture.detectChanges();
+    expect(page.textContent).toContain('#bassin : émis dans la région fr-33.');
+  });
+
+  it('l’administrateur règle aussi la région radio d’un canal de la région', () => {
+    const { page } = monter(true);
+    const champ = ligne(page, '#gironde').querySelector('.region-radio input') as HTMLInputElement;
+    expect(champ.value).toBe('fr-33');
+    champ.value = 'fr-naq';
+    champ.dispatchEvent(new Event('change'));
+    expect(http.expectOne(`${api}/canal/region/`).request.body).toEqual({ institution: 'i1', id: 'k2', region_radio: 'fr-naq' });
   });
 
   it('ajoute une de nos radios en secours de la région, et peut la retirer', () => {

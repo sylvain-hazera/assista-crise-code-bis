@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import {
   AlertesAutomatiquesService, CanalAlerte, DiffusionAlerteRadio, MoyensAlerte, ProtocoleRadio,
 } from '../../services/alertes-automatiques.service';
+import { AuthService } from '../../auth/services/auth.service';
 import { ChainePasserellesComponent } from './chaine-passerelles.component';
 
 /** « Moyens d'alerte » (18/12/2026) : la diffusion des alertes de la structure sur les canaux
@@ -23,6 +24,7 @@ export class MoyensAlerteComponent implements OnChanges {
   @Input() institution: string | null = null;
 
   private service = inject(AlertesAutomatiquesService);
+  private auth = inject(AuthService);
 
   moyens: MoyensAlerte | null = null;
   /** Les canaux cochés, en cours d'édition. */
@@ -145,6 +147,19 @@ export class MoyensAlerteComponent implements OnChanges {
       s.id ? 'Canal modifié.' : 'Canal ajouté et choisi.', () => this.saisie = null);
   }
 
+  /** La région radio d'un canal de la région ne se règle que par un administrateur. */
+  peutReglerRegion(canal: CanalAlerte): boolean {
+    return canal.protocole === 'MESHCORE' && (canal.origine !== 'REGION' || this.auth.isAdminPlateforme());
+  }
+
+  /** Région radio MeshCore du canal (« fr-33 », avec ou sans « # » ; vide = région par défaut). */
+  reglerRegion(canal: CanalAlerte, valeur: string): void {
+    const region = valeur.trim().replace(/^#/, '').toLowerCase();
+    if (region === (canal.region_radio ?? '')) { return; }
+    this.envoyer('region-' + canal.id, () => this.service.reglerRegionRadio(this.institution!, canal.id, region),
+      region ? `${canal.nom} : émis dans la région ${region}.` : `${canal.nom} : région par défaut.`);
+  }
+
   retirerCanal(canal: CanalAlerte): void {
     this.envoyer('retrait-' + canal.id, () => this.service.retirerCanal(this.institution!, canal.id),
       canal.origine === 'RADIO' ? 'Canal masqué : il ne sera plus proposé.' : 'Canal retiré.');
@@ -203,7 +218,18 @@ export class MoyensAlerteComponent implements OnChanges {
   }
 
   libelleStatut(d: DiffusionAlerteRadio): string {
-    return { EN_COURS: 'en attente d’écho', ENTENDUE: 'entendue', NON_CONFIRMEE: 'non confirmée' }[d.statut];
+    return { EN_COURS: 'en cours', ENTENDUE: 'entendue', NON_CONFIRMEE: 'non confirmée' }[d.statut];
+  }
+
+  /** « par Bureau, puis FR40SAUG-SH3 » ; « déjà reçue par … » pour celles qui ne l'ont pas réémise. */
+  parcours(d: DiffusionAlerteRadio): string {
+    const emises = d.passerelles.filter(p => !p.a_entendu).map(p => p.nom);
+    const recues = d.passerelles.filter(p => p.a_entendu).map(p => p.nom);
+    const morceaux = [emises.length ? `par ${emises.join(', puis ')}` : 'par —'];
+    if (recues.length) {
+      morceaux.push(`déjà reçue par ${recues.join(', ')}`);
+    }
+    return morceaux.join(' · ');
   }
 
   nomProtocole(code: ProtocoleRadio): string {

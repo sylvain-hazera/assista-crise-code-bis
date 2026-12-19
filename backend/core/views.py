@@ -23321,20 +23321,22 @@ def _messages_bruts_meshcore(queryset, compagnon_id, canal_id=None):
     """Les messages que CETTE radio émet en brut, un paquet par morceau, avec son empreinte
     (gardée sur le message pour reconnaître l'écho). L'horodatage est celui de la création du
     message : un message resservi donne le même paquet, donc la même empreinte."""
-    from .emission_meshcore import MessageTropLong, empreinte_paquet, paquet_canal
+    from .emission_meshcore import MessageTropLong, empreinte_paquet, paquet_canal, region_du_canal
 
     compagnons = list(CompagnonMeshCore.objects.filter(actif=True))
     moi = next((c for c in compagnons if str(c.id) == str(compagnon_id)), None)
     if moi is None or moi.brut_refuse:
         return []
-    # Un message désigné pour une radio (alertes radio, 18/12/2026) part en brut par elle si le
-    # canal n'a pas d'emplacement sur elle ; les autres suivent la règle habituelle.
+    # Un message désigné pour une radio (alertes radio, 18/12/2026) part TOUJOURS en brut par
+    # elle (19/12/2026), même si le canal a un emplacement sur elle : le serveur choisit alors la
+    # région du paquet (#fr-naq -> région fr-naq) et connaît son empreinte, donc son écho et qui
+    # l'a entendu. Les autres suivent la règle habituelle.
     qs = queryset.filter(
         direction=DirectionMessageMesh.SORTANT, statut=StatutMessageMesh.EN_ATTENTE,
         date_creation__gte=timezone.now() - FRAICHEUR_EMISSION_BRUTE,
     ).filter(
         (Q(compagnon__isnull=True) & ~Q(canal__provisions__compagnon__actif=True))
-        | (Q(compagnon_id=moi.id) & ~Q(canal__provisions__compagnon_id=moi.id))
+        | Q(compagnon_id=moi.id)
     ).exclude(canal__nom="Public").select_related('canal__institution', 'expediteur').distinct()
     if canal_id:
         qs = qs.filter(canal_id=canal_id)
@@ -23354,7 +23356,8 @@ def _messages_bruts_meshcore(queryset, compagnon_id, canal_id=None):
         envois = []
         for morceau in _decouper_message_mesh(m.contenu, budget):
             try:
-                paquet = paquet_canal(cle, prefixe, morceau, horodatage, REGION_EMISSION_MESHCORE)
+                paquet = paquet_canal(cle, prefixe, morceau, horodatage,
+                                      m.region_radio or region_du_canal(m.canal.nom, REGION_EMISSION_MESHCORE))
             except MessageTropLong:
                 logger.warning("Message de canal %s : morceau trop long pour un paquet, ignoré.", m.id)
                 continue
@@ -24047,16 +24050,29 @@ class MessageCanalMeshCoreViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelV
         if canal_id:
             qs = qs.filter(canal_id=canal_id)
 
+        from .emission_meshcore import region_du_canal
+
+        brut_refuse = CompagnonMeshCore.objects.filter(pk=compagnon_id).values_list("brut_refuse", flat=True).first()
         resultat = []
         for m in qs:
-            # Message désigné pour cette radio (alertes radio, 18/12/2026) : son emplacement à elle.
+            # Message désigné pour cette radio (alertes radio) : en brut (voir
+            # _messages_bruts_meshcore), sauf si la radio ne sait pas émettre en brut.
+            if m.compagnon_id and not brut_refuse:
+                continue
             provision = (next((p for p in m.canal.provisions.all() if str(p.compagnon_id) == str(compagnon_id)), None)
                          if m.compagnon_id else _provision_designee(m.canal))
             if provision is None or str(provision.compagnon_id) != str(compagnon_id):
                 continue
             prefixe = _prefixe_expediteur_mesh_sortant(m.expediteur, m.canal.institution)
+            # La région du message (celle de son canal d'alerte), sinon celle que nomme le canal
+            # (#fr-naq) : le pont la pose le temps de l'envoi (19/12/2026). Sinon, la région par
+            # défaut de la radio.
+            region = m.region_radio or region_du_canal(m.canal.nom, None)
             for morceau in _decouper_message_mesh(f"{prefixe} : {m.contenu}", MESHCORE_MAX_OCTETS):
-                resultat.append({"id": str(m.id), "contenu": morceau, "canal_idx": provision.canal_idx})
+                entree = {"id": str(m.id), "contenu": morceau, "canal_idx": provision.canal_idx}
+                if region:
+                    entree["region"] = region
+                resultat.append(entree)
         # Canaux installés sur aucune radio de passerelle (canaux d'équipe par défaut, 03/12/2026) :
         # paquet construit ici, émis tel quel par la radio (`paquet_hex`, CMD_SEND_RAW_PACKET).
         # Un pont d'avant ce changement ignore ces entrées (pas de canal_idx).

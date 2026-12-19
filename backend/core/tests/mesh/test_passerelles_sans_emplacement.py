@@ -136,6 +136,18 @@ class TestEcho:
         assert echos_meshcore.noter(dec.decoder_paquet(relaye.hex())) == message.pk
         message.refresh_from_db()
         assert message.echo_le is not None and message.echo_sauts == 2 and message.echo_relais == ["aaaa", "bbbb"]
+        assert message.echo_entendu_par == []
+
+    def test_echo_note_qui_l_a_entendu(self, pont, sh5, canal_equipe):
+        """19/12/2026 : chaque radio ou observateur qui entend l'écho est noté une fois."""
+        message = MessageCanalMeshCore.objects.create(canal=canal_equipe, direction="SORTANT", contenu="Point à 15h")
+        paquet = bytes.fromhex(_file(pont, sh5)[0]["paquet_hex"])
+        echos_meshcore.oublier_cache()
+        relaye = paquet[:5] + bytes([0x41]) + bytes.fromhex("aaaa") + paquet[6:]
+        for qui in ("8EE5D04D7D71E078" + "1" * 48, "8ee5d04d7d71e078" + "2" * 48, "239cf2093274a4fd" + "0" * 48):
+            echos_meshcore.noter(dec.decoder_paquet(relaye.hex()), recepteur=qui)
+        message.refresh_from_db()
+        assert message.echo_entendu_par == ["8ee5d04d7d71e078", "239cf2093274a4fd"]
 
     def test_paquet_d_un_autre_ignore(self, sh5, canal_equipe):
         from core.emission_meshcore import paquet_canal

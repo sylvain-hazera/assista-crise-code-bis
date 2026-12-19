@@ -48,6 +48,46 @@ def cle_region(nom):
     return hashlib.sha256(("#" + (nom or "").lstrip("#").lower()).encode("utf-8")).digest()[:16]
 
 
+#: Les régions radio des régions françaises (19/12/2026), par canal régional : un message sur
+#: « #fr-naq » part dans la région fr-naq, pas dans la région par défaut (« fr ») — un répéteur ne
+#: relaie que les régions qu'il déclare. Noms sans « # », codes ISO 3166-2 en minuscules
+#: (règles de nommage Gaulix, gaulix.fr, 12/12/2026) : la Corse est « fr-20r », pas « fr-cor ».
+#: Le firmware ignore un « # » en tête du nom ; la clé est toujours celle de « #nom ».
+REGION_DES_CANAUX_REGIONAUX = {
+    "fr-ara": "fr-ara", "fr-bfc": "fr-bfc", "fr-bre": "fr-bre", "fr-cvl": "fr-cvl", "fr-cor": "fr-20r",
+    "fr-20r": "fr-20r", "fr-ges": "fr-ges", "fr-hdf": "fr-hdf", "fr-idf": "fr-idf", "fr-nor": "fr-nor",
+    "fr-naq": "fr-naq", "fr-occ": "fr-occ", "fr-pdl": "fr-pdl", "fr-pac": "fr-pac",
+}
+
+
+def normaliser_region(texte):
+    """« #FR-33 » -> « fr-33 » ; vide -> « ». ValueError si ce n'est pas un nom de région radio
+    (minuscules, chiffres, tirets ; 30 caractères au plus). Le « # » est ôté : le firmware
+    l'ignore dans un nom de région. Les régions privées (« $nom ») ne sont pas prises en charge."""
+    import re
+
+    nom = (texte or "").strip().lstrip("#").strip().lower()
+    if nom and not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,29}", nom):
+        raise ValueError("Une région radio : lettres, chiffres et tirets, par exemple « fr-33 ».")
+    return nom
+
+
+def region_par_defaut_du_canal(nom_canal, departement_code=""):
+    """La région proposée pour un canal d'alerte : celle qu'il nomme (#fr-naq), sinon celle de son
+    département (fr-33), sinon aucune (région par défaut de l'émission)."""
+    nommee = region_du_canal(nom_canal, None)
+    if nommee:
+        return nommee
+    return f"fr-{departement_code.lower()}" if departement_code else ""
+
+
+def region_du_canal(nom_canal, defaut):
+    """La région radio où émettre sur ce canal : celle qu'il nomme (#fr-naq -> fr-naq), sinon
+    `defaut`."""
+    nom = (nom_canal or "").strip().lower().lstrip("#")
+    return REGION_DES_CANAUX_REGIONAUX.get(nom, defaut)
+
+
 def code_region(cle, type_charge, charge):
     code = int.from_bytes(hmac.new(cle, bytes([type_charge]) + charge, hashlib.sha256).digest()[:2], "little")
     if code == 0:
