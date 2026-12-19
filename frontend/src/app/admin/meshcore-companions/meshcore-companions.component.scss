@@ -235,3 +235,7 @@ tr.selectionnee td { background: var(--ac-surface-2, #eff6ff); }
   margin-bottom: .6rem; padding: .6rem .9rem; border-radius: 8px;
   border: 1px solid var(--brand-primary-lisible, #2563eb); background: var(--ac-surface, #fff);
 }
+
+.structure-cell { white-space: nowrap; display: flex; flex-wrap: wrap; gap: .35rem; align-items: center;
+  select { max-width: 14rem; }
+  .sans-structure { color: var(--ac-amber-text, #b45309); font-weight: 600; } }

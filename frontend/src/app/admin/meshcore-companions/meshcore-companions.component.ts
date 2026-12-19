@@ -17,6 +17,7 @@ import { AlerteMeshSOSService } from '../../services/alerte-sos-mesh.service';
 import { AlerteMeshSOS } from '../../shared/models/alerte-sos-mesh.model';
 import { UserService } from '../../services/user.service';
 import { AuthService } from '../../auth/services/auth.service';
+import { InstitutionService } from '../../services/institution.service';
 import { CompagnonMeshCore, MeshCoreConnexionType } from '../../shared/models/compagnon-meshcore.model';
 import { RelaisMeshCore } from '../../shared/models/relais-meshcore.model';
 import { NoeudMeshUtilisateur } from '../../shared/models/noeud-mesh-utilisateur.model';
@@ -127,6 +128,7 @@ export class MeshcoreCompanionsComponent implements OnInit, OnDestroy {
     private userService: UserService,
     private authService: AuthService,
     private moteurRelais: RelaisLocalService,
+    private institutionService: InstitutionService,
   ) {}
 
   ngOnInit(): void {
@@ -304,6 +306,52 @@ export class MeshcoreCompanionsComponent implements OnInit, OnDestroy {
       if (this.infraTri === 'nom') return this.comparer(a.nom.toLowerCase(), b.nom.toLowerCase(), this.infraDirection);
       if (this.infraTri === 'nombreSauts') return this.comparer(a.nombreSauts, b.nombreSauts, this.infraDirection);
       return this.comparer(a.dernierContact, b.dernierContact, this.infraDirection);
+    });
+  }
+
+  // ── Structure d'une passerelle (19/12/2026) ─────────────────────────────
+  structureEnEdition: string | null = null;
+  structureChoisie = '';
+  savingStructure: string | null = null;
+  institutionsChoix: { id: string; nom: string }[] = [];
+
+  get estAdmin(): boolean { return this.authService.isAdmin(); }
+  get monInstitutionId(): string | null { return this.authService.getCurrentUser()?.institution_id ?? null; }
+
+  rattacherAMaStructure(c: CompagnonMeshCore): void {
+    const id = this.monInstitutionId;
+    if (!id || !confirm(`Rattacher la passerelle « ${c.nom} » à votre structure ?`)) return;
+    this.changerStructure(c, id);
+  }
+
+  /** Administrateur seulement : toutes les structures, chargées à la première demande. */
+  editerStructure(c: CompagnonMeshCore): void {
+    this.structureEnEdition = c.id;
+    this.structureChoisie = c.institution ?? '';
+    if (!this.institutionsChoix.length) {
+      this.institutionService.getAll().subscribe(liste => {
+        this.institutionsChoix = liste.filter(i => !!i.id).map(i => ({ id: i.id as string, nom: i.nom }))
+          .sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
+      });
+    }
+  }
+
+  enregistrerStructure(c: CompagnonMeshCore): void {
+    this.changerStructure(c, this.structureChoisie || null);
+  }
+
+  private changerStructure(c: CompagnonMeshCore, institution: string | null): void {
+    this.savingStructure = c.id;
+    this.service.update(c.id, { institution }).subscribe({
+      next: (maj) => {
+        Object.assign(c, { institution: maj.institution, institution_nom: maj.institution_nom });
+        this.savingStructure = null;
+        this.structureEnEdition = null;
+      },
+      error: (e) => {
+        this.savingStructure = null;
+        this.errorMessage = e?.error?.detail || "Changement de structure refusé.";
+      },
     });
   }
 

@@ -117,6 +117,7 @@
       <thead>
         <tr>
           <th class="sortable" (click)="trierCompagnons('nom')">Nom {{ indicateurTri(companionTri, 'nom', companionDirection) }}</th>
+          <th title="Seule la structure d'une passerelle peut s'en servir pour administrer des répéteurs">Structure</th>
           <th>Type</th>
           <th>Adresse</th>
           <th>Position</th>
@@ -135,6 +136,25 @@
         @for (c of companionsAffiches; track c.id) {
           <tr>
             <td>{{ c.nom }}</td>
+            <td class="structure-cell">
+              @if (structureEnEdition === c.id) {
+                <select [(ngModel)]="structureChoisie" [attr.aria-label]="'Structure de ' + c.nom">
+                  <option value="">— aucune —</option>
+                  @for (i of institutionsChoix; track i.id) { <option [value]="i.id">{{ i.nom }}</option> }
+                </select>
+                <button type="button" class="btn-secondary-sm" [disabled]="savingStructure === c.id" (click)="enregistrerStructure(c)">OK</button>
+                <button type="button" class="btn-secondary-sm" (click)="structureEnEdition = null">Annuler</button>
+              } @else {
+                <span [class.sans-structure]="!c.institution">{{ c.institution_nom || 'Aucune' }}</span>
+                @if (!c.institution && monInstitutionId) {
+                  <button type="button" class="btn-secondary-sm" [disabled]="savingStructure === c.id"
+                          (click)="rattacherAMaStructure(c)">Rattacher à ma structure</button>
+                }
+                @if (estAdmin) {
+                  <button type="button" class="btn-secondary-sm" (click)="editerStructure(c)">Changer</button>
+                }
+              }
+            </td>
             <td>{{ c.connexion_type }}</td>
             <td class="mono">{{ adresse(c) }}</td>
             <td class="mono">{{ (c.latitude != null && c.longitude != null) ? (c.latitude | number:'1.4-4') + ', ' + (c.longitude | number:'1.4-4') : '—' }}</td>
@@ -189,7 +209,7 @@
             <td><button type="button" class="btn-danger-sm" (click)="supprimer(c)">Supprimer</button></td>
           </tr>
         } @empty {
-          <tr><td colspan="13" class="empty">Aucun companion déclaré pour l'instant.</td></tr>
+          <tr><td colspan="14" class="empty">Aucun companion déclaré pour l'instant.</td></tr>
         }
       </tbody>
     </table>

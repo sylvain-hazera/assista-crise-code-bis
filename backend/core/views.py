@@ -22255,6 +22255,9 @@ class MeshLocalDetecterView(APIView):
             compagnon = CompagnonMeshCore.objects.create(
                 nom=nom, connexion_type=MeshCoreConnexionType.TCP, tcp_host=ip, tcp_port=port,
                 pubkey_hex=meshcore_info.get('pubkey_hex') or None,
+                # La structure de qui la branche (19/12/2026) : sans elle, personne d'autre
+                # qu'un administrateur ne pourrait s'en servir.
+                institution=getattr(request.user, 'institution', None),
                 environment=environment,
             )
             audit_log(
@@ -22459,8 +22462,50 @@ class CompagnonMeshCoreViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelView
         )
         return Response(resultat.as_dict())
 
+    def _controler_structure(self, avant, apres):
+        """Qui peut rattacher une passerelle à une structure (19/12/2026).
+
+        Un administrateur : à n'importe laquelle, y compris la retirer. Les autres : seulement à
+        une de LEURS structures, et seulement une passerelle qui n'en a pas encore -- sinon
+        n'importe qui s'approprierait la passerelle d'autrui, et avec elle le droit
+        d'administrer les répéteurs qui ont sa clé dans leur ACL."""
+        from .acces_radio import institutions_de
+
+        if self.request.user.type == UserRole.ADMINISTRATOR:
+            return
+        if apres is None:
+            if avant is not None:
+                raise PermissionDenied("Seul un administrateur peut retirer une passerelle de sa structure.")
+            return
+        if apres.id not in institutions_de(self.request.user):
+            raise PermissionDenied("Vous ne pouvez rattacher une passerelle qu'à votre propre structure.")
+        if avant is not None and avant.id != apres.id:
+            raise PermissionDenied(
+                "Cette passerelle appartient déjà à une autre structure : seul un administrateur "
+                "peut la changer de structure.")
+
+    def perform_update(self, serializer):
+        if 'institution' in serializer.validated_data:
+            self._controler_structure(serializer.instance.institution, serializer.validated_data['institution'])
+        avant = serializer.instance.institution_id
+        compagnon = serializer.save()
+        if compagnon.institution_id != avant:
+            audit_log(
+                request=self.request, action_code="MODIFICATION", objet_type="CompagnonMeshCore",
+                objet_id=compagnon.id,
+                commentaire=f"Passerelle MeshCore {compagnon.nom} rattachee a "
+                            f"{compagnon.institution.nom if compagnon.institution_id else 'aucune structure'}.",
+            )
+
     def perform_create(self, serializer):
-        compagnon = serializer.save(environment=get_active_environment(self.request))
+        institution = serializer.validated_data.get('institution')
+        if institution is None:
+            # Sans structure, une passerelle n'appartient à personne : seul un administrateur
+            # peut s'en servir. Elle prend donc celle de qui la crée.
+            institution = getattr(self.request.user, 'institution', None)
+        else:
+            self._controler_structure(None, institution)
+        compagnon = serializer.save(environment=get_active_environment(self.request), institution=institution)
         audit_log(
             request=self.request,
             action_code="CREATION",
