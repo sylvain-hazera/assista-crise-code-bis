@@ -22305,8 +22305,11 @@ class CompagnonMeshCoreViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelView
     serializer_class = CompagnonMeshCoreSerializer
 
     def get_queryset(self):
-        # Volontairement PAS super().get_queryset() : voir docstring de la classe.
-        return self.queryset
+        # Volontairement PAS super().get_queryset() : voir docstring de la classe. Mais `.all()`
+        # (18/12/2026) : rendre l'attribut de classe tel quel gardait son résultat en mémoire dans
+        # chaque processus, et la liste resservait un état figé (SH3 « tenue par un satellite »
+        # vrai ou faux selon le processus, le superviseur des ponts la reprenait au hasard).
+        return self.queryset.all()
 
     def get_permissions(self):
         if self.action in ('create', 'update', 'partial_update', 'destroy', 'envoyer_advert', 'lancer_traceroute'):
@@ -22993,8 +22996,9 @@ class NoeudMeshUtilisateurViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelV
     def get_queryset(self):
         # Volontairement PAS super().get_queryset() (EnvironmentScopedViewSetMixin filtrerait
         # par environment) : un nœud personnel reste rattaché à son utilisateur quelle que soit
-        # la zone consultée, voir docstring de la classe.
-        return self.queryset
+        # la zone consultée, voir docstring de la classe. `.all()` : sans lui, le résultat restait
+        # en mémoire d'un appel à l'autre (18/12/2026, voir CompagnonMeshCoreViewSet).
+        return self.queryset.all()
 
     def get_permissions(self):
         if self.action in ('create', 'update', 'partial_update', 'destroy'):
@@ -26297,7 +26301,7 @@ class SatelliteViewSet(
             # Sans filtre de zone non plus : le satellite est enregistré en production, mais
             # `donnees` est aussi appelée en zone démo pour en recopier les données (21/10/2026)
             # -- c'est le contenu renvoyé qui suit la zone demandée, pas la fiche du satellite.
-            return self.queryset
+            return self.queryset.all()
         qs = super().get_queryset()
         if admin_sans_filtre(self.request, self):
             return qs

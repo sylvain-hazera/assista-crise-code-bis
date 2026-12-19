@@ -258,3 +258,27 @@ def test_la_radio_tenue_par_le_satellite_lui_est_copiee_avec_ses_canaux(create_u
     assert [c["id"] for c in donnees["compagnons_meshcore"]] == [str(sh3.id)]
     assert str(autre.id) not in str(donnees["compagnons_meshcore"])
     assert [c["nom"] for c in donnees["canaux_meshcore"]] == ["#fr-naq"]
+
+
+@pytest.mark.django_db
+def test_la_liste_des_radios_n_est_pas_figee_entre_deux_appels(create_user, institution):
+    """18/12/2026 : la liste resservait le résultat de sa première lecture (attribut de classe
+    rendu sans .all()) : le superviseur des ponts voyait un satellite muet alors qu'il vivait."""
+    pont = create_user(username="pont-liste@x.fr", email="pont-liste@x.fr", type="UTIL_SIMPLE", compte_service_pont=True)
+    satellite = _satellite(create_user, institution)
+    satellite.dernier_contact = timezone.now() - datetime.timedelta(hours=1)
+    satellite.save()
+    sh3 = CompagnonMeshCore.objects.create(nom="FR40SAUG-SH3", connexion_type="TCP", tcp_host="10.0.0.48",
+                                           satellite=satellite)
+    client = APIClient()
+    client.force_authenticate(user=pont)
+
+    def actif():
+        d = client.get("/api/compagnons-meshcore/").json()
+        d = d.get("results", d) if isinstance(d, dict) else d
+        return next(x["satellite_actif"] for x in d if x["id"] == str(sh3.id))
+
+    assert actif() is False
+    satellite.dernier_contact = timezone.now()
+    satellite.save()
+    assert actif() is True
