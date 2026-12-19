@@ -52,6 +52,10 @@ class FausseCommandes:
         self.appels.append(("cmd", dst, cmd))
         return self._commande
 
+    async def add_contact(self, contact):
+        self.appels.append(("ajout_contact", contact["public_key"], contact["adv_name"], contact["out_path_len"]))
+        return FauxEvenement({})
+
 
 class FauxEvenement:
     def __init__(self, payload):
@@ -61,10 +65,18 @@ class FauxEvenement:
 class FauxCompagnon:
     """`reponse_cli` : texte que le répéteur renvoie à une commande (None : il ne répond pas)."""
 
-    def __init__(self, reponse_cli="OK", **kwargs):
+    def __init__(self, reponse_cli="OK", connus=None, **kwargs):
         self.commands = FausseCommandes(**kwargs)
         self.reponse_cli = reponse_cli
         self.attentes = []
+        # Par défaut la passerelle connaît la cible : c'est le cas ordinaire.
+        self.connus = list(connus) if connus is not None else [CIBLE]
+
+    async def ensure_contacts(self, follow=False):
+        return True
+
+    def get_contact_by_key_prefix(self, prefixe):
+        return next(({"public_key": k} for k in self.connus if k.startswith(prefixe)), None)
 
     async def wait_for_event(self, type_evenement, attribute_filters=None, timeout=None):
         self.attentes.append(attribute_filters)
@@ -305,6 +317,28 @@ class TestOperationsDuDixNeuf(unittest.TestCase):
         self.assertIn("n'a pas répondu", erreur)
         reponse, erreur = executer(mod.executer_tache(self.compagnon(reponse_cli=None), tache(mod.REDEMARRER)))
         self.assertIsNone(erreur)
+
+    def test_une_passerelle_qui_n_a_jamais_entendu_le_repeteur_l_inscrit_puis_l_administre(self):
+        """Passerelle branchée seulement pour administrer : le répéteur n'est pas dans ses
+        contacts, son exploitant sait que la clé de la passerelle est dans son ACL."""
+        c = FauxCompagnon(connus=[])
+        c.commands = FausseCommandesCompletes()
+        reponse, erreur = executer(mod.executer_tache(c, tache(mod.SYNCHRO_HORLOGE, libelle="Relais d'Olivier")))
+        self.assertIsNone(erreur)
+        self.assertEqual(c.commands.appels[0], ("ajout_contact", CIBLE, "Relais d'Olivier", -1))
+        self.assertEqual(reponse["commande"], "clock sync")
+
+    def test_la_preuve_aussi_inscrit_le_repeteur_inconnu(self):
+        c = FauxCompagnon(connus=[])
+        c.commands = FausseCommandesCompletes()
+        executer(mod.executer_tache(c, tache(mod.VERIFIER_ACCES)))
+        self.assertEqual(c.commands.appels[0][0], "ajout_contact")
+        self.assertEqual(c.commands.appels[0][2], "Rpt abababab")
+
+    def test_un_repeteur_deja_connu_n_est_pas_reinscrit(self):
+        c = self.compagnon(reponse_cli="OK - clock set")
+        executer(mod.executer_tache(c, tache(mod.SYNCHRO_HORLOGE)))
+        self.assertNotIn("ajout_contact", [a[0] for a in c.commands.appels])
 
     def test_une_horloge_en_avance_refuse_la_remise_a_l_heure_et_le_dit(self):
         c = self.compagnon(reponse_cli="ERR: clock cannot go backwards")

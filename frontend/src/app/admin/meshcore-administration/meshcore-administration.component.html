@@ -50,7 +50,8 @@
               <th>Responsable</th>
               <th>Moyen</th>
               <th>Preuve</th>
-              <th></th>
+              <th>Actions</th>
+              <th class="col-detacher"></th>
             </tr>
           </thead>
           <tbody>
@@ -78,6 +79,8 @@
                           [disabled]="!r.preuve_faite || !r.compagnon_meshcore"
                           [title]="r.preuve_faite ? 'Remettre le répéteur à l\'heure de la passerelle' : 'Vérifiez d\'abord l\'accès'">Mettre à l'heure</button>
                   <button type="button" class="discret" (click)="verifier(r)">Vérifier</button>
+                </td>
+                <td class="col-detacher">
                   <button type="button" class="discret danger" (click)="detacher(r)">Détacher</button>
                 </td>
               </tr>
@@ -103,45 +106,19 @@
 
   <!-- ── 2. Réclamer ───────────────────────────────────────────────────── -->
   <section>
-    <h2><span class="material-icons">how_to_reg</span> Réclamer un répéteur</h2>
+    <h2><span class="material-icons">how_to_reg</span> Ajouter des répéteurs à administrer</h2>
     <p class="explication">
       Deux moyens, et ils viennent du firmware : son <strong>mot de passe d'administration</strong>,
-      ou le fait que <strong>la clé publique de notre companion figure dans son ACL</strong> —
-      ce qui suppose de l'avoir posée en tenant l'appareil en main, une fois.
+      ou le fait que <strong>la clé publique de notre passerelle figure dans son ACL</strong> —
+      ce qui suppose de l'avoir posée en tenant l'appareil en main, une fois. La vérification de
+      l'accès part d'elle-même pour chaque répéteur ajouté.
     </p>
-
-    @if (repeteursEntendus.length) {
-      <label class="champ">
-        <span>Répéteur entendu par nos passerelles</span>
-        <select [ngModel]="choixEntendu" (ngModelChange)="choisirEntendu($event)" name="entendu">
-          <option value="">— choisir dans la liste, ou saisir la clé ci-dessous —</option>
-          @for (c of repeteursEntendus; track c.pubkey_hex) {
-            <option [value]="c.pubkey_hex">{{ c.nom || '(sans nom)' }} — {{ c.pubkey_hex.slice(0, 8) }}…@if (c.compagnon_nom) { (entendu par {{ c.compagnon_nom }}) }</option>
-          }
-        </select>
-        <small>Remplit la clé publique complète, le nom et la passerelle qui l'entend.</small>
-      </label>
-    }
-
-    <label class="champ">
-      <span>Clé publique du répéteur</span>
-      <input type="text" [(ngModel)]="reclamation.pubkey_hex" name="pubkey"
-             placeholder="64 caractères hexadécimaux" autocomplete="off">
-      <small>Le préfixe affiché par une application ne suffit pas : il faut la clé entière.</small>
-    </label>
-
-    <label class="champ">
-      <span>Comment on l'appelle</span>
-      <input type="text" [(ngModel)]="reclamation.libelle" name="libelle"
-             placeholder="ex. répéteur du château d'eau">
-      <small>Le nom annoncé par le firmware ne dit pas où il est.</small>
-    </label>
 
     <label class="champ">
       <span>Moyen d'administration</span>
       <select [(ngModel)]="reclamation.moyen_admin" name="moyen">
+        <option value="ACL">Notre passerelle est dans son ACL</option>
         <option value="MOT_DE_PASSE">Mot de passe d'administration</option>
-        <option value="ACL">Notre companion est dans son ACL</option>
       </select>
     </label>
 
@@ -151,35 +128,91 @@
         <input type="password" [(ngModel)]="reclamation.mot_de_passe" name="mdp"
                autocomplete="new-password">
         <small>
-          Conservé <strong>chiffré</strong> et jamais réaffiché. Gardez-en une copie :
-          une opération est exécutée par le pont quelques minutes plus tard, parfois après un
-          réessai, et personne n'est devant l'écran à ce moment-là.
+          Le même pour tous les répéteurs cochés. Conservé <strong>chiffré</strong> et jamais
+          réaffiché. Gardez-en une copie.
         </small>
       </label>
     }
 
     <label class="champ">
-      <span>Companion qui l'administrera</span>
+      <span>Passerelle qui les administrera</span>
       <select [(ngModel)]="reclamation.compagnon_meshcore" name="companion">
-        <option value="">— choisir —</option>
+        <option value="">Celle qui entend chaque répéteur</option>
         @for (c of companions; track c.id) {
           <option [value]="c.id">{{ c.nom }}</option>
         }
       </select>
-      <small>C'est lui qui ouvrira la session, et c'est sa clé publique que l'ACL doit contenir.</small>
+      <small>
+        Choisissez votre passerelle si c'est elle dont la clé est dans l'ACL de vos répéteurs,
+        <strong>même si elle ne les a jamais entendus</strong> : elle les inscrira dans ses
+        contacts au premier échange. « Celle qui entend chaque répéteur » ne vaut que pour les
+        répéteurs entendus par une de vos passerelles.
+      </small>
     </label>
+
+    <h3 class="sous-titre">Répéteurs entendus par nos passerelles</h3>
+    @if (!repeteursEntendus.length) {
+      <p class="attente">Aucun répéteur entendu qui ne soit pas déjà dans votre liste.</p>
+    } @else {
+      <div class="barre-choix">
+        <input type="text" [(ngModel)]="filtreEntendus" name="filtre-entendus"
+               placeholder="Filtrer (nom, clé, passerelle)…" aria-label="Filtrer les répéteurs entendus">
+        <button type="button" class="discret" (click)="cocherEntendus(true)">Tout cocher</button>
+        <button type="button" class="discret" (click)="cocherEntendus(false)">Tout décocher</button>
+      </div>
+      <div class="table-wrapper liste-entendus">
+        <table class="data-table">
+          <thead>
+            <tr><th class="col-coche"></th><th>Répéteur</th><th>Clé</th><th>Entendu par</th><th>Dernière annonce</th></tr>
+          </thead>
+          <tbody>
+            @for (c of repeteursEntendusFiltres; track c.pubkey_hex) {
+              <tr [class.selectionnee]="selectionEntendus.has(c.pubkey_hex)" (click)="basculerEntendu(c.pubkey_hex)">
+                <td class="col-coche">
+                  <input type="checkbox" [checked]="selectionEntendus.has(c.pubkey_hex)"
+                         (click)="$event.stopPropagation()" (change)="basculerEntendu(c.pubkey_hex)"
+                         [attr.aria-label]="'Sélectionner ' + (c.nom || c.pubkey_hex.slice(0, 8))">
+                </td>
+                <td>{{ c.nom || '(sans nom)' }}</td>
+                <td class="mono">{{ c.pubkey_hex.slice(0, 8) }}…</td>
+                <td>
+                  {{ c.compagnon_nom || '—' }}
+                  @if (!reclamation.compagnon_meshcore && !passerelleUtilisable(c)) { <span class="avert" title="Cette passerelle n'est pas à vous : choisissez ci-dessus celle qui administrera">choisir une passerelle</span> }
+                </td>
+                <td>{{ c.dernier_advert ? (c.dernier_advert | date:'short') : '—' }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+
+    <details class="saisie-manuelle" [open]="!!reclamation.pubkey_hex">
+      <summary>Ajouter des répéteurs par leur clé publique (jamais entendus ici)</summary>
+      <label class="champ">
+        <span>Clés publiques, une par ligne, suivies si vous voulez de leur nom</span>
+        <textarea [(ngModel)]="reclamation.pubkey_hex" name="pubkey" rows="4" autocomplete="off"
+                  placeholder="a1b2…(64 caractères)  Relais du clocher"></textarea>
+        <small>Le préfixe affiché par une application ne suffit pas : il faut la clé entière.
+          Ces répéteurs passent par la passerelle choisie ci-dessus.</small>
+      </label>
+    </details>
 
     @if (erreurReclamation) {
       <div class="message erreur" role="alert">
         <span class="material-icons">error_outline</span> {{ erreurReclamation }}
       </div>
     }
+    @if (bilanReclamation) {
+      <p class="message" role="status">{{ bilanReclamation }}</p>
+    }
 
-    <button type="button" class="principal"
-            [disabled]="!reclamation.pubkey_hex.trim() || !reclamation.compagnon_meshcore || envoiReclamation"
-            (click)="reclamer()">
+    <button type="button" class="principal gros"
+            [disabled]="!nombreAReclamer || envoiReclamation
+                        || (reclamation.moyen_admin === 'MOT_DE_PASSE' && !reclamation.mot_de_passe)"
+            (click)="reclamerSelection()">
       <span class="material-icons">add</span>
-      {{ envoiReclamation ? 'Envoi…' : 'Réclamer ce répéteur' }}
+      {{ envoiReclamation ? 'Ajout en cours…' : (nombreAReclamer > 1 ? 'Ajouter ces ' + nombreAReclamer + ' répéteurs' : 'Ajouter ce répéteur') }}
     </button>
   </section>
 

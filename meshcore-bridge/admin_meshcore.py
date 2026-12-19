@@ -173,6 +173,53 @@ async def _ouvrir_session(meshcore, tache):
         )
 
 
+TYPE_CONTACT_REPETEUR = 2
+
+
+async def _assurer_contact(meshcore, tache):
+    """Inscrit le répéteur dans les contacts de la passerelle s'il n'y est pas.
+
+    Le firmware companion n'envoie rien (session, requête, commande) à une clé absente de ses
+    contacts. Or une passerelle peut n'être branchée QUE pour administrer des répéteurs qu'elle
+    n'a jamais entendus : leur exploitant sait que sa clé est dans leur ACL. On l'inscrit donc
+    en routage par diffusion (aucun chemin connu) ; le chemin s'apprendra à la première réponse.
+    Rend True si le contact vient d'être ajouté."""
+    cible = tache["pubkey_cible"]
+    try:
+        await meshcore.ensure_contacts()
+    except Exception:                       # noqa: BLE001 — la liste peut rester celle d'avant
+        logger.debug("Relecture des contacts impossible avant une tâche d'administration.")
+    if meshcore.get_contact_by_key_prefix(cible) is not None:
+        return False
+    nom = (tache.get("libelle") or "").strip() or f"Rpt {cible[:8]}"
+    contact = {
+        "public_key": cible, "type": TYPE_CONTACT_REPETEUR, "flags": 0,
+        "out_path": "", "out_path_len": -1, "out_path_hash_mode": 0,
+        # 31 octets au plus pour le nom, coupé sans casser un caractère.
+        "adv_name": nom.encode()[:31].decode(errors="ignore"),
+        "last_advert": 0, "adv_lat": 0.0, "adv_lon": 0.0,
+    }
+    resultat = await meshcore.commands.add_contact(contact)
+    if resultat is None or getattr(resultat, "type", None) == _type_erreur():
+        raise ErreurAdminMeshCore(
+            "La passerelle n'a pas accepté d'inscrire ce répéteur dans ses contacts "
+            "(liste de contacts pleine ?).")
+    try:
+        await meshcore.ensure_contacts(follow=True)
+    except Exception:                       # noqa: BLE001
+        pass
+    logger.info("Répéteur %s inscrit dans les contacts de la passerelle pour l'administrer.", cible[:12])
+    return True
+
+
+def _type_erreur():
+    try:
+        from meshcore import EventType
+        return EventType.ERROR
+    except Exception:                       # noqa: BLE001 — bibliothèque absente (tests)
+        return "ERROR"
+
+
 async def _commande_texte(meshcore, cible, commande):
     """Envoie une commande au répéteur ET attend sa réponse texte (`txt_type` 1, venant de lui).
 
@@ -262,6 +309,7 @@ async def executer_tache(meshcore, tache):
 
     try:
         if type_tache == VERIFIER_ACCES:
+            await _assurer_contact(meshcore, tache)
             # La preuve elle-même. Deux voies, selon ce qui a été déclaré en réclamant le
             # répéteur : ouvrir une session, ou constater qu'il nous répond parce que notre
             # clé est dans son ACL.
@@ -278,6 +326,9 @@ async def executer_tache(meshcore, tache):
 
         if type_tache in TACHES_LOCALES:
             return await _executer_locale(meshcore, tache), None
+
+        # Tout ce qui suit parle au répéteur : il doit figurer dans les contacts de la passerelle.
+        await _assurer_contact(meshcore, tache)
 
         if type_tache in (CONNEXION_ROOM, DECONNECTER, LIRE_ACL):
             if type_tache == DECONNECTER:

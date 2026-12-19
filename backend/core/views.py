@@ -28322,6 +28322,9 @@ class TacheAdminMeshCoreViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelVie
         for ligne, tache in zip(donnees, taches):
             rattachement = rattachements.get(tache.pubkey_cible)
             ligne['moyen_admin'] = rattachement.moyen_admin if rattachement else MoyenAdminRadio.AUCUN
+            # Le nom à donner au répéteur s'il faut l'inscrire dans les contacts de la passerelle
+            # (passerelle branchée seulement pour administrer : elle ne l'a jamais entendu).
+            ligne['libelle'] = (rattachement.libelle or "") if rattachement else ""
             ligne['mot_de_passe'] = (
                 rattachement.mot_de_passe
                 if rattachement and rattachement.moyen_admin == MoyenAdminRadio.MOT_DE_PASSE

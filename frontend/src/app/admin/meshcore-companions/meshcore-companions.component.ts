@@ -307,6 +307,34 @@ export class MeshcoreCompanionsComponent implements OnInit, OnDestroy {
     });
   }
 
+  /** Répéteurs cochés, par clé publique : ajoutés d'un coup aux répéteurs administrables. */
+  selectionInfra = new Set<string>();
+
+  basculerSelection(pubkey: string): void {
+    if (this.selectionInfra.has(pubkey)) this.selectionInfra.delete(pubkey);
+    else this.selectionInfra.add(pubkey);
+  }
+
+  private get clesAffichees(): string[] {
+    return this.lignesInfrastructure.map(l => l.pubkeyHex).filter((k): k is string => !!k);
+  }
+
+  get toutCoche(): boolean {
+    const cles = this.clesAffichees;
+    return cles.length > 0 && cles.every(k => this.selectionInfra.has(k));
+  }
+
+  /** Coche ou décoche les lignes AFFICHÉES : la recherche sert de filtre de sélection. */
+  toutCocher(coche: boolean): void {
+    for (const k of this.clesAffichees) {
+      if (coche) this.selectionInfra.add(k); else this.selectionInfra.delete(k);
+    }
+  }
+
+  get selectionListe(): string {
+    return [...this.selectionInfra].join(',');
+  }
+
   /** Une ligne non promue est un ContactMeshCore synchronisé, jamais supprimé par le pont :
    * pas de bouton Supprimer. */
   supprimerLigneInfrastructure(ligne: LigneInfrastructure): void {

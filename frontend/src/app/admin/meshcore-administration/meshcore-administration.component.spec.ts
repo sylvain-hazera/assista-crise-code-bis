@@ -132,14 +132,15 @@ describe('MeshcoreAdministrationComponent', () => {
     composant.reclamation.moyen_admin = 'ACL';
     composant.reclamation.mot_de_passe = 'residu-de-saisie';
     composant.reclamation.compagnon_meshcore = 'c1';
-    composant.reclamer();
+    composant.reclamerSelection();
 
     const envoi = http.expectOne(`${API}/rattachements-noeuds-radio/`);
     expect(envoi.request.body.moyen_admin).toBe('ACL');
     expect(envoi.request.body.mot_de_passe).toBe('');
     // La clé est normalisée en minuscules : le serveur compare des minuscules.
     expect(envoi.request.body.pubkey_hex).toBe('ef'.repeat(32));
-    envoi.flush({});
+    envoi.flush({ id: 'r9' });
+    http.expectOne(`${API}/rattachements-noeuds-radio/r9/verifier/`).flush({});
 
     http.expectOne(`${API}/rattachements-noeuds-radio/`).flush([VERIFIE]);
     http.expectOne(`${API}/compagnons-meshcore/`).flush([]);
@@ -245,28 +246,76 @@ describe('MeshcoreAdministrationComponent', () => {
       expect(fixture.componentInstance.repeteursEntendus.map(c => c.nom)).toEqual(['FR33BORD-SH2']);
     });
 
-    it('le choix remplit la clé complète, le nom et la passerelle qui l\'entend', () => {
-      const fixture = demarrer([], [], [SH2]);
-      const composant = fixture.componentInstance;
-      composant.choisirEntendu(SH2.pubkey_hex);
-      expect(composant.reclamation.pubkey_hex).toBe(SH2.pubkey_hex);
-      expect(composant.reclamation.libelle).toBe('FR33BORD-SH2');
-      expect(composant.reclamation.compagnon_meshcore).toBe('c1');
-    });
+    const RELAIS2 = { ...SH2, id: 'k4', compagnon: 'c9', compagnon_nom: 'Passerelle voisine',
+                      pubkey_hex: '34'.repeat(32), nom: 'Relais du clocher' };
 
-    it('la réclamation lance aussitôt la vérification de l\'accès', () => {
-      const fixture = demarrer([], [], [SH2]);
+    it('plusieurs répéteurs cochés s\'ajoutent d\'un coup, chacun par la passerelle qui l\'entend', () => {
+      const fixture = demarrer([], [], [SH2, RELAIS2]);
       const composant = fixture.componentInstance;
-      composant.choisirEntendu(SH2.pubkey_hex);
-      composant.reclamation.moyen_admin = 'ACL';
-      composant.reclamer();
-      http.expectOne(`${API}/rattachements-noeuds-radio/`).flush({ ...VERIFIE, id: 'r9', compagnon_meshcore: 'c1' });
-      const verif = http.expectOne(`${API}/rattachements-noeuds-radio/r9/verifier/`);
-      expect(verif.request.method).toBe('POST');
-      verif.flush({});
+      composant.cocherEntendus(true);
+      expect(composant.nombreAReclamer).toBe(2);
+      // La passerelle voisine n'est pas à nous : la passerelle par défaut est exigée.
+      composant.reclamerSelection();
+      expect(composant.erreurReclamation).toContain('choisissez la passerelle');
+
+      composant.reclamation.compagnon_meshcore = 'c1';
+      composant.reclamerSelection();
+      const premier = http.expectOne(`${API}/rattachements-noeuds-radio/`);
+      expect(premier.request.body).toEqual(jasmine.objectContaining(
+        { pubkey_hex: SH2.pubkey_hex, libelle: 'FR33BORD-SH2', compagnon_meshcore: 'c1', moyen_admin: 'ACL' }));
+      premier.flush({ id: 'r8' });
+      http.expectOne(`${API}/rattachements-noeuds-radio/r8/verifier/`).flush({});
+      const second = http.expectOne(`${API}/rattachements-noeuds-radio/`);
+      expect(second.request.body.libelle).toBe('Relais du clocher');
+      second.flush({ id: 'r9' });
+      http.expectOne(`${API}/rattachements-noeuds-radio/r9/verifier/`).flush({});
       http.expectOne(`${API}/rattachements-noeuds-radio/`).flush([]);
       http.expectOne(`${API}/compagnons-meshcore/`).flush([]);
       http.expectOne(`${API}/taches-admin-meshcore/`).flush([]);
+      expect(composant.bilanReclamation).toContain('2 répéteur(s) ajouté(s)');
+      expect(composant.selectionEntendus.size).toBe(0);
+    });
+
+    it('la passerelle choisie l\'emporte, même sur un répéteur qu\'elle n\'a jamais entendu', () => {
+      // Olivier branche sa passerelle pour administrer ses répéteurs : elle ne les a jamais
+      // entendus, mais sa clé est dans leur ACL.
+      const fixture = demarrer([], [], [SH2]);
+      const composant = fixture.componentInstance;
+      composant.companions = [...composant.companions, { id: 'c7', nom: 'Passerelle Olivier', actif: true } as any];
+      composant.reclamation.compagnon_meshcore = 'c7';
+      composant.reclamation.pubkey_hex = '56'.repeat(32) + '  Relais Olivier\n' + '78'.repeat(32);
+      composant.basculerEntendu(SH2.pubkey_hex);
+      expect(composant.nombreAReclamer).toBe(3);
+      composant.reclamerSelection();
+      const corps: any[] = [];
+      for (const id of ['r1', 'r2', 'r3']) {
+        const req = http.expectOne(`${API}/rattachements-noeuds-radio/`);
+        corps.push(req.request.body);
+        req.flush({ id });
+        http.expectOne(`${API}/rattachements-noeuds-radio/${id}/verifier/`).flush({});
+      }
+      expect(corps.map(c => c.compagnon_meshcore)).toEqual(['c7', 'c7', 'c7']);
+      expect(corps[1]).toEqual(jasmine.objectContaining({ pubkey_hex: '56'.repeat(32), libelle: 'Relais Olivier' }));
+      http.expectOne(`${API}/rattachements-noeuds-radio/`).flush([]);
+      http.expectOne(`${API}/compagnons-meshcore/`).flush([]);
+      http.expectOne(`${API}/taches-admin-meshcore/`).flush([]);
+    });
+
+    it('une clé incomplète est refusée avant tout envoi', () => {
+      const fixture = demarrer();
+      const composant = fixture.componentInstance;
+      composant.reclamation.compagnon_meshcore = 'c1';
+      composant.reclamation.pubkey_hex = 'abcd1234';
+      composant.reclamerSelection();
+      expect(composant.erreurReclamation).toContain('Clé incomplète');
+    });
+
+    it('le filtre limite ce que « Tout cocher » coche', () => {
+      const fixture = demarrer([], [], [SH2, RELAIS2]);
+      const composant = fixture.componentInstance;
+      composant.filtreEntendus = 'clocher';
+      composant.cocherEntendus(true);
+      expect([...composant.selectionEntendus]).toEqual([RELAIS2.pubkey_hex]);
     });
 
     it('« Mettre à l\'heure » met en file un clock sync par la passerelle du répéteur', () => {
@@ -281,11 +330,16 @@ describe('MeshcoreAdministrationComponent', () => {
     });
   });
 
-  it('arrive depuis la page Passerelles avec le répéteur déjà choisi', () => {
-    const cle = 'ef'.repeat(32);
-    (TestBed.inject(ActivatedRoute) as any).snapshot = { queryParamMap: convertToParamMap({ repeteur: cle }) };
-    const fixture = demarrer([], [], [{ id: 'k1', compagnon: 'c1', pubkey_hex: cle, nom: 'FR33BORD-SH2', type_contact: 'REPEATER' }]);
-    expect(fixture.componentInstance.reclamation.pubkey_hex).toBe(cle);
-    expect(fixture.componentInstance.reclamation.libelle).toBe('FR33BORD-SH2');
+  it('arrive depuis la page Passerelles avec les répéteurs déjà cochés', () => {
+    const cles = ['ef'.repeat(32), '34'.repeat(32), 'ab'.repeat(32)];
+    (TestBed.inject(ActivatedRoute) as any).snapshot = { queryParamMap: convertToParamMap({ repeteurs: cles.join(',') }) };
+    const fixture = demarrer([VERIFIE], [], [
+      { id: 'k1', compagnon: 'c1', pubkey_hex: cles[0], nom: 'FR33BORD-SH2', type_contact: 'REPEATER' },
+      { id: 'k2', compagnon: 'c1', pubkey_hex: cles[1], nom: 'Relais', type_contact: 'REPEATER' },
+    ]);
+    const composant = fixture.componentInstance;
+    expect([...composant.selectionEntendus].sort()).toEqual([cles[0], cles[1]].sort());
+    // Le troisième (ab…) est déjà réclamé : on le dit au lieu de le proposer.
+    expect(composant.bilanReclamation).toContain('1 répéteur(s) déjà dans votre liste');
   });
 });

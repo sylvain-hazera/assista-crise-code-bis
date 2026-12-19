@@ -374,10 +374,25 @@
   <input type="text" class="form-input" placeholder="Rechercher (nom, clé publique, région)…" [(ngModel)]="infraRecherche">
 </div>
 
+@if (selectionInfra.size) {
+  <div class="barre-selection" role="region" aria-label="Répéteurs sélectionnés">
+    <span><strong>{{ selectionInfra.size }}</strong> répéteur(s) sélectionné(s)</span>
+    <a class="btn-administrer" routerLink="/admin/meshcore-administration"
+       [queryParams]="{ repeteurs: selectionListe }">
+      <span class="material-icons">settings_remote</span> Ajouter à mes répéteurs administrables
+    </a>
+    <button type="button" class="btn-secondary-sm" (click)="selectionInfra.clear()">Vider la sélection</button>
+  </div>
+}
+
 <div class="table-wrapper">
   <table class="data-table">
     <thead>
       <tr>
+        <th class="col-coche">
+          <input type="checkbox" [checked]="toutCoche" (change)="toutCocher($any($event.target).checked)"
+                 title="Cocher tous les répéteurs affichés" aria-label="Cocher tous les répéteurs affichés">
+        </th>
         <th class="sortable" (click)="trierInfrastructure('nom')">Nom {{ indicateurTri(infraTri, 'nom', infraDirection) }}</th>
         <th>Rôle</th>
         <th>Position</th>
@@ -385,12 +400,19 @@
         <th class="sortable" (click)="trierInfrastructure('nombreSauts')">Sauts {{ indicateurTri(infraTri, 'nombreSauts', infraDirection) }}</th>
         <th>Région</th>
         <th>Actif</th>
-        <th></th>
+        <th>Administration</th>
+        <th class="col-supprimer"></th>
       </tr>
     </thead>
     <tbody>
       @for (l of lignesInfrastructure; track l.id) {
-        <tr>
+        <tr [class.selectionnee]="l.pubkeyHex && selectionInfra.has(l.pubkeyHex)">
+          <td class="col-coche">
+            @if (l.pubkeyHex) {
+              <input type="checkbox" [checked]="selectionInfra.has(l.pubkeyHex)" (change)="basculerSelection(l.pubkeyHex)"
+                     [attr.aria-label]="'Sélectionner ' + l.nom">
+            }
+          </td>
           <td>{{ l.nom }}</td>
           <td>{{ l.typeLabel }}</td>
           <td class="mono">{{ (l.latitude != null && l.longitude != null) ? (l.latitude | number:'1.4-4') + ', ' + (l.longitude | number:'1.4-4') : '—' }}</td>
@@ -400,17 +422,22 @@
           <td>{{ l.actif == null ? '—' : (l.actif ? 'Oui' : 'Non') }}</td>
           <td>
             @if (l.pubkeyHex) {
-              <a class="btn-secondary-sm" routerLink="/admin/meshcore-administration"
-                 [queryParams]="{ repeteur: l.pubkeyHex }"
-                 title="Réclamer ce répéteur, vérifier l'accès, le mettre à l'heure…">Administrer</a>
+              <a class="btn-administrer" routerLink="/admin/meshcore-administration"
+                 [queryParams]="{ repeteurs: l.pubkeyHex }"
+                 title="Réclamer ce répéteur, vérifier l'accès, le mettre à l'heure…">
+                <span class="material-icons">settings_remote</span> Administrer
+              </a>
             }
+          </td>
+          <td class="col-supprimer">
             @if (l.relaisId) {
-              <button type="button" class="btn-danger-sm" (click)="supprimerLigneInfrastructure(l)">Supprimer</button>
+              <button type="button" class="btn-danger-sm" (click)="supprimerLigneInfrastructure(l)"
+                      [title]="'Retirer ' + l.nom + ' de la liste'">Supprimer</button>
             }
           </td>
         </tr>
       } @empty {
-        <tr><td colspan="8" class="empty">Aucun répéteur ni infrastructure détecté pour l'instant.</td></tr>
+        <tr><td colspan="10" class="empty">Aucun répéteur ni infrastructure détecté pour l'instant.</td></tr>
       }
     </tbody>
   </table>

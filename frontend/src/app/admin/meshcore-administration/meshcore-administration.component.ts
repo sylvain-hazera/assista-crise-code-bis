@@ -2,6 +2,8 @@ import { Component, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpErrorResponse } from '@angular/common/http';
+import { from, of } from 'rxjs';
+import { catchError, concatMap, map, switchMap, toArray } from 'rxjs/operators';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 
 import { AdministrationMeshCoreService } from '../../services/administration-meshcore.service';
@@ -116,7 +118,7 @@ export class MeshcoreAdministrationComponent implements OnInit {
   reclamation = {
     pubkey_hex: '',
     libelle: '',
-    moyen_admin: 'MOT_DE_PASSE' as 'MOT_DE_PASSE' | 'ACL',
+    moyen_admin: 'ACL' as 'MOT_DE_PASSE' | 'ACL',
     mot_de_passe: '',
     compagnon_meshcore: '',
   };
@@ -154,9 +156,13 @@ export class MeshcoreAdministrationComponent implements OnInit {
   /** Répéteurs et room servers entendus par nos passerelles : la clé complète est déjà là, et
    * personne ne la connaît par cœur. */
   contactsEntendus: ContactMeshCore[] = [];
-  choixEntendu = '';
-  /** `?repeteur=<clé>` : arrivée depuis la liste des répéteurs de la page Passerelles. */
-  private repeteurDemande: string | null = null;
+  /** Répéteurs entendus cochés, par clé publique. */
+  selectionEntendus = new Set<string>();
+  filtreEntendus = '';
+  /** `?repeteurs=<clé>,<clé>` : arrivée depuis la liste des répéteurs de la page Passerelles. */
+  private repeteursDemandes: string[] = [];
+  bilanReclamation: string | null = null;
+  private contactsCharges = false;
   messageHorloge: string | null = null;
 
   /** Relevés groupés de la flotte. */
@@ -171,14 +177,17 @@ export class MeshcoreAdministrationComponent implements OnInit {
               private route: ActivatedRoute) {}
 
   ngOnInit(): void {
-    this.repeteurDemande = this.route.snapshot.queryParamMap.get('repeteur')?.trim().toLowerCase() || null;
+    const params = this.route.snapshot.queryParamMap;
+    this.repeteursDemandes = (params.get('repeteurs') || params.get('repeteur') || '')
+      .split(',').map(k => k.trim().toLowerCase()).filter(k => !!k);
     this.charger();
     this.contactService.getAll().subscribe({
       next: (contacts) => {
         this.contactsEntendus = contacts.filter(c => c.type_contact === 'REPEATER' || c.type_contact === 'ROOM');
-        this.appliquerRepeteurDemande();
+        this.contactsCharges = true;
+        if (!this.chargement) this.appliquerRepeteurDemande();
       },
-      error: () => { this.contactsEntendus = []; },
+      error: () => { this.contactsEntendus = []; this.contactsCharges = true; },
     });
   }
 
@@ -195,28 +204,57 @@ export class MeshcoreAdministrationComponent implements OnInit {
     return [...vus.values()].sort((a, b) => (a.nom || '').localeCompare(b.nom || '', 'fr'));
   }
 
-  choisirEntendu(pubkey: string): void {
-    this.choixEntendu = pubkey;
-    const contact = this.repeteursEntendus.find(c => c.pubkey_hex === pubkey);
-    if (!contact) return;
-    this.reclamation.pubkey_hex = contact.pubkey_hex;
-    if (!this.reclamation.libelle.trim()) this.reclamation.libelle = contact.nom || '';
-    // La passerelle qui l'entend est celle qui pourra lui parler, si elle est à nous.
-    if (this.companions.some(c => c.id === contact.compagnon)) {
-      this.reclamation.compagnon_meshcore = contact.compagnon;
+  get repeteursEntendusFiltres(): ContactMeshCore[] {
+    const f = this.filtreEntendus.trim().toLowerCase();
+    if (!f) return this.repeteursEntendus;
+    return this.repeteursEntendus.filter(c => (c.nom || '').toLowerCase().includes(f)
+      || c.pubkey_hex.includes(f) || (c.compagnon_nom || '').toLowerCase().includes(f));
+  }
+
+  basculerEntendu(pubkey: string): void {
+    if (this.selectionEntendus.has(pubkey)) this.selectionEntendus.delete(pubkey);
+    else this.selectionEntendus.add(pubkey);
+  }
+
+  /** Coche ou décoche les lignes AFFICHÉES : le filtre sert de sélection. */
+  cocherEntendus(coche: boolean): void {
+    for (const c of this.repeteursEntendusFiltres) {
+      if (coche) this.selectionEntendus.add(c.pubkey_hex); else this.selectionEntendus.delete(c.pubkey_hex);
     }
   }
 
+  /** La passerelle qui entend ce répéteur est celle qui pourra lui parler, si elle est active et
+   * à nous (la liste `companions` n'en contient pas d'autres). */
+  passerelleUtilisable(contact: ContactMeshCore): boolean {
+    return this.companions.some(c => c.id === contact.compagnon);
+  }
+
+  /** Clés saisies à la main : une par ligne, le reste de la ligne est le nom. */
+  get clesManuelles(): { pubkey: string; libelle: string }[] {
+    return this.reclamation.pubkey_hex.split('\n').map(l => l.trim()).filter(l => !!l).map(l => {
+      const [cle, ...nom] = l.split(/\s+/);
+      return { pubkey: cle.toLowerCase(), libelle: nom.join(' ') || this.reclamation.libelle.trim() };
+    });
+  }
+
+  get nombreAReclamer(): number {
+    return this.selectionEntendus.size + this.clesManuelles.length;
+  }
+
   private appliquerRepeteurDemande(): void {
-    if (!this.repeteurDemande) return;
-    if (this.rattachements.some(r => r.pubkey_hex === this.repeteurDemande)) {
-      this.messageHorloge = "Ce répéteur est déjà réclamé : ses boutons sont dans le tableau ci-dessus.";
-    } else if (this.contactsEntendus.some(c => c.pubkey_hex === this.repeteurDemande)) {
-      this.choisirEntendu(this.repeteurDemande);
-    } else {
-      this.reclamation.pubkey_hex = this.repeteurDemande;
+    if (!this.repeteursDemandes.length) return;
+    const reclames = new Set(this.rattachements.map(r => r.pubkey_hex));
+    const entendus = new Set(this.repeteursEntendus.map(c => c.pubkey_hex));
+    let deja = 0;
+    for (const cle of this.repeteursDemandes) {
+      if (reclames.has(cle)) deja++;
+      else if (entendus.has(cle)) this.selectionEntendus.add(cle);
+      else if (!this.reclamation.pubkey_hex) this.reclamation.pubkey_hex = cle;
     }
-    this.repeteurDemande = null;
+    if (deja) {
+      this.bilanReclamation = `${deja} répéteur(s) déjà dans votre liste : leurs boutons sont dans le tableau ci-dessus.`;
+    }
+    this.repeteursDemandes = [];
   }
 
   /** Lire l'heure ou remettre à l'heure un répéteur, sans passer par le formulaire générique. */
@@ -243,7 +281,7 @@ export class MeshcoreAdministrationComponent implements OnInit {
         // qui s'administrent depuis leur propre page et par un tout autre mécanisme.
         this.rattachements = tous.filter(r => !!r.pubkey_hex);
         this.chargement = false;
-        if (this.contactsEntendus.length) this.appliquerRepeteurDemande();
+        if (this.contactsCharges) this.appliquerRepeteurDemande();
       },
       error: () => {
         this.erreur = "Impossible de lire les répéteurs réclamés.";
@@ -293,42 +331,72 @@ export class MeshcoreAdministrationComponent implements OnInit {
     return rattachement ? this.libelleRattachement(rattachement) : pubkey.slice(0, 12);
   }
 
-  reclamer(): void {
-    if (this.envoiReclamation) return;
+  /** Ajoute chaque répéteur coché (et la clé saisie à la main) puis lance sa vérification.
+   * Un par un : un échec n'arrête pas les suivants, et le bilan dit lesquels ont échoué. */
+  reclamerSelection(): void {
+    if (this.envoiReclamation || !this.nombreAReclamer) return;
     this.erreurReclamation = null;
+    this.bilanReclamation = null;
+    // La passerelle choisie l'emporte : son exploitant sait qu'elle est dans l'ACL de ses
+    // répéteurs, même si elle ne les a jamais entendus (le pont les inscrira dans ses contacts).
+    const choisie = this.reclamation.compagnon_meshcore || null;
+    const cibles: { pubkey: string; libelle: string; compagnon: string | null }[] = [];
+    for (const cle of this.selectionEntendus) {
+      const contact = this.repeteursEntendus.find(c => c.pubkey_hex === cle);
+      cibles.push({
+        pubkey: cle,
+        libelle: contact?.nom || '',
+        compagnon: choisie ?? (contact && this.passerelleUtilisable(contact) ? contact.compagnon : null),
+      });
+    }
+    const invalides = this.clesManuelles.filter(c => !/^[0-9a-f]{64}$/.test(c.pubkey));
+    if (invalides.length) {
+      this.erreurReclamation = `Clé incomplète ou invalide : ${invalides.map(c => c.pubkey.slice(0, 12)).join(', ')}`
+        + ' (64 caractères hexadécimaux attendus).';
+      return;
+    }
+    for (const c of this.clesManuelles) cibles.push({ ...c, compagnon: choisie });
+
+    const sansPasserelle = cibles.filter(c => !c.compagnon);
+    if (sansPasserelle.length) {
+      this.erreurReclamation = `${sansPasserelle.length} répéteur(s) sans passerelle à vous pour les `
+        + 'administrer : choisissez la passerelle qui les administrera.';
+      return;
+    }
+
     this.envoiReclamation = true;
     const institution = this.monInstitutionId;
-    this.rattachementService.rattacher({
-      pubkey_hex: this.reclamation.pubkey_hex.trim().toLowerCase(),
-      institution,
-      utilisateur: institution ? null : (this.auth.getCurrentUser()?.id ?? null),
-      libelle: this.reclamation.libelle.trim(),
-      moyen_admin: this.reclamation.moyen_admin,
-      // La voie ACL n'utilise pas de mot de passe : le serveur refuse les deux à la fois.
-      mot_de_passe: this.reclamation.moyen_admin === 'MOT_DE_PASSE'
-        ? this.reclamation.mot_de_passe : '',
-      compagnon_meshcore: this.reclamation.compagnon_meshcore || null,
-    }).subscribe({
-      next: (cree) => {
-        this.reclamation.pubkey_hex = '';
-        this.reclamation.libelle = '';
-        this.reclamation.mot_de_passe = '';
-        this.choixEntendu = '';
-        this.envoiReclamation = false;
+    from(cibles).pipe(
+      concatMap(c => this.rattachementService.rattacher({
+        pubkey_hex: c.pubkey,
+        institution,
+        utilisateur: institution ? null : (this.auth.getCurrentUser()?.id ?? null),
+        libelle: c.libelle,
+        moyen_admin: this.reclamation.moyen_admin,
+        // La voie ACL n'utilise pas de mot de passe : le serveur refuse les deux à la fois.
+        mot_de_passe: this.reclamation.moyen_admin === 'MOT_DE_PASSE' ? this.reclamation.mot_de_passe : '',
+        compagnon_meshcore: c.compagnon,
+      }).pipe(
         // La preuve suit aussitôt : sans elle, rien d'autre n'est possible.
-        if (cree?.id && cree.compagnon_meshcore) {
-          this.service.verifier(cree.id).subscribe({
-            next: () => this.charger(),
-            error: (e: HttpErrorResponse) => { this.erreur = this.message(e); this.charger(); },
-          });
-        } else {
-          this.charger();
-        }
-      },
-      error: (e: HttpErrorResponse) => {
-        this.erreurReclamation = this.message(e);
-        this.envoiReclamation = false;
-      },
+        switchMap(cree => this.service.verifier(cree.id).pipe(
+          map(() => null as string | null),
+          catchError((e: HttpErrorResponse) => of(`${c.libelle || c.pubkey.slice(0, 8)} : ajouté, vérification refusée (${this.message(e)})`)),
+        )),
+        catchError((e: HttpErrorResponse) => of(`${c.libelle || c.pubkey.slice(0, 8)} : ${this.message(e)}`)),
+      )),
+      toArray(),
+    ).subscribe(resultats => {
+      const echecs = resultats.filter((r): r is string => !!r);
+      const ok = cibles.length - echecs.length;
+      this.bilanReclamation = `${ok} répéteur(s) ajouté(s), vérification de l'accès en cours`
+        + ' (une à deux minutes).';
+      this.erreurReclamation = echecs.length ? echecs.join(' — ') : null;
+      this.selectionEntendus.clear();
+      this.reclamation.pubkey_hex = '';
+      this.reclamation.libelle = '';
+      this.reclamation.mot_de_passe = '';
+      this.envoiReclamation = false;
+      this.charger();
     });
   }
 
@@ -341,6 +409,7 @@ export class MeshcoreAdministrationComponent implements OnInit {
   }
 
   detacher(rattachement: RattachementNoeudRadio): void {
+    if (!confirm(`Détacher « ${this.libelleRattachement(rattachement)} » ? Il faudra le réclamer et le vérifier à nouveau.`)) return;
     this.erreur = null;
     this.rattachementService.detacher(rattachement.id).subscribe({
       next: () => this.charger(),
