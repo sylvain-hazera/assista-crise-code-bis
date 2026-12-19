@@ -16,6 +16,7 @@ import {
 } from '../../shared/models/veille.model';
 import { Subscription } from 'rxjs';
 import { pollWhileVisible } from '../../shared/utils/polling.util';
+import { sourceCouverte } from '../../shared/utils/territoire';
 
 /** Veille du territoire : ce que les services de l'État publient en ce moment pour le
  * territoire de l'institution — vigilance météorologique, routes, carburant.
@@ -38,6 +39,12 @@ import { pollWhileVisible } from '../../shared/utils/polling.util';
   styleUrl: './veille.component.scss',
 })
 export class VeilleComponent implements OnInit, OnDestroy {
+  /** Source nationale disponible sur le territoire de l'instance (19/12/2026 : hors métropole,
+   * Vigilance, Vigicrues, VigiEau, Bison Futé… ne couvrent rien). */
+  couverte(source: string): boolean {
+    return sourceCouverte(source);
+  }
+
 
   /** Orages selon le radar (une image toutes les 5 min) : relu toutes les 2 min, onglet visible. */
   orages: OragesRadar | null = null;

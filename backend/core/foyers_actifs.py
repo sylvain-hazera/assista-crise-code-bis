@@ -225,12 +225,12 @@ def _distance_et_direction(latitude1, longitude1, latitude2, longitude2):
     return distance, _DIRECTIONS[round((cap % 360) / 45) % 8]
 
 
-def texte_annonce(commune_nom, distance_km, direction, nombre, instant):
+def texte_annonce(commune_nom, distance_km, direction, nombre, instant, departement=None):
     """Phrase d'annonce, sans accent (elle part telle quelle sur la radio). Elle dit ce qu'on
     sait -- un satellite a vu de la chaleur -- et pas davantage."""
-    from .meteo_france import FUSEAU, _sans_accent
+    from .meteo_france import _sans_accent, fuseau_de
 
-    heure = instant.astimezone(FUSEAU).strftime("%Hh%M")
+    heure = instant.astimezone(fuseau_de(departement)).strftime("%Hh%M")
     return (f"Chaleur detectee par satellite a ~{distance_km:.0f} km {direction} de "
             f"{_sans_accent(commune_nom)} ({nombre} detection(s), {heure}). A VERIFIER : peut etre "
             f"un feu, un ecobuage ou un site industriel. Source NASA FIRMS.")
@@ -279,7 +279,8 @@ def diffuser_alertes(maintenant=None):
                 continue
             _foyer, distance, direction = min(vus, key=lambda v: v[1])
             texte = texte_annonce(commune.nom or institution.nom, distance, direction, len(vus),
-                                  max(f.date for f, _d, _c in vus))
+                                  max(f.date for f, _d, _c in vus),
+                                  departement=commune.departement_code)
             _annoncer(institution, texte)
             FoyerSignale.objects.create(institution=institution, maille=cle,
                                         environment=configuration.environment)

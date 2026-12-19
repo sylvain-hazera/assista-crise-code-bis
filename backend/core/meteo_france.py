@@ -349,6 +349,9 @@ FUSEAUX_OUTRE_MER = {
     "971": "America/Guadeloupe", "972": "America/Martinique", "973": "America/Cayenne",
     "974": "Indian/Reunion", "975": "America/Miquelon", "976": "Indian/Mayotte",
     "977": "America/St_Barthelemy", "978": "America/Marigot",
+    # Pacifique (19/12/2026) : pas de vigilance Météo-France dans ce flux, mais l'heure des
+    # annonces radio et des alertes doit être locale (core/lieu_radio.py).
+    "986": "Pacific/Wallis", "987": "Pacific/Tahiti", "988": "Pacific/Noumea",
 }
 TAILLE_MAX_ARCHIVE = 20 * 1024 * 1024
 _SANS_OBJET = "pas de vigilance particulière"
@@ -496,7 +499,9 @@ def relever_outre_mer(maintenant=None):
 # ── L'annonce aux institutions ──────────────────────────────────────────────────────────────
 
 def nom_departement(code):
-    return DEPARTEMENTS.get(code) or TERRITOIRES_OUTRE_MER.get(code) or code
+    from .territoires import TERRITOIRES
+    return (DEPARTEMENTS.get(code) or TERRITOIRES_OUTRE_MER.get(code)
+            or (TERRITOIRES[code].nom if code in TERRITOIRES else None) or code)
 
 
 def fuseau_de(code):

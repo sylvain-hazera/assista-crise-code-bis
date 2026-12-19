@@ -83,6 +83,35 @@ def _interroger(chemin, parametres):
     return donnees if isinstance(donnees, dict) else None
 
 
+# ── Nouvelle-Calédonie (19/12/2026) ─────────────────────────────────────────────────────────
+#
+# La Géoplateforme y couvre les adresses du Grand Nouméa et de Koné (BAN), pas les tribus ni
+# les villages de brousse et des îles : le répertoire des lieux (core/lieux_territoire.py)
+# complète la réponse, au format de la Géoplateforme.
+
+
+def _completer_par_les_lieux(donnees, question, limite, caledonien=False):
+    """Ajoute les lieux nommés de Nouvelle-Calédonie à la réponse : en tête quand la recherche
+    vise ce territoire (commune 988xx, point de référence calédonien) ; seulement si la BAN ne
+    trouve rien sinon, pour qu'un « Saint-Louis » de métropole ne donne pas la tribu du
+    Mont-Dore."""
+    from .lieux_territoire import rechercher
+
+    donnees = donnees if isinstance(donnees, dict) else {"type": "FeatureCollection", "features": []}
+    adresses = list(donnees.get("features") or [])
+    if adresses and not caledonien:
+        return donnees
+    lieux = rechercher(question, limite)
+    if lieux:
+        donnees = {**donnees, "features": (lieux + adresses)[:limite]}
+    return donnees
+
+
+def _en_nouvelle_caledonie(latitude, longitude):
+    from .territoires import epsg_metrique
+    return latitude is not None and longitude is not None and epsg_metrique(longitude, latitude) == 3163
+
+
 class RechercheAdresseView(APIView):
     """GET /api/adresses/recherche/?q=…[&limit=][&lat=&lon=][&type=][&citycode=][&postcode=]"""
     permission_classes = [permissions.AllowAny]
@@ -113,7 +142,9 @@ class RechercheAdresseView(APIView):
             if valeur.isalnum() and len(valeur) == 5:
                 parametres[cle] = valeur
 
-        return Response(_interroger("search", parametres) or _VIDE)
+        caledonien = str(parametres.get("citycode", "")).startswith("988") \
+            or str(parametres.get("postcode", "")).startswith("988") or _en_nouvelle_caledonie(latitude, longitude)
+        return Response(_completer_par_les_lieux(_interroger("search", parametres), question, limite, caledonien))
 
 
 class GeocodageInverseView(APIView):
@@ -129,7 +160,13 @@ class GeocodageInverseView(APIView):
         # Quatre décimales, une dizaine de mètres : la précision d'un numéro de rue, pas plus.
         parametres = {"lat": round(latitude, 4), "lon": round(longitude, 4), "limit": 1,
                       "index": "address"}
-        return Response(_interroger("reverse", parametres) or _VIDE)
+        donnees = _interroger("reverse", parametres)
+        if not (donnees or {}).get("features") and _en_nouvelle_caledonie(latitude, longitude):
+            # Hors des adresses de la BAN (brousse, îles) : le lieu nommé le plus proche.
+            from .lieux_territoire import le_plus_proche
+            lieu = le_plus_proche(latitude, longitude)
+            donnees = {"type": "FeatureCollection", "features": [lieu] if lieu else []}
+        return Response(donnees or _VIDE)
 
 
 # ── Zone atteignable depuis un point (isochrone) ────────────────────────────────────────────
@@ -164,6 +201,9 @@ class ZoneAtteignableView(APIView):
         minutes = max(MINUTES_MIN, min(MINUTES_MAX, minutes))
         mode = request.query_params.get("mode")
         mode = mode if mode in MODES else "voiture"
+        if _en_nouvelle_caledonie(latitude, longitude):
+            # Le service d'itinéraires de l'IGN ne couvre pas la Nouvelle-Calédonie (19/12/2026).
+            return Response({"detail": "Zone atteignable indisponible pour ce territoire."}, status=404)
 
         donnees = None
         try:

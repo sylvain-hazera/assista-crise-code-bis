@@ -7,6 +7,7 @@ import { TerraDrawMapLibreGLAdapter } from 'terra-draw-maplibre-gl-adapter';
 import type { FeatureCollection, MultiPolygon, Polygon, Position } from 'geojson';
 
 import { aimanter, segmentsDe } from '../../../utils/aimantation.util';
+import { centreParDefaut } from '../../../utils/territoire';
 
 const COMMUNES_SOURCE_ID = 'zone-map-communes';
 const REPERES_SOURCE_ID = 'zone-map-reperes';
@@ -23,7 +24,7 @@ const REPERES_SOURCE_ID = 'zone-map-reperes';
 export class ZoneMapComponent implements AfterViewInit, OnChanges, OnDestroy {
   @ViewChild('mapContainer', { static: true }) mapContainer!: ElementRef<HTMLDivElement>;
 
-  @Input() center: [number, number] = [2.2137, 46.2276]; // France, par défaut
+  @Input() center: [number, number] = centreParDefaut(); // France, par défaut
   @Input() zoom = 11;
   @Input() initialZone: Polygon | null = null;
   /** Contours des communes (calque de référence sous l'outil de dessin). */

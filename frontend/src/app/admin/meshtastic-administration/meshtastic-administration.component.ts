@@ -13,6 +13,7 @@ import {
   CatalogueReglages, ChampReglage, ConfigurationNoeudMeshtastic, OPERATIONS_ADMIN_MESHTASTIC,
   SectionReglages, TacheAdminMeshtastic, TypeTacheAdminMeshtastic,
 } from '../../shared/models/administration-meshtastic.model';
+import { estMetropole, territoireActif } from '../../shared/utils/territoire';
 
 /** Administration à distance des nœuds Meshtastic.
  *
@@ -164,8 +165,13 @@ export class MeshtasticAdministrationComponent implements OnInit {
   /** Plafond de la bande française, lu dans la table des régions du FIRMWARE servie par le
    * serveur (EU_868) plutôt que recopié ici : une constante dupliquée finirait par mentir. 27 en
    * repli, uniquement le temps que le catalogue arrive. */
+  get bandeDuTerritoire(): string {
+    return estMetropole() ? '869,4-869,65 MHz' : `de la région ${territoireActif().region_meshtastic}`;
+  }
+
   get plafondBandeFrDbm(): number {
-    return this.catalogue?.regions_firmware?.['EU_868']?.puissance_max_dbm ?? 27;
+    const region = territoireActif().region_meshtastic;
+    return this.catalogue?.regions_firmware?.[region]?.puissance_max_dbm ?? territoireActif().puissance_max_dbm;
   }
 
   get confirmationReglementaireManquante(): boolean {

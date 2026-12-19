@@ -13,6 +13,8 @@ import { InstitutionTypeService } from '../../../services/institution-type.servi
 import { InstitutionType } from '../../../shared/models/institution.model';
 import { BrandingService, Branding } from '../../../services/branding.service';
 import { messageErreurServeur } from '../../../shared/utils/message-erreur';
+import { MOTIF_TELEPHONE } from '../../../shared/utils/motif-telephone';
+import { exempleTelephone } from '../../../shared/utils/territoire';
 
 @Component({
   selector: 'app-register',
@@ -27,6 +29,8 @@ import { messageErreurServeur } from '../../../shared/utils/message-erreur';
   styleUrls: ['./register.component.scss']
 })
 export class RegisterComponent implements OnInit, OnDestroy {
+  /** Exemple de numéro selon le territoire (19/12/2026). */
+  readonly exempleTelephone = exempleTelephone();
   registerForm!: FormGroup;
   isSubmitting = false;
   errorMessage = '';
@@ -248,7 +252,7 @@ export class RegisterComponent implements OnInit, OnDestroy {
         Validators.minLength(8),
         this.passwordStrengthValidator
       ]],
-      phone: ['', [Validators.required, Validators.pattern(/^(?:(?:\+|00)33|0)\s*[1-9](?:[\s.-]*\d{2}){4}$/)]],
+      phone: ['', [Validators.required, Validators.pattern(MOTIF_TELEPHONE)]],
       email: ['', [Validators.required, Validators.email]],
       department: ['', Validators.required],
       commune: ['', Validators.required],

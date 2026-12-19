@@ -5,6 +5,7 @@ import maplibregl from 'maplibre-gl';
 
 import { styleCarte } from '../../shared/utils/carte-style';
 import { MarqueurTerrain } from '../pilotage.service';
+import { centreParDefaut, zoomParDefaut } from '../../shared/utils/territoire';
 
 /** Couleur d'un marqueur selon la charte graphique des sapeurs-pompiers (guide de doctrine
  * « Exercice du commandement et conduite des opérations », DGSCGC 2020, annexe B) : rouge pour
@@ -76,7 +77,7 @@ export class MiniCarteMarqueursComponent implements AfterViewInit, DoCheck, OnDe
   ngAfterViewInit(): void {
     if (!this.hote) return;
     try {
-      this.map = new maplibregl.Map({ container: this.hote.nativeElement, style: styleCarte(), center: [2.5, 46.5], zoom: 5,
+      this.map = new maplibregl.Map({ container: this.hote.nativeElement, style: styleCarte(), center: centreParDefaut(), zoom: zoomParDefaut(),
                                       attributionControl: { compact: true } });
     } catch {
       this.disponible.set(false);

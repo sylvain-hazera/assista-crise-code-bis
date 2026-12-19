@@ -8,10 +8,23 @@ import { InterlocuteurAlertePCSService } from '../../services/interlocuteur-aler
 import {
   CATEGORIES_INTERLOCUTEUR_PCS, CategorieInterlocuteurPCS, InterlocuteurAlertePCS, MODES_ALERTE_PCS, ModeAlertePCS,
 } from '../../shared/models/interlocuteur-alerte-pcs.model';
+import { territoireActif } from '../../shared/utils/territoire';
 
 /** Sans eux, l'annuaire ne permet pas de prévenir ceux qui doivent l'être en premier (même liste
  * que `CATEGORIES_ATTENDUES` côté serveur, core/document_pcs.py). */
-const CATEGORIES_ATTENDUES: CategorieInterlocuteurPCS[] = ['PREFECTURE', 'SDIS', 'GENDARMERIE_POLICE'];
+// Nouvelle-Calédonie (19/12/2026) : la sécurité civile du territoire et les centres de secours
+// communaux tiennent la place de la préfecture et du SDIS ; en Polynésie, le haut-commissariat.
+// Ailleurs en outre-mer, la préfecture comme en métropole.
+function autoriteTerritoire(): CategorieInterlocuteurPCS {
+  const code = territoireActif().code;
+  return code === '988' ? 'DSCGR' : code === '987' ? 'HAUT_COMMISSARIAT' : 'PREFECTURE';
+}
+
+function categoriesAttendues(): CategorieInterlocuteurPCS[] {
+  return territoireActif().code === '988'
+    ? ['DSCGR', 'CIS_COMMUNAL', 'GENDARMERIE_POLICE']
+    : [autoriteTerritoire(), 'SDIS', 'GENDARMERIE_POLICE'];
+}
 
 interface Saisie {
   categorie: CategorieInterlocuteurPCS; nom: string; organisme: string;
@@ -71,7 +84,7 @@ export class PcsAnnuaireComponent implements OnInit {
   }
 
   private saisieVide(): Saisie {
-    return { categorie: 'PREFECTURE', nom: '', organisme: '', telephone: '', email: '', mode_alerte: 'TELEPHONE',
+    return { categorie: autoriteTerritoire(), nom: '', organisme: '', telephone: '', email: '', mode_alerte: 'TELEPHONE',
              prevenir_ouverture_crise: true, prevenir_ouverture_centre: false };
   }
 
@@ -96,7 +109,7 @@ export class PcsAnnuaireComponent implements OnInit {
   /** Les interlocuteurs de première heure qui manquent encore. */
   get categoriesManquantes(): string[] {
     const presentes = new Set(this.interlocuteurs.map(i => i.categorie));
-    return this.categories.filter(c => CATEGORIES_ATTENDUES.includes(c.value) && !presentes.has(c.value)).map(c => c.label);
+    return this.categories.filter(c => categoriesAttendues().includes(c.value) && !presentes.has(c.value)).map(c => c.label);
   }
 
   libelleMode(mode: ModeAlertePCS): string {

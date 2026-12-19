@@ -88,7 +88,7 @@ export class DelegationsGestionComponent implements OnInit {
   }
 
   get peutEngager(): boolean {
-    const territoire = this.portee === 'departement' ? /^(\d{2}|2[AB]|97\d)$/i.test(this.departementCode.trim()) : !!this.commune;
+    const territoire = this.portee === 'departement' ? /^(\d{2}|2[AB]|9[78]\d)$/i.test(this.departementCode.trim()) : !!this.commune;
     return territoire && !!this.saisie.signeeLe && !this.envoi;
   }
 

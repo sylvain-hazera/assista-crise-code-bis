@@ -107,6 +107,9 @@ ZONES_DEFENSE_OUTRE_MER = [
     ("ZD-ANTILLES", "Antilles", "Fort-de-France", [
         ("01", "Guadeloupe", []),
         ("02", "Martinique", []),
+        # 19/12/2026 : collectivités de Saint-Barthélemy et de Saint-Martin.
+        ("977", "Saint-Barthélemy", []),
+        ("978", "Saint-Martin", []),
     ]),
     ("ZD-GUYANE", "Guyane", "Cayenne", [
         ("03", "Guyane", []),
@@ -114,6 +117,17 @@ ZONES_DEFENSE_OUTRE_MER = [
     ("ZD-OCEAN-INDIEN", "Sud de l'océan Indien", "Saint-Denis", [
         ("04", "La Réunion", []),
         ("06", "Mayotte", []),
+    ]),
+    # 19/12/2026 : zone de défense et de sécurité de Nouvelle-Calédonie (haut-commissariat).
+    ("ZD-NC", "Nouvelle-Calédonie", "Nouméa", [
+        ("988", "Nouvelle-Calédonie", []),
+        ("986", "Wallis-et-Futuna", []),   # rattaché à la zone de Nouvelle-Calédonie
+    ]),
+    ("ZD-PF", "Polynésie française", "Papeete", [
+        ("987", "Polynésie française", []),
+    ]),
+    ("ZD-SPM", "Saint-Pierre-et-Miquelon", "Saint-Pierre", [
+        ("975", "Saint-Pierre-et-Miquelon", []),
     ]),
 ]
 

@@ -5,6 +5,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 
 import { CompteMqttService } from '../../services/compte-mqtt.service';
 import { CompteMqtt, RoleCompteMqtt } from '../../shared/models/compte-mqtt.model';
+import { territoireActif } from '../../shared/utils/territoire';
 
 /** Comptes du broker MQTT local : un compte par passerelle radio du site.
  *
@@ -30,7 +31,7 @@ export class ComptesMqttComponent implements OnInit {
 
   /** Formulaire de création. `racine_topic` doit correspondre au `topic_racine` du companion. */
   nouveau: { nom: string; role: RoleCompteMqtt; racine_topic: string; description: string } = {
-    nom: '', role: 'RADIO', racine_topic: 'msh/EU_868', description: '',
+    nom: '', role: 'RADIO', racine_topic: `msh/${territoireActif().region_meshtastic}`, description: '',
   };
   creationEnCours = false;
   erreurCreation: string | null = null;
@@ -72,7 +73,7 @@ export class ComptesMqttComponent implements OnInit {
     }).subscribe({
       next: (compte) => {
         this.creationEnCours = false;
-        this.nouveau = { nom: '', role: 'RADIO', racine_topic: 'msh/EU_868', description: '' };
+        this.nouveau = { nom: '', role: 'RADIO', racine_topic: `msh/${territoireActif().region_meshtastic}`, description: '' };
         // Le mot de passe est engendré par le serveur : on l'affiche tout de suite, c'est le
         // seul moment où l'administrateur l'attend à l'écran pour configurer son boîtier.
         this.afficherMotDePasse(compte.id);

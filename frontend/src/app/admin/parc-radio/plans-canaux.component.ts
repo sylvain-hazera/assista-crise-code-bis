@@ -7,10 +7,12 @@ import {
 } from '../../services/parc-radio.service';
 import { EmplacementsMeshComponent, LigneEmplacement, versLignes, versSaisie } from './emplacements-mesh.component';
 import { LiensMeshComponent } from './liens-mesh.component';
+import { estMetropole, territoireActif } from '../../shared/utils/territoire';
 
 /** Les 16 canaux PMR446 et les 40 canaux CB : le numéro suffit, la fréquence se déduit côté serveur. */
 const FAMILLES_PLAN = FAMILLES_RADIO.filter(f => !f.code.startsWith('MESH'));
-const REGIONS_MESHTASTIC = ['EU_868', 'EU_433'];
+// ANZ (915-928 MHz) : Nouvelle-Calédonie, bande à confirmer localement (19/12/2026).
+const REGIONS_MESHTASTIC = ['EU_868', 'EU_433', 'ANZ'];
 const PRESETS_MESHTASTIC = ['LONG_FAST', 'LONG_MODERATE', 'LONG_SLOW', 'MEDIUM_FAST', 'MEDIUM_SLOW', 'SHORT_FAST', 'SHORT_SLOW'];
 
 /**
@@ -321,8 +323,13 @@ export class PlansCanauxComponent {
 
   basculerMesh(reseau: 'meshtastic' | 'meshcore', actif: boolean): void {
     if (!actif) { delete this.mesh[reseau]; return; }
-    if (reseau === 'meshtastic') this.mesh.meshtastic = { region: 'EU_868', preset: 'LONG_FAST', slot: null };
-    else this.mesh.meshcore = { frequence: '869.618', bw: '62.5', sf: 8, cr: 8 };
+    // Hors métropole, les réglages du territoire (19/12/2026 : préréglage australien en
+    // Nouvelle-Calédonie, en attendant ceux du réseau local).
+    const t = territoireActif();
+    if (reseau === 'meshtastic') this.mesh.meshtastic = { region: t.region_meshtastic, preset: 'LONG_FAST', slot: null };
+    else this.mesh.meshcore = estMetropole()
+      ? { frequence: '869.618', bw: '62.5', sf: 8, cr: 8 }
+      : { frequence: String(t.frequence_meshcore_mhz), bw: '250', sf: 10, cr: 5 };
   }
 
   enregistrer(): void {

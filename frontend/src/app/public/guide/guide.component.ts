@@ -10,6 +10,7 @@ import {
   DicrimResponse,
   TimResponse
 } from '../../core/services/gouv-api.service';
+import { estCodeLocal } from '../../shared/utils/territoire';
 
 @Component({
   selector: 'app-guide',
@@ -197,6 +198,13 @@ export class GuideComponent implements OnInit, OnDestroy {
     this.timData = null;
     this.errorMessage = '';
     this.isLoading = true; 
+
+    // Géorisques ne couvre pas la Nouvelle-Calédonie (19/12/2026) : aucun appel.
+    if (estCodeLocal(codeInsee)) {
+      this.errorMessage = 'Données Géorisques non disponibles pour ce territoire';
+      this.isLoading = false;
+      return;
+    }
 
     // Construire et afficher l'URL de l'API
     this.apiUrl = `https://georisques.gouv.fr/api/v1/gaspar/risques?code_insee=${codeInsee}`;

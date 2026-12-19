@@ -50,8 +50,8 @@ CHAMPS = ("commune_code", "commune_nom", "code_postal", "numero", "suffixe", "vo
 
 def departement_de(commune_code):
     """« 33236 » -> « 33 » ; « 97411 » -> « 974 » ; « 2A004 » -> « 2A »."""
-    code = (commune_code or "").strip().upper()
-    return code[:3] if code.startswith("97") else code[:2]
+    from .territoires import departement_de_commune
+    return departement_de_commune(commune_code) or ""
 
 
 def lire(flux, communes):

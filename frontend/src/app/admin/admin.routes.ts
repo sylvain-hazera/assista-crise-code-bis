@@ -32,6 +32,8 @@ export const ADMIN_ROUTES: Routes = [
   // Ce que l'Etat publie en ce moment pour le territoire : vigilance meteo, routes, carburant.
   { path: 'veille', loadComponent: () => import('./veille/veille.component').then(m => m.VeilleComponent), canActivate: [institutionalEffectiveGuard] },
   { path: 'alertes-automatiques', loadComponent: () => import('./alertes-automatiques/alertes-automatiques.component').then(m => m.AlertesAutomatiquesComponent), canActivate: [institutionalEffectiveGuard] },
+  // Phases cycloniques et alertes tsunami d'un territoire (19/12/2026, Nouvelle-Calédonie).
+  { path: 'alertes-territoire', loadComponent: () => import('./alertes-territoire/alertes-territoire.component').then(m => m.AlertesTerritoireComponent), canActivate: [institutionalEffectiveGuard] },
   // Carte meteo : radar, orages, foudre, previsions, et leur retranscription (20/11/2026).
   { path: 'carte-meteo', loadComponent: () => import('./carte-meteo/carte-meteo.component').then(m => m.CarteMeteoComponent), canActivate: [institutionalEffectiveGuard] },
   { path: 'main-courante', loadComponent: () => import('./audit-logs/audit-logs.component').then(m => m.AuditLogsComponent), canActivate: [sysAdminGuard] },

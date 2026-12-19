@@ -58,6 +58,7 @@ const COLORS = ['#ef4444','#f97316','#eab308','#22c55e','#06b6d4','#3b82f6','#8b
 type SavoirFaire = (Competence | Besoin) & { sorte?: string; estSpecialite?: boolean };
 
 import { TelephonePipe } from '../../shared/pipes/telephone.pipe';
+import { centreParDefaut } from '../../shared/utils/territoire';
 
 @Component({
   selector: 'app-teams',
@@ -516,7 +517,7 @@ export class TeamsComponent implements OnInit {
   /** Contours des communes de la zone, pour la carte « Zone d'intervention ». */
   zoneMapCommunesGeojson: FeatureCollection<Polygon | MultiPolygon> | null = null;
   /** Recentré sur la commune de l'équipe à l'ouverture du détail. */
-  zoneMapCenter: [number, number] = [2.2137, 46.2276];
+  zoneMapCenter: [number, number] = centreParDefaut();
   communeSearchFn = (q: string) => this.locationService.searchCommunesByName(q);
   departementSearchFn = (q: string) => {
     const query = q.trim().toLowerCase();

@@ -167,3 +167,8 @@
     .sep { display: none; }
   }
 }
+.territoire {
+  display: inline-flex; align-items: center; gap: .4rem;
+  select { font: inherit; color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 4px; padding: .1rem .3rem; }
+  option { color: #111; }
+}

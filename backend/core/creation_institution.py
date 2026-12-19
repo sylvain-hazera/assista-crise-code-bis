@@ -30,7 +30,9 @@ pouvoir la franchir.
 #: un syndicat). Ce qui est contraint, c'est le RATTACHEMENT, pas la nature de la fille.
 #: La seule exclusion est le type de la mère elle-même : une mairie ne crée pas une mairie.
 TYPES_RESERVES_AU_REFERENTIEL = {"MAIRIE", "EPCI", "PREFECTURE", "SOUS_PREF", "SDIS",
-                                 "GENDARMERIE", "CG", "CR"}
+                                 "GENDARMERIE", "CG", "CR",
+                                 # Nouvelle-Calédonie (19/12/2026)
+                                 "DSCGR", "HAUT_COMMISSARIAT", "PROVINCE"}
 
 
 class CreationRefusee(Exception):

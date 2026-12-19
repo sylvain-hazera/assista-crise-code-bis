@@ -17,6 +17,7 @@ import { CouvertureRadioService } from '../../services/couverture-radio.service'
 import { CouvertureRadioSite } from '../../shared/models/couverture-radio.model';
 import { NoeudPublicMeshCoreService } from '../../services/noeud-public-meshcore.service';
 import { ResumeCartographiePublique } from '../../shared/models/noeud-public-meshcore.model';
+import { centreParDefaut, zoomParDefaut } from '../../shared/utils/territoire';
 
 interface CalquesRadio {
   passerelles: boolean;
@@ -118,8 +119,8 @@ export class CarteRadioComponent implements OnInit, AfterViewInit, OnDestroy {
       this.carte = new maplibregl.Map({
         container: this.conteneurCarte.nativeElement,
         style: styleCarte(),
-        center: [2.5, 46.6],
-        zoom: 5,
+        center: centreParDefaut(),
+        zoom: zoomParDefaut(),
         attributionControl: false,
       });
     } catch (erreur) {

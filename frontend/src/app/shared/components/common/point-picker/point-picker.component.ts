@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import { carteIndisponible } from '../minimap/minimap.component';
 import { styleCarte } from '../../../utils/carte-style';
 import maplibregl from 'maplibre-gl';
+import { centreParDefaut } from '../../../utils/territoire';
 
 /**
  * Carte minimale pour placer/ajuster un point GPS unique (marker draggable) — volontairement
@@ -55,7 +56,7 @@ export class PointPickerComponent implements AfterViewInit, OnChanges, OnDestroy
     const center: [number, number] = this.longitude != null && this.latitude != null
       ? [this.longitude, this.latitude]
       : this.centreDepart ? [this.centreDepart.longitude, this.centreDepart.latitude]
-      : [2.2137, 46.2276]; // France, par défaut si aucune position de départ
+      : centreParDefaut(); // France, par défaut si aucune position de départ
 
     this.map = new maplibregl.Map({
       container: this.mapContainer.nativeElement,

@@ -60,11 +60,42 @@ def _should_attempt(derniere_tentative) -> bool:
     return timezone.now() - derniere_tentative > RETRY_COOLDOWN
 
 
+def completer_depuis_referentiel_local(commune) -> bool:
+    """Communes que geo.api.gouv.fr ne sert pas (Nouvelle-Calédonie, 19/12/2026) : remplies
+    depuis core/territoires.py, sans appel réseau. Vrai si la commune relève d'un tel
+    référentiel (remplie ou déjà complète), faux sinon."""
+    from .territoires import COMMUNES_PAR_TERRITOIRE, departement_de_commune
+
+    dep = departement_de_commune(commune.code)
+    lignes = COMMUNES_PAR_TERRITOIRE.get(dep)
+    if lignes is None:
+        return False
+    ligne = next((l for l in lignes if l[0] == commune.code), None)
+    if ligne is None:
+        return True  # code inconnu du territoire : rien à demander à geo.api.gouv.fr
+    _, nom, niveau, aire, lat, lon = ligne
+    from .territoires import POPULATION_PAR_COMMUNE
+    valeurs = {"nom": nom, "departement_code": dep, "region_code": dep, "epci_code": niveau,
+               "aire_coutumiere": aire, "centre_latitude": lat, "centre_longitude": lon,
+               "population": POPULATION_PAR_COMMUNE.get(commune.code)}
+    a_changer = {k: v for k, v in valeurs.items() if getattr(commune, k) in (None, "")}
+    if a_changer:
+        for k, v in a_changer.items():
+            setattr(commune, k, v)
+        if commune.pk and type(commune).objects.filter(pk=commune.pk).exists():
+            commune.save(update_fields=[*a_changer, "date_maj"])
+        else:
+            commune.save()
+    return True
+
+
 def _resolve_commune(commune) -> None:
     """Complète commune.nom/centre_latitude/centre_longitude/departement_code/epci_code/
     region_code/population en un seul appel externe si l'un des champs manque encore et que le
     cooldown le permet — évite plusieurs appels séparés qui se marcheraient sinon dessus via le
     même derniere_tentative."""
+    if completer_depuis_referentiel_local(commune):
+        return
     has_nom = commune.nom is not None
     has_centre = commune.centre_latitude is not None or commune.centre_longitude is not None
     has_secteur = commune.departement_code is not None and commune.region_code is not None
@@ -187,6 +218,9 @@ def _resolve_risques(commune, force: bool = False) -> None:
     être silencieusement ignoré."""
     if not force and (commune.risques_territoire or not _should_attempt(commune.derniere_tentative_risques)):
         return
+    from .territoires import TERRITOIRES, departement_de_commune
+    if departement_de_commune(commune.code) in TERRITOIRES:
+        return  # Géorisques ne couvre pas la Nouvelle-Calédonie (19/12/2026)
     if not force and not _consume_budget():
         return
     url = f"https://georisques.gouv.fr/api/v1/gaspar/risques?code_insee={urllib.parse.quote(commune.code)}&page_size=50"
@@ -234,6 +268,10 @@ def epci_nom_from_code(epci_code: str) -> str | None:
     un événement bien plus rare (modification d'institution) qu'un reverse-géocodage de point."""
     if not epci_code:
         return None
+    from .territoires import nom_niveau_intermediaire
+    local = nom_niveau_intermediaire(epci_code)
+    if local:
+        return local
     url = f"https://geo.api.gouv.fr/epcis/{urllib.parse.quote(epci_code)}?fields=nom"
     data = _fetch_json(url)
     return data.get("nom") if isinstance(data, dict) else None
@@ -255,6 +293,16 @@ def commune_secteur_codes(commune_code: str) -> dict:
         "departement_code": commune.departement_code,
         "region_code": commune.region_code,
     }
+
+
+def commune_contenant(lon, lat) -> str | None:
+    """Code de la commune dont le CONTOUR contient le point (geo.api.gouv.fr, 19/12/2026).
+    Exact, et valable partout, Nouvelle-Calédonie comprise : sert quand le géocodage inverse
+    ne rend pas de commune (aucune adresse de la BAN à proximité, en brousse ou dans les îles)."""
+    data = _fetch_json(f"https://geo.api.gouv.fr/communes?lat={lat}&lon={lon}&fields=code")
+    if isinstance(data, list) and data:
+        return data[0].get("code")
+    return None
 
 
 def _reverse_geocode_point(point) -> dict:
@@ -285,6 +333,9 @@ def _reverse_geocode_point(point) -> dict:
                 props = features[0].get("properties", {})
                 nom = props.get("city") or props.get("label")
                 citycode = props.get("citycode")
+        if not citycode and not (isinstance(data, dict) and data.get("features")):
+            # Aucune adresse autour (brousse, îles, montagne) : la commune par son contour.
+            citycode = commune_contenant(lon, lat)
         if citycode:
             commune, _ = Commune.objects.get_or_create(code=citycode)
             if nom and not commune.nom:

@@ -65,6 +65,22 @@ CATEGORIES_ATTENDUES = (
 )
 
 
+def categories_attendues(code_commune):
+    """Les interlocuteurs attendus selon le territoire (19/12/2026) : en Nouvelle-Calédonie, la
+    sécurité civile (DSCGR) et le centre de secours communal ; en Polynésie, le
+    haut-commissariat ; ailleurs, la préfecture et le SDIS."""
+    from .territoires import departement_de_commune
+
+    dep = departement_de_commune(code_commune)
+    if dep == "988":
+        return (CategorieInterlocuteurPCS.DSCGR, CategorieInterlocuteurPCS.CIS_COMMUNAL,
+                CategorieInterlocuteurPCS.GENDARMERIE_POLICE)
+    if dep == "987":
+        return (CategorieInterlocuteurPCS.HAUT_COMMISSARIAT, CategorieInterlocuteurPCS.SDIS,
+                CategorieInterlocuteurPCS.GENDARMERIE_POLICE)
+    return CATEGORIES_ATTENDUES
+
+
 def dossier_de(institution, environment) -> DossierPCS:
     dossier, _cree = DossierPCS.objects.get_or_create(institution=institution, environment=environment)
     return dossier
@@ -472,7 +488,8 @@ def _manques(c: dict, categories_presentes: set) -> list[dict]:
     elif not any(d["missions"] for d in c["dispositifs"]):
         manque("Missions", "Aucun dispositif ne porte de mission type : les équipes n'ont pas de fiche de mission.",
                "Mon plan de sauvegarde")
-    absentes = [CategorieInterlocuteurPCS(code).label for code in CATEGORIES_ATTENDUES if code not in categories_presentes]
+    absentes = [CategorieInterlocuteurPCS(code).label for code in categories_attendues(c["commune"]["code"])
+                if code not in categories_presentes]
     if not c["annuaire"]:
         manque("Annuaire de crise", "L'annuaire de crise est vide.", "Annuaire de crise")
     elif absentes:

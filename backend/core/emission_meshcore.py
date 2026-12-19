@@ -78,6 +78,9 @@ def region_par_defaut_du_canal(nom_canal, departement_code=""):
     nommee = region_du_canal(nom_canal, None)
     if nommee:
         return nommee
+    from .territoires import TERRITOIRES
+    if departement_code in TERRITOIRES:   # Nouvelle-Calédonie : « nc » (19/12/2026)
+        return TERRITOIRES[departement_code].region_meshcore
     return f"fr-{departement_code.lower()}" if departement_code else ""
 
 

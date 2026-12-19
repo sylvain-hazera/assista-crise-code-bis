@@ -375,6 +375,9 @@ class UserSerializer(serializers.ModelSerializer):
     association_a_creer = serializers.DictField(write_only=True, required=False, allow_null=True)
     association_a_declarer = serializers.SerializerMethodField()
     institution_nom = serializers.SerializerMethodField()
+    #: Département (ou territoire, « 988 ») de l'institution active (19/12/2026) : menu
+    #: « Alertes du territoire », centre des cartes.
+    institution_departement_code = serializers.SerializerMethodField()
     institution_id = serializers.SerializerMethodField()
     institution_type_code = serializers.SerializerMethodField()
     needs_institution_setup = serializers.SerializerMethodField()
@@ -419,6 +422,10 @@ class UserSerializer(serializers.ModelSerializer):
     def get_institution_nom(self, obj):
         contact = self._active_contact(obj)
         return contact.institution.nom if contact else None
+
+    def get_institution_departement_code(self, obj):
+        contact = self._active_contact(obj)
+        return contact.institution.departement_code if contact else None
 
     def get_institution_type_code(self, obj):
         # Même critère que _institution_est_autorite_locale (core/views.py).
@@ -671,7 +678,7 @@ class UserSerializer(serializers.ModelSerializer):
                   'photo', 'photo_url', 'phone_number', 'password', 'postal_code', 'enabled', 'is_active',
                   'institution_name', 'institution_type', 'commune_name', 'commune_code',
                   'association_id', 'association_a_creer', 'association_a_declarer',
-                  'institution_nom', 'institution_id', 'institution_type_code',
+                  'institution_nom', 'institution_id', 'institution_type_code', 'institution_departement_code',
                   'needs_institution_setup', 'ma_zone',
                   'souhaite_rejoindre_reserve', 'reserve_verifiee', 'reserve_a_verifier',
                   'acces_registre_vulnerables', 'acces_membres_association', 'bureau_association', 'acces_revue_droits', 'acces_campagnes', 'acces_parc_radio', 'acces_manifestations', 'acces_benevolat', 'second_facteur', 'conventions_a_renouveler',

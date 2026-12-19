@@ -6,13 +6,14 @@ import { HeaderComponent } from './header/header.component';
 import { GeolocationPopupComponent } from './geolocation-popup/geolocation-popup.component';
 import { GeolocationService } from '../../services/geolocation.service';
 import { RappelAssociationComponent } from '../../shared/components/common/rappel-association/rappel-association.component';
+import { PropositionTerritoireComponent } from '../../shared/components/common/proposition-territoire/proposition-territoire.component';
 import { RappelSecondFacteurComponent } from '../../shared/components/common/rappel-second-facteur/rappel-second-facteur.component';
 
 @Component({
   selector: 'app-public-layout',
   standalone: true,
   imports: [
-    HeaderComponent, 
+    HeaderComponent, PropositionTerritoireComponent,
     RappelSecondFacteurComponent, RappelAssociationComponent,
     InvitationDemoComponent,
     GeolocationPopupComponent,

@@ -298,6 +298,9 @@ services:
       # justificatives ne sont pas dans le périmètre de synchronisation — mais le jour où on
       # voudra les y mettre, il faudra trancher d'où vient la clé.
       - FILE_ENCRYPTION_KEY=${FILE_ENCRYPTION_KEY}
+      # Territoire de l'installation (19/12/2026) : 988 pour la Nouvelle-Calédonie (fuseau,
+      # indicatif +687, centre des cartes, région radio). Vide = France.
+      - TERRITOIRE_INSTANCE=${TERRITOIRE_INSTANCE:-}
       # Charte figée à l'enrôlement (voir core/branding.py::branding_satellite) : on arrive
       # ici par l'IP locale, donc aucun domaine ne correspond et le branding retomberait
       # sinon sur « Assista-Crise », même déployé au nom d'une association.

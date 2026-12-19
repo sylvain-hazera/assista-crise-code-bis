@@ -212,7 +212,7 @@ class TestLaMatrice:
     def test_tout_activer_avec_les_valeurs_conseillees_puis_tout_couper(self, client_agent, mairie):
         donnees = client_agent.post(URL + "toutes/", {"institution": str(mairie.id), "actif": True}, format="json").data
         assert all(p["regle"]["actif"] for p in donnees["phenomenes"])
-        assert RegleAlerte.objects.filter(institution=mairie, actif=True).count() == len(alertes_naturelles.CATALOGUE)
+        assert RegleAlerte.objects.filter(institution=mairie, actif=True).count() == len(alertes_naturelles.catalogue_de(mairie))
         client_agent.post(URL + "toutes/", {"institution": str(mairie.id), "actif": False}, format="json")
         assert not RegleAlerte.objects.filter(institution=mairie, actif=True).exists()
 

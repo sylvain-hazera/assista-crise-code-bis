@@ -209,6 +209,9 @@ describe('AdminSidebarComponent', () => {
       'parc-radio': parcRadioGuard,
       radio: radioGuard,
       'institutionnel-ou-bureau': institutionnelOuBureauGuard,
+      // Alertes du territoire (19/12/2026) : la route est institutionnelle, le menu la montre
+      // en plus seulement hors métropole.
+      'hors-metropole': institutionalEffectiveGuard,
     };
     const routeDe = (navRoute: string) =>
       ADMIN_ROUTES.find(r => `/admin/${r.path}` === navRoute);

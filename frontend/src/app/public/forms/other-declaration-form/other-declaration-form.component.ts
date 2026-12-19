@@ -26,6 +26,7 @@ enum StateForm {
 }
 
 import { titreDepot } from '../../../shared/utils/titre-depot.util';
+import { MOTIF_TELEPHONE, completerIndicatif } from '../../../shared/utils/motif-telephone';
 @Component({
   selector: 'app-other-declaration-form',
   standalone: true,
@@ -199,7 +200,7 @@ export class OtherDeclarationFormComponent implements OnInit {
       typeDeclarant: ['PERSONNE_SEULE', Validators.required],
       lastName: [moi?.last_name ?? '', Validators.required],
       firstName: [moi?.first_name ?? '', Validators.required],
-      phoneNumber: [moi?.phone_number ?? '', [Validators.required, Validators.pattern(/^\+?[\d\s.-]{10,20}$/)]],
+      phoneNumber: [moi?.phone_number ?? '', [Validators.required, Validators.pattern(MOTIF_TELEPHONE)]],
       email: [moi?.email ?? '', [Validators.required, Validators.email]],
       nombreAdultes: [1, [Validators.required, Validators.min(1)]],
       nombreEnfants: [0, [Validators.required, Validators.min(0)]],
@@ -214,7 +215,7 @@ export class OtherDeclarationFormComponent implements OnInit {
       image: [null],
       lastName: [moi?.last_name ?? '', Validators.required],
       firstName: [moi?.first_name ?? '', Validators.required],
-      phoneNumber: [moi?.phone_number ?? '', [Validators.required, Validators.pattern(/^\+?[\d\s.-]{10,20}$/)]],
+      phoneNumber: [moi?.phone_number ?? '', [Validators.required, Validators.pattern(MOTIF_TELEPHONE)]],
       email: [moi?.email ?? '', this.saisieStandard ? [Validators.email] : [Validators.required, Validators.email]],
     });
   }
@@ -506,7 +507,7 @@ export class OtherDeclarationFormComponent implements OnInit {
     formData.append('last_name_information', this.otherInformationForm.get('lastName')?.value);
     formData.append('email_information', this.otherInformationForm.get('email')?.value ?? '');
     marquerSaisieStandard(formData, this.saisieStandard);
-    formData.append('phone_information', this.otherInformationForm.get('phoneNumber')?.value);
+    formData.append('phone_information', completerIndicatif(this.otherInformationForm.get('phoneNumber')?.value, this.selectedAddressOther?.citycode));
 
     const localisation = {
       type: 'Point',

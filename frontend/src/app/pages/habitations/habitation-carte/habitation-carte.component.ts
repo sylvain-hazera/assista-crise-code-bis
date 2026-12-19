@@ -6,6 +6,7 @@ import type { FeatureCollection, Geometry } from 'geojson';
 
 import { HabitationService, HabitationFiltres } from '../../../services/habitation.service';
 import { Habitation, COULEURS_STATUT_EVALUATION } from '../../../shared/models/habitation.model';
+import { centreParDefaut, zoomParDefaut } from '../../../shared/utils/territoire';
 
 /** Carte dédiée au référencement des dégâts (Le Porge et communes suivantes) -- volontairement
  * un composant autonome plutôt qu'un calque de plus dans MapComponent (déjà très chargé,
@@ -22,8 +23,8 @@ export class HabitationCarteComponent implements OnInit, AfterViewInit, OnDestro
   @ViewChild('mapContainer') mapContainer!: ElementRef;
 
   @Input() filtres: HabitationFiltres = {};
-  @Input() center: [number, number] = [2.2137, 46.2276];
-  @Input() zoom = 5;
+  @Input() center: [number, number] = centreParDefaut();
+  @Input() zoom = zoomParDefaut();
   @Output() pointClique = new EventEmitter<Habitation>();
 
   habitations: Habitation[] = [];

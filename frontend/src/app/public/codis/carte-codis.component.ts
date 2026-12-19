@@ -6,6 +6,7 @@ import maplibregl from 'maplibre-gl';
 
 import { environment } from '../../../environments/environment';
 import { styleCarte } from '../../shared/utils/carte-style';
+import { centreParDefaut, zoomParDefaut } from '../../shared/utils/territoire';
 
 interface PointCodis {
   id: string; nom: string; type_pei: string; debit: number | null; volume: number | null;
@@ -102,7 +103,7 @@ export class CarteCodisComponent implements OnInit, AfterViewInit, OnDestroy {
   ngAfterViewInit(): void {
     if (!this.carteHote) return;
     try {
-      this.map = new maplibregl.Map({ container: this.carteHote.nativeElement, style: styleCarte(), center: [2.5, 46.5], zoom: 5 });
+      this.map = new maplibregl.Map({ container: this.carteHote.nativeElement, style: styleCarte(), center: centreParDefaut(), zoom: zoomParDefaut() });
       this.map.on('load', () => this.dessiner());
     } catch {
       this.map = undefined;   // sans WebGL : la liste suffit

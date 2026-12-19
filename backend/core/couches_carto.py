@@ -219,19 +219,23 @@ def _premier_point(coordonnees):
     return coordonnees if isinstance(coordonnees, list) and len(coordonnees) >= 2 else None
 
 
-def _systeme(donnees: dict, objets: list) -> int:
+def _systeme(donnees: dict, objets: list, departement=None) -> int:
     """4326 (longitude, latitude) ou 2154 (Lambert 93). La norme GeoJSON ne connaît que le
     premier, mais les fichiers français sont souvent dans le second, parfois sans le dire."""
     nom = json.dumps(donnees.get("crs") or "")
-    if "2154" in nom:
-        return 2154
+    from .territoires import deviner_epsg, projections_connues
+    for epsg in sorted(projections_connues()):
+        if str(epsg) in nom:
+            return epsg
     for objet in objets:
         point = _premier_point(((objet.get("geometry") or {}).get("coordinates")))
         if point:
             if abs(point[0]) <= 180 and abs(point[1]) <= 90:
                 return 4326
-            if 0 < point[0] < 1_400_000 and 6_000_000 < point[1] < 7_200_000:
-                return 2154
+            # Lambert 93, Lambert NC ou UTM d'outre-mer (19/12/2026) : voir deviner_epsg.
+            epsg = deviner_epsg(point[0], point[1], departement)
+            if epsg is not None:
+                return epsg
             raise FichierIllisible(
                 "Les coordonnées de ce fichier ne sont ni des longitudes et latitudes (WGS 84), ni du Lambert 93. "
                 "Réexportez la couche en WGS 84 (EPSG:4326) depuis votre logiciel de cartographie.")
@@ -247,7 +251,7 @@ def _nom_de(proprietes: dict, rang: int) -> str:
     return f"Quartier importé {rang}"
 
 
-def lire_quartiers(contenu) -> list[dict]:
+def lire_quartiers(contenu, departement=None) -> list[dict]:
     """Les quartiers d'un fichier GeoJSON : `[{"nom", "polygone" (GEOS, 4326), "remarque"}]`.
     Lève `FichierIllisible` avec un message pour l'agent."""
     if isinstance(contenu, (bytes, bytearray)):
@@ -273,7 +277,7 @@ def lire_quartiers(contenu) -> list[dict]:
     if len(objets) > MAX_OBJETS:
         raise FichierIllisible(f"Ce fichier contient {len(objets)} objets ; l'import en accepte {MAX_OBJETS} au plus.")
 
-    systeme = _systeme(donnees, objets)
+    systeme = _systeme(donnees, objets, departement)
     quartiers = []
     for rang, objet in enumerate(objets, start=1):
         geometrie = (objet or {}).get("geometry")
@@ -293,7 +297,8 @@ def lire_quartiers(contenu) -> list[dict]:
         except Exception:
             quartiers.append({"nom": nom, "polygone": None, "remarque": "contour illisible : ignoré"})
             continue
-        remarque = "converti depuis le Lambert 93" if systeme == 2154 else ""
+        from .territoires import nom_de_projection
+        remarque = "" if systeme == 4326 else f"converti depuis le {nom_de_projection(systeme)}"
         if geos.geom_type == "MultiPolygon":
             # Un quartier est une surface d'un seul tenant : on garde le plus grand morceau.
             if len(geos) > 1:
@@ -362,7 +367,7 @@ MAX_OCTETS_CARROYAGE = 15 * 1024 * 1024
 _CLES_DU_CARRE = ("carre", "carreau", "maille", "code", "nom", "name", "id", "libelle", "label", "ref", "reference")
 
 
-def lire_carroyage(contenu) -> list[dict]:
+def lire_carroyage(contenu, departement=None) -> list[dict]:
     """Les carrés d'un fichier GeoJSON : `[{"nom", "contour" (MultiPolygon GEOS, 4326)}]`.
     Lève `FichierIllisible` avec un message pour l'agent."""
     from django.contrib.gis.geos import MultiPolygon
@@ -383,7 +388,7 @@ def lire_carroyage(contenu) -> list[dict]:
         raise FichierIllisible("Ce GeoJSON ne contient pas de liste d'objets (FeatureCollection).")
     if len(objets) > MAX_CARRES:
         raise FichierIllisible(f"Ce fichier contient {len(objets)} carrés ; l'import en accepte {MAX_CARRES} au plus.")
-    systeme = _systeme(donnees, objets)
+    systeme = _systeme(donnees, objets, departement)
     carres = []
     for rang, objet in enumerate(objets, start=1):
         geometrie = (objet or {}).get("geometry") or {}

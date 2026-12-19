@@ -240,7 +240,8 @@ def annuaire(environment, departement="", commune=""):
         type__code__in=[CODE_TYPE_AASC, CODE_TYPE_AASC.upper(), "association", "ASSOCIATION"]).select_related("type")
     NR = "NR"
     def dep(i):
-        return i.departement_code or ((i.commune_code or "")[:3] if (i.commune_code or "").startswith("97") else (i.commune_code or "")[:2]) or NR
+        from .territoires import departement_de_commune
+        return i.departement_code or departement_de_commune(i.commune_code) or NR
     if commune:
         if commune.startswith(NR + "-"):
             d = commune[len(NR) + 1:]

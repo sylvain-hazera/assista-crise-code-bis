@@ -53,8 +53,10 @@ from django.utils import timezone
 RAYON_TERRE_M = 6371000.0
 # Facteur de terre équivalente : réfraction atmosphérique standard.
 K_REFRACTION = 4 / 3
-# Fréquence du réseau français (869,525 MHz, bande 869,4-869,65 MHz).
-FREQUENCE_HZ = 869.525e6
+# Fréquence du réseau français (869,525 MHz, bande 869,4-869,65 MHz) ; celle du territoire de
+# l'instance ailleurs (19/12/2026, core/territoires.py).
+from .territoires import territoire_instance as _territoire_instance  # noqa: E402
+FREQUENCE_HZ = _territoire_instance().frequence_meshcore_mhz * 1e6
 LAMBDA_M = 299792458 / FREQUENCE_HZ
 METRES_PAR_DEGRE = 111320.0
 

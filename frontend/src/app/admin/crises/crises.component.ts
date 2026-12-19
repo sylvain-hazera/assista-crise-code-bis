@@ -45,6 +45,7 @@ type ModalView = 'none' | 'detail';
 import { TelephonePipe } from '../../shared/pipes/telephone.pipe';
 
 import { BoutonRapportComponent } from '../../shared/components/common/bouton-rapport/bouton-rapport.component';
+import { centreParDefaut } from '../../shared/utils/territoire';
 
 @Component({
   selector: 'app-crises',
@@ -54,6 +55,8 @@ import { BoutonRapportComponent } from '../../shared/components/common/bouton-ra
   styleUrls: ['./crises.component.scss']
 })
 export class CrisesComponent implements OnInit {
+  /** Centre des cartes sans position (territoire de l'instance, 19/12/2026). */
+  readonly centreDefaut = centreParDefaut();
 
   crises: Crisis[] = [];
   implications: ImplicationInstitution[] = [];

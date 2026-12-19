@@ -86,6 +86,11 @@ def _lambert93(location):
     return lambert93(location)
 
 
+def _nom_projection(location):
+    from .points_eau import nom_projection
+    return nom_projection(location)
+
+
 def activation_en_dict(a, avec_noms=True):
     return {
         "id": str(a.id), "nom": a.nom, "type_pei": a.type_pei, "debit": a.debit, "volume": a.volume,
@@ -202,7 +207,7 @@ def activer(crise, affectations, request):
         mission = Mission.objects.create(
             titre=f"Pompe au point d'eau {nom}"[:200],
             description=(f"Mettre une pompe en place au point d'eau « {nom} » (GPS {point.location.y:.5f}, {point.location.x:.5f} ; "
-                         f"Lambert 93 X {_lambert93(point.location)[0]} Y {_lambert93(point.location)[1]}) "
+                         f"{_nom_projection(point.location)} X {_lambert93(point.location)[0]} Y {_lambert93(point.location)[1]}) "
                          "et le déclarer actif dans l'application : les pompiers pourront venir y remplir leurs camions."),
             crise=crise, statut=Mission.Statut.EN_COURS, environment=crise.environment, institution=institution,
         )
@@ -352,7 +357,7 @@ def envoyer_codis(activation, institution, lien, request):
         message = (
             f"{'OUVERT' if ouvert else 'FERMÉ'} — point d'eau {activation.nom}, crise « {activation.crise.name} ».\n"
             f"Position GPS : {activation.location.y:.5f}, {activation.location.x:.5f}"
-            f" — Lambert 93 : X {_lambert93(activation.location)[0]} Y {_lambert93(activation.location)[1]}"
+            f" — {_nom_projection(activation.location)} : X {_lambert93(activation.location)[0]} Y {_lambert93(activation.location)[1]}"
             f" (https://www.openstreetmap.org/?mlat={activation.location.y:.5f}&mlon={activation.location.x:.5f}#map=17/"
             f"{activation.location.y:.5f}/{activation.location.x:.5f})\n"
             + (f"Débit indiqué : {activation.debit:g} m3/h\n" if activation.debit else "")

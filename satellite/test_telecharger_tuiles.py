@@ -9,8 +9,10 @@ import telecharger_tuiles as tt
 
 
 def test_departements_limitrophes_charge_96_departements():
+    # Plus les collectivités d'outre-mer (975, 977, 978, 986, 987, 988 ; 19/12/2026).
     departements = tt._charger_departements()
-    assert len(departements) == 96
+    assert len(departements) == 102
+    assert len([c for c in departements if len(c) == 2]) == 96
 
 
 def test_bbox_zone_sans_limitrophes_egale_la_bbox_du_departement():
@@ -93,3 +95,9 @@ def test_telecharger_assets_extrait_polices_et_pictogrammes(tmp_path):
     assert (tmp_path / "assets" / "fonts" / "Noto Sans Regular" / "0-255.pbf").read_bytes() == b"police"
     assert (tmp_path / "assets" / "sprites" / "v4" / "light.json").exists()
     assert not (tmp_path / "evasion.txt").exists()
+
+
+def test_la_nouvelle_caledonie_a_sa_zone_sans_voisin():
+    # 19/12/2026 : un satellite en Nouvelle-Calédonie (SATELLITE_DEPARTEMENT=988).
+    bbox = tt.bbox_zone("988", departements=tt._charger_departements())
+    assert bbox[0] < 164 and bbox[2] > 168 and bbox[1] < -22.5 and bbox[3] > -20

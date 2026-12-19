@@ -341,7 +341,8 @@ class ImportQuartiersView(APIView):
         enregistrer = str(request.data.get("enregistrer", "")).lower() in vrai
         remplacer = str(request.data.get("remplacer", "")).lower() in vrai
         try:
-            quartiers = couches_carto.lire_quartiers(fichier.read())
+            # Le département de la structure tranche entre projections ambiguës (UTM d'outre-mer).
+            quartiers = couches_carto.lire_quartiers(fichier.read(), getattr(institution, "departement_code", None))
         except couches_carto.FichierIllisible as exc:
             raise ValidationError({"fichier": str(exc)}) from exc
         bilan = couches_carto.importer_quartiers(
@@ -376,7 +377,7 @@ class CarroyageSecoursView(APIView):
         if fichier.size > couches_carto.MAX_OCTETS_CARROYAGE:
             raise ValidationError({"fichier": "Ce fichier dépasse 15 Mo : ne gardez que les carrés de la commune et de ses abords."})
         try:
-            carres = couches_carto.lire_carroyage(fichier.read())
+            carres = couches_carto.lire_carroyage(fichier.read(), getattr(institution, "departement_code", None))
         except couches_carto.FichierIllisible as exc:
             raise ValidationError({"fichier": str(exc)}) from exc
         bilan = {"carres": len(carres), "exemples": [c["nom"] for c in carres[:5]], "enregistre": False}

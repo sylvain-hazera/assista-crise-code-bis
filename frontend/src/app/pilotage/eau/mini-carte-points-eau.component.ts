@@ -5,6 +5,7 @@ import maplibregl from 'maplibre-gl';
 
 import { styleCarte } from '../../shared/utils/carte-style';
 import { ActivationPointEau, CircuitEau } from '../pilotage.service';
+import { centreParDefaut, zoomParDefaut } from '../../shared/utils/territoire';
 
 type Candidat = NonNullable<CircuitEau['candidats']>[number];
 
@@ -62,7 +63,7 @@ export class MiniCartePointsEauComponent implements AfterViewInit, DoCheck, OnDe
   ngAfterViewInit(): void {
     if (!this.hote) return;
     try {
-      this.map = new maplibregl.Map({ container: this.hote.nativeElement, style: styleCarte(), center: [2.5, 46.5], zoom: 5,
+      this.map = new maplibregl.Map({ container: this.hote.nativeElement, style: styleCarte(), center: centreParDefaut(), zoom: zoomParDefaut(),
                                       attributionControl: { compact: true } });
     } catch {
       this.disponible.set(false);   // pas de WebGL

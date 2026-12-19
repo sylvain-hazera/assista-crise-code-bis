@@ -6,6 +6,7 @@ import android.net.NetworkCapabilities
 import fr.assistacrise.mobile.domaine.CartesEmbarquees
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import org.maplibre.android.MapLibre
 import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.offline.OfflineManager
@@ -84,6 +85,9 @@ class CartesHorsLigne(private val contexte: Context) {
     }
 
     fun telecharger(nom: String, bornes: LatLngBounds, zoomMax: Int) {
+        // Sans Plan IGN (Pacifique, 19/12/2026) : pas de régions à découper, le territoire entier
+        // d'un bloc (~25 Mo pour la Nouvelle-Calédonie), construit par notre serveur (CartesTerritoire).
+        if (!Territoire.avecPlanIgn) { telechargerTerritoire(); return }
         val definition = OfflineTilePyramidRegionDefinition(STYLE, bornes, ZOOM_MIN.toDouble(), zoomMax.toDouble(),
             contexte.resources.displayMetrics.density)
         _encours.value = Telechargement(nom, 0, estimation(bornes, zoomMax).first)
@@ -123,8 +127,28 @@ class CartesHorsLigne(private val contexte: Context) {
 
     fun oublierLeTelechargement() { _encours.value = null }
 
+    private val portee = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+
+    /** Les cartes du territoire entier (hors métropole), d'un bloc. */
+    fun telechargerTerritoire() {
+        val territoire = Territoire.code
+        val nom = "Territoire entier"
+        _encours.value = Telechargement(nom, 0, 1)
+        portee.launch {
+            val app = contexte.applicationContext as Application
+            val erreur = CartesTerritoire.telecharger(contexte, app.api, territoire) { faits, attendus ->
+                _encours.value = Telechargement(nom, faits / 1024, maxOf(attendus / 1024, 1))
+            }
+            Territoire.relireStyle(contexte)
+            _encours.value = if (erreur == null) Telechargement(nom, 1, 1, termine = true)
+                else Telechargement(nom, 0, 0, erreur = erreur)
+        }
+    }
+
     companion object {
         const val STYLE = "asset://style-ign.json"
+        /** Fond OpenStreetMap hors métropole (Nouvelle-Calédonie, 19/12/2026). */
+        const val STYLE_OSM = "asset://style-osm.json"
         const val ZOOM_MIN = 6
         const val LIMITE_TUILES = 150_000L
 

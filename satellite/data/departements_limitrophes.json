@@ -1626,5 +1626,71 @@
       "93"
     ],
     "nom": "Val-d'Oise"
+  },
+  "975": {
+    "bbox": [
+      -56.6,
+      46.7,
+      -56.0,
+      47.2
+    ],
+    "code": "975",
+    "limitrophes": [],
+    "nom": "Saint-Pierre-et-Miquelon"
+  },
+  "977": {
+    "bbox": [
+      -62.97,
+      17.85,
+      -62.78,
+      17.98
+    ],
+    "code": "977",
+    "limitrophes": [],
+    "nom": "Saint-Barthélemy"
+  },
+  "978": {
+    "bbox": [
+      -63.16,
+      18.04,
+      -62.96,
+      18.13
+    ],
+    "code": "978",
+    "limitrophes": [],
+    "nom": "Saint-Martin"
+  },
+  "986": {
+    "bbox": [
+      -178.3,
+      -14.4,
+      -176.0,
+      -13.1
+    ],
+    "code": "986",
+    "limitrophes": [],
+    "nom": "Wallis-et-Futuna"
+  },
+  "987": {
+    "bbox": [
+      -155.0,
+      -28.0,
+      -134.0,
+      -7.0
+    ],
+    "code": "987",
+    "limitrophes": [],
+    "nom": "Polynésie française"
+  },
+  "988": {
+    "bbox": [
+      163.5,
+      -22.9,
+      168.2,
+      -19.4
+    ],
+    "code": "988",
+    "limitrophes": [],
+    "nom": "Nouvelle-Calédonie"
   }
 }

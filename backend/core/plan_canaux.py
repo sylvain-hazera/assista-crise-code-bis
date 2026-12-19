@@ -48,7 +48,8 @@ DCS_CODES = (23, 25, 26, 31, 32, 36, 43, 47, 51, 53, 54, 65, 71, 72, 73, 74, 114
              503, 506, 516, 523, 526, 532, 546, 565, 606, 612, 624, 627, 631, 632, 654, 662, 664, 703, 712,
              723, 731, 732, 734, 743, 754)
 
-MESHTASTIC_REGIONS = ("EU_868", "EU_433")
+#: ANZ (915-928 MHz) pour la Nouvelle-Calédonie (19/12/2026), bande à confirmer sur place.
+MESHTASTIC_REGIONS = ("EU_868", "EU_433", "ANZ")
 MESHTASTIC_PRESETS = ("LONG_FAST", "LONG_SLOW", "LONG_MODERATE", "VERY_LONG_SLOW", "MEDIUM_SLOW", "MEDIUM_FAST",
                       "SHORT_SLOW", "SHORT_FAST", "SHORT_TURBO")
 
@@ -226,10 +227,11 @@ def valider_mesh(mesh):
     propre = {}
     mt = mesh.get("meshtastic") or {}
     if any(v not in (None, "") for v in mt.values()):
-        region = str(mt.get("region") or "EU_868").upper()
+        from .territoires import territoire_instance
+        region = str(mt.get("region") or territoire_instance().region_meshtastic).upper()
         preset = str(mt.get("preset") or "LONG_FAST").upper()
         if region not in MESHTASTIC_REGIONS:
-            raise ErreurCanal("Meshtastic : région EU_868 ou EU_433.")
+            raise ErreurCanal("Meshtastic : région EU_868, EU_433 ou ANZ.")
         if preset not in MESHTASTIC_PRESETS:
             raise ErreurCanal("Meshtastic : preset inconnu.")
         slot = _entier(mt.get("slot"), "Meshtastic : emplacement de fréquence")

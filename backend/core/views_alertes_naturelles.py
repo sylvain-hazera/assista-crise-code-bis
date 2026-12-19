@@ -125,7 +125,7 @@ def matrice(request, institution):
         dernieres.setdefault(alerte.phenomene, alerte.emise_le)
     perimetre = alertes_naturelles.perimetre_de(institution)
     lignes = []
-    for p in alertes_naturelles.CATALOGUE:
+    for p in alertes_naturelles.catalogue_de(institution):
         source = sources_ouvertes.resume(p.source) if p.source in sources_ouvertes.SOURCES else {}
         lignes.append({
             "code": p.code, "libelle": p.libelle, "famille": p.famille, "unite": p.unite,
@@ -275,7 +275,7 @@ class ToutesReglesAlerteView(APIView):
         actif = bool(request.data.get("actif"))
         environment = get_active_environment(request)
         portee = _portee(request)
-        for p in alertes_naturelles.CATALOGUE:
+        for p in alertes_naturelles.catalogue_de(institution):
             regle = RegleAlerte.objects.filter(institution=institution, phenomene=p.code, portee=portee,
                                                environment=environment).first()
             if regle is None:

@@ -46,7 +46,9 @@ nice -n 15 docker run --rm --name itineraire-construction --user "$(id -u):$(id 
   -v "$TRAVAIL":/data --entrypoint /bin/bash "$IMAGE" /data/construire-dans-conteneur.sh
 
 nb=$(find tuiles -name '*.gph' | wc -l)
-[ "$nb" -gt 100 ] || { echo ">>> trop peu de tuiles ($nb) : construction rejetee"; exit 1; }
+# Un petit territoire (Nouvelle-Calédonie : ITINERAIRE_EXTRAIT=.../australia-oceania/
+# new-caledonia-latest.osm.pbf) a bien moins de tuiles que la France : seuil reglable.
+[ "$nb" -gt "${ITINERAIRE_TUILES_MIN:-100}" ] || { echo ">>> trop peu de tuiles ($nb) : construction rejetee"; exit 1; }
 
 # Une version : tuiles compressees + inventaire (chemin -> taille compressee).
 CIBLE="$HOTE/$VERSION"

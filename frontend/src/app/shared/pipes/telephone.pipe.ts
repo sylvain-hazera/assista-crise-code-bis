@@ -1,4 +1,5 @@
 import { Pipe, PipeTransform } from '@angular/core';
+import { NUMEROS_LOCAUX_COURTS, territoireActif } from '../utils/territoire';
 
 /** Indicatifs français, pour réécrire un E.164 dans sa forme nationale.
  *
@@ -30,6 +31,14 @@ export class TelephonePipe implements PipeTransform {
       return numero;
     }
     const chiffres = numero.slice(1);
+    // Collectivités à numéros courts (19/12/2026) : « 79.12.34 » en Nouvelle-Calédonie,
+    // « 87.12.34.56 » en Polynésie, précédés de l'indicatif hors du territoire affiché.
+    for (const [indicatif, longueur] of Object.entries(NUMEROS_LOCAUX_COURTS)) {
+      if (chiffres.startsWith(indicatif) && chiffres.length === indicatif.length + longueur) {
+        const local = chiffres.slice(indicatif.length).replace(/(\d{2})(?=\d)/g, '$1.');
+        return territoireActif().indicatif === indicatif ? local : `+${indicatif} ${local}`;
+      }
+    }
     // Du plus long au plus court : « 262 » doit être essayé avant « 2 » n'existerait-il.
     for (const indicatif of [...INDICATIFS_FR].sort((a, b) => b.length - a.length)) {
       if (!chiffres.startsWith(indicatif)) { continue; }

@@ -36,4 +36,8 @@ describe('TelephonePipe', () => {
     expect(pipe.transform(null)).toBe('');
     expect(pipe.transform(undefined)).toBe('');
   });
+
+  it('écrit un numéro calédonien « +687 79.12.34 » (19/12/2026)', () => {
+    expect(pipe.transform('+687791234')).toBe('+687 79.12.34');
+  });
 });

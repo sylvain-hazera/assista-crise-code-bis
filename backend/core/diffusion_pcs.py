@@ -39,7 +39,10 @@ TYPES_ANNONCEURS = {"MAIRIE", "EPCI"}
 #: l'annuaire de crise de la commune qui leur correspond. La sous-préfecture n'a pas encore de
 #: fiche (son secteur est l'arrondissement) : seules les adresses de l'annuaire servent.
 GENRES = {
-    "prefecture": {"types": ("prefecture",), "categorie": "PREFECTURE", "libelle": "Préfecture", "fiche": True},
+    # En Nouvelle-Calédonie (19/12/2026), la sécurité civile du territoire (DSCGR) tient le rôle
+    # de la préfecture : c'est elle que les communes préviennent (voir partenaire()).
+    "prefecture": {"types": ("prefecture", "dscgr"), "categorie": "PREFECTURE", "libelle": "Préfecture",
+                   "fiche": True},
     "sdis": {"types": ("sdis",), "categorie": "SDIS", "libelle": "SDIS", "fiche": True},
     "gendarmerie": {"types": ("gendarmerie",), "categorie": "GENDARMERIE_POLICE", "libelle": "Gendarmerie",
                     "fiche": True},
@@ -47,6 +50,13 @@ GENRES = {
                   "fiche": False},
 }
 GENRE_PAR_CATEGORIE = {g["categorie"]: cle for cle, g in GENRES.items()}
+GENRE_PAR_CATEGORIE["DSCGR"] = "prefecture"
+
+#: Hors métropole, le partenaire d'un genre peut être une autre institution (19/12/2026).
+PARTENAIRES_DU_TERRITOIRE = {
+    ("988", "prefecture"): ("dscgr", "Sécurité civile de Nouvelle-Calédonie (DSCGR)"),
+    ("987", "prefecture"): ("haut_commissariat", "Haut-commissariat de la République en Polynésie française"),
+}
 
 
 def genre_de(institution):
@@ -72,11 +82,16 @@ def partenaire(genre, departement_code, creer=False):
                .order_by("date_creation").first())
     if trouvee or not creer:
         return trouvee
-    itype = InstitutionType.objects.filter(code__iexact=g["types"][0]).first()
-    if itype is None:
-        itype = InstitutionType.objects.create(code=g["types"][0], libelle=g["libelle"])
+    code_type, libelle = g["types"][0], g["libelle"]
     nom_dep = DEPARTEMENTS.get(departement_code, departement_code)
-    fiche = Institution.objects.create(nom=f"{g['libelle']} — {nom_dep}", type=itype, actif=True)
+    nom = f"{libelle} — {nom_dep}"
+    if (departement_code, genre) in PARTENAIRES_DU_TERRITOIRE:
+        code_type, libelle = PARTENAIRES_DU_TERRITOIRE[(departement_code, genre)]
+        nom = libelle
+    itype = InstitutionType.objects.filter(code__iexact=code_type).first()
+    if itype is None:
+        itype = InstitutionType.objects.create(code=code_type, libelle=libelle, est_public=True)
+    fiche = Institution.objects.create(nom=nom, type=itype, actif=True)
     # Sans commune du siège, save() ne calcule pas le secteur : on le pose.
     Institution.objects.filter(pk=fiche.pk).update(
         departement_code=departement_code, secteur_niveau_effectif="departement", secteur_nom=nom_dep)

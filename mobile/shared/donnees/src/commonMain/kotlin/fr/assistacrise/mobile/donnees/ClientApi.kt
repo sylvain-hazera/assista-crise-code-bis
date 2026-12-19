@@ -326,6 +326,26 @@ class ClientApi(
 
     // --- Avec compte ---------------------------------------------------------------------
 
+    /** Le territoire de l'instance (19/12/2026, Nouvelle-Calédonie) : centre des cartes, région
+     * radio. Public, sans jeton : lu avant la connexion. */
+    /** Le territoire : celui de ma structure si je suis connecté (sur le central, une mairie
+     * calédonienne a la Nouvelle-Calédonie), celui de l'instance sinon (19/12/2026). */
+    suspend fun territoire(): Reponse<JsonObject> {
+        if (session.jetonAcces != null) {
+            val r = authentifie(HttpMethod.Get, "territoire/").transformer { it.jsonObject }
+            if (r is Reponse.Ok) return r
+        }
+        return appeler(HttpMethod.Get, "territoire/", null, jeton = null).transformer { it.jsonObject }
+    }
+
+    /** L'inventaire des cartes hors ligne d'un territoire hors métropole (backend/core/cartes_territoire.py). */
+    suspend fun cartesTerritoire(territoire: String): Reponse<JsonObject> =
+        authentifie(HttpMethod.Get, "territoire/cartes/?territoire=$territoire").transformer { it.jsonObject }
+
+    /** Un fichier des cartes du territoire (chemin donné par l'inventaire). */
+    suspend fun fichierCartesTerritoire(chemin: String): Reponse<ByteArray> =
+        octets(chemin, "Cette carte n'est plus disponible : relancez le téléchargement.")
+
     suspend fun moi(): Reponse<Compte> = authentifie(HttpMethod.Get, "me/").transformer {
         json.decodeFromJsonElement(Compte.serializer(), it).also { compte -> session.mettreAJourLeCompte(compte) }
     }

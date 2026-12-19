@@ -39,6 +39,9 @@ from .views_pcs import (
     AbonnementAlerteView, AlertesPopulationView, CollectivitesAlerteView, DicrimView, EnjeuxExposesView, GeorisquesView, RapportGeorisquesView, ZonagesOfficielsView,
     CoucheCartoView, CouchesCartoView, ImportQuartiersView, CarroyageSecoursView, RecevoirRapportView, DocumentPCSView, KitPapierPCCView, DossierPCSView, AstreintePCSViewSet, ExercicePCSViewSet, FichesConseilView, FonctionPCSViewSet, MoyenAlertePCSViewSet, PieceJointePCSViewSet, RevisionPCSView,
 )
+from .views_territoire import (
+    AlertesTerritoireView, CartesTerritoireView, FichierCartesTerritoireView, TerritoireView,
+)
 from .views_alertes_radio import (
     EssaiAlerteRadioView, MesPreferencesAlertesView, MoyensAlerteView, PasserelleSecoursView,
     CanalStructureView, CatalogueCanauxAlerteView, PasserellesCanalStructureView, PasserellesCatalogueView, RegionRadioCanalView,
@@ -452,6 +455,11 @@ from .views_organisation import (  # noqa: E402
 
 urlpatterns = [
     path('', include(router.urls)),
+    path('territoire/', TerritoireView.as_view(), name='territoire'),
+    path('territoire/alertes/', AlertesTerritoireView.as_view(), name='territoire_alertes'),
+    path('territoire/cartes/', CartesTerritoireView.as_view(), name='territoire_cartes'),
+    re_path(r'^territoire/cartes/(?P<territoire>9[78][0-9])/(?P<version>[0-9]{8}(?:-[0-9]{1,4})?)/(?P<fichier>tuiles\.pmtiles|assets\.zip)$',
+            FichierCartesTerritoireView.as_view(), name='territoire_cartes_fichier'),
     # path('auth/token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
 
     #add by Laura

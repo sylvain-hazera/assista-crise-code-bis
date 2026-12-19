@@ -13,6 +13,7 @@ import { TagSearchInputComponent } from '../../shared/components/common/tag-sear
 import { LocationService, Commune, FiltreGeo } from '../../services/location.service';
 import { SimulationInondationService } from '../../services/simulation-inondation.service';
 import { AdresseSimulee, NiveauObserve, PerimetreSimulation, SimulationAdresses, SimulationInondation, SimulationRuissellement } from '../../shared/models/simulation-inondation.model';
+import { centreParDefaut, zoomParDefaut } from '../../shared/utils/territoire';
 
 const ZONE_SOURCE_ID = 'inondation-zone';
 const ADRESSES_SOURCE_ID = 'inondation-adresses';
@@ -133,8 +134,8 @@ export class SimulationInondationComponent implements AfterViewInit, OnDestroy {
     this.map = new maplibregl.Map({
       container: this.mapContainer.nativeElement,
       style: styleCarte(),
-      center: [2.5, 46.6],
-      zoom: 5,
+      center: centreParDefaut(),
+      zoom: zoomParDefaut(),
       attributionControl: false,
     });
     this.map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');

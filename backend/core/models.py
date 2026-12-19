@@ -127,6 +127,9 @@ class Commune(models.Model):
     epci_code = models.CharField(max_length=10, null=True, blank=True, db_index=True)
     region_code = models.CharField(max_length=3, null=True, blank=True, db_index=True)
     population = models.PositiveIntegerField(null=True, blank=True)
+    #: Nouvelle-Calédonie (19/12/2026) : aire coutumière principale de la commune (voir
+    #: core/territoires.py). En Nouvelle-Calédonie, epci_code porte la province (« NC-PS »).
+    aire_coutumiere = models.CharField(max_length=40, blank=True, default="")
     # Risques Géorisques de la commune, alimentés par geo_lookup.commune_risques (diagnostic
     # PCS/DICRIM).
     risques_territoire = models.JSONField(default=list, blank=True)
@@ -332,9 +335,14 @@ class User(AbstractUser):
         # Un numéro illisible est conservé TEL QUEL : l'écraser ferait perdre le seul moyen
         # de joindre quelqu'un.
         if self.phone_number:
-            from .telephone import normaliser
+            from .telephone import indicatif_selon, normaliser
 
-            self.phone_number = normaliser(self.phone_number) or self.phone_number
+            # Un numéro local à six chiffres d'une personne d'une structure calédonienne (ou
+            # d'un code postal 988xx) devient +687 (19/12/2026).
+            institution = getattr(self, "institution", None) if self.institution_id else None
+            indicatif = indicatif_selon(getattr(institution, "departement_code", None),
+                                        getattr(institution, "commune_code", None), self.postal_code)
+            self.phone_number = normaliser(self.phone_number, indicatif) or self.phone_number
         super().save(*args, **kwargs)
 
     def __str__(self) -> str:
@@ -4280,6 +4288,37 @@ class DiffusionAlerteRadio(EnvironmentScopedModel):
                                                name="uq_diffusion_alerte_radio")]
 
 
+class AlerteTerritoriale(EnvironmentScopedModel):
+    """Alerte déclarée par l'autorité d'un territoire (19/12/2026, Nouvelle-Calédonie) : une
+    phase cyclonique (pré-alerte, alerte 1, alerte 2, sauvegarde) ou une alerte tsunami. Ni
+    Météo-France ni aucune source ouverte ne la publie sous une forme lisible : la sécurité
+    civile (DSCGR) ou le haut-commissariat la saisissent, et Assista-Crise la diffuse (voir
+    core/alertes_territoire.py). Une ligne par événement (un cyclone nommé), qui change de phase
+    jusqu'à sa levée ; `historique` garde chaque changement."""
+    territoire = models.CharField(max_length=3, db_index=True)
+    nature = models.CharField(max_length=10)
+    niveau = models.CharField(max_length=12)
+    nom = models.CharField(max_length=80, blank=True, default="")
+    #: Codes INSEE concernés ; vide = tout le territoire.
+    communes = models.JSONField(default=list, blank=True)
+    message = models.TextField(blank=True, default="")
+    declaree_par = models.ForeignKey("Institution", on_delete=models.SET_NULL, null=True, blank=True,
+                                     related_name="alertes_territoriales")
+    declaree_par_utilisateur = models.ForeignKey("User", on_delete=models.SET_NULL, null=True, blank=True,
+                                                 related_name="+")
+    declaree_le = models.DateTimeField()
+    modifiee_le = models.DateTimeField()
+    levee_le = models.DateTimeField(null=True, blank=True)
+    historique = models.JSONField(default=list, blank=True)
+
+    class Meta:
+        ordering = ["-modifiee_le"]
+        indexes = [models.Index(fields=["territoire", "levee_le"])]
+
+    def __str__(self):
+        return f"{self.territoire} {self.nature} {self.niveau} {self.nom}"
+
+
 class AlerteNaturelle(EnvironmentScopedModel):
     """Une alerte émise par le moteur : l'historique de la collectivité, l'anti-doublon (`cle` =
     l'événement), et le support des deux gestes « ouvrir une crise » et « demander les
@@ -4366,6 +4405,15 @@ class CategorieInterlocuteurPCS(models.TextChoices):
     VETERINAIRE = "VETERINAIRE", "Vétérinaire (sanitaire ou de garde)"
     GDS = "GDS", "Groupement de défense sanitaire (GDS)"
     EQUARRISSAGE = "EQUARRISSAGE", "Service d'équarrissage"
+    # Nouvelle-Calédonie (19/12/2026) : la sécurité civile relève du gouvernement de la
+    # Nouvelle-Calédonie (DSCGR), l'ordre public du haut-commissariat ; les autorités
+    # coutumières (chefferies, conseils d'aire) relaient l'alerte en tribu.
+    HAUT_COMMISSARIAT = "HAUT_COMMISSARIAT", "Haut-commissariat de la République"
+    DSCGR = "DSCGR", "Sécurité civile (DSCGR, gouvernement de la Nouvelle-Calédonie)"
+    PROVINCE = "PROVINCE", "Province"
+    CIS_COMMUNAL = "CIS_COMMUNAL", "Centre d'incendie et de secours communal"
+    DASS = "DASS", "DASS (santé, Nouvelle-Calédonie)"
+    AUTORITE_COUTUMIERE = "AUTORITE_COUTUMIERE", "Autorité coutumière (chefferie, conseil d'aire)"
     AUTRE = "AUTRE", "Autre"
 
 
@@ -4453,9 +4501,9 @@ class InterlocuteurAlertePCS(EnvironmentScopedModel):
         """Numéro en E.164 : c'est à ce téléphone que part l'alerte PCS par SMS, et un
         préfixe mal deviné l'envoie à quelqu'un d'autre (voir core/telephone.py)."""
         if self.telephone:
-            from .telephone import normaliser
+            from .telephone import indicatif_selon, normaliser
 
-            self.telephone = normaliser(self.telephone) or self.telephone
+            self.telephone = normaliser(self.telephone, indicatif_selon(self.departement_code)) or self.telephone
         super().save(*args, **kwargs)
 
 class NotificationAlertePCS(EnvironmentScopedModel):
@@ -4523,7 +4571,7 @@ class NotificationAlertePCS(EnvironmentScopedModel):
 
 # Collectivités territoriales au sens strict (pas les services de l'État de même niveau) :
 # Zone « Mon territoire » automatique et accès aux fonctions PCS/PICS.
-TYPES_COLLECTIVITE_TERRITORIALE = {"MAIRIE", "EPCI", "CG", "CR"}
+TYPES_COLLECTIVITE_TERRITORIALE = {"MAIRIE", "EPCI", "CG", "CR", "PROVINCE"}
 
 
 def _assurer_zone_mon_territoire(institution) -> None:

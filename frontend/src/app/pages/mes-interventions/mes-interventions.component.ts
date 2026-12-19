@@ -41,6 +41,7 @@ const PRIORITE_COULEUR: Record<string, string> = { URGENTE: '#dc2626', NORMALE: 
 import { TelephonePipe } from '../../shared/pipes/telephone.pipe';
 
 import { DepartRetourComponent } from '../../shared/components/common/depart-retour/depart-retour.component';
+import { centreParDefaut } from '../../shared/utils/territoire';
 
 @Component({
   selector: 'app-mes-interventions',
@@ -235,7 +236,7 @@ export class MesInterventionsComponent implements OnInit, OnDestroy {
       this.map = new maplibregl.Map({
         container: this.minimapContainer.nativeElement,
         style: styleCarte(),
-        center: coords[0] ?? [2.2137, 46.2276],
+        center: coords[0] ?? centreParDefaut(),
         zoom: coords.length ? 11 : 5,
       });
       this.map.addControl(new maplibregl.NavigationControl(), 'top-right');

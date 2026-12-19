@@ -2,6 +2,7 @@ import { Component, OnInit } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
 import { CarteOuverteService, ResumeOuvert } from '../../services/carte-ouverte.service';
+import { estMetropole } from '../../shared/utils/territoire';
 
 interface Entree {
   titre: string; icone: string; lien: string; vue?: string; description: string;
@@ -38,7 +39,9 @@ export class OuvertAccueilComponent implements OnInit {
       description: 'Occupation du canal, trafic des dernières 24 heures, répéteurs entendus.',
       etat: r => r.occupation_canal === null ? null : `Canal Meshtastic occupé à ${r.occupation_canal.toLocaleString('fr-FR')} %` },
     { titre: 'Rejoindre le réseau', icone: 'diversity_3', lien: '/ouvert/rejoindre',
-      description: 'Le matériel, les réglages de la bande 868 MHz, le canal public et les règles de courtoisie.',
+      description: estMetropole()
+        ? 'Le matériel, les réglages de la bande 868 MHz, le canal public et les règles de courtoisie.'
+        : 'Le matériel, les réglages radio du territoire, le canal public et les règles de courtoisie.',
       etat: r => r.repeteurs ? `${r.repeteurs} répéteurs et rooms connus` : null },
   ];
 

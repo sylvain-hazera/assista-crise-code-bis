@@ -54,7 +54,7 @@ COMMUNAUTAIRES = {
 }
 
 #: Région et preset Meshtastic → valeurs des énumérations du firmware (config.proto).
-REGIONS_MESHTASTIC = {"EU_433": 2, "EU_868": 3}
+REGIONS_MESHTASTIC = {"EU_433": 2, "EU_868": 3, "ANZ": 6}
 PRESETS_MESHTASTIC = {"LONG_FAST": 0, "LONG_SLOW": 1, "VERY_LONG_SLOW": 2, "MEDIUM_SLOW": 3, "MEDIUM_FAST": 4,
                       "SHORT_SLOW": 5, "SHORT_FAST": 6, "LONG_MODERATE": 7, "SHORT_TURBO": 8}
 

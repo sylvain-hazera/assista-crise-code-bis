@@ -24,6 +24,12 @@ PREFIXES_OUTRE_MER = {
     "973": "973",  # Guyane
     "974": "974",  # La Réunion
     "976": "976",  # Mayotte
+    "975": "975",  # Saint-Pierre-et-Miquelon (97500, 19/12/2026)
+    "986": "986",  # Wallis-et-Futuna (986xx)
+    "987": "987",  # Polynésie française (987xx)
+    "988": "988",  # Nouvelle-Calédonie (codes postaux 988xx, 19/12/2026)
+    # Saint-Barthélemy (97133) et Saint-Martin (97150) partagent le préfixe de la Guadeloupe :
+    # seule la commune les distingue.
 }
 
 #: Préfixes qui ne désignent aucun département métropolitain exploitable sans la commune.
@@ -31,8 +37,8 @@ PREFIXES_OUTRE_MER = {
 PREFIXES_AMBIGUS = {
     "20": "La Corse partage le préfixe 20 entre 2A et 2B : le code postal ne suffit pas, il "
           "faut la commune.",
-    "98": "Le préfixe 98 ne correspond à aucun département français exploitable ici (Monaco, "
-          "collectivités du Pacifique).",
+    "98": "Le préfixe 98 seul ne suffit pas (Monaco, Polynésie, Wallis-et-Futuna, "
+          "Nouvelle-Calédonie) : il faut les trois premiers chiffres (986, 987, 988).",
 }
 
 

@@ -40,6 +40,43 @@ INDICATIFS_OUTRE_MER = {
 }
 INDICATIF_DEFAUT = "33"
 
+#: Territoires à numéros locaux courts, saisis sans indicatif ni zéro (19/12/2026), et leur
+#: longueur : six chiffres en Nouvelle-Calédonie (+687), à Wallis-et-Futuna (+681) et à
+#: Saint-Pierre-et-Miquelon (+508), huit en Polynésie française (+689). Reconnus seulement sur
+#: une instance de ces territoires (TERRITOIRE_INSTANCE) ou quand l'appelant passe leur
+#: indicatif : ailleurs, six chiffres restent une saisie incomplète, conservée telle quelle,
+#: plutôt qu'un numéro inventé à qui partirait une alerte.
+NUMEROS_LOCAUX_COURTS = {"687": 6, "681": 6, "508": 6, "689": 8}
+INDICATIFS_LOCAUX_COURTS = tuple(NUMEROS_LOCAUX_COURTS)
+CHIFFRES_LOCAUX_PACIFIQUE = 6
+
+
+def indicatif_selon(*codes):
+    """L'indicatif à donner à un numéro local court d'après ce qu'on sait de la personne ou de
+    la structure (19/12/2026) : un code de département, de commune ou un code postal en 988
+    donne « 687 ». Sert sur le central, où rien d'autre ne dit qu'un numéro est calédonien.
+    Rend INDICATIF_DEFAUT sinon (sans effet sur un numéro court : il reste tel quel)."""
+    from .territoires import TERRITOIRES, departement_de_commune
+
+    for code in codes:
+        code = str(code or "").strip()
+        if not code:
+            continue
+        dep = code if len(code) <= 3 else departement_de_commune(code)
+        t = TERRITOIRES.get(dep)
+        if t is not None and t.indicatif in NUMEROS_LOCAUX_COURTS:
+            return t.indicatif
+    return INDICATIF_DEFAUT
+
+
+def _indicatif_local_court(indicatif_defaut):
+    if indicatif_defaut in INDICATIFS_LOCAUX_COURTS:
+        return indicatif_defaut
+    from .territoires import territoire_instance
+
+    t = territoire_instance()
+    return t.indicatif if t.indicatif in NUMEROS_LOCAUX_COURTS else None
+
 #: Longueurs admises pour la partie chiffrée d'un E.164 (recommandation UIT : 15 au plus).
 LONGUEUR_MIN, LONGUEUR_MAX = 8, 15
 
@@ -69,10 +106,20 @@ def normaliser(numero, indicatif_defaut=INDICATIF_DEFAUT):
     elif brut.startswith("00"):
         chiffres = brut[2:]
     elif brut.startswith("0") and len(brut) == 10:
-        chiffres = INDICATIFS_OUTRE_MER.get(brut[:4], indicatif_defaut) + brut[1:]
+        # Dix chiffres en 0 : un numéro français, même pour une personne de Nouvelle-Calédonie
+        # (un portable de métropole reste en +33).
+        national = INDICATIF_DEFAUT if indicatif_defaut in INDICATIFS_LOCAUX_COURTS else indicatif_defaut
+        chiffres = INDICATIFS_OUTRE_MER.get(brut[:4], national) + brut[1:]
     elif brut.startswith("0"):
         # Dix chiffres est la seule longueur nationale française interprétable sans risque.
         # Un « 0 » suivi d'autre chose est une saisie incomplète ou étrangère : on ne devine pas.
+        return None
+    elif brut.isdigit() and len(brut) in (6, 8) and NUMEROS_LOCAUX_COURTS.get(
+            _indicatif_local_court(indicatif_defaut) or "") == len(brut):
+        # Numéro local court du territoire (six ou huit chiffres selon le territoire).
+        chiffres = _indicatif_local_court(indicatif_defaut) + brut
+    elif brut.isdigit() and len(brut) == 6:
+        # Six chiffres sans territoire connu : saisie incomplète, on ne devine pas.
         return None
     else:
         chiffres = brut
@@ -111,4 +158,10 @@ def afficher(numero):
             if len(national) == 10:
                 return " ".join(national[i:i + 2] for i in range(0, 10, 2))
             break
+    # Nouvelle-Calédonie, Wallis-et-Futuna, Saint-Pierre-et-Miquelon, Polynésie : l'écriture
+    # locale, « +687 79.12.34 », « +689 87.12.34.56 ».
+    for indicatif, longueur in NUMEROS_LOCAUX_COURTS.items():
+        if chiffres.startswith(indicatif) and len(chiffres) == len(indicatif) + longueur:
+            local = chiffres[len(indicatif):]
+            return f"+{indicatif} " + ".".join(local[i:i + 2] for i in range(0, longueur, 2))
     return canonique

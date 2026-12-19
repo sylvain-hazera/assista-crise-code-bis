@@ -69,6 +69,15 @@ SERVICES_CRISE = {
     "ars_antenne": "ARS",
 }
 
+#: Étapes sans source pour un territoire (19/12/2026) : en Nouvelle-Calédonie, ni l'Annuaire
+#: de service-public, ni la BAN, ni Géorisques, ni SIRENE (le répertoire y est le RIDET), ni
+#: l'altimétrie IGN. Seuls le référentiel (core/territoires.py) et les répertoires croisés
+#: s'y déroulent ; les autres sont consignées « sans objet ».
+_SANS_SOURCE_COM = ("annuaire", "adresses", "risques", "sites", "entreprises", "simulations")
+#: Même chose pour les autres collectivités d'outre-mer (19/12/2026), par prudence : ces
+#: sources nationales ne les couvrent pas, ou si peu qu'une étape vide tromperait.
+ETAPES_SANS_SOURCE = {code: _SANS_SOURCE_COM for code in ("988", "987", "986", "975", "977", "978")}
+
 PAUSE_ENTRE_APPELS = 0.25  # secondes : l'Annuaire est un service public partagé
 
 
@@ -540,6 +549,11 @@ def executer(amorcage, etapes=ETAPES) -> None:
     for nom in etapes:
         principal = amorcage.etapes.get("_principal") or {}
         amorcage.etapes["_principal"] = {**principal, "battement": timezone.now().isoformat()}
+        if nom in ETAPES_SANS_SOURCE.get(cg.departement_code, ()):
+            amorcage.etapes[nom] = {"statut": "SANS_OBJET", "fin": timezone.now().isoformat(),
+                                    "motif": "Source nationale sans couverture de ce territoire."}
+            amorcage.save(update_fields=["etapes"])
+            continue
         amorcage.etapes[nom] = {"statut": "EN_COURS", "debut": timezone.now().isoformat()}
         amorcage.save(update_fields=["etapes"])
         try:

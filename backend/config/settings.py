@@ -222,7 +222,10 @@ AUTH_PASSWORD_VALIDATORS = [
 
 LANGUAGE_CODE = 'en-us'
 
-TIME_ZONE = 'UTC'
+# Fuseau d'affichage (19/12/2026) : UTC par défaut ; une instance installée en
+# Nouvelle-Calédonie (TERRITOIRE_INSTANCE=988) prend Pacific/Noumea, sauf TIME_ZONE explicite.
+TIME_ZONE = os.environ.get('TIME_ZONE') or (
+    'Pacific/Noumea' if os.environ.get('TERRITOIRE_INSTANCE', '').strip() == '988' else 'UTC')
 
 USE_I18N = True
 

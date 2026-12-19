@@ -28,6 +28,7 @@ from rest_framework.views import APIView
 
 import logging
 
+from .territoires import departement_de_commune
 from .audit import audit_log
 from .delegation_gestion import (
     agit_pour, crise_touche, est_en_vigueur, personnes_qui_agissent,
@@ -621,7 +622,7 @@ class DelegationGestionViewSet(viewsets.ModelViewSet):
             raise PermissionDenied("Réservé à ceux qui agissent pour l'association sur ce territoire.")
         inst = Institution.objects.filter(pk=request.data.get("institution"), actif=True).first()
         dep = next((code for niveau, code in zones_de(delegation) if niveau == "departement"), None)
-        departement = (inst.departement_code or (inst.commune_code or "")[:2]) if inst else None
+        departement = (inst.departement_code or departement_de_commune(inst.commune_code)) if inst else None
         if inst is None or _code_type(inst) not in ("mairie", "epci") or not dep or departement != dep:
             return Response({"error": "Collectivité hors du territoire délégué."}, status=status.HTTP_400_BAD_REQUEST)
 

@@ -39,6 +39,7 @@ import datetime
 import logging
 
 from django.utils import timezone
+from .territoires import departement_de_commune
 
 logger = logging.getLogger(__name__)
 
@@ -229,7 +230,7 @@ def etape_annuaire(amorcage, interroger=None, voisines_de=None, chefs=None, paus
     env = amorcage.environment
     fiche_commune = Commune.objects.filter(code=code).first()
     departement = (fiche_commune.departement_code if fiche_commune else None) or \
-        (code[:3] if code.startswith("97") else code[:2])
+        departement_de_commune(code)
     epci_code = fiche_commune.epci_code if fiche_commune else None
     erreurs = []
 

@@ -1,5 +1,7 @@
 package fr.assistacrise.mobile
 
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 import fr.assistacrise.mobile.donnees.ClientApi
@@ -84,6 +86,14 @@ class Application : android.app.Application() {
         surveillerPourNotifier()
         // APK pilotage (01/12/2026) : passerelle, copie de la situation, main courante hors ligne.
         postePilotage.demarrer()
+        // Territoire de l'instance (19/12/2026) : le dernier connu tout de suite, puis le serveur.
+        Territoire.charger(this)
+        // Relu à chaque changement de compte : sur le central, c'est la structure qui décide.
+        porteeBascule.launch {
+            session.compte.map { it?.id }.distinctUntilChanged().collect {
+                (api.territoire() as? fr.assistacrise.mobile.donnees.Reponse.Ok)?.let { Territoire.retenir(this@Application, it.valeur) }
+            }
+        }
     }
 
     /** Les noms sous lesquels on peut me mentionner : mon prénom, mon nom complet, le nom (long et

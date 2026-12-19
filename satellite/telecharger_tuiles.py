@@ -71,7 +71,7 @@ def bbox_zone(code_departement, inclure_limitrophes=True, departements=None):
     strict nécessaire, en échange d'une logique beaucoup plus simple)."""
     departements = departements or _charger_departements()
     if code_departement not in departements:
-        raise ValueError(f"Département inconnu (métropole uniquement) : {code_departement!r}")
+        raise ValueError(f"Département ou territoire inconnu : {code_departement!r}")
     codes = [code_departement]
     if inclure_limitrophes:
         codes += departements[code_departement]["limitrophes"]

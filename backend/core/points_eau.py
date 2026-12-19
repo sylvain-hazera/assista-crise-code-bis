@@ -135,9 +135,17 @@ RAYON_ADRESSE_M = 250
 
 
 def lambert93(location):
-    """(X, Y) en Lambert 93 (EPSG:2154), au mètre — le système des SDIS et des cartes IGN."""
-    projete = location.transform(2154, clone=True)
+    """(X, Y) en Lambert 93 (EPSG:2154), au mètre — le système des SDIS et des cartes IGN. En
+    Nouvelle-Calédonie (19/12/2026), le Lambert NC (EPSG:3163) : voir nom_projection()."""
+    from .territoires import epsg_metrique
+    projete = location.transform(epsg_metrique(location.x, location.y), clone=True)
     return round(projete.x), round(projete.y)
+
+
+def nom_projection(location):
+    """« Lambert 93 », ou « Lambert NC » en Nouvelle-Calédonie : le nom écrit à côté des X/Y."""
+    from .territoires import epsg_metrique, nom_de_projection
+    return nom_de_projection(epsg_metrique(location.x, location.y))
 
 
 def _adresse_proche(latitude, longitude, insee=""):
@@ -288,9 +296,8 @@ def _departement(insee):
     commune = Commune.objects.filter(code=insee).first() if insee else None
     if commune and commune.departement_code:
         return commune.departement_code
-    if insee.startswith("97"):
-        return insee[:3]
-    return insee[:2]
+    from .territoires import departement_de_commune
+    return departement_de_commune(insee) or ""
 
 
 def signalement_en_dict(s, request=None):
@@ -319,8 +326,9 @@ def _nom(user, request):
 # ── Remise au SDIS ───────────────────────────────────────────────────────────
 
 def _lambert(point):
+    from .territoires import epsg_metrique
     copie = point.clone()
-    copie.transform(2154)
+    copie.transform(epsg_metrique(point.x, point.y))
     return round(copie.x, 2), round(copie.y, 2)
 
 

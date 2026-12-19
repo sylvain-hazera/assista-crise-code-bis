@@ -57,6 +57,8 @@ import { titreDepot } from '../../../shared/utils/titre-depot.util';
 import {
   Beneficiaire, CATEGORIES_ANIMAUX, LIBELLES_BENEFICIAIRE, TypeClasse, beneficiaireParDefaut, beneficiairesAdmis, codeFamille,
 } from '../../../shared/utils/classement';
+import { MOTIF_TELEPHONE, completerIndicatif } from '../../../shared/utils/motif-telephone';
+import { exempleTelephone } from '../../../shared/utils/territoire';
 @Component({
   selector: 'app-request-help-form',
   standalone: true,
@@ -65,6 +67,8 @@ import {
   styleUrl: './request-help-form.component.scss'
 })
 export class RequestHelpFormComponent implements OnInit {
+  /** Exemple de numéro selon le territoire (19/12/2026). */
+  readonly exempleTelephone = exempleTelephone();
   currentUser: User | null = null;
   requestForm!: FormGroup;
   informationForm!: FormGroup;
@@ -309,7 +313,7 @@ export class RequestHelpFormComponent implements OnInit {
       lastName: [this.saisieStandard ? '' : this.currentUser?.last_name, Validators.required],
       firstName: [this.saisieStandard ? '' : this.currentUser?.first_name, Validators.required],
       email: [this.saisieStandard ? '' : this.currentUser?.email, this.saisieStandard ? [Validators.email] : [Validators.required, Validators.email]],
-      phoneNumber: [this.saisieStandard ? '' : this.currentUser?.phone_number, [Validators.required, Validators.pattern(/^\+?[\d\s.-]{10,20}$/)]]
+      phoneNumber: [this.saisieStandard ? '' : this.currentUser?.phone_number, [Validators.required, Validators.pattern(MOTIF_TELEPHONE)]]
     });
   }
 
@@ -376,7 +380,7 @@ export class RequestHelpFormComponent implements OnInit {
       formData.append('last_name_request', this.informationForm.get('lastName')?.value);
       formData.append('email_request', this.informationForm.get('email')?.value ?? '');
       marquerSaisieStandard(formData, this.saisieStandard);
-      formData.append('phone_request', this.informationForm.get('phoneNumber')?.value);
+      formData.append('phone_request', completerIndicatif(this.informationForm.get('phoneNumber')?.value, this.selectedAddress?.citycode));
 
       // Besoin Hébergement : la zone de recherche remplace `location`/`commune_code`.
       if (!logement) {

@@ -39,6 +39,7 @@ import {
 } from './frise-temps';
 import * as dessinFeux from './feux-carte';
 import { AnimationVent, GrilleVent, decoderChampVent } from './vent-anime';
+import { centreParDefaut, zoomParDefaut } from '../../../utils/territoire';
 
 interface LayerVisibility {
   crises: boolean;
@@ -166,8 +167,8 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
   @Input() offers: Offer[] = [];
   @Input() informations: any[] = [];
   // Center of France by default, will be updated to user location if available
-  @Input() center: [number, number] = [2.2137, 46.2276];
-  @Input() zoom: number = 5;
+  @Input() center: [number, number] = centreParDefaut();
+  @Input() zoom: number = zoomParDefaut();
   /** Carte météo (20/11/2026) : seulement les calques météo, la pluie observée, les orages et
    * les éclairs affichés d'entrée, et rien d'autre de chargé (ni crises, ni positions). */
   @Input() modeMeteo = false;

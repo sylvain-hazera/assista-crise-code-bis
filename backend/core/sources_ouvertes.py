@@ -244,6 +244,12 @@ def relever_source(code, forcer=False, maintenant=None):
 
     source = SOURCES[code]
     maintenant = maintenant or timezone.now()
+    # Une instance hors métropole (Nouvelle-Calédonie, 19/12/2026) ne relève pas les sources
+    # qui ne couvrent pas son territoire.
+    from .territoires import territoire_instance
+    couvertes = territoire_instance().sources
+    if couvertes is not None and code not in couvertes:
+        return "ignoré"
     trace, _ = ReleveSourceOuverte.objects.get_or_create(pk=code)
     if not forcer and trace.dernier_succes and maintenant - trace.dernier_succes < source.intervalle:
         return "ignoré"

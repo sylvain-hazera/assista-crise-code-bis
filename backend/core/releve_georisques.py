@@ -72,6 +72,10 @@ def relever_tout(commune_code: str, environment, forcer: bool = False, interroge
     """Le relevé complet de la commune, d'un seul geste. Rend le bilan de chaque partie."""
     from . import plans_prevention, zonages_officiels
 
+    from .territoires import TERRITOIRES, departement_de_commune
+    if departement_de_commune(commune_code) in TERRITOIRES:
+        # Géorisques ne couvre pas la Nouvelle-Calédonie (19/12/2026).
+        return {"relevees": [], "ignorees": list(RUBRIQUES), "erreurs": {}, "sans_objet": True}
     limite = timezone.now() - datetime.timedelta(days=FRAICHEUR_JOURS)
     deja = {r.rubrique: r for r in ReleveGeorisques.objects.filter(commune_code=commune_code, environment=environment)}
     bilan = {"relevees": [], "ignorees": [], "erreurs": {}}

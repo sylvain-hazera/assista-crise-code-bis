@@ -85,7 +85,8 @@ def departement_de(equipe):
     dep = ((getattr(institution, "departement_code", None) or "") if institution else "").strip()
     if not dep and institution is not None and getattr(institution, "commune_code", None):
         code = institution.commune_code.strip()
-        dep = code[:3] if code.startswith("97") else code[:2]
+        from .territoires import departement_de_commune
+        dep = departement_de_commune(code) or ""
     return re.sub(r"[^0-9a-z]", "", dep.lower()) or "fr"
 
 

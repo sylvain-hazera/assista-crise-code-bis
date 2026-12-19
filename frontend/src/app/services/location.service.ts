@@ -2,6 +2,15 @@ import { Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable, forkJoin, map, of } from 'rxjs';
 import type { Polygon, MultiPolygon } from 'geojson';
+import { departementsLocaux, territoireDe } from '../shared/utils/territoire';
+
+/** geo.api.gouv.fr ne donne pas le contour de la Nouvelle-Calédonie (19/12/2026) : son emprise. */
+function contourParEmprise(code: string): Polygon | undefined {
+  const t = territoireDe(code);
+  if (t.code !== code) { return undefined; }
+  const [o, s, e, n] = t.emprise;
+  return { type: 'Polygon', coordinates: [[[o, s], [e, s], [e, n], [o, n], [o, s]]] };
+}
 
 export interface Department {
   code: string;
@@ -52,6 +61,11 @@ export class LocationService {
           ...d,
           name: d.nom || d.name
         }))),
+        // geo.api.gouv.fr ne liste pas la Nouvelle-Calédonie parmi les départements, mais sert
+        // ses communes (par code, nom, code postal, contour) : on l'ajoute à la liste (19/12/2026).
+        map(deps => [...deps, ...departementsLocaux()
+          .filter(l => !deps.some(d => d.code === l.code))
+          .map(l => ({ code: l.code, name: l.nom }))]),
         map(deps => deps.sort((a, b) => a.name.localeCompare(b.name)))
       );
   }
@@ -167,6 +181,6 @@ export class LocationService {
   /** Contour officiel d'un département, même usage que getCommuneContour. */
   getDepartementContour(code: string): Observable<GeoContour> {
     return this.http.get<any>(`${this.API_GEO}/departements/${code}?fields=nom,code,contour`)
-      .pipe(map(d => ({ code: d.code, name: d.nom, contour: d.contour })));
+      .pipe(map(d => ({ code: d.code, name: d.nom, contour: d.contour ?? contourParEmprise(code) })));
   }
 }

@@ -241,7 +241,7 @@
                 </button>
               } @else {
                 <app-zone-map [initialZone]="null" [reperes]="zoneReperes"
-                              [center]="[selectedCrisis.longitude ?? 2.2137, selectedCrisis.latitude ?? 46.2276]"
+                              [center]="[selectedCrisis.longitude ?? centreDefaut[0], selectedCrisis.latitude ?? centreDefaut[1]]"
                               (zoneChange)="zoneAjoutWkt = $event"></app-zone-map>
                 <div class="inline-form">
                   <input type="text" maxlength="100" placeholder="Nom de la zone (ex. : quartier des Granges)"

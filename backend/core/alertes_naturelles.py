@@ -813,6 +813,29 @@ Phenomene = namedtuple(
 H = datetime.timedelta(hours=1)
 
 
+def _alertes_territoire(nature):
+    """Détecteur des phénomènes CYCLONE et TSUNAMI (19/12/2026) : les alertes déclarées par la
+    sécurité civile du territoire (core/alertes_territoire.py) qui touchent le périmètre. La
+    phase est dans la clé : chaque nouvelle phase est un nouvel événement."""
+    def detecter(perimetre, regle, maintenant, contexte):
+        from . import alertes_territoire
+
+        evenements = []
+        codes = perimetre.codes
+        for alerte in alertes_territoire.en_cours(environment=regle.environment).filter(
+                nature=nature, territoire__in=perimetre.departements):
+            if alerte.communes and not codes & set(alerte.communes):
+                continue
+            evenements.append(Evenement(
+                cle=f"territoire-{alerte.pk}-{alerte.niveau}",
+                valeur=alertes_territoire.rang(alerte.nature, alerte.niveau),
+                titre=alertes_territoire.titre_de(alerte), detail=alertes_territoire.texte_de(alerte),
+                nature="observe", observe_le=alerte.modifiee_le,
+                cause=f"déclarée par {alerte.declaree_par.nom}" if alerte.declaree_par_id else "déclarée"))
+        return evenements
+    return detecter
+
+
 def _p(code, libelle, famille, source, unite, alerte, exceptionnel, minimum, maximum, detecter, pas=1, radio=True,
        memoire_h=24, reglages=None, type_crise="AUTRE", rapide=False, echelle=None):
     return Phenomene(code, libelle, famille, source, unite, alerte, exceptionnel, minimum, maximum, pas, radio,
@@ -863,10 +886,39 @@ CATALOGUE = [
     _p("QUALITE_AIR", "Qualité de l'air", "Air et radioactivité", "QUALITE_AIR", "indice sur 5", 4, 5, 3, 5, _qualite_air,
        echelle={3: "moyen", 4: "mauvais", 5: "très mauvais"}, reglages={"rayon_km": (30, 5, 100)}, memoire_h=20,
        type_crise="AUTRE"),
+    # Nouvelle-Calédonie (19/12/2026) : déclarées par la sécurité civile, pas relevées.
+    _p("CYCLONE", "Phase cyclonique (déclarée)", "Météo", "DECLARATION_TERRITOIRE", "phase", 1, 3, 1, 4,
+       _alertes_territoire("CYCLONE"), echelle={1: "pré-alerte", 2: "alerte 1", 3: "alerte 2", 4: "sauvegarde"},
+       type_crise="CATASTROPHE_NATURELLE", memoire_h=24 * 7),
+    _p("TSUNAMI", "Alerte tsunami (déclarée)", "Eau", "DECLARATION_TERRITOIRE", "niveau", 2, 4, 2, 4,
+       _alertes_territoire("TSUNAMI"), echelle={2: "vigilance", 4: "alerte, évacuation"},
+       type_crise="CATASTROPHE_NATURELLE", rapide=True, memoire_h=24),
     _p("RADIOACTIVITE", "Radioactivité ambiante", "Air et radioactivité", "RADIOACTIVITE", "× bruit de fond", 2, 10, 1.5, 100,
        _radioactivite, pas=0.5, reglages={"rayon_km": (50, 10, 200)}, type_crise="AUTRE", memoire_h=24),
 ]
 PAR_CODE = {p.code: p for p in CATALOGUE}
+
+#: Phénomènes déclarés par une autorité de territoire, sans objet ailleurs (19/12/2026).
+PHENOMENES_DECLARES = {"CYCLONE", "TSUNAMI"}
+#: Les phénomènes dont une source couvre le territoire (19/12/2026). La métropole et les
+#: départements d'outre-mer ont tout le catalogue, sauf les phénomènes déclarés.
+PHENOMENES_PAR_TERRITOIRE = {
+    "988": {"SEISME", "ORAGES", "PLUIE", "FOYERS", "QUALITE_AIR", "SURCOTE", "CYCLONE", "TSUNAMI"},
+    # Collectivités d'outre-mer (19/12/2026) : sources mondiales et alertes déclarées.
+    "987": {"SEISME", "FOYERS", "SURCOTE", "CYCLONE", "TSUNAMI"},
+    "986": {"SEISME", "FOYERS", "SURCOTE", "CYCLONE", "TSUNAMI"},
+    "977": {"SEISME", "VIGILANCE_METEO", "FOYERS", "SURCOTE", "CYCLONE", "TSUNAMI"},
+    "978": {"SEISME", "VIGILANCE_METEO", "FOYERS", "SURCOTE", "CYCLONE", "TSUNAMI"},
+    "975": {"SEISME", "VIGILANCE_METEO", "FOYERS", "SURCOTE", "TSUNAMI"},
+}
+
+
+def catalogue_de(institution):
+    """Les phénomènes proposés à une structure, selon son territoire."""
+    dep = departement_de(institution) if institution is not None else None
+    if dep in PHENOMENES_PAR_TERRITOIRE:
+        return [p for p in CATALOGUE if p.code in PHENOMENES_PAR_TERRITOIRE[dep]]
+    return [p for p in CATALOGUE if p.code not in PHENOMENES_DECLARES]
 
 
 def valeurs_conseillees(phenomene):
@@ -907,8 +959,11 @@ def niveau_de(phenomene, regle, evenement):
     return niveau
 
 
-def de_nuit(maintenant):
-    heure = timezone.localtime(maintenant).hour
+def de_nuit(maintenant, departement=None):
+    """22 h – 7 h à l'heure locale de la structure (19/12/2026 : l'heure du serveur, en UTC,
+    tenait midi à Nouméa pour une heure de nuit)."""
+    from .meteo_france import fuseau_de
+    heure = maintenant.astimezone(fuseau_de(departement)).hour
     return heure >= NUIT_DEBUT or heure < NUIT_FIN
 
 
@@ -1204,7 +1259,7 @@ def evaluer(phenomenes=None, maintenant=None, contexte=None):
             niveau = niveau_de(phenomene, regle, evenement)
             if niveau is None or _deja_dit(regle, phenomene, evenement, niveau, maintenant):
                 continue
-            if niveau == ALERTE and regle.silence_nuit and de_nuit(maintenant):
+            if niveau == ALERTE and regle.silence_nuit and de_nuit(maintenant, departement_de(regle.institution)):
                 continue
             point = None
             if evenement.latitude is not None and evenement.longitude is not None:

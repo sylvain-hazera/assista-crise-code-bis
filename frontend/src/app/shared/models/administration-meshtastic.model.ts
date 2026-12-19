@@ -243,7 +243,7 @@ export const OPERATIONS_ADMIN_MESHTASTIC: {
   {
     type: 'DEFINIR_PUISSANCE', libelle: "Définir la puissance d'émission", ecriture: true,
     explication: "Le nœud redémarre tout seul après ce changement (le firmware l'impose). "
-      + '1 à 27 dBm : 27 dBm est le plafond de la bande 869,4-869,65 MHz.',
+      + "Le plafond dépend de la bande du territoire : 27 dBm en métropole (869,4-869,65 MHz).",
   },
   {
     type: 'REDEMARRER', libelle: 'Redémarrer le nœud', ecriture: true,

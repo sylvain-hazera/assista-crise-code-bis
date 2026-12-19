@@ -28,7 +28,10 @@ DEPARTEMENTS = {
     "90": "Territoire de Belfort", "91": "Essonne", "92": "Hauts-de-Seine",
     "93": "Seine-Saint-Denis", "94": "Val-de-Marne", "95": "Val-d'Oise",
     "971": "Guadeloupe", "972": "Martinique", "973": "Guyane", "974": "La Réunion",
-    "976": "Mayotte",
+    "976": "Mayotte", "988": "Nouvelle-Calédonie",
+    # Collectivités d'outre-mer (19/12/2026), comme la Nouvelle-Calédonie.
+    "975": "Saint-Pierre-et-Miquelon", "977": "Saint-Barthélemy", "978": "Saint-Martin",
+    "986": "Wallis-et-Futuna", "987": "Polynésie française",
 }
 
 REGIONS = {
@@ -38,6 +41,11 @@ REGIONS = {
     "44": "Grand Est", "52": "Pays de la Loire", "53": "Bretagne",
     "75": "Nouvelle-Aquitaine", "76": "Occitanie", "84": "Auvergne-Rhône-Alpes",
     "93": "Provence-Alpes-Côte d'Azur", "94": "Corse",
+    # Nouvelle-Calédonie (19/12/2026) : territoire et « région » ne font qu'un, comme pour les
+    # départements d'outre-mer ; le niveau intermédiaire est la province (Commune.epci_code).
+    "988": "Nouvelle-Calédonie",
+    "975": "Saint-Pierre-et-Miquelon", "977": "Saint-Barthélemy", "978": "Saint-Martin",
+    "986": "Wallis-et-Futuna", "987": "Polynésie française",
 }
 
 # Niveau de secteur consultable selon le type d'institution — voir _institution_secteur_or_400
@@ -56,6 +64,13 @@ SECTEUR_NIVEAU_PAR_TYPE_INSTITUTION = {
     "SOUS_PREF": "departement",
     "CG": "departement",
     "CR": "region",
+    # Nouvelle-Calédonie (19/12/2026) : la sécurité civile (DSCGR, gouvernement de la
+    # Nouvelle-Calédonie) et le haut-commissariat voient tout le territoire ; une province voit
+    # ses communes, portées par le niveau intermédiaire (epci_code = « NC-PS », « NC-PN »,
+    # « NC-PIL »).
+    "DSCGR": "departement",
+    "HAUT_COMMISSARIAT": "departement",
+    "PROVINCE": "epci",
 }
 
 SECTEUR_NIVEAU_LABEL = {

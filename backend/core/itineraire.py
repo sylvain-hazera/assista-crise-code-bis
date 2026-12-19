@@ -203,7 +203,8 @@ def _cercle(latitude, longitude, rayon_m, cotes=12):
 def _anneaux(geometrie, tampon_m, simplification_m):
     """Les contours extérieurs ([[lon, lat], …]) d'une géométrie élargie de `tampon_m` mètres."""
     g = geometrie.clone()
-    g.transform(2154)                                     # Lambert 93 : des mètres
+    from .territoires import epsg_de_geometrie
+    g.transform(epsg_de_geometrie(geometrie))             # Lambert 93 (ou Lambert NC) : des mètres
     zone = g.buffer(tampon_m).simplify(simplification_m, preserve_topology=True)
     zone.transform(4326)
     polygones = [zone] if zone.geom_type == "Polygon" else list(zone) if zone.geom_type == "MultiPolygon" else []

@@ -40,6 +40,11 @@ class Command(BaseCommand):
         return [d["code"] for d in data]
 
     def _import_departement(self, dep_code):
+        from core.territoires import COMMUNES_PAR_TERRITOIRE, charger_referentiel
+        if dep_code in COMMUNES_PAR_TERRITOIRE:  # Nouvelle-Calédonie : pas dans geo.api.gouv.fr
+            n = charger_referentiel(dep_code)
+            self.stdout.write(f"  {dep_code}: {n} communes (référentiel local)")
+            return n
         url = (
             f"{GEO_API}/departements/{urllib.parse.quote(dep_code)}/communes"
             "?fields=nom,code,population,codeDepartement,codeEpci,codeRegion,centre&format=json"

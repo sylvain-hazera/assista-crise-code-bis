@@ -95,14 +95,14 @@ class TestCommande:
                      institution="Reserve Resilience Commande Test", compter=True,
                      stdout=sortie)
         assert "Nom rapproché sans accents" in sortie.getvalue()
-        assert "équipes créées       : 125" in sortie.getvalue()
+        assert "équipes créées       : 134" in sortie.getvalue()
 
     def test_la_casse_et_les_espaces_sont_rattrapes_aussi(self, institution):
         sortie = StringIO()
         call_command('creer_arborescence_coordination',
                      institution="  reserve   resilience commande TEST ", compter=True,
                      stdout=sortie)
-        assert "équipes créées       : 125" in sortie.getvalue()
+        assert "équipes créées       : 134" in sortie.getvalue()
 
     def test_un_nom_exact_ne_declenche_aucun_rapprochement(self, institution):
         """Le cas courant ne doit rien afficher d'inhabituel, ni parcourir les institutions."""
@@ -110,7 +110,7 @@ class TestCommande:
         assert "Nom rapproché" not in sortie
 
     def test_une_ambiguite_est_une_erreur_et_non_un_choix(self, institution):
-        """Écrire 125 équipes dans la mauvaise institution ne se défait pas d'un geste : mieux
+        """Écrire 127 équipes dans la mauvaise institution ne se défait pas d'un geste : mieux
         vaut refuser et demander le nom exact."""
         itype = InstitutionType.objects.get(code='AASC_CMD')
         Institution.objects.create(nom="RESERVE RESILIENCE COMMANDE TEST", type=itype)
@@ -140,11 +140,11 @@ class TestCommande:
         assert "rien n'a été écrit" in sortie
 
     def test_l_arborescence_complete_est_creee(self, institution):
-        """125 équipes : 1 national + 10 zones + 18 régions + 96 départements. Le total est
+        """134 équipes : 1 national + 13 zones (Nouvelle-Calédonie, Polynésie, Saint-Pierre-et-Miquelon comprises, 19/12/2026) + 24 régions et collectivités d'outre-mer + 96 départements. Le total est
         vérifié ici parce que c'est lui qu'on annonce, et qu'une ligne perdue dans la table de
         référence le changerait sans rien casser d'autre."""
         lancer()
-        assert Team.objects.count() == 125
+        assert Team.objects.count() == 134
         national = Team.objects.get(echelon=EchelonEquipe.NATIONAL)
         assert national.name == "Coordination Nationale"
         assert national.equipe_parente is None

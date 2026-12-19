@@ -253,7 +253,7 @@
           id="phone" 
           formControlName="phone"
           class="form-input"
-          placeholder="06 12 34 56 78"
+          [placeholder]="exempleTelephone"
           [class.invalid]="isFieldInvalid('phone')">
         <div class="error-message" *ngIf="isFieldInvalid('phone')">
           {{ getFieldError('phone') }}

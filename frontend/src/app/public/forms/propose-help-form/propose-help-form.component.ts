@@ -86,6 +86,8 @@ import { titreDepot } from '../../../shared/utils/titre-depot.util';
 import {
   Beneficiaire, CATEGORIES_ANIMAUX, LIBELLES_BENEFICIAIRE, TypeClasse, beneficiaireParDefaut, beneficiairesAdmis, codeFamille,
 } from '../../../shared/utils/classement';
+import { MOTIF_TELEPHONE, completerIndicatif } from '../../../shared/utils/motif-telephone';
+import { exempleTelephone } from '../../../shared/utils/territoire';
 
 /** Le type de transport dit déjà pour qui : personnes, matériel (biens) ou animaux. */
 const BENEFICIAIRE_DU_TRANSPORT: Record<string, Beneficiaire> = { PERSONNES: 'PERSONNES', MATERIEL: 'BIENS', ANIMAUX: 'ANIMAUX' };
@@ -97,6 +99,8 @@ const BENEFICIAIRE_DU_TRANSPORT: Record<string, Beneficiaire> = { PERSONNES: 'PE
   styleUrl: './propose-help-form.component.scss'
 })
 export class ProposeHelpFormComponent implements OnInit {
+  /** Exemple de numéro selon le territoire (19/12/2026). */
+  readonly exempleTelephone = exempleTelephone();
   currentUser : User | null = null;
   requestForm!: FormGroup;
   informationForm!: FormGroup;
@@ -492,7 +496,7 @@ export class ProposeHelpFormComponent implements OnInit {
       lastName: [this.saisieStandard ? '' : this.currentUser?.last_name, Validators.required],
       firstName: [this.saisieStandard ? '' : this.currentUser?.first_name, Validators.required],
       email: [this.saisieStandard ? '' : this.currentUser?.email, this.saisieStandard ? [Validators.email] : [Validators.required, Validators.email]],
-      phoneNumber: [this.saisieStandard ? '' : this.currentUser?.phone_number, [Validators.required, Validators.pattern(/^\+?[\d\s.-]{10,20}$/)]],
+      phoneNumber: [this.saisieStandard ? '' : this.currentUser?.phone_number, [Validators.required, Validators.pattern(MOTIF_TELEPHONE)]],
       organisationNom: [''],
       // Qualifications déclarées une fois pour la personne, reportées sur chaque offre où elle est
       // présente (voir onSubmit).
@@ -567,7 +571,7 @@ export class ProposeHelpFormComponent implements OnInit {
       formData.append('last_name_offer', this.informationForm.get('lastName')?.value);
       formData.append('email_offer', this.informationForm.get('email')?.value ?? '');
       marquerSaisieStandard(formData, this.saisieStandard);
-      formData.append('phone_offer', this.informationForm.get('phoneNumber')?.value);
+      formData.append('phone_offer', completerIndicatif(this.informationForm.get('phoneNumber')?.value, this.selectedAddress?.citycode));
 
       const typeId = this.typesOffreMap.get(v.type);
       if (typeId) formData.append('offer_type', typeId);
@@ -676,7 +680,7 @@ export class ProposeHelpFormComponent implements OnInit {
       formData.append('last_name_offer', this.informationForm.get('lastName')?.value);
       formData.append('email_offer', this.informationForm.get('email')?.value ?? '');
       marquerSaisieStandard(formData, this.saisieStandard);
-      formData.append('phone_offer', this.informationForm.get('phoneNumber')?.value);
+      formData.append('phone_offer', completerIndicatif(this.informationForm.get('phoneNumber')?.value, this.selectedAddress?.citycode));
 
       const typeId = this.typesOffreMap.get(TYPE_MATERIEL);
       if (typeId) formData.append('offer_type', typeId);

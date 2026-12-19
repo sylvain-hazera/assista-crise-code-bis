@@ -4,6 +4,7 @@ import maplibregl from 'maplibre-gl';
 
 import { styleCarte } from '../../../utils/carte-style';
 import * as dessin from '../../../utils/alerte-carte';
+import { centreParDefaut, zoomParDefaut } from '../../../utils/territoire';
 
 /**
  * La mini carte d'une alerte automatique (18/12/2026) : le phénomène tel qu'il était à l'heure
@@ -56,7 +57,8 @@ export class CarteAlerteComponent implements AfterViewInit, OnChanges, OnDestroy
   ngAfterViewInit(): void {
     try {
       this.map = new maplibregl.Map({ container: this.conteneur.nativeElement, style: styleCarte(),
-                                      center: [this.longitude ?? 2.2137, this.latitude ?? 46.2276], zoom: this.latitude != null ? 9 : 5,
+                                      center: this.latitude != null && this.longitude != null ? [this.longitude, this.latitude] : centreParDefaut(),
+                                      zoom: this.latitude != null ? 9 : zoomParDefaut(),
                                       attributionControl: { compact: true } });
     } catch {
       this.indisponible = true;

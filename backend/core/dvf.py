@@ -27,9 +27,8 @@ SOURCE = "DVF (DGFiP / Etalab)"
 
 
 def _departement(code_commune: str) -> str:
-    if code_commune.startswith("97"):
-        return code_commune[:3]
-    return code_commune[:2]
+    from .territoires import departement_de_commune
+    return departement_de_commune(code_commune) or ""
 
 
 def _telecharger(code_commune: str, annee: int):

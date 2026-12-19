@@ -23276,7 +23276,11 @@ def _provision_designee(canal):
 #: jours (canal jamais installé, avant l'émission brute) ne part pas d'un coup sur l'air.
 FRAICHEUR_EMISSION_BRUTE = datetime.timedelta(minutes=30)
 #: Région des paquets construits ici : celle que le proxy impose à la radio (PROXY_REGION_IMPOSEE).
-REGION_EMISSION_MESHCORE = os.environ.get("MESHCORE_REGION_EMISSION", "fr").strip().lstrip("#").lower()
+# Région par défaut de l'émission : celle du territoire de l'instance (« nc » en
+# Nouvelle-Calédonie, 19/12/2026), sauf MESHCORE_REGION_EMISSION.
+from .territoires import territoire_instance as _territoire_instance  # noqa: E402
+REGION_EMISSION_MESHCORE = (os.environ.get("MESHCORE_REGION_EMISSION") or _territoire_instance().region_meshcore
+                            ).strip().lstrip("#").lower()
 
 
 def _emetteur_brut(canal, compagnons):

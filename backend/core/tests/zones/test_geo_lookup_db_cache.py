@@ -131,8 +131,11 @@ class TestReverseGeocodePoint:
         mock_fetch.return_value = {"type": "FeatureCollection", "features": []}
         point = Point(5.7, 45.2, srid=4326)
         assert commune_from_point(point) is None
+        # Deux appels la première fois (19/12/2026) : l'adresse la plus proche, puis, faute
+        # d'adresse, la commune dont le contour contient le point. Aucun à la seconde lecture.
+        assert mock_fetch.call_count == 2
         assert commune_from_point(point) is None
-        assert mock_fetch.call_count == 1
+        assert mock_fetch.call_count == 2
 
     @patch("core.geo_lookup._fetch_json")
     def test_distinct_points_share_commune_row(self, mock_fetch):

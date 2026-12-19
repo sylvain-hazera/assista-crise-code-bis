@@ -241,6 +241,15 @@ REGIONS_RADIOAMATEUR = {'ITU1_2M', 'ITU2_2M', 'ITU3_2M'}
 # l'ANFR s'applique à l'outre-mer « sous réserve de dispositions particulières », regroupées dans
 # son chapitre 7. Aucune condition propre à La Réunion pour 863-870 MHz n'a été trouvée dans cette
 # recherche — ce qui ne veut pas dire qu'il n'y en a pas : cela veut dire qu'il faut la vérifier.
+#: 19/12/2026 : la Nouvelle-Calédonie a sa propre réglementation des fréquences (gouvernement de
+#: la Nouvelle-Calédonie, OPT-NC) ; la bande 915-928 MHz y est probable mais NON confirmée.
+AVERTISSEMENT_NOUVELLE_CALEDONIE = (
+    "Nouvelle-Calédonie : la bande 915-928 MHz (région ANZ) est celle du Pacifique, mais son "
+    "usage et la puissance permise sont à confirmer auprès du gouvernement de la "
+    "Nouvelle-Calédonie avant toute émission. La responsabilité est celle de l'exploitant de la "
+    "station, pas celle de l'outil."
+)
+
 AVERTISSEMENT_FRANCE = (
     "Réglementation française : la bande et la puissance autorisées ne sont PAS les mêmes partout. "
     "Le TNRBF de l'ANFR s'applique en outre-mer « sous réserve de dispositions particulières » "
@@ -280,6 +289,8 @@ def _avertissement_region(code):
         )
     if code in ('EU_868', 'EU_433'):
         morceaux.append(AVERTISSEMENT_FRANCE)
+    elif code == 'ANZ':
+        morceaux.append(AVERTISSEMENT_NOUVELLE_CALEDONIE)
     else:
         morceaux.append(
             "Région hors France : à n'employer que si le nœud est réellement exploité dans ce "

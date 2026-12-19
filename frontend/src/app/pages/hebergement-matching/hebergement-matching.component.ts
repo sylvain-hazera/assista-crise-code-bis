@@ -35,6 +35,7 @@ export const DUREE_HEBERGEMENT_LABELS: Record<string, string> = {
 const CHAMPS_TOLERANCE: (keyof Offer & keyof Request)[] = ['nombre_pieces', 'nombre_chambres', 'capacite_adultes', 'capacite_enfants'];
 
 import { TelephonePipe } from '../../shared/pipes/telephone.pipe';
+import { centreParDefaut } from '../../shared/utils/territoire';
 
 @Component({
   selector: 'app-hebergement-matching',
@@ -191,8 +192,8 @@ export class HebergementMatchingComponent implements OnInit {
   }
 
   pointsInteret: MinimapPointInteret[] = [];
-  centerLatitude = 46.2276;
-  centerLongitude = 2.2137;
+  centerLatitude = centreParDefaut()[1];
+  centerLongitude = centreParDefaut()[0];
 
   private teamId = '';
 

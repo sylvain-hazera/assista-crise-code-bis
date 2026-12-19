@@ -101,6 +101,9 @@ internal const val STYLE = """{"version":8,"sources":{"ign":{"type":"raster","ti
 
 internal val FRANCE = LatLng(46.6, 2.4)
 
+/** Centre par défaut : celui du territoire de l'instance (19/12/2026), la France sinon. */
+internal val CENTRE_PAR_DEFAUT: LatLng get() = fr.assistacrise.mobile.Territoire.centre
+
 /** Une couche que l'on peut masquer : ses calques MapLibre, et sa couleur pour la légende. */
 internal class CoucheCarte(val cle: String, val libelle: String, val couleur: Long, val calques: List<String>,
                            /** Couche météo : masquée tant qu'on ne la coche pas, lue seulement avec Internet. */
@@ -210,9 +213,11 @@ fun EcranCarte(modele: ModeleApplication) {
         vue.getMapAsync { m ->
             m.uiSettings.isRotateGesturesEnabled = false
             m.uiSettings.isTiltGesturesEnabled = false
-            m.cameraPosition = CameraPosition.Builder().target(FRANCE).zoom(4.5).build()
-            // Le style est un fichier de l'application : le même sert aux cartes embarquées.
-            m.setStyle(Style.Builder().fromUri(fr.assistacrise.mobile.CartesHorsLigne.STYLE)) { style ->
+            m.cameraPosition = CameraPosition.Builder().target(CENTRE_PAR_DEFAUT)
+                .zoom(fr.assistacrise.mobile.Territoire.zoom).build()
+            // Le style est un fichier de l'application : le même sert aux cartes embarquées. Hors
+            // métropole, le fond OpenStreetMap (le Plan IGN ne couvre pas la Nouvelle-Calédonie).
+            m.setStyle(Style.Builder().fromUri(fr.assistacrise.mobile.Territoire.styleCarte)) { style ->
                 style.addSource(GeoJsonSource("zones"))
                 style.addSource(GeoJsonSource("pei"))
                 style.addSource(GeoJsonSource("points"))

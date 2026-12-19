@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import maplibregl from 'maplibre-gl';
 
 import { styleCarte } from '../../../utils/carte-style';
+import { centreParDefaut, zoomParDefaut } from '../../../utils/territoire';
 
 /** Une couche à montrer : un nom, une couleur, et son contenu GeoJSON. */
 export interface CoucheAffichee {
@@ -42,7 +43,7 @@ export class ApercuGeojsonComponent implements AfterViewInit, OnChanges, OnDestr
 
   ngAfterViewInit(): void {
     try {
-      this.carte = new maplibregl.Map({ container: this.conteneur.nativeElement, style: styleCarte(), center: [2.2137, 46.2276], zoom: 5 });
+      this.carte = new maplibregl.Map({ container: this.conteneur.nativeElement, style: styleCarte(), center: centreParDefaut(), zoom: zoomParDefaut() });
     } catch {
       this.indisponible = true;    // pas de WebGL : on le dit, on ne casse pas la page
       this.detection.detectChanges();

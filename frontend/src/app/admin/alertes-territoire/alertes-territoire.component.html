@@ -1,0 +1,102 @@
+<div class="page">
+  <header>
+    <h1>Alertes du territoire</h1>
+    <p class="intro">Phases cycloniques et alertes tsunami déclarées par la sécurité civile du territoire.
+      Chaque déclaration et chaque changement de phase préviennent les structures concernées.</p>
+  </header>
+
+  @if (erreur) { <p class="alerte erreur" role="alert">{{ erreur }}</p> }
+  @if (message) { <p class="alerte info" role="status">{{ message }}</p> }
+
+  @if (chargement && !donnees) {
+    <p class="vide">Chargement…</p>
+  } @else if (donnees) {
+    <section aria-labelledby="titre-en-cours">
+      <h2 id="titre-en-cours">En cours</h2>
+      @if (!donnees.en_cours.length) {
+        <p class="vide">Aucune alerte en cours sur le territoire.</p>
+      }
+      @for (a of donnees.en_cours; track a.id) {
+        <article class="bandeau {{ classe(a) }}" [attr.data-alerte]="a.id">
+          <div class="tete">
+            <strong class="libelle">{{ a.libelle }}{{ a.nom ? ' — ' + a.nom : '' }}</strong>
+            <span class="portee">{{ portee(a) }}</span>
+          </div>
+          @if (a.message) { <p class="message">{{ a.message }}</p> }
+          @if (a.consigne) { <p class="consigne">{{ a.consigne }}</p> }
+          <p class="depuis">Depuis le {{ a.modifiee_le | date:'dd/MM à HH:mm' }}, déclarée par {{ a.declaree_par }}</p>
+          @if (donnees.peut_declarer) {
+            <div class="actions">
+              @if (phaseSuivante(a); as suivante) {
+                <button type="button" class="btn" (click)="passerA(a, suivante.code)" [disabled]="envoi">
+                  Passer en {{ suivante.libelle }}
+                </button>
+              }
+              <button type="button" class="btn secondaire lever" (click)="passerA(a, 'LEVEE')" [disabled]="envoi">Lever</button>
+            </div>
+          }
+          @if (a.historique.length) {
+            <details>
+              <summary>Historique</summary>
+              <ol class="historique">
+                @for (h of a.historique; track $index) {
+                  <li><time>{{ h.le | date:'dd/MM HH:mm' }}</time> {{ h.niveau }} — {{ h.par }}{{ h.message ? ' : ' + h.message : '' }}</li>
+                }
+              </ol>
+            </details>
+          }
+        </article>
+      }
+    </section>
+
+    @if (donnees.peut_declarer) {
+      <section aria-labelledby="titre-declarer" class="declarer">
+        <h2 id="titre-declarer">Déclarer une alerte</h2>
+        <form (ngSubmit)="declarer()">
+          <div class="ligne">
+            <label>Nature
+              <select name="nature" [(ngModel)]="saisie.nature" (ngModelChange)="changerNature()">
+                @for (n of natures; track n.code) { <option [value]="n.code">{{ n.libelle }}</option> }
+              </select>
+            </label>
+            <label>Phase
+              <select name="niveau" [(ngModel)]="saisie.niveau">
+                @for (n of niveaux(saisie.nature); track n.code) { <option [value]="n.code">{{ n.libelle }}</option> }
+              </select>
+            </label>
+            @if (saisie.nature === 'CYCLONE') {
+              <label>Nom du cyclone
+                <input name="nom" type="text" [(ngModel)]="saisie.nom" maxlength="60">
+              </label>
+            }
+          </div>
+          <fieldset class="communes">
+            <legend>Communes concernées <small>(aucune cochée : tout le territoire)</small></legend>
+            @for (c of communes; track c.code) {
+              <label class="commune">
+                <input type="checkbox" [checked]="communesCochees.has(c.code)" (change)="basculerCommune(c.code)">
+                {{ c.nom }}
+              </label>
+            }
+          </fieldset>
+          <label class="bloc">Message
+            <textarea name="message" rows="3" [(ngModel)]="saisie.message" maxlength="500"></textarea>
+          </label>
+          <button type="submit" class="btn" [disabled]="envoi || !saisie.niveau">Déclarer</button>
+        </form>
+      </section>
+    }
+
+    @if (donnees.levees.length) {
+      <section aria-labelledby="titre-levees">
+        <h2 id="titre-levees">Levées récemment</h2>
+        <ul class="levees">
+          @for (a of donnees.levees; track a.id) {
+            <li>{{ a.nature === 'CYCLONE' ? 'Cyclone' : 'Tsunami' }}{{ a.nom ? ' ' + a.nom : '' }} —
+              levée le {{ a.levee_le | date:'dd/MM à HH:mm' }} ({{ portee(a) }})</li>
+          }
+        </ul>
+      </section>
+    }
+  }
+</div>

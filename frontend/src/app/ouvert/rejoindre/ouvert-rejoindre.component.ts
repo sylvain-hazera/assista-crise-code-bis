@@ -2,6 +2,7 @@ import { Component } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
 import { BandeauOuvertComponent } from '../bandeau-ouvert.component';
+import { estMetropole, territoireActif } from '../../shared/utils/territoire';
 
 /**
  * `/ouvert/rejoindre` (28/11/2026) : de quoi rejoindre le réseau radio du territoire. Rien que
@@ -15,4 +16,9 @@ import { BandeauOuvertComponent } from '../bandeau-ouvert.component';
   templateUrl: './ouvert-rejoindre.component.html',
   styleUrl: './ouvert-rejoindre.component.scss',
 })
-export class OuvertRejoindreComponent {}
+export class OuvertRejoindreComponent {
+  /** Hors métropole (19/12/2026), les réglages du territoire, donnés « à confirmer » tant que
+   * la bande n'est pas validée sur place. */
+  readonly metropole = estMetropole();
+  readonly territoire = territoireActif();
+}

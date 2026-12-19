@@ -1,0 +1,33 @@
+.page { display: flex; flex-direction: column; gap: 1.25rem; padding: 1rem 1.5rem; max-width: 960px; }
+h1 { margin: 0 0 .25rem; }
+.intro, .vide { color: var(--text-secondary, #555); margin: 0; }
+section { display: flex; flex-direction: column; gap: .75rem; }
+h2 { margin: 0; font-size: 1.1rem; }
+.alerte { padding: .5rem .75rem; border-radius: 6px; margin: 0;
+  &.erreur { background: #fdecea; color: #8a1c12; }
+  &.info { background: #e8f4ec; color: #1f5130; } }
+.bandeau { border-left: 6px solid; border-radius: 6px; padding: .75rem 1rem; display: flex; flex-direction: column; gap: .4rem;
+  background: var(--surface, #fff); box-shadow: 0 1px 2px rgba(0,0,0,.08);
+  p { margin: 0; } }
+.tete { display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+.libelle { font-size: 1.05rem; }
+.portee, .depuis { color: var(--text-secondary, #555); font-size: .9rem; }
+.consigne { font-weight: 600; }
+.niveau-1 { border-color: #e6c200; background: #fffbe0; }
+.niveau-2 { border-color: #e07b00; background: #fff1e0; }
+.niveau-3 { border-color: #c62828; background: #fdeaea; }
+.niveau-4 { border-color: #6a1b9a; background: #f4e8fa; }
+.niveau-sauvegarde { border-color: #2e7d32; background: #edf6ee; }
+.actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+.btn { padding: .4rem .9rem; border-radius: 6px; border: 1px solid #1d4f91; background: #1d4f91; color: #fff; cursor: pointer;
+  &.secondaire { background: transparent; color: #1d4f91; }
+  &:disabled { opacity: .5; cursor: default; }
+  &:focus-visible { outline: 2px solid #1d4f91; outline-offset: 2px; } }
+.historique { margin: .25rem 0 0; padding-left: 1.25rem; font-size: .9rem; }
+.declarer form { display: flex; flex-direction: column; gap: .75rem; }
+.ligne { display: flex; gap: 1rem; flex-wrap: wrap; label { display: flex; flex-direction: column; gap: .25rem; } }
+.communes { border: 1px solid #d0d5dd; border-radius: 6px; padding: .5rem .75rem;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: .25rem .75rem; }
+.commune { display: flex; gap: .35rem; align-items: center; font-size: .9rem; }
+.bloc { display: flex; flex-direction: column; gap: .25rem; textarea { width: 100%; } }
+.levees { margin: 0; padding-left: 1.25rem; }

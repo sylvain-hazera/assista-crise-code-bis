@@ -277,10 +277,12 @@ class CrisesPilotage(private val app: Application) {
         return ok
     }
 
-    /** Le département pour nommer un canal : celui d'un canal « #ac-XX-… » de la radio, sinon « fr ». */
+    /** Le département pour nommer un canal : celui d'un canal « #ac-XX-… » de la radio, sinon
+     * celui du territoire hors métropole (« 988 », 19/12/2026), sinon « fr ». */
     private fun departement(): String {
-        val p = piloteMeshCore()?.second ?: return "fr"
-        return p.canaux.firstNotNullOfOrNull { Regex("^#ac-([0-9a-z]{2,3})-").find(it.nom.lowercase())?.groupValues?.get(1) } ?: "fr"
+        val defaut = if (Territoire.estMetropole) "fr" else Territoire.code.lowercase()
+        val p = piloteMeshCore()?.second ?: return defaut
+        return p.canaux.firstNotNullOfOrNull { Regex("^#ac-([0-9a-z]{2,3})-").find(it.nom.lowercase())?.groupValues?.get(1) } ?: defaut
     }
 
     /**

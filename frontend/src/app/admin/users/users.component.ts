@@ -8,6 +8,7 @@ import { User, UserRole } from '../../shared/models/user.model';
 import { AuthService } from '../../auth/services/auth.service';
 import { UserAvatarComponent } from '../../shared/components/common/user-avatar/user-avatar.component';
 import { QuiAConsulteComponent } from '../../shared/components/qui-a-consulte/qui-a-consulte.component';
+import { MOTIF_TELEPHONE } from '../../shared/utils/motif-telephone';
 
 @Component({
   selector: 'app-users',
@@ -103,7 +104,7 @@ export class UsersComponent implements OnInit, OnDestroy {
       email: ['', [Validators.required, Validators.email]],
       first_name: ['', Validators.required],
       last_name: ['', Validators.required],
-      telephone_utilisateur: ['', [Validators.pattern('^[0-9+\\s-]{10,}$')]],
+      telephone_utilisateur: ['', [Validators.pattern(MOTIF_TELEPHONE)]],
       type: [UserRole.SIMPLE_USER, Validators.required],
       demo_role: [''],
       password: ['', [Validators.minLength(8)]],

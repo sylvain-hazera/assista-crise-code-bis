@@ -18,12 +18,13 @@
 
   <section class="etape">
     <h2><span class="rang">2</span> Le matériel</h2>
-    <p>Un nœud LoRa 868 MHz compatible avec le logiciel choisi, relié au téléphone en Bluetooth, avec son antenne
-      868 MHz. <strong>Ne jamais l'allumer sans antenne</strong> : l'émetteur peut y laisser la vie. Une batterie, et
+    <p>Un nœud LoRa {{ metropole ? '868 MHz' : 'de la bande du territoire' }} compatible avec le logiciel choisi,
+      relié au téléphone en Bluetooth, avec son antenne {{ metropole ? '868 MHz' : 'accordée sur cette bande' }}. <strong>Ne jamais l'allumer sans antenne</strong> : l'émetteur peut y laisser la vie. Une batterie, et
       pour un point fixe un petit panneau solaire, suffisent.</p>
   </section>
 
   <section class="etape">
+  @if (metropole) {
     <h2><span class="rang">3</span> Les réglages en métropole</h2>
     <table class="reglages">
       <tbody>
@@ -36,6 +37,18 @@
           exactement ceux du réseau local : demandez-les avant de régler, au moindre écart on ne s'entend plus.</td></tr>
       </tbody>
     </table>
+  } @else {
+    <h2><span class="rang">3</span> Les réglages en {{ territoire.nom }}</h2>
+    <table class="reglages">
+      <tbody>
+        <tr><th scope="row">Région</th><td>{{ territoire.region_meshtastic }} (à confirmer auprès des autorités du territoire)</td></tr>
+        <tr><th scope="row">Fréquence du réseau</th><td>{{ territoire.frequence_meshcore_mhz }} MHz (à confirmer avec le réseau local)</td></tr>
+        <tr><th scope="row">Puissance</th><td>{{ territoire.puissance_max_dbm }} dBm au plus, sous réserve de la réglementation locale</td></tr>
+        <tr><th scope="row">MeshCore</th><td>Les autres réglages (largeur de bande, facteur d'étalement) doivent être
+          exactement ceux du réseau local : demandez-les avant de régler, au moindre écart on ne s'entend plus.</td></tr>
+      </tbody>
+    </table>
+  }
     <p class="avertissement"><span class="material-icons" aria-hidden="true">gavel</span>
       La bande et la puissance autorisées ne sont pas les mêmes partout : en outre-mer (La Réunion, Mayotte, Antilles,
       Guyane), ce qui est permis en métropole ne l'est pas automatiquement. Référence : le chapitre 7 du tableau

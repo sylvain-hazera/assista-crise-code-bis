@@ -97,6 +97,11 @@ class InstitutionEmailValidator:
         if not commune_name:
             return None
 
+        from .territoires import commune_locale_par_nom
+        local = commune_locale_par_nom(commune_name)
+        if local:
+            return {"level": "commune", "code": local, "nom": commune_name}
+
         commune_data = InstitutionEmailValidator._fetch_json(
             f"https://geo.api.gouv.fr/communes?nom={urllib.parse.quote(commune_name)}&fields=code,nom"
         )
@@ -278,6 +283,11 @@ class InstitutionEmailValidator:
 
         if not commune_name:
             return ""
+
+        from .territoires import commune_locale_par_nom
+        local = commune_locale_par_nom(commune_name)
+        if local:
+            return local
 
         search_url = f"https://geo.api.gouv.fr/communes?nom={urllib.parse.quote(commune_name)}&fields=code,nom"
         data = InstitutionEmailValidator._fetch_json(search_url)
@@ -471,6 +481,12 @@ class InstitutionEmailValidator:
             # (constaté en préparant le POC SDIS 40 du 20/10).
             r"^sdis[a-z0-9]*(?:[.-]+[a-z0-9]+)*\.fr$",
             r"^.*\.sdis[a-z0-9]*(?:-+[a-z0-9]+)*\.fr$",
+            # Nouvelle-Calédonie (19/12/2026) : gouvernement (gouv.nc, DSCGR), provinces,
+            # communes (ville-noumea.nc, mairie-xxx.nc, commune-xxx.nc). Le haut-commissariat
+            # est en .gouv.fr, déjà couvert.
+            r"^(?:[a-z0-9]+(?:-[a-z0-9]+)*\.)*gouv\.nc$",
+            r"^(?:[a-z0-9]+(?:-[a-z0-9]+)*\.)*province-(?:sud|nord|iles)\.nc$",
+            r"^(?:[a-z0-9]+(?:-[a-z0-9]+)*\.)*(?:ville|mairie|commune)-[a-z0-9]+(?:-[a-z0-9]+)*\.nc$",
         ]
 
         for pattern in allowed_patterns:
@@ -554,6 +570,16 @@ class InstitutionEmailValidator:
         email_valid, email_message = InstitutionEmailValidator.validate_email_domain(email)
         if not email_valid:
             return False, email_message, {"email": email_message}
+
+        # Nouvelle-Calédonie (19/12/2026) : ni l'annuaire de service-public ni les données
+        # ouvertes nationales ne la couvrent, et les noms (« Ville de Nouméa », « Province
+        # Sud ») ne suivent pas les motifs de métropole. Le domaine institutionnel suffit.
+        from .territoires import departement_de_commune
+        from .territoires import TERRITOIRES
+        if (departement_de_commune(resolved_code or commune_code) in TERRITOIRES
+                or normalized_type in {"dscgr", "haut_commissariat", "province"}):
+            details["validation_mode"] = "territoire"
+            return True, "Validation institutionnelle valide", details
 
         selected_token = InstitutionEmailValidator.SPECIFIC_TYPE_DOMAIN_TOKENS.get(normalized_type)
         if selected_token:

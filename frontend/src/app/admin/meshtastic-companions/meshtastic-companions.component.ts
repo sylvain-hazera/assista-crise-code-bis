@@ -24,6 +24,7 @@ import { RouteMeshtastic, RoutageMeshtastic } from '../../shared/models/routage-
 import { RattachementNoeudRadio } from '../../shared/models/rattachement-noeud-radio.model';
 import { TableTriFiltre } from '../../shared/utils/table-tri-filtre';
 import { ThFiltreComponent, ThTriComponent } from '../../shared/components/common/table-tri/table-tri.components';
+import { estMetropole, territoireActif } from '../../shared/utils/territoire';
 
 /** Page de paramétrage Meshtastic : déclarer une identité de nœud logicielle (companion, sans
  * matériel — voir meshtastic-bridge/README.md), des canaux (PSK partagée), et associer les
@@ -67,7 +68,8 @@ export class MeshtasticCompanionsComponent implements OnInit, OnDestroy {
   nouveauBrokerPort = 1883;
   // "Traitement/msh/EU_868" et pas "msh/EU_868" pour Gaulix — vérifié en sniffant leur broker
   // en direct, contrairement à leur documentation publique (voir CompagnonMeshtastic.topic_racine).
-  nouveauTopicRacine = 'Traitement/msh/EU_868';
+  // Hors métropole (19/12/2026) : la racine standard de la région du territoire.
+  nouveauTopicRacine = estMetropole() ? 'Traitement/msh/EU_868' : `msh/${territoireActif().region_meshtastic}`;
   nouveauChiffrementSupporte = false;
   nouveauMqttUsername = '';
   nouveauMqttPassword = '';

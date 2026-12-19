@@ -33,6 +33,7 @@ const STATUT_LABELS: Record<string, string> = {
 };
 
 import { DepartRetourComponent } from '../../shared/components/common/depart-retour/depart-retour.component';
+import { centreParDefaut, zoomParDefaut } from '../../shared/utils/territoire';
 
 @Component({
   selector: 'app-mon-equipe',
@@ -151,13 +152,13 @@ export class MonEquipeComponent implements OnInit, AfterViewInit, OnDestroy {
 
     const center: [number, number] = allCoords.length
       ? allCoords[0]
-      : [2.2137, 46.2276];
+      : centreParDefaut();
 
     this.map = new maplibregl.Map({
       container: this.minimapContainer.nativeElement,
       style: styleCarte(),
       center,
-      zoom: allCoords.length ? 11 : 5,
+      zoom: allCoords.length ? 11 : zoomParDefaut(),
     });
     this.map.addControl(new maplibregl.NavigationControl(), 'top-right');
 

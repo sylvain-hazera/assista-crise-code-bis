@@ -444,6 +444,9 @@ def zones_georisques(commune_code: str, couche: str) -> dict:
 
     from .inondation import _bbox_commune
 
+    from .territoires import TERRITOIRES, departement_de_commune
+    if departement_de_commune(commune_code) in TERRITOIRES:
+        return {"polygone": None, "erreur": "Géorisques ne couvre pas ce territoire."}
     bbox = _bbox_commune(commune_code)
     if bbox is None:
         return {"polygone": None, "erreur": "Contour de la commune indisponible (geo.api.gouv.fr)."}

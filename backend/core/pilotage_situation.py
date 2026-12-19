@@ -37,7 +37,8 @@ def departements(crise):
         from .geo_lookup import commune_code_from_point
         commune = commune_code_from_point(crise.location)
         if commune:
-            codes = [commune[:3] if commune.startswith("97") else commune[:2]]
+            from .territoires import departement_de_commune
+            codes = [departement_de_commune(commune)]
     return codes
 
 

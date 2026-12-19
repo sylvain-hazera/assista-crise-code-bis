@@ -5,6 +5,7 @@ import maplibregl from 'maplibre-gl';
 
 import { styleCarte } from '../../../utils/carte-style';
 import { AccueilAnimaux, EtatLot, LotAnimaux } from '../../../../services/elevage.service';
+import { centreParDefaut, zoomParDefaut } from '../../../utils/territoire';
 
 /** Couleur d'un lot selon son état ; les lieux d'accueil sont bleus (validés) ou gris (proposés). */
 export const COULEURS_CARTE_ANIMAUX: Record<EtatLot | 'accueil' | 'accueil_propose', string> = {
@@ -70,7 +71,7 @@ export class CarteAnimauxComponent implements AfterViewInit, DoCheck, OnDestroy 
   ngAfterViewInit(): void {
     if (!this.hote) return;
     try {
-      this.map = new maplibregl.Map({ container: this.hote.nativeElement, style: styleCarte(), center: [2.5, 46.5], zoom: 5,
+      this.map = new maplibregl.Map({ container: this.hote.nativeElement, style: styleCarte(), center: centreParDefaut(), zoom: zoomParDefaut(),
                                       attributionControl: { compact: true } });
     } catch {
       this.disponible.set(false);

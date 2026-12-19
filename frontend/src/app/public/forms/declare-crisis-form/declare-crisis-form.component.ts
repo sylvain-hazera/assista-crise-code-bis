@@ -20,6 +20,7 @@ import { Besoin } from '../../../shared/models/besoin.model';
 import { UserRole } from '../../../shared/models/user.model';
 import { AddressResult } from '../../../shared/models/address-result.model';
 import { ValidationSummaryComponent } from '../../../shared/components/public/validation-summary/validation-summary.component';
+import { centreParDefaut } from '../../../shared/utils/territoire';
 
 type ResponsableMode = 'moi' | 'contact' | 'email';
 
@@ -124,7 +125,7 @@ export class DeclareCrisisFormComponent implements OnInit{
 
   // Centre de la minimap : champs mis à jour seulement quand selectedAddress change (un getter
   // recréerait le tableau et relancerait flyTo en boucle).
-  zoneMapCenter: [number, number] = [2.2137, 46.2276];
+  zoneMapCenter: [number, number] = centreParDefaut();
   zoneMapZoom = 6;
 
   onAddressSelected(addr: AddressResult | null): void {

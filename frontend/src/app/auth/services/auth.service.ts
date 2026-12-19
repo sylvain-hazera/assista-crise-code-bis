@@ -1,6 +1,7 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Router } from '@angular/router';
+import { definirTerritoireUtilisateur } from '../../shared/utils/territoire';
 import { BehaviorSubject, catchError, delay, map, Observable, of, tap, throwError } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { User, UserRole, UserPayload, Environment, EtatSecondFacteur } from '../../shared/models/user.model';
@@ -68,6 +69,7 @@ export class AuthService {
     localStorage.setItem('access_token', accessToken);
     localStorage.setItem('refresh_token', refreshToken);
     localStorage.setItem('current_user', JSON.stringify(user));
+    definirTerritoireUtilisateur(user?.institution_departement_code);
     // Relance le suivi de position permanent s'il avait été activé (sans redemander l'accord).
     this.suiviPosition.demarrerSiConsentement();
   }
@@ -96,6 +98,7 @@ export class AuthService {
     localStorage.removeItem('access_token');
     localStorage.removeItem('refresh_token');
     localStorage.removeItem('current_user');
+    definirTerritoireUtilisateur(null);
   }
 
   /** Traduit un refus du serveur. Retient le jeton d'activation s'il en vient un. */
@@ -298,7 +301,10 @@ export class AuthService {
   fetchMe(): Observable<User> {
     return this.http
       .get<User>(`${this.url}/me/`)
-      .pipe(tap(user => localStorage.setItem('current_user', JSON.stringify(user))));
+      .pipe(tap(user => {
+        localStorage.setItem('current_user', JSON.stringify(user));
+        definirTerritoireUtilisateur(user?.institution_departement_code);
+      }));
   }
 
   /** PATCH /api/me/ (FormData si photo). */
@@ -309,7 +315,10 @@ export class AuthService {
 
     return this.http
       .patch<User>(`${this.url}/me/`, body)
-      .pipe(tap(user => localStorage.setItem('current_user', JSON.stringify(user))));
+      .pipe(tap(user => {
+        localStorage.setItem('current_user', JSON.stringify(user));
+        definirTerritoireUtilisateur(user?.institution_departement_code);
+      }));
   }
 
   /** POST /api/change-password/ { old_password, new_password } */
@@ -358,6 +367,7 @@ export class AuthService {
     localStorage.removeItem('access_token');
     localStorage.removeItem('refresh_token');
     localStorage.removeItem('current_user');
+    definirTerritoireUtilisateur(null);
   }
 
   getCurrentUser(): User | null {

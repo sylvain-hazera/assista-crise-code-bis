@@ -705,7 +705,7 @@
                     id="phone" 
                     formControlName="phoneNumber"
                     class="form-input"
-                    placeholder="06 12 34 56 78"
+                    [placeholder]="exempleTelephone"
                     [class.invalid]="informationForm.get('phoneNumber')?.invalid && informationForm.get('phoneNumber')?.touched">
                     @if(informationForm.get('phoneNumber')?.invalid && informationForm.get('phoneNumber')?.touched) {
                         <div class="error-message">

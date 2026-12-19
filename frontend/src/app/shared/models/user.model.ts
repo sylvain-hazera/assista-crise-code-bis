@@ -25,6 +25,7 @@ export interface User {
   institution_nom?: string | null;      // Nom de l'institution active de l'utilisateur (lecture seule)
   institution_id?: string | null;       // UUID de l'institution active de l'utilisateur (lecture seule)
   institution_type_code?: string | null; // Code type (MAIRIE/EPCI/SDIS/...) de l'institution active — voir AuthService.isAutoriteLocaleCommunale
+  institution_departement_code?: string | null; // Département (ou territoire, « 988 ») de l'institution active (19/12/2026)
 
   needs_institution_setup?: boolean;    // Compte Autorité locale activé mais pas encore rattaché à une institution
   souhaite_rejoindre_reserve?: boolean; // Case cochée à l'inscription (voir register.component) — institutions marque blanche avec reserve_active

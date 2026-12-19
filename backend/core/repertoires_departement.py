@@ -32,6 +32,7 @@ import logging
 import urllib.request
 
 from django.core.cache import cache
+from .territoires import departement_de_commune
 
 logger = logging.getLogger(__name__)
 
@@ -197,7 +198,7 @@ def copie(institution, prefixe, categorie, organisme):
         cle_source=f"{prefixe}:{institution.id}", environment=institution.environment,
         defaults={"nom": institution.nom, "organisme": organisme, "categorie": categorie, "email": email,
                   "telephone": telephone, "notes": notes,
-                  "departement_code": institution.departement_code or (institution.commune_code or "")[:2] or None})
+                  "departement_code": institution.departement_code or departement_de_commune(institution.commune_code)})
     if creee:  # rien ne part tout seul : quelqu'un coche qui prévenir
         contact.prevenir_ouverture_crise = False
         contact.save(update_fields=["prevenir_ouverture_crise"])

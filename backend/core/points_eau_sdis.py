@@ -95,7 +95,7 @@ def lignes_du_fichier(contenu, nom=""):
             for ligne in csv.DictReader(io.StringIO(texte), delimiter=separateur)]
 
 
-def position(ligne):
+def position(ligne, departement=None):
     """(Point WGS 84 ou None, raison du refus)."""
     lon, lat = _nombre(ligne.get("lon") or ligne.get("lng") or ligne.get("longitude")), _nombre(ligne.get("lat") or ligne.get("latitude"))
     if lon is not None and lat is not None:
@@ -104,9 +104,14 @@ def position(ligne):
         return None, "lon/lat hors des bornes"
     x, y = _nombre(ligne.get("x")), _nombre(ligne.get("y"))
     if x is not None and y is not None:
-        if not (0 < x < 1_400_000 and 6_000_000 < y < 7_200_000):
-            return None, "x/y hors de la France métropolitaine en Lambert 93"
-        point = Point(x, y, srid=2154)
+        # Lambert 93, Lambert NC ou UTM d'outre-mer (19/12/2026) : la projection qui place le
+        # point dans son propre territoire (core/territoires.deviner_epsg).
+        from .territoires import deviner_epsg
+        from .territoires import departement_de_commune
+        srid = deviner_epsg(x, y, departement or departement_de_commune(_texte(ligne.get("insee"))))
+        if srid is None:
+            return None, "x/y dans aucune projection connue, ou ambiguë (Lambert 93, Lambert NC, UTM d'outre-mer)"
+        point = Point(x, y, srid=srid)
         point.transform(4326)
         return point, ""
     if ligne.get("_geometrie"):

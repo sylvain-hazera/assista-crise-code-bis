@@ -13,6 +13,7 @@ import {
 } from '../../shared/models/administration-meshcore.model';
 import { RattachementNoeudRadio } from '../../shared/models/rattachement-noeud-radio.model';
 import { CompagnonMeshCore } from '../../shared/models/compagnon-meshcore.model';
+import { estMetropole, territoireActif } from '../../shared/utils/territoire';
 
 /** Administration à distance des répéteurs MeshCore.
  *
@@ -126,7 +127,8 @@ export class MeshcoreAdministrationComponent implements OnInit {
     type: 'LIRE_STATUT' as TypeTacheAdminMeshCore,
     cle: '',
     valeur: '',
-    frequence_mhz: 869.525,
+    // Fréquence du réseau du territoire (19/12/2026) : 869,525 MHz en métropole.
+    frequence_mhz: estMetropole() ? 869.525 : territoireActif().frequence_meshcore_mhz,
     bande_khz: 250,
     facteur_etalement: 11,
     taux_codage: 5,
@@ -141,7 +143,8 @@ export class MeshcoreAdministrationComponent implements OnInit {
     compagnon: '',
     type: 'LOCAL_STATISTIQUES' as TypeTacheAdminMeshCore,
     pubkey: '', nom: '', latitude: 0, longitude: 0, dbm: 20,
-    frequence_mhz: 869.525, bande_khz: 250, facteur_etalement: 11, taux_codage: 5, confirme: false,
+    frequence_mhz: estMetropole() ? 869.525 : territoireActif().frequence_meshcore_mhz,
+    bande_khz: 250, facteur_etalement: 11, taux_codage: 5, confirme: false,
   };
   erreurLocale: string | null = null;
   envoiLocale = false;

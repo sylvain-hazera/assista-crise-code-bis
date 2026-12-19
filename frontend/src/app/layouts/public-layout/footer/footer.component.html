@@ -77,5 +77,14 @@
     <span>&copy; {{ currentYear }} {{ (branding$ | async)?.nom_affichage || 'Assista Crise' }}. Tous droits réservés.</span>
     <span class="sep">·</span>
     <span>Université Grenoble Alpes — Projet Info5</span>
+    <span class="sep">·</span>
+    <label class="territoire">
+      Territoire
+      <select [value]="territoireAffiche" (change)="changerTerritoire($any($event.target).value)">
+        @for (t of territoires; track t.code) {
+          <option [value]="t.code" [selected]="t.code === territoireAffiche">{{ libelleTerritoire(t) }}</option>
+        }
+      </select>
+    </label>
   </div>
 </footer>
