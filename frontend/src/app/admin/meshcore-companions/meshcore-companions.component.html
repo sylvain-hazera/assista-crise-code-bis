@@ -399,6 +399,11 @@
           <td>{{ l.regionTag || '—' }}</td>
           <td>{{ l.actif == null ? '—' : (l.actif ? 'Oui' : 'Non') }}</td>
           <td>
+            @if (l.pubkeyHex) {
+              <a class="btn-secondary-sm" routerLink="/admin/meshcore-administration"
+                 [queryParams]="{ repeteur: l.pubkeyHex }"
+                 title="Réclamer ce répéteur, vérifier l'accès, le mettre à l'heure…">Administrer</a>
+            }
             @if (l.relaisId) {
               <button type="button" class="btn-danger-sm" (click)="supprimerLigneInfrastructure(l)">Supprimer</button>
             }

@@ -313,6 +313,13 @@ async def executer_tache(meshcore, tache):
 
         await _ouvrir_session(meshcore, tache)
         texte = await _commande_texte(meshcore, cible, commande)
+        if type_tache == SYNCHRO_HORLOGE and "backwards" in (texte or ""):
+            # Le firmware ne recule jamais son horloge (CommonCLI.cpp, « clock sync ») : un
+            # répéteur qui AVANCE refuse la remise à l'heure. Dit en clair, avec le remède.
+            raise ErreurAdminMeshCore(
+                "Le répéteur avance sur l'heure réelle et son firmware refuse de reculer son "
+                "horloge. Redémarrez-le (son horloge repart d'une date ancienne), puis "
+                "relancez « Mettre à l'heure ».")
         return {"commande": commande, "reponse": texte}, None
 
     except ErreurAdminMeshCore as erreur:

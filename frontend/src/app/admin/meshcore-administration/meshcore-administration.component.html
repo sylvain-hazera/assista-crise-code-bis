@@ -71,6 +71,12 @@
                   }
                 </td>
                 <td>
+                  <button type="button" class="discret" (click)="horloge(r, 'LIRE_HORLOGE')"
+                          [disabled]="!r.preuve_faite || !r.compagnon_meshcore"
+                          [title]="r.preuve_faite ? 'Lire l\'heure du répéteur' : 'Vérifiez d\'abord l\'accès'">Lire l'heure</button>
+                  <button type="button" class="discret" (click)="horloge(r, 'SYNCHRO_HORLOGE')"
+                          [disabled]="!r.preuve_faite || !r.compagnon_meshcore"
+                          [title]="r.preuve_faite ? 'Remettre le répéteur à l\'heure de la passerelle' : 'Vérifiez d\'abord l\'accès'">Mettre à l'heure</button>
                   <button type="button" class="discret" (click)="verifier(r)">Vérifier</button>
                   <button type="button" class="discret danger" (click)="detacher(r)">Détacher</button>
                 </td>
@@ -79,6 +85,15 @@
           </tbody>
         </table>
       </div>
+      @if (messageHorloge) {
+        <p class="message" role="status">{{ messageHorloge }}</p>
+      }
+      <p class="explication">
+        <strong>Mettre à l'heure</strong> : le répéteur prend l'heure de la passerelle. Le firmware
+        refuse de <strong>reculer</strong> son horloge : si le répéteur avance, redémarrez-le
+        (opération « Redémarrer » ci-dessous), puis remettez-le à l'heure. Le résultat s'affiche
+        dans le journal des opérations, en bas de page, une à deux minutes plus tard.
+      </p>
       <p class="explication">
         La vérification est <strong>rejouable</strong>, et il faut la rejouer : un répéteur qui
         dormait, un mot de passe changé par son exploitant, et la preuve d'hier ne vaut plus.
@@ -94,6 +109,19 @@
       ou le fait que <strong>la clé publique de notre companion figure dans son ACL</strong> —
       ce qui suppose de l'avoir posée en tenant l'appareil en main, une fois.
     </p>
+
+    @if (repeteursEntendus.length) {
+      <label class="champ">
+        <span>Répéteur entendu par nos passerelles</span>
+        <select [ngModel]="choixEntendu" (ngModelChange)="choisirEntendu($event)" name="entendu">
+          <option value="">— choisir dans la liste, ou saisir la clé ci-dessous —</option>
+          @for (c of repeteursEntendus; track c.pubkey_hex) {
+            <option [value]="c.pubkey_hex">{{ c.nom || '(sans nom)' }} — {{ c.pubkey_hex.slice(0, 8) }}…@if (c.compagnon_nom) { (entendu par {{ c.compagnon_nom }}) }</option>
+          }
+        </select>
+        <small>Remplit la clé publique complète, le nom et la passerelle qui l'entend.</small>
+      </label>
+    }
 
     <label class="champ">
       <span>Clé publique du répéteur</span>

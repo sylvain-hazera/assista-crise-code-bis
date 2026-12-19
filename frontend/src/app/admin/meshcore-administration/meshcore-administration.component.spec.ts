@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { provideRouter } from '@angular/router';
+import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
 
 import { MeshcoreAdministrationComponent } from './meshcore-administration.component';
 import { environment } from '../../../environments/environment';
@@ -43,9 +43,10 @@ describe('MeshcoreAdministrationComponent', () => {
 
   afterEach(() => http.verify());
 
-  function demarrer(rattachements: any[] = [VERIFIE], taches: any[] = []) {
+  function demarrer(rattachements: any[] = [VERIFIE], taches: any[] = [], contacts: any[] = []) {
     const fixture = TestBed.createComponent(MeshcoreAdministrationComponent);
     fixture.detectChanges();
+    http.expectOne(`${API}/contacts-meshcore/`).flush(contacts);
     http.expectOne(`${API}/rattachements-noeuds-radio/`).flush(rattachements);
     http.expectOne(`${API}/compagnons-meshcore/`).flush([
       { id: 'c1', nom: 'Companion mairie', actif: true },
@@ -231,5 +232,60 @@ describe('MeshcoreAdministrationComponent', () => {
       req.flush({});
       http.expectOne(`${API}/taches-admin-meshcore/`).flush([]);
     });
+  });
+
+  describe('sans connaître la clé du répéteur', () => {
+    const SH2 = { id: 'k1', compagnon: 'c1', compagnon_nom: 'Companion mairie', pubkey_hex: 'ef'.repeat(32),
+                  nom: 'FR33BORD-SH2', type_contact: 'REPEATER', dernier_advert: '2026-12-19T10:00:00Z' };
+    const AMI = { ...SH2, id: 'k2', pubkey_hex: 'ab'.repeat(32), nom: 'Déjà réclamé' };
+    const PERSONNE = { ...SH2, id: 'k3', pubkey_hex: '12'.repeat(32), nom: 'Un téléphone', type_contact: 'COMPANION' };
+
+    it('propose les répéteurs entendus, sans ceux déjà réclamés ni les téléphones', () => {
+      const fixture = demarrer([VERIFIE], [], [SH2, AMI, PERSONNE]);
+      expect(fixture.componentInstance.repeteursEntendus.map(c => c.nom)).toEqual(['FR33BORD-SH2']);
+    });
+
+    it('le choix remplit la clé complète, le nom et la passerelle qui l\'entend', () => {
+      const fixture = demarrer([], [], [SH2]);
+      const composant = fixture.componentInstance;
+      composant.choisirEntendu(SH2.pubkey_hex);
+      expect(composant.reclamation.pubkey_hex).toBe(SH2.pubkey_hex);
+      expect(composant.reclamation.libelle).toBe('FR33BORD-SH2');
+      expect(composant.reclamation.compagnon_meshcore).toBe('c1');
+    });
+
+    it('la réclamation lance aussitôt la vérification de l\'accès', () => {
+      const fixture = demarrer([], [], [SH2]);
+      const composant = fixture.componentInstance;
+      composant.choisirEntendu(SH2.pubkey_hex);
+      composant.reclamation.moyen_admin = 'ACL';
+      composant.reclamer();
+      http.expectOne(`${API}/rattachements-noeuds-radio/`).flush({ ...VERIFIE, id: 'r9', compagnon_meshcore: 'c1' });
+      const verif = http.expectOne(`${API}/rattachements-noeuds-radio/r9/verifier/`);
+      expect(verif.request.method).toBe('POST');
+      verif.flush({});
+      http.expectOne(`${API}/rattachements-noeuds-radio/`).flush([]);
+      http.expectOne(`${API}/compagnons-meshcore/`).flush([]);
+      http.expectOne(`${API}/taches-admin-meshcore/`).flush([]);
+    });
+
+    it('« Mettre à l\'heure » met en file un clock sync par la passerelle du répéteur', () => {
+      const fixture = demarrer();
+      fixture.componentInstance.horloge(VERIFIE as any, 'SYNCHRO_HORLOGE');
+      const req = http.expectOne(`${API}/taches-admin-meshcore/`);
+      expect(req.request.body).toEqual(jasmine.objectContaining(
+        { compagnon: 'c1', pubkey_cible: VERIFIE.pubkey_hex, type_tache: 'SYNCHRO_HORLOGE' }));
+      req.flush({});
+      http.expectOne(`${API}/taches-admin-meshcore/`).flush([]);
+      expect(fixture.componentInstance.messageHorloge).toContain('Mise à l');
+    });
+  });
+
+  it('arrive depuis la page Passerelles avec le répéteur déjà choisi', () => {
+    const cle = 'ef'.repeat(32);
+    (TestBed.inject(ActivatedRoute) as any).snapshot = { queryParamMap: convertToParamMap({ repeteur: cle }) };
+    const fixture = demarrer([], [], [{ id: 'k1', compagnon: 'c1', pubkey_hex: cle, nom: 'FR33BORD-SH2', type_contact: 'REPEATER' }]);
+    expect(fixture.componentInstance.reclamation.pubkey_hex).toBe(cle);
+    expect(fixture.componentInstance.reclamation.libelle).toBe('FR33BORD-SH2');
   });
 });

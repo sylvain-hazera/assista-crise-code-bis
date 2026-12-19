@@ -306,6 +306,12 @@ class TestOperationsDuDixNeuf(unittest.TestCase):
         reponse, erreur = executer(mod.executer_tache(self.compagnon(reponse_cli=None), tache(mod.REDEMARRER)))
         self.assertIsNone(erreur)
 
+    def test_une_horloge_en_avance_refuse_la_remise_a_l_heure_et_le_dit(self):
+        c = self.compagnon(reponse_cli="ERR: clock cannot go backwards")
+        reponse, erreur = executer(mod.executer_tache(c, tache(mod.SYNCHRO_HORLOGE)))
+        self.assertIsNone(reponse)
+        self.assertIn("Redémarrez", erreur)
+
     def test_horloge_proprietaire_acl_et_session(self):
         c = self.compagnon(reponse_cli="OK - clock set")
         reponse, _ = executer(mod.executer_tache(c, tache(mod.SYNCHRO_HORLOGE)))

@@ -2,11 +2,13 @@ import { Component, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpErrorResponse } from '@angular/common/http';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 
 import { AdministrationMeshCoreService } from '../../services/administration-meshcore.service';
 import { RattachementNoeudRadioService } from '../../services/rattachement-noeud-radio.service';
 import { CompagnonMeshCoreService } from '../../services/compagnon-meshcore.service';
+import { ContactMeshCoreService } from '../../services/contact-meshcore.service';
+import { ContactMeshCore } from '../../shared/models/contact-meshcore.model';
 import { AuthService } from '../../auth/services/auth.service';
 import {
   OperationMeshCore, TacheAdminMeshCore, TypeTacheAdminMeshCore,
@@ -149,6 +151,14 @@ export class MeshcoreAdministrationComponent implements OnInit {
   erreurLocale: string | null = null;
   envoiLocale = false;
 
+  /** Répéteurs et room servers entendus par nos passerelles : la clé complète est déjà là, et
+   * personne ne la connaît par cœur. */
+  contactsEntendus: ContactMeshCore[] = [];
+  choixEntendu = '';
+  /** `?repeteur=<clé>` : arrivée depuis la liste des répéteurs de la page Passerelles. */
+  private repeteurDemande: string | null = null;
+  messageHorloge: string | null = null;
+
   /** Relevés groupés de la flotte. */
   messageFlotte: string | null = null;
   envoiFlotte = false;
@@ -156,10 +166,73 @@ export class MeshcoreAdministrationComponent implements OnInit {
   constructor(private service: AdministrationMeshCoreService,
               private rattachementService: RattachementNoeudRadioService,
               private compagnonService: CompagnonMeshCoreService,
-              private auth: AuthService) {}
+              private auth: AuthService,
+              private contactService: ContactMeshCoreService,
+              private route: ActivatedRoute) {}
 
   ngOnInit(): void {
+    this.repeteurDemande = this.route.snapshot.queryParamMap.get('repeteur')?.trim().toLowerCase() || null;
     this.charger();
+    this.contactService.getAll().subscribe({
+      next: (contacts) => {
+        this.contactsEntendus = contacts.filter(c => c.type_contact === 'REPEATER' || c.type_contact === 'ROOM');
+        this.appliquerRepeteurDemande();
+      },
+      error: () => { this.contactsEntendus = []; },
+    });
+  }
+
+  /** Un répéteur par clé, pas encore réclamé, trié par nom. */
+  get repeteursEntendus(): ContactMeshCore[] {
+    const reclames = new Set(this.rattachements.map(r => r.pubkey_hex));
+    const vus = new Map<string, ContactMeshCore>();
+    for (const c of this.contactsEntendus) {
+      if (!c.pubkey_hex || reclames.has(c.pubkey_hex)) continue;
+      // Entendu par plusieurs passerelles : on garde la plus récente annonce.
+      const deja = vus.get(c.pubkey_hex);
+      if (!deja || (c.dernier_advert ?? '') > (deja.dernier_advert ?? '')) vus.set(c.pubkey_hex, c);
+    }
+    return [...vus.values()].sort((a, b) => (a.nom || '').localeCompare(b.nom || '', 'fr'));
+  }
+
+  choisirEntendu(pubkey: string): void {
+    this.choixEntendu = pubkey;
+    const contact = this.repeteursEntendus.find(c => c.pubkey_hex === pubkey);
+    if (!contact) return;
+    this.reclamation.pubkey_hex = contact.pubkey_hex;
+    if (!this.reclamation.libelle.trim()) this.reclamation.libelle = contact.nom || '';
+    // La passerelle qui l'entend est celle qui pourra lui parler, si elle est à nous.
+    if (this.companions.some(c => c.id === contact.compagnon)) {
+      this.reclamation.compagnon_meshcore = contact.compagnon;
+    }
+  }
+
+  private appliquerRepeteurDemande(): void {
+    if (!this.repeteurDemande) return;
+    if (this.rattachements.some(r => r.pubkey_hex === this.repeteurDemande)) {
+      this.messageHorloge = "Ce répéteur est déjà réclamé : ses boutons sont dans le tableau ci-dessus.";
+    } else if (this.contactsEntendus.some(c => c.pubkey_hex === this.repeteurDemande)) {
+      this.choisirEntendu(this.repeteurDemande);
+    } else {
+      this.reclamation.pubkey_hex = this.repeteurDemande;
+    }
+    this.repeteurDemande = null;
+  }
+
+  /** Lire l'heure ou remettre à l'heure un répéteur, sans passer par le formulaire générique. */
+  horloge(rattachement: RattachementNoeudRadio, type: 'LIRE_HORLOGE' | 'SYNCHRO_HORLOGE'): void {
+    if (!rattachement.compagnon_meshcore) return;
+    this.messageHorloge = null;
+    this.service.creer({ compagnon: rattachement.compagnon_meshcore, pubkey_cible: rattachement.pubkey_hex,
+                         type_tache: type, parametres: null }).subscribe({
+      next: () => {
+        this.messageHorloge = `${type === 'SYNCHRO_HORLOGE' ? 'Mise à l\'heure' : 'Lecture de l\'heure'} de `
+          + `${this.libelleRattachement(rattachement)} demandée : le résultat arrive dans le journal `
+          + `des opérations d'ici une à deux minutes.`;
+        this.rafraichirTaches();
+      },
+      error: (e: HttpErrorResponse) => { this.messageHorloge = this.message(e); },
+    });
   }
 
   charger(): void {
@@ -170,6 +243,7 @@ export class MeshcoreAdministrationComponent implements OnInit {
         // qui s'administrent depuis leur propre page et par un tout autre mécanisme.
         this.rattachements = tous.filter(r => !!r.pubkey_hex);
         this.chargement = false;
+        if (this.contactsEntendus.length) this.appliquerRepeteurDemande();
       },
       error: () => {
         this.erreur = "Impossible de lire les répéteurs réclamés.";
@@ -235,12 +309,21 @@ export class MeshcoreAdministrationComponent implements OnInit {
         ? this.reclamation.mot_de_passe : '',
       compagnon_meshcore: this.reclamation.compagnon_meshcore || null,
     }).subscribe({
-      next: () => {
+      next: (cree) => {
         this.reclamation.pubkey_hex = '';
         this.reclamation.libelle = '';
         this.reclamation.mot_de_passe = '';
+        this.choixEntendu = '';
         this.envoiReclamation = false;
-        this.charger();
+        // La preuve suit aussitôt : sans elle, rien d'autre n'est possible.
+        if (cree?.id && cree.compagnon_meshcore) {
+          this.service.verifier(cree.id).subscribe({
+            next: () => this.charger(),
+            error: (e: HttpErrorResponse) => { this.erreur = this.message(e); this.charger(); },
+          });
+        } else {
+          this.charger();
+        }
       },
       error: (e: HttpErrorResponse) => {
         this.erreurReclamation = this.message(e);
