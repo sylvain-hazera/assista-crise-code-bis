@@ -512,7 +512,7 @@ services:
 
   db:
     <<: *service
-    image: postgis/postgis:15-3.3
+    image: postgis/postgis:15-3.7
     container_name: ac_db
     # 64 Mo par défaut : trop peu pour un VACUUM avec workers parallèles (« could not resize
     # shared memory segment ... No space left on device », 25/11/2026).
