@@ -45,7 +45,9 @@ services:
 
   # Sur une base neuve, POSTGRES_USER devient le SUPERUSER PostgreSQL (voir docker-compose.prod.yml).
   db:
-    image: postgis/postgis:15-3.3
+    # 15-3.7 (20/12/2026, comme la production) : une base créée en 15-3.3 se met à niveau avec
+    # satellite/mettre-a-jour-base.sh (index, collation, PostGIS).
+    image: postgis/postgis:15-3.7
     container_name: ac_db
     logging: *logging
     volumes:

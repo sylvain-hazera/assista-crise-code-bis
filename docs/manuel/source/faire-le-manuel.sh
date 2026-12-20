@@ -20,7 +20,7 @@ SOURCE="$DEPOT/docs/manuel/source"
 M="${MANUEL_DIR:-$HOME/manuel-assista}"
 RESEAU=manuel-net
 IMAGE_BACKEND="${IMAGE_BACKEND:-assista-crise-backend:candidat}"
-NODE="node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a"
+NODE="node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400"
 
 existe() { docker container inspect "$1" >/dev/null 2>&1; }
 
@@ -28,11 +28,15 @@ demarrer() {
     docker network inspect "$RESEAU" >/dev/null 2>&1 || docker network create "$RESEAU" >/dev/null
     if ! existe manuel-db; then
         docker run -d --name manuel-db --network "$RESEAU" --security-opt no-new-privileges:true \
-            --env-file "$M/db.env" -v manuel_db_data:/var/lib/postgresql/data postgis/postgis:15-3.3 >/dev/null
+            --env-file "$M/db.env" -v manuel_db_data:/var/lib/postgresql/data assista-crise-db:prod >/dev/null
     else
         docker start manuel-db >/dev/null
     fi
     sleep 8
+    # Même image que la base de production (20/12/2026) ; une base créée par l'ancienne image
+    # (PostGIS 15-3.3, glibc 2.31) est mise à niveau ici : index, collation, PostGIS.
+    docker exec -i -e PGHOST=localhost manuel-db sh -c 'DB_USER="$POSTGRES_USER" DB_PASS="$POSTGRES_PASSWORD" sh -s' \
+        < "$DEPOT/satellite/mettre-a-jour-base.sh"
     if ! existe manuel-backend; then
         # Le code du dépôt monté en lecture seule : la pile suit la branche courante.
         # Lancé sous l'utilisateur courant : fichiers/ et statiques/ lui appartiennent.

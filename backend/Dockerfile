@@ -25,8 +25,16 @@ RUN apt-get update \
 # Installation des dépendances Python
 COPY requirements.txt .
 # pip/setuptools à jour d'abord : setuptools embarque wheel et jaraco.context, signalés par Trivy.
+# Puis (20/12/2026) les outils de compilation sont retirés de l'image finale : gcc, en-têtes
+# (python3-dev, libgdal-dev, libproj-dev, musl-dev, linux-libc-dev : 2 CVE critiques sans
+# correctif) et pip lui-même ne servent qu'à installer. Les bibliothèques d'exécution (GDAL,
+# PROJ, GEOS) restent, tirées par gdal-bin. L'image météo réinstalle pip le temps de ses ajouts.
 RUN pip install --no-cache-dir -U pip setuptools \
-    && pip install --no-cache-dir -r requirements.txt
+    && pip install --no-cache-dir -r requirements.txt \
+    && apt-get purge -y --auto-remove gcc python3-dev libgdal-dev libproj-dev musl-dev linux-libc-dev \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip uninstall -y pip \
+    && python -c "import django.contrib.gis.gdal, django.contrib.gis.geos; print('GDAL', django.contrib.gis.gdal.gdal_version())"
 
 COPY . .
 

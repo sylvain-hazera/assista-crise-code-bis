@@ -9,7 +9,7 @@
 #   - PostGIS a changé de version : postgis_extensions_upgrade().
 # Personne n'est sur place sur un satellite : c'est la seule façon d'enchaîner ces étapes.
 set -eu
-export PGHOST=db PGUSER="$DB_USER" PGPASSWORD="$DB_PASS" PGDATABASE=postgres
+export PGHOST="${PGHOST:-db}" PGUSER="$DB_USER" PGPASSWORD="$DB_PASS" PGDATABASE=postgres
 psql_q() { psql -v ON_ERROR_STOP=1 -qAt "$@"; }
 
 for i in $(seq 1 60); do pg_isready -q && break; sleep 2; done

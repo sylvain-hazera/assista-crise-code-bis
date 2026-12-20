@@ -33,7 +33,7 @@ backend_tests:
   stage: test
   image: python:3.12-slim
   services:
-    - name: postgis/postgis:15-3.3
+    - name: postgis/postgis:15-3.7
       alias: db
   variables:
     POSTGRES_DB: assista-db
