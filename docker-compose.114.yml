@@ -61,7 +61,9 @@ services:
     # douce, dont le changement de format de tx.allowed_methods bloquait tout le site (voir
     # proxy/modsecurity-override.conf). Une montée de version se fait ici, testée d'abord.
     # 1.30.9 / CRS 4.31.0, construite le 14/12/2026.
-    image: owasp/modsecurity-crs:nginx@sha256:254e73f5add9a16a8a18b170da893bf7604619a0ef1bf4156f9c0a20c42cbcfd
+    # Image tierce + correctifs (security/images-tierces, 20/12/2026).
+    image: assista-crise-waf:prod
+    build: { context: ./security/images-tierces/maj-debian, args: { BASE: "owasp/modsecurity-crs:nginx@sha256:254e73f5add9a16a8a18b170da893bf7604619a0ef1bf4156f9c0a20c42cbcfd", RETOUR_USER: nginx } }
     container_name: ac_waf
     # Lecture de /etc/letsencrypt/live (root:root 0700) par le master nginx -- les workers
     # redescendent en uid nginx (voir proxy/README.md, incident du 15/10).
@@ -142,7 +144,9 @@ services:
 
   fail2ban:
     <<: *service
-    image: crazymax/fail2ban:latest
+    # Image tierce + correctifs (security/images-tierces, 20/12/2026).
+    image: assista-crise-fail2ban:prod
+    build: { context: ./security/images-tierces/maj-alpine, args: { BASE: "crazymax/fail2ban:latest" } }
     container_name: ac_fail2ban
     network_mode: host
     cap_add: [NET_ADMIN, NET_RAW]
@@ -501,7 +505,9 @@ services:
 
   redis:
     <<: *service
-    image: redis:7.4.12-alpine
+    # Image tierce + correctifs (security/images-tierces, 20/12/2026).
+    image: assista-crise-redis:prod
+    build: { context: ./security/images-tierces/maj-alpine, args: { BASE: "redis:7.4.12-alpine" } }
     container_name: ac_redis
     # Mot de passe (05/12/2026) : écrit dans un fichier de configuration à l'intérieur du conteneur,
     # jamais sur la ligne de commande (visible de tout l'hôte par ps). Le reste des réglages reste
@@ -521,7 +527,9 @@ services:
 
   db:
     <<: *service
-    image: postgis/postgis:15-3.7
+    # Image tierce + correctifs (security/images-tierces, 20/12/2026).
+    image: assista-crise-db:prod
+    build: { context: ./security/images-tierces/postgis, args: { BASE: "postgis/postgis:15-3.7" } }
     container_name: ac_db
     # 64 Mo par défaut : trop peu pour un VACUUM avec workers parallèles (« could not resize
     # shared memory segment ... No space left on device », 25/11/2026).
@@ -632,7 +640,9 @@ services:
     # raisonnement que pour la pile de supervision (voir x-service-supervision) : un arrêt à la
     # main ne doit pas survivre à un redémarrage de la machine.
     restart: always
-    image: eclipse-mosquitto:2.1.4-alpine
+    # Image tierce + correctifs (security/images-tierces, 20/12/2026).
+    image: assista-crise-mosquitto:prod
+    build: { context: ./security/images-tierces/maj-alpine, args: { BASE: "eclipse-mosquitto:2.1.4-alpine" } }
     container_name: ac_mqtt
     # Publié sur la SEULE IP du LAN, jamais sur 0.0.0.0 : Docker contourne UFW (§ 10.2), un port
     # publié sur 0.0.0.0 serait joignable depuis Internet malgré le pare-feu. Seuls les nœuds
@@ -755,7 +765,9 @@ services:
 
   alloy:
     <<: *service-supervision
-    image: grafana/alloy:v1.23.0
+    # Image tierce + correctifs (security/images-tierces, 20/12/2026).
+    image: assista-crise-alloy:prod
+    build: { context: ./security/images-tierces/maj-debian, args: { BASE: "grafana/alloy:v1.23.0" } }
     container_name: ac_alloy
     # Lit les journaux (lecture seule) et n'envoie à Loki que des champs choisis : voir
     # monitoring/alloy/config.alloy (aucun en-tête Authorization/Cookie ni corps de requête).
@@ -776,7 +788,9 @@ services:
 
   postgres-exporter:
     <<: *service-supervision
-    image: prometheuscommunity/postgres-exporter:v0.21.1
+    # Image tierce + correctifs (security/images-tierces, 20/12/2026).
+    image: assista-crise-postgres-exporter:prod
+    build: { context: ./security/images-tierces/go-exporter, args: { BASE: "prometheuscommunity/postgres-exporter:v0.21.1", DEPOT: https://github.com/prometheus-community/postgres_exporter, VERSION: v0.21.1, BINAIRE: /bin/postgres_exporter, PAQUET: ./cmd/postgres_exporter } }
     container_name: ac_postgres_exporter
     environment:
       - DATA_SOURCE_URI=db:5432/assista-db?sslmode=disable
@@ -788,7 +802,9 @@ services:
 
   nginx-exporter:
     <<: *service-supervision
-    image: nginx/nginx-prometheus-exporter:1.5.4
+    # Image tierce + correctifs (security/images-tierces, 20/12/2026).
+    image: assista-crise-nginx-exporter:prod
+    build: { context: ./security/images-tierces/go-exporter, args: { BASE: "nginx/nginx-prometheus-exporter:1.5.4", DEPOT: https://github.com/nginx/nginx-prometheus-exporter, VERSION: v1.5.4, BINAIRE: /usr/bin/nginx-prometheus-exporter } }
     container_name: ac_nginx_exporter
     command: ['--nginx.scrape-uri=http://proxy:8081/stub_status']
     networks: [monitoring, front]
@@ -800,7 +816,9 @@ services:
   # fichier de secret.
   mosquitto-exporter:
     <<: *service-supervision
-    image: sapcc/mosquitto-exporter:0.8.0
+    # Image tierce + correctifs (security/images-tierces, 20/12/2026).
+    image: assista-crise-mosquitto-exporter:prod
+    build: { context: ./security/images-tierces/go-exporter, args: { BASE: "sapcc/mosquitto-exporter:0.8.0", DEPOT: https://github.com/sapcc/mosquitto-exporter, VERSION: v0.8.0, BINAIRE: /mosquitto_exporter, MODULES: "golang.org/x/net golang.org/x/crypto golang.org/x/text golang.org/x/sys github.com/prometheus/client_golang" } }
     container_name: ac_mosquitto_exporter
     environment:
       - BROKER_ENDPOINT=tcp://mosquitto:1883
@@ -816,7 +834,9 @@ services:
     # read-write layer ID »). Toutes les séries perdaient leur `name` et les alertes sur les
     # conteneurs ne pouvaient plus sonner — sans que rien ne le signale. Essayée ici même : les
     # 31 conteneurs sont nommés. L'alerte ContainerMetricsBlind garde ce cas désormais.
-    image: ghcr.io/google/cadvisor:v0.61.1
+    # Image tierce + correctifs (security/images-tierces, 20/12/2026).
+    image: assista-crise-cadvisor:prod
+    build: { context: ./security/images-tierces/cadvisor, args: { BASE: "ghcr.io/google/cadvisor:v0.61.1", VERSION: v0.61.1 } }
     container_name: ac_cadvisor
     # Réglé le 19/11/2026 (revue des ressources) : par défaut, cAdvisor relève tout chaque
     # seconde (4 % de processeur et 620 Mo en continu) alors que Prometheus ne lit que toutes
@@ -836,7 +856,9 @@ services:
 
   node-exporter:
     <<: *service-supervision
-    image: prom/node-exporter:v1.13.1
+    # Image tierce + correctifs (security/images-tierces, 20/12/2026).
+    image: assista-crise-node-exporter:prod
+    build: { context: ./security/images-tierces/go-exporter, args: { BASE: "prom/node-exporter:v1.13.1", DEPOT: https://github.com/prometheus/node_exporter, VERSION: v1.13.1, BINAIRE: /bin/node_exporter } }
     container_name: ac_node_exporter
     pid: host
     # Le dossier textfile : des mesures que seul un script de la machine peut faire (âge des
@@ -849,7 +871,9 @@ services:
 
   blackbox-exporter:
     <<: *service-supervision
-    image: prom/blackbox-exporter:v0.30.0
+    # Image tierce + correctifs (security/images-tierces, 20/12/2026).
+    image: assista-crise-blackbox-exporter:prod
+    build: { context: ./security/images-tierces/go-exporter, args: { BASE: "prom/blackbox-exporter:v0.30.0", DEPOT: https://github.com/prometheus/blackbox_exporter, VERSION: v0.30.0, BINAIRE: /bin/blackbox_exporter } }
     container_name: ac_blackbox_exporter
     networks: [monitoring]
 
