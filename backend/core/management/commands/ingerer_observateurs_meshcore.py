@@ -22,6 +22,7 @@ import threading
 import time
 
 from django.core.management.base import BaseCommand
+from django.db import close_old_connections, connection
 from django.utils import timezone
 
 from core.ingestion_observateurs_meshcore import ingerer_paquet, lire_message
@@ -32,6 +33,13 @@ logger = logging.getLogger("core.observateurs")
 # Au-delà, on considère la connexion perdue et paho retente seul.
 KEEPALIVE_S = 60
 
+
+
+def _reprendre_connexion():
+    """Referme la connexion de ce fil si elle est inutilisable ; la suivante se rouvre seule.
+    Jamais dans une transaction en cours (les essais en ouvrent une autour de chaque test)."""
+    if not connection.in_atomic_block:
+        close_old_connections()
 
 class Command(BaseCommand):
     help = "Abonne aux brokers d'observateurs MeshCore et ingère les trames publiées."
@@ -101,6 +109,10 @@ class Command(BaseCommand):
             while True:
                 time.sleep(10)
                 tours += 1
+                # Connexion à la base perdue (redémarrage de la base, 20/12/2026) : sans ça, le
+                # processus garde une connexion fermée et chaque écriture échoue (« connection
+                # already closed ») jusqu'à son redémarrage. Refermée ici, elle se rouvre seule.
+                _reprendre_connexion()
                 if tours % 3 == 0:
                     for source in sources:
                         try:
@@ -131,6 +143,8 @@ class Command(BaseCommand):
 
     def _traiter(self, source, message, environment, compteur, tampon, deja_vus, verrou):
         """Une observation, d'où qu'elle vienne : décodée, dédoublonnée, notée."""
+        # Même chose dans les fils de traitement (MQTT, CoreScope) : chacun a sa connexion.
+        _reprendre_connexion()
         if message is not None and message.sorte == 'status':
             # 23/11/2026 : l'état de l'observateur (batterie, bruit de fond…) pour le tableau radio.
             try:
