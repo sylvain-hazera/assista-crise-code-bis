@@ -6,17 +6,34 @@
 # remplace les conteneurs du projet, jamais celui-ci, qui n'est donc pas coupé en plein travail.
 # Le dépôt est monté au MÊME chemin que sur la machine, et le socket Docker de la machine aussi :
 # les montages de docker-compose.yml se résolvent côté machine, à l'identique.
-FROM debian:bookworm-slim
+# Greffons docker compose / buildx recompilés avec un Go récent et leurs modules signalés par
+# Trivy à jour (20/12/2026) : ceux livrés dans docker:29-cli traînaient des CVE de Go.
+FROM golang:1.27-alpine AS greffons
+RUN apk add --no-cache git
+ARG COMPOSE_VERSION=v5.8.1
+ARG BUILDX_VERSION=v0.39.1
+RUN git clone -q --depth 1 -b "${COMPOSE_VERSION}" https://github.com/docker/compose /compose \
+    && cd /compose && go get golang.org/x/net@latest && go mod tidy \
+    && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/docker/compose/v5/internal.Version=${COMPOSE_VERSION}" \
+       -o /greffons/docker-compose ./cmd
+RUN git clone -q --depth 1 -b "${BUILDX_VERSION}" https://github.com/docker/buildx /buildx \
+    # Dépôt livré avec vendor/ : -mod=mod pour compiler avec les modules mis à jour.
+    && cd /buildx && go get golang.org/x/net@latest github.com/moby/go-archive@latest && go mod tidy \
+    && CGO_ENABLED=0 go build -mod=mod -trimpath -ldflags "-s -w -X github.com/docker/buildx/version.Version=${BUILDX_VERSION}" \
+       -o /greffons/docker-buildx ./cmd/buildx
 
-RUN apt-get update \
+FROM debian:trixie-slim
+
+# upgrade : correctifs de sécurité parus depuis l'image de base (Trivy, 20/12/2026).
+RUN apt-get update && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends bash ca-certificates curl git iproute2 openssl procps python3 \
     && rm -rf /var/lib/apt/lists/* \
     # Le dépôt appartient au compte de la machine, pas à root : sans cela git refuse d'y travailler.
     && git config --system --add safe.directory '*'
-
+# Client Docker de l image officielle ; greffons compose / buildx recompiles ci-dessus.
 # Client Docker et greffons compose / buildx, de l'image officielle (même version partout).
-COPY --from=docker:27-cli /usr/local/bin/docker /usr/local/bin/docker
-COPY --from=docker:27-cli /usr/local/libexec/docker/cli-plugins/ /usr/local/libexec/docker/cli-plugins/
+COPY --from=docker:29-cli /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=greffons /greffons/ /usr/local/libexec/docker/cli-plugins/
 
 ENV ASSISTA_AGENT_CONTENEUR=1
 # Le passage de l'agent toutes les deux minutes, comme le minuteur systemd (OnUnitInactiveSec=2min).

@@ -215,8 +215,13 @@ services:
 
   # --- Profil "full" uniquement : instance assista-crise locale, utilisable sans internet ---
 
+  # PostGIS 15-3.7 + correctifs Debian + gosu recompilé (20/12/2026, même image que le central :
+  # security/images-tierces/postgis). Passage depuis 15-3.3 : voir mettre-a-jour-base ci-dessous.
   db:
-    image: postgis/postgis:15-3.3
+    image: assista-satellite-db:local
+    build: &image-base
+      context: ../security/images-tierces/postgis
+      args: { BASE: "postgis/postgis:15-3.7" }
     environment:
       - POSTGRES_DB=assista-db
       - POSTGRES_USER=${DB_USER}
@@ -235,7 +240,11 @@ services:
   # (voir mosquitto-config/mosquitto.conf). JAMAIS relié au broker du central : les échanges
   # satellite <-> central passent par sync-sortant / sync-entrant.
   mosquitto:
-    image: eclipse-mosquitto:2.1.2-alpine
+    # 2.1.4 + correctifs Alpine (security/images-tierces, 20/12/2026). MQTT 5 déjà pris en charge.
+    image: assista-satellite-mosquitto:local
+    build:
+      context: ../security/images-tierces/maj-alpine
+      args: { BASE: "eclipse-mosquitto:2.1.4-alpine" }
     # `always` et non `unless-stopped` : la panne d'un broker est MUETTE, l'absence de trafic
     # radio ne se distingue pas d'un site calme. Sur un Raspberry Pi posé chez une mairie et
     # redémarré par une coupure de courant, un arrêt à la main ne doit pas devenir définitif.
@@ -330,6 +339,8 @@ services:
       mosquitto:
         condition: service_started
       preparer-media:
+        condition: service_completed_successfully
+      mettre-a-jour-base:
         condition: service_completed_successfully
     # « Prêt » = migrations appliquées et API qui répond : sync-sortant/sync-entrant attendent
     # ce signal (voir leur `entrypoint`). Délai de démarrage large : à la première installation
@@ -503,11 +514,29 @@ services:
   # L'image corrige cela pour les volumes NEUFS ; ce service répare ceux qui existent déjà.
   # Image de la base : déjà présente sur la machine, rien à télécharger hors ligne.
   preparer-media:
-    image: postgis/postgis:15-3.3
+    image: assista-satellite-db:local
+    build: *image-base
     user: "0:0"
     entrypoint: ["sh", "-c", "chown -R 10001:10001 /app/media"]
     volumes:
       - media_volume:/app/media
+    restart: "no"
+    profiles: ["full"]
+
+  # Après un changement d'image de la base (glibc, PostGIS) : index reconstruits et PostGIS mis à
+  # niveau AVANT le démarrage du serveur. Ne fait rien quand tout est à jour (mettre-a-jour-base.sh).
+  mettre-a-jour-base:
+    image: assista-satellite-db:local
+    build: *image-base
+    entrypoint: ["sh", "/mettre-a-jour-base.sh"]
+    environment:
+      - DB_USER=${DB_USER}
+      - DB_PASS=${DB_PASS}
+    volumes:
+      - ./mettre-a-jour-base.sh:/mettre-a-jour-base.sh:ro
+    depends_on:
+      db:
+        condition: service_healthy
     restart: "no"
     profiles: ["full"]
 

@@ -9,7 +9,9 @@ name: assista-tests
 
 services:
   mig-db:
-    image: postgis/postgis:15-3.3
+    # Même image que la base de production (20/12/2026) : mêmes versions de PostgreSQL et PostGIS
+    # pour les tests, et les correctifs de sécurité (construite par docker-compose.114.yml, service db).
+    image: assista-crise-db:prod
     container_name: ac_mig_db
     restart: unless-stopped
     security_opt: ["no-new-privileges:true"]

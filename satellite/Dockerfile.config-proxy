@@ -2,8 +2,23 @@
 # installation manuelle du CLI Docker : ce conteneur doit piloter le Docker DE L'HÔTE via le
 # socket monté (voir docker-compose.yml) — "Docker outside of Docker", pattern standard, jamais
 # du Docker-in-Docker (aucun démon Docker ne tourne DANS ce conteneur).
-FROM docker:27-cli
-RUN apk add --no-cache python3 py3-pip py3-requests
+# Greffons docker compose / buildx recompilés avec un Go récent et leurs modules signalés par
+# Trivy à jour (20/12/2026) : ceux livrés dans docker:29-cli traînaient des CVE de Go.
+FROM golang:1.27-alpine AS greffons
+RUN apk add --no-cache git
+ARG COMPOSE_VERSION=v5.8.1
+ARG BUILDX_VERSION=v0.39.1
+RUN git clone -q --depth 1 -b "${COMPOSE_VERSION}" https://github.com/docker/compose /compose \
+    && cd /compose && go get golang.org/x/net@latest && go mod tidy \
+    && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/docker/compose/v5/internal.Version=${COMPOSE_VERSION}" \
+       -o /greffons/docker-compose ./cmd
+
+FROM docker:29-cli
+# apk upgrade : correctifs Alpine parus depuis l'image de base (Trivy, 20/12/2026).
+RUN apk upgrade --no-cache && apk add --no-cache python3 py3-pip py3-requests \
+    # buildx inutile ici (aucune construction) : retiré plutôt que recompilé.
+    && rm -f /usr/local/libexec/docker/cli-plugins/docker-buildx
+COPY --from=greffons /greffons/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
 WORKDIR /app
 COPY appliquer_config_proxy.py .
 CMD ["python3", "-u", "appliquer_config_proxy.py"]
