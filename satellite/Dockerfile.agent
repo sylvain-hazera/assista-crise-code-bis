@@ -26,10 +26,12 @@ FROM debian:trixie-slim
 
 # upgrade : correctifs de sécurité parus depuis l'image de base (Trivy, 20/12/2026).
 RUN apt-get update && apt-get upgrade -y \
-    && apt-get install -y --no-install-recommends bash ca-certificates curl git iproute2 openssl procps python3 \
+    && apt-get install -y --no-install-recommends bash ca-certificates curl git iproute2 openssh-client openssl procps python3 \
     && rm -rf /var/lib/apt/lists/* \
     # Le dépôt appartient au compte de la machine, pas à root : sans cela git refuse d'y travailler.
     && git config --system --add safe.directory '*'
+# openssh-client : ssh-keygen vérifie la signature des versions (absent jusqu au 20/12/2026 :
+# toute mise à jour ordonnée au satellite de BURDIGALA échouait).
 # Client Docker de l image officielle ; greffons compose / buildx recompiles ci-dessus.
 # Client Docker et greffons compose / buildx, de l'image officielle (même version partout).
 COPY --from=docker:29-cli /usr/local/bin/docker /usr/local/bin/docker
