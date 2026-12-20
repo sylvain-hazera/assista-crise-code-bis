@@ -1,5 +1,7 @@
 
-FROM python:3.10-slim@sha256:6ff506466f8b1e981719b468cc0023b8ef000b983cdec0eafe119d01f379e31d
+# Python 3.12 (20/12/2026) : 3.10 n'a plus de correctifs de sécurité depuis octobre 2026 et
+# Pillow 13 (correctifs CVE) ne s'installe plus dessus. Même version que les ponts radio.
+FROM python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
 # Lien lent ou instable (satellite de BURDIGALA, 18/12/2026) : attendre et réessayer.
 ENV PIP_DEFAULT_TIMEOUT=120 PIP_RETRIES=10
 
@@ -10,7 +12,10 @@ ENV PYTHONUNBUFFERED 1
 WORKDIR /app
 
 # --- INSTALLATION DES DÉPENDANCES SYSTÈME (Pour GeoDjango/PostGIS) ---
+# `upgrade` : correctifs de sécurité Debian parus depuis l'image de base épinglée (scan Trivy
+# nocturne, 20/12/2026).
 RUN apt-get update \
+    && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends \
     binutils libproj-dev gdal-bin libgdal-dev \
     python3-gdal gcc python3-dev musl-dev \
@@ -19,7 +24,9 @@ RUN apt-get update \
 
 # Installation des dépendances Python
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# pip/setuptools à jour d'abord : setuptools embarque wheel et jaraco.context, signalés par Trivy.
+RUN pip install --no-cache-dir -U pip setuptools \
+    && pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 

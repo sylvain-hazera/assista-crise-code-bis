@@ -81,13 +81,16 @@ class TestTournee:
 @pytest.mark.django_db
 class TestConstat:
     def test_sur_une_adresse_cree_le_bien_et_un_renvoi_ne_double_rien(self, terrain):
+        # Date relative : une date écrite en dur sort de la fenêtre de crédibilité (ANCIENNETE_MAX)
+        # et le test casse tout seul un mois plus tard (constaté le 20/12/2026).
+        heure = (datetime.datetime.now(UTC) - datetime.timedelta(days=2)).replace(second=0, microsecond=0)
         r, corps = _constat(terrain["elue"], terrain["feu"], ban_id="33333_0010_00001", dangers=["GAZ", "INCONNU"],
-                            constate_le="2026-11-20T09:15:00+00:00")
+                            constate_le=heure.isoformat())
         assert r.status_code == 201, r.data
         bien = Habitation.objects.get()
         assert bien.ban_id == "33333_0010_00001" and bien.adresse == "3 Rue des Pins, 33680 Le Porge"
         assert bien.statut_evaluation == "DEGATS_FORTS" and bien.nature_degats == "FEU" and bien.dangers == ["GAZ"]
-        assert ConstatTerrain.objects.get().constate_le == datetime.datetime(2026, 11, 20, 9, 15, tzinfo=UTC)
+        assert ConstatTerrain.objects.get().constate_le == heure
         # La file du téléphone rejoue le même constat : rien de plus.
         with patch("core.views.commune_code_from_point", return_value=COMMUNE):
             encore = terrain["elue"].post("/api/habitations/constat/", corps, format="json")

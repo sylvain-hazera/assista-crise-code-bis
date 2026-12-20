@@ -57,7 +57,11 @@ services:
   # ------------------------------------------------------------------ point d'entrée public
   waf:
     <<: *service
-    image: owasp/modsecurity-crs:nginx
+    # Épinglée par empreinte (20/12/2026) : la balise flottante « nginx » a amené le CRS 4.31 en
+    # douce, dont le changement de format de tx.allowed_methods bloquait tout le site (voir
+    # proxy/modsecurity-override.conf). Une montée de version se fait ici, testée d'abord.
+    # 1.30.9 / CRS 4.31.0, construite le 14/12/2026.
+    image: owasp/modsecurity-crs:nginx@sha256:254e73f5add9a16a8a18b170da893bf7604619a0ef1bf4156f9c0a20c42cbcfd
     container_name: ac_waf
     # Lecture de /etc/letsencrypt/live (root:root 0700) par le master nginx -- les workers
     # redescendent en uid nginx (voir proxy/README.md, incident du 15/10).
@@ -161,6 +165,7 @@ services:
   ssh-log-shipper:
     <<: *service
     image: assista-crise-ssh-log-shipper:prod
+    build: ./security/ssh-log-shipper
     container_name: ac_ssh_log_shipper
     network_mode: bridge
     volumes:
@@ -501,9 +506,13 @@ services:
     # Mot de passe (05/12/2026) : écrit dans un fichier de configuration à l'intérieur du conteneur,
     # jamais sur la ligne de commande (visible de tout l'hôte par ps). Le reste des réglages reste
     # celui d'usine, comme avant (sauvegarde RDB dans /data).
+    # `rm -f` d'abord (20/12/2026) : au redémarrage du MÊME conteneur (Docker ou machine), le
+    # fichier de la fois précédente appartient à redis dans /tmp (sticky) ; avec
+    # fs.protected_regular=2 (réglage Ubuntu), root ne peut plus l'écraser et le conteneur
+    # bouclait (« can't create /tmp/redis.conf: Permission denied »). Le supprimer reste permis.
     entrypoint: ["sh", "-c"]
     command:
-      - umask 077 && printf 'requirepass %s\n' "$$(cat /run/secrets/redis_password)" > /tmp/redis.conf
+      - rm -f /tmp/redis.conf && umask 077 && printf 'requirepass %s\n' "$$(cat /run/secrets/redis_password)" > /tmp/redis.conf
         && chown redis /tmp/redis.conf && exec docker-entrypoint.sh redis-server /tmp/redis.conf
     secrets: [redis_password]
     volumes:
