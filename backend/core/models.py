@@ -12597,8 +12597,32 @@ class Satellite(EnvironmentScopedModel):
 
     date_creation = models.DateTimeField(auto_now_add=True)
 
+    #: Éteint volontairement (20/12/2026) : machine rangée ou débranchée exprès. Son silence
+    #: n'est plus une panne : il sort des alertes (perdu, mise à jour en échec, ordre en
+    #: attente, passerelle muette ; core/metrics.py) mais reste listé, à l'état ÉTEINT. Effacé
+    #: tout seul au premier signe de vie (save), ou à la main (SatelliteViewSet.rallumer).
+    eteint_le = models.DateTimeField(null=True, blank=True)
+    eteint_par = models.ForeignKey("User", on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name="+")
+
     def __str__(self):
         return f"{self.nom} ({self.institution.nom}) — {self.statut_enrolement}"
+
+    def save(self, *args, **kwargs):
+        # Un signe de vie postérieur à l'extinction : le satellite est revenu, l'état aussi.
+        if self.eteint_le and self.dernier_contact and self.dernier_contact > self.eteint_le:
+            self.eteint_le = None
+            self.eteint_par = None
+            if kwargs.get("update_fields") is not None:
+                kwargs["update_fields"] = set(kwargs["update_fields"]) | {"eteint_le", "eteint_par"}
+        super().save(*args, **kwargs)
+
+    def compagnons(self):
+        """Ses passerelles : tenues par lui (champ satellite), ou déclarées par lui sous le nom
+        par défaut « Satellite <nom> » (radio série, enregistrée sans le champ)."""
+        return CompagnonMeshCore.objects.filter(
+            models.Q(satellite=self) | models.Q(institution_id=self.institution_id,
+                                                nom=f"Satellite {self.nom}"))
 
 
 class VersionSatellite(models.Model):

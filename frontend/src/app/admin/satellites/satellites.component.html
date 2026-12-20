@@ -251,6 +251,17 @@
                         title="Identifiants perdus : en générer de nouveaux (les actuels cessent de fonctionner)">
                   Régénérer les identifiants
                 </button>
+                @if (satellite.etat === 'ETEINT') {
+                  <button type="button" class="btn-secondary-sm" [disabled]="actionEnCours === satellite.id" (click)="rallumer(satellite)"
+                          title="Ses silences redeviennent des alertes">
+                    Remettre en service
+                  </button>
+                } @else {
+                  <button type="button" class="btn-secondary-sm" [disabled]="actionEnCours === satellite.id" (click)="eteindre(satellite)"
+                          title="Rangé ou débranché exprès : plus d'alerte pour lui ni pour ses passerelles">
+                    Marquer éteint
+                  </button>
+                }
                 <button type="button" class="btn-danger-sm" [disabled]="actionEnCours === satellite.id" (click)="revoquer(satellite)">
                   Révoquer
                 </button>

@@ -1,6 +1,7 @@
 import { Component, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { Observable } from 'rxjs';
 
 import { SatelliteService } from '../../services/satellite.service';
 import { InstitutionService } from '../../services/institution.service';
@@ -581,6 +582,28 @@ export class SatellitesComponent implements OnInit {
     });
   }
 
+  /** Rangé ou débranché exprès : plus d'alerte pour lui ni pour ses passerelles. */
+  eteindre(satellite: Satellite): void {
+    if (!confirm(`Marquer « ${satellite.nom} » comme éteint volontairement ? Il ne déclenchera plus d'alerte, ses passerelles non plus. Il redeviendra actif tout seul dès qu'il se reconnectera.`)) return;
+    this.basculerEteint(satellite, this.service.eteindre(satellite.id), 'Impossible de marquer ce satellite éteint.');
+  }
+
+  rallumer(satellite: Satellite): void {
+    this.basculerEteint(satellite, this.service.rallumer(satellite.id), 'Impossible de remettre ce satellite en service.');
+  }
+
+  private basculerEteint(satellite: Satellite, appel: Observable<Satellite>, echec: string): void {
+    this.actionEnCours = satellite.id;
+    this.errorMessage = '';
+    appel.subscribe({
+      next: () => { this.actionEnCours = null; this.load(); },
+      error: (err) => {
+        this.actionEnCours = null;
+        this.errorMessage = err.error?.error || echec;
+      },
+    });
+  }
+
   fermerIdentifiants(): void {
     this.identifiantsAffiches = null;
   }
@@ -593,6 +616,7 @@ export class SatellitesComponent implements OnInit {
     if (satellite.etat === 'ACTIF') return 'statut-ok';
     if (satellite.etat === 'PERDU') return 'statut-erreur';
     if (satellite.etat === 'INACTIF') return 'statut-attention';
+    if (satellite.etat === 'ETEINT') return 'statut-eteint';
     return 'statut-inconnu';
   }
 
@@ -600,6 +624,7 @@ export class SatellitesComponent implements OnInit {
     if (satellite.etat === 'ACTIF') return 'Actif';
     if (satellite.etat === 'INACTIF') return 'Inactif';
     if (satellite.etat === 'PERDU') return 'Perdu';
+    if (satellite.etat === 'ETEINT') return 'Éteint';
     return 'Jamais contacté';
   }
 }

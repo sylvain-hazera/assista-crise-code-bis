@@ -224,6 +224,23 @@ class TestRevoquer:
         response = client.post(reverse('satellite-revoquer', args=[satellite_en_attente.id]), {}, format='json')
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
+    def test_eteindre_puis_rallumer(self, mairie_a_client, satellite_en_attente, mairie_b_client):
+        """20/12/2026 : éteint volontairement, sans rien révoquer ; réservé à son institution."""
+        client, _ = mairie_a_client
+        url_eteindre = reverse('satellite-eteindre', args=[satellite_en_attente.id])
+        assert client.post(url_eteindre, {}, format='json').status_code == status.HTTP_400_BAD_REQUEST
+        client.post(reverse('satellite-valider', args=[satellite_en_attente.id]), {}, format='json')
+        autre, _ = mairie_b_client
+        assert autre.post(url_eteindre, {}, format='json').status_code == status.HTTP_404_NOT_FOUND
+        response = client.post(url_eteindre, {}, format='json')
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data['etat'] == 'ETEINT' and response.data['statut_enrolement'] == 'APPROUVE'
+        satellite_en_attente.refresh_from_db()
+        assert satellite_en_attente.eteint_le is not None
+        assert satellite_en_attente.compte_service.is_active is True
+        response = client.post(reverse('satellite-rallumer', args=[satellite_en_attente.id]), {}, format='json')
+        assert response.status_code == status.HTTP_200_OK and response.data['eteint_le'] is None
+
 
 @pytest.mark.django_db
 class TestContact:

@@ -189,8 +189,9 @@ class MeshStateCollector(Collector):
     @staticmethod
     def _compagnons():
         """Passerelles : combien sont actives, et depuis combien de temps la plus ancienne n'a
-        pas donné signe de vie. C'est l'équivalent de leur alerte « passerelle hors ligne »."""
-        from .models import CompagnonMeshCore
+        pas donné signe de vie. C'est l'équivalent de leur alerte « passerelle hors ligne ».
+        Celles d'un satellite éteint volontairement sont comptées, mais pas dans le silence."""
+        from .models import CompagnonMeshCore, Satellite
 
         actifs = CompagnonMeshCore.objects.filter(actif=True)
         total = GaugeMetricFamily("assista_mesh_compagnons_actifs",
@@ -204,7 +205,11 @@ class MeshStateCollector(Collector):
             "Time since the least recently seen active companion reported (0 if none)",
             labels=["environment"],
         )
-        for row in actifs.values("environment").annotate(plus_ancien=Min("derniere_connexion")):
+        eteintes = set()
+        for satellite in Satellite.objects.filter(eteint_le__isnull=False):
+            eteintes.update(satellite.compagnons().values_list("pk", flat=True))
+        for row in (actifs.exclude(pk__in=eteintes).values("environment")
+                    .annotate(plus_ancien=Min("derniere_connexion"))):
             ecoule = ((timezone.now() - row["plus_ancien"]).total_seconds()
                       if row["plus_ancien"] else 0)
             silence.add_metric([row["environment"]], ecoule)
@@ -372,11 +377,14 @@ class SatelliteCollector(Collector):
         maintenant = timezone.now()
         satellites = list(Satellite.objects.filter(
             statut_enrolement=StatutEnrolementSatellite.APPROUVE,
-        ).values("id", "environment", "dernier_contact"))
+        ).values("id", "environment", "dernier_contact", "eteint_le"))
 
         etats = {}
         for s in satellites:
-            if s["dernier_contact"] is None:
+            # Éteint volontairement : compté à part, hors de toutes les alertes ci-dessous.
+            if s["eteint_le"] is not None:
+                etat = "ETEINT"
+            elif s["dernier_contact"] is None:
                 etat = "JAMAIS_VU"
             else:
                 silence = (maintenant - s["dernier_contact"]).total_seconds() / 60
@@ -393,9 +401,11 @@ class SatelliteCollector(Collector):
         # Restés sur un échec : la DERNIÈRE mise à jour finie est un échec. Une réussite
         # ensuite l'efface ; un diagnostic réussi, non — il ne répare rien.
         environnements = {s["id"]: s["environment"] for s in satellites}
+        # Les éteints ne comptent ni en échec ni en attente ; leur environnement reste listé (0).
+        en_service = [s["id"] for s in satellites if s["eteint_le"] is None]
         dernieres = {}
         for ordre in (MiseAJourSatellite.objects
-                      .filter(satellite_id__in=environnements, action=ActionSatellite.MISE_A_JOUR,
+                      .filter(satellite_id__in=en_service, action=ActionSatellite.MISE_A_JOUR,
                               statut__in=[StatutMiseAJour.REUSSIE, StatutMiseAJour.ECHOUEE])
                       .order_by("date_fin").values("satellite_id", "statut")):
             dernieres[ordre["satellite_id"]] = ordre["statut"]
@@ -413,7 +423,7 @@ class SatelliteCollector(Collector):
                                     "Age of the oldest open order to a satellite", labels=["environment"])
         plus_vieux = {e: 0 for e in set(environnements.values())}
         for ordre in MiseAJourSatellite.objects.filter(
-                satellite_id__in=environnements,
+                satellite_id__in=en_service,
                 statut__in=[StatutMiseAJour.DEMANDEE, StatutMiseAJour.EN_COURS],
         ).values("satellite_id", "date_demande"):
             environnement = environnements[ordre["satellite_id"]]

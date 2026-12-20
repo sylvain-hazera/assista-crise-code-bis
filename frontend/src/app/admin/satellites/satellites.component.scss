@@ -142,6 +142,7 @@
   &.statut-attention { background: var(--ac-amber-bg, #fef3c7); color: var(--ac-orange-text, #92400e); }
   &.statut-erreur { background: var(--ac-red-bg, #fee2e2); color: var(--ac-red-text, #b91c1c); }
   &.statut-inconnu { background: var(--ac-surface-2, #f3f4f6); color: var(--ac-text-muted, #6b7280); }
+  &.statut-eteint { background: var(--ac-surface-2, #f3f4f6); color: var(--ac-text, #374151); border: 1px dashed var(--ac-border, #d1d5db); }
 }
 
 .error-message { color: var(--ac-red-text, #dc3545); margin-bottom: 1rem; }

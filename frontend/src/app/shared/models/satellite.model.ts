@@ -1,6 +1,7 @@
 export type ProfilSatellite = 'GW' | 'FULL';
 export type StatutEnrolementSatellite = 'EN_ATTENTE' | 'APPROUVE' | 'REVOQUE';
-export type EtatSatellite = 'ACTIF' | 'INACTIF' | 'PERDU' | null;
+/** ETEINT : éteint volontairement, hors des alertes ; revient tout seul au premier contact. */
+export type EtatSatellite = 'ACTIF' | 'INACTIF' | 'PERDU' | 'ETEINT' | null;
 
 export interface Satellite {
   /** Les ordres que l'agent de ce satellite dit connaître ; vide pour un agent ancien. */
@@ -18,6 +19,8 @@ export interface Satellite {
   version_logicielle: string;
   date_creation: string;
   etat: EtatSatellite;
+  /** Marqué éteint volontairement le… (null = en service). */
+  eteint_le?: string | null;
   /** À jour ou en retard sur la dernière version SIGNÉE publiée. `null` tant qu'aucune version
    * n'est publiée : il n'y a alors pas de référence. */
   etat_version: 'A_JOUR' | 'EN_RETARD' | 'INCONNUE' | null;

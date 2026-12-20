@@ -26352,7 +26352,7 @@ class SatelliteViewSet(
             return [permissions.IsAuthenticated()]
         # Le bureau d'une association aussi (16/12/2026) : le satellite de SES associations.
         if self.action in ('generer_jeton', 'valider', 'revoquer', 'regenerer_identifiants',
-                           'mettre_a_jour', 'annuler_mise_a_jour'):
+                           'mettre_a_jour', 'annuler_mise_a_jour', 'eteindre', 'rallumer'):
             return [IsInstitutionalActorOrBureau(), DenyInDemo()]
         return [IsInstitutionalActorOrBureau()]
 
@@ -26625,6 +26625,39 @@ class SatelliteViewSet(
             request=request, action_code="DESACTIVATION", objet_type="Satellite", objet_id=satellite.id,
             commentaire=f"Satellite {satellite.nom} ({satellite.institution.nom}) révoqué.",
         )
+        return Response(SatelliteSerializer(satellite).data)
+
+    @action(detail=True, methods=['post'], url_path='eteindre')
+    def eteindre(self, request, pk=None):
+        """Éteint volontairement (20/12/2026) : rangé, débranché exprès. Le satellite et ses
+        passerelles sortent des alertes, sans rien révoquer ; il revient tout seul à son
+        prochain signe de vie (Satellite.save)."""
+        satellite = self.get_object()
+        if satellite.statut_enrolement != StatutEnrolementSatellite.APPROUVE:
+            return Response({"error": "Seul un satellite approuvé peut être marqué éteint."},
+                            status=status.HTTP_400_BAD_REQUEST)
+        if satellite.eteint_le is None:
+            satellite.eteint_le = timezone.now()
+            satellite.eteint_par = request.user
+            satellite.save(update_fields=['eteint_le', 'eteint_par'])
+            audit_log(
+                request=request, action_code="MODIFICATION", objet_type="Satellite", objet_id=satellite.id,
+                commentaire=f"Satellite {satellite.nom} ({satellite.institution.nom}) marqué éteint volontairement.",
+            )
+        return Response(SatelliteSerializer(satellite).data)
+
+    @action(detail=True, methods=['post'], url_path='rallumer')
+    def rallumer(self, request, pk=None):
+        """Remis en service à la main : ses silences redeviennent des alertes."""
+        satellite = self.get_object()
+        if satellite.eteint_le is not None:
+            satellite.eteint_le = None
+            satellite.eteint_par = None
+            satellite.save(update_fields=['eteint_le', 'eteint_par'])
+            audit_log(
+                request=request, action_code="MODIFICATION", objet_type="Satellite", objet_id=satellite.id,
+                commentaire=f"Satellite {satellite.nom} ({satellite.institution.nom}) remis en service.",
+            )
         return Response(SatelliteSerializer(satellite).data)
 
     @action(detail=False, methods=['get'], url_path='acces-local')

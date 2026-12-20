@@ -105,3 +105,45 @@ class TestOrdreEnAttente:
     def test_un_ordre_fini_ne_compte_plus(self, parc):
         _ordre(parc("a", 1), StatutMiseAJour.REUSSIE, il_y_a_minutes=600)
         assert list(valeurs("assista_satellites_ordre_en_attente_secondes").values()) == [0]
+
+
+@pytest.mark.django_db
+class TestEteintVolontairement:
+    """20/12/2026 : un satellite rangé exprès ne doit plus faire sonner la supervision."""
+
+    def test_compte_a_part_et_sort_des_alertes(self, parc, settings):
+        settings.SATELLITE_SEUIL_PERDU_MINUTES = 120
+        satellite = parc("rangé", 60 * 24 * 15)
+        _ordre(satellite, StatutMiseAJour.ECHOUEE, il_y_a_minutes=60 * 24)
+        _ordre(satellite, StatutMiseAJour.DEMANDEE, il_y_a_minutes=60, fini=False)
+        Satellite.objects.filter(pk=satellite.pk).update(eteint_le=timezone.now())
+        etats = {dict(k)["etat"]: v for k, v in valeurs("assista_satellites").items()}
+        assert etats == {"ETEINT": 1}
+        assert sum(valeurs("assista_satellites_mise_a_jour_echouee").values()) == 0
+        assert sum(valeurs("assista_satellites_ordre_en_attente_secondes").values()) == 0
+
+    def test_ses_passerelles_sortent_du_silence(self, parc):
+        from core.metrics import MeshStateCollector
+        from core.models import CompagnonMeshCore
+        satellite = parc("rangé", 60 * 24 * 15)
+        vieux = timezone.now() - datetime.timedelta(days=15)
+        CompagnonMeshCore.objects.create(nom="Satellite rangé", institution=satellite.institution,
+                                         actif=True, derniere_connexion=vieux)
+        CompagnonMeshCore.objects.create(nom="Autre nom", satellite=satellite, actif=True,
+                                         derniere_connexion=vieux)
+
+        def silence():
+            familles = {f.name: f for f in MeshStateCollector().collect()}
+            return max((e.value for e in familles["assista_mesh_compagnon_silence_max_secondes"].samples), default=0)
+        assert silence() > 60 * 60 * 24 * 14
+        Satellite.objects.filter(pk=satellite.pk).update(eteint_le=timezone.now())
+        assert silence() == 0
+
+    def test_revient_tout_seul_au_premier_signe_de_vie(self, parc):
+        satellite = parc("rangé", 60 * 24 * 15)
+        satellite.eteint_le = timezone.now() - datetime.timedelta(hours=1)
+        satellite.save(update_fields=["eteint_le"])
+        satellite.dernier_contact = timezone.now()
+        satellite.save(update_fields=["dernier_contact"])
+        satellite.refresh_from_db()
+        assert satellite.eteint_le is None

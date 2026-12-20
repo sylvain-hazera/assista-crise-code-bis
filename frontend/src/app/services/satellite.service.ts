@@ -55,6 +55,15 @@ export class SatelliteService {
     return this.http.post<Satellite>(`${this.url}/${id}/revoquer/`, {});
   }
 
+  /** Éteint volontairement : le satellite et ses passerelles sortent des alertes. */
+  eteindre(id: string): Observable<Satellite> {
+    return this.http.post<Satellite>(`${this.url}/${id}/eteindre/`, {});
+  }
+
+  rallumer(id: string): Observable<Satellite> {
+    return this.http.post<Satellite>(`${this.url}/${id}/rallumer/`, {});
+  }
+
   // ── Mises à jour ordonnées depuis le central ─────────────────────────────
 
   /** Ordonne la mise à jour vers la dernière version signée. Pendant une crise le serveur

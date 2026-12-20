@@ -5372,10 +5372,14 @@ class SatelliteSerializer(serializers.ModelSerializer):
         # `actions_agent` : ce que l'agent annonce savoir faire. Lu par l'écran, écrit par le
         # seul passage de l'agent.
         read_only_fields = ['statut_enrolement', 'compte_service', 'dernier_contact',
-                            'agent_mise_a_jour_vu', 'version_logicielle', 'actions_agent']
+                            'agent_mise_a_jour_vu', 'version_logicielle', 'actions_agent',
+                            'eteint_le', 'eteint_par']
 
     def get_etat(self, obj):
         # Dérivé de dernier_contact et des seuils SATELLITE_* ; None avant le premier contact.
+        # ETEINT : éteint volontairement (eteint_le), son silence n'est pas une panne.
+        if obj.eteint_le is not None:
+            return "ETEINT"
         if obj.dernier_contact is None:
             return None
         silence_minutes = (timezone.now() - obj.dernier_contact).total_seconds() / 60

@@ -290,4 +290,16 @@ describe('SatellitesComponent — mises à jour', () => {
       expect(composant.libelleASigner).toBe('Veille : mesures des stations');
     });
   });
+
+  it('éteint volontairement : confirmé, envoyé, puis remis en service sans question', () => {
+    spyOn(window, 'confirm').and.returnValue(true);
+    composant.eteindre(SATELLITE);
+    http.expectOne(`${api}/satellites/s1/eteindre/`).flush({ ...SATELLITE, etat: 'ETEINT' });
+    const eteint: Satellite = { ...SATELLITE, etat: 'ETEINT', eteint_le: '2026-12-20T16:00:00Z' };
+    expect(composant.etatLabel(eteint)).toBe('Éteint');
+    expect(composant.etatClass(eteint)).toBe('statut-eteint');
+    composant.rallumer(eteint);
+    http.expectOne(`${api}/satellites/s1/rallumer/`).flush(SATELLITE);
+    expect(window.confirm).toHaveBeenCalledTimes(1);
+  });
 });
