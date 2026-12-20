@@ -34,6 +34,8 @@ from dateutil.relativedelta import relativedelta
 from django.contrib.gis.db.models.functions import Distance
 from rest_framework.pagination import PageNumberPagination
 from django.utils import timezone
+
+from .heure_locale import fuseau_pour, heure_pour, libelle
 from django.utils.dateparse import parse_datetime
 from .auth_validation import InstitutionEmailValidator
 import csv
@@ -4330,7 +4332,7 @@ def send_point_volunteer_confirmation_email(request, affectation):
         f"- Oui, je confirme : {lien_oui}",
         f"- Non, je ne suis pas disponible : {lien_non}",
         "",
-        f"Vous êtes attendu(e) le {affectation.date_attendue.strftime('%d/%m/%Y à %H:%M')}.",
+        f"Vous êtes attendu(e) le {heure_pour(affectation.date_attendue, utilisateur=affectation.benevole)}.",
     ]
 
     if point.adresse:
@@ -4419,7 +4421,7 @@ def send_benevole_validation_result_email(request, affectation, decision):
         subject = f"Créneau confirmé — {point.nom}"
         message = (
             f"Bonjour,\n\nVotre créneau sur le point « {point.nom} » du "
-            f"{affectation.date_attendue.strftime('%d/%m/%Y à %H:%M')} a été validé par le "
+            f"{heure_pour(affectation.date_attendue, utilisateur=affectation.benevole)} a été validé par le "
             f"régulateur : votre participation est définitivement confirmée.\n\n"
             "{signature}"
         )
@@ -16131,11 +16133,13 @@ class AuditLogViewSet(EnvironmentScopedViewSetMixin, viewsets.ReadOnlyModelViewS
         queryset = self._browse_queryset_for_user()
         total = queryset.count()
 
+        # Heures dans le fuseau de celui qui exporte, nommé dans l'en-tête (20/12/2026).
+        fuseau_export = fuseau_pour(utilisateur=request.user)
         def generate():
             buffer = io.StringIO()
             writer = csv.writer(buffer, delimiter=';')
             writer.writerow([
-                "Date", "Heure", "Utilisateur", "Institution", "Adresse IP", "Action",
+                "Date", f"Heure ({libelle(fuseau_export)})", "Utilisateur", "Institution", "Adresse IP", "Action",
                 "Type d'objet", "ID objet", "Commentaire", "Succès", "Environnement", "Navigateur",
                 "Périmètre", "Crise", "Exposition", "Compte système", "Recherche",
             ])
@@ -16149,8 +16153,8 @@ class AuditLogViewSet(EnvironmentScopedViewSetMixin, viewsets.ReadOnlyModelViewS
                     if utilisateur else "Système / anonyme"
                 )
                 writer.writerow([
-                    entry.date_action.strftime("%d/%m/%Y"),
-                    entry.date_action.strftime("%H:%M:%S"),
+                    entry.date_action.astimezone(fuseau_export).strftime("%d/%m/%Y"),
+                    entry.date_action.astimezone(fuseau_export).strftime("%H:%M:%S"),
                     nom_utilisateur,
                     entry.institution.nom if entry.institution else "",
                     entry.adresse_ip or "",
@@ -16668,7 +16672,7 @@ class VerifierDemandeMobilisationView(APIView):
     <tr><td style='padding:.4rem 0;color:#6b7280'>Autorité émettrice</td><td><strong>{verdict["institution_emettrice"]}</strong></td></tr>
     <tr><td style='padding:.4rem 0;color:#6b7280'>Crise</td><td>{verdict["crise"]}</td></tr>
     <tr><td style='padding:.4rem 0;color:#6b7280'>Nature</td><td>{verdict["nature"]}</td></tr>
-    <tr><td style='padding:.4rem 0;color:#6b7280'>Émise le</td><td>{demande.date_creation.strftime('%d/%m/%Y à %H:%M')}</td></tr>
+    <tr><td style='padding:.4rem 0;color:#6b7280'>Émise le</td><td>{heure_pour(demande.date_creation, institution=demande.institution_emettrice)}</td></tr>
   </table>
   <p style='font-size:.85rem;margin-top:1.5rem'>
     <a href='{lien_application}' style='color:#0d9488'>Vous êtes membre de la plateforme ?

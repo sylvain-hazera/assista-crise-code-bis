@@ -17,8 +17,9 @@ from core.models import (
 )
 
 URL = "/api/alertes-automatiques/"
-MIDI = timezone.make_aware(datetime.datetime(2026, 11, 24, 12, 0))
-MINUIT = timezone.make_aware(datetime.datetime(2026, 11, 24, 23, 30))
+# En UTC explicitement (le fuseau par défaut est Paris depuis le 20/12/2026).
+MIDI = datetime.datetime(2026, 11, 24, 12, 0, tzinfo=datetime.timezone.utc)
+MINUIT = datetime.datetime(2026, 11, 24, 23, 30, tzinfo=datetime.timezone.utc)
 
 
 def _seisme(identifiant, magnitude, lat=45.50, lon=4.40):

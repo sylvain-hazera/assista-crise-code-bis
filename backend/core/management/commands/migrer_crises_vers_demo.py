@@ -27,6 +27,7 @@ des fiches déplacées est remplacé — nom, courriel, téléphone, adresse —
 les courriels et numéros de téléphone sont effacés. Irréversible : la sauvegarde de la base faite
 juste avant (scripts/114/) est le seul retour possible. Les originaux ne sont copiés nulle part.
 """
+from django.utils import timezone
 import re
 
 from django.core.management.base import BaseCommand, CommandError
@@ -162,7 +163,7 @@ class Command(BaseCommand):
             for c in Crisis.objects.filter(environment=zone).order_by("-start_date"):
                 etat = "close" if c.end_date else "ouverte"
                 self.stdout.write(f"  {c.id}  {c.name}  ({c.get_type_display()}, {etat}{', essai' if c.essai else ''}, "
-                                  f"depuis le {c.start_date:%d/%m/%Y})")
+                                  f"depuis le {timezone.localtime(c.start_date):%d/%m/%Y})")
             self.stdout.write("Relancez avec --crises ID,ID pour voir ce qui serait fait.")
             return
 

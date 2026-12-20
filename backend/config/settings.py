@@ -222,10 +222,13 @@ AUTH_PASSWORD_VALIDATORS = [
 
 LANGUAGE_CODE = 'en-us'
 
-# Fuseau d'affichage (19/12/2026) : UTC par défaut ; une instance installée en
+# Fuseau d'affichage : heure de Paris par défaut (20/12/2026 ; UTC jusque-là, et toutes les
+# heures écrites par le serveur -- mails, PDF, exports, radio -- avaient 1 à 2 h de retard, et
+# une heure saisie sans fuseau était prise pour de l'UTC). Une instance installée en
 # Nouvelle-Calédonie (TERRITOIRE_INSTANCE=988) prend Pacific/Noumea, sauf TIME_ZONE explicite.
+# En base, tout reste en UTC (USE_TZ) : seuls l'affichage et l'interprétation changent.
 TIME_ZONE = os.environ.get('TIME_ZONE') or (
-    'Pacific/Noumea' if os.environ.get('TERRITOIRE_INSTANCE', '').strip() == '988' else 'UTC')
+    'Pacific/Noumea' if os.environ.get('TERRITOIRE_INSTANCE', '').strip() == '988' else 'Europe/Paris')
 
 USE_I18N = True
 

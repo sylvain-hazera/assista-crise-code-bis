@@ -2183,7 +2183,7 @@ class JournalCollectivite(EnvironmentScopedModel):
         ]
 
     def __str__(self):
-        return f"{self.institution.nom} — {self.date_creation:%d/%m/%Y %H:%M}"
+        return f"{self.institution.nom} — {timezone.localtime(self.date_creation):%d/%m/%Y %H:%M}"
 
 
 class RoleOperationnel(models.Model):
@@ -3641,7 +3641,7 @@ class ImagePluie(models.Model):
     releve_le = models.DateTimeField()
 
     def __str__(self):
-        return f"Pluie prévue pour {self.echeance:%d/%m %H:%M}"
+        return f"Pluie prévue pour {timezone.localtime(self.echeance):%d/%m %H:%M}"
 
 
 class ImageRafales(models.Model):
@@ -3658,7 +3658,7 @@ class ImageRafales(models.Model):
     releve_le = models.DateTimeField()
 
     def __str__(self):
-        return f"Rafales prévues pour {self.echeance:%d/%m %H:%M}"
+        return f"Rafales prévues pour {timezone.localtime(self.echeance):%d/%m %H:%M}"
 
 
 class CelluleOrage(models.Model):
@@ -3881,7 +3881,7 @@ class PotentielOrageFeu(models.Model):
     releve_le = models.DateTimeField()
 
     def __str__(self):
-        return f"Potentiel d'orage de feu pour {self.echeance:%d/%m %H:%M}"
+        return f"Potentiel d'orage de feu pour {timezone.localtime(self.echeance):%d/%m %H:%M}"
 
 
 class PropagationTropo(models.Model):
@@ -3901,7 +3901,7 @@ class PropagationTropo(models.Model):
     releve_le = models.DateTimeField()
 
     def __str__(self):
-        return f"Propagation troposphérique pour {self.echeance:%d/%m %H:%M}"
+        return f"Propagation troposphérique pour {timezone.localtime(self.echeance):%d/%m %H:%M}"
 
 
 class ReleveEspace(models.Model):
@@ -3997,7 +3997,7 @@ class ChampVent(models.Model):
     releve_le = models.DateTimeField()
 
     def __str__(self):
-        return f"Vent prévu pour {self.echeance:%d/%m %H:%M}"
+        return f"Vent prévu pour {timezone.localtime(self.echeance):%d/%m %H:%M}"
 
 
 class ImagePrecipitationHiver(models.Model):
@@ -4013,7 +4013,7 @@ class ImagePrecipitationHiver(models.Model):
     releve_le = models.DateTimeField()
 
     def __str__(self):
-        return f"Neige et verglas prévus pour {self.echeance:%d/%m %H:%M}"
+        return f"Neige et verglas prévus pour {timezone.localtime(self.echeance):%d/%m %H:%M}"
 
 
 class VigilanceMeteo(models.Model):
@@ -7850,7 +7850,7 @@ class AlertePopulation(EnvironmentScopedModel):
         ordering = ["-date_creation"]
 
     def __str__(self) -> str:
-        return f"{self.date_creation:%d/%m/%Y %H:%M} — {self.titre}"
+        return f"{timezone.localtime(self.date_creation):%d/%m/%Y %H:%M} — {self.titre}"
 
 
 class StatutMateriel(models.TextChoices):
@@ -9323,7 +9323,7 @@ class AuditLog(EnvironmentScopedModel):
     def __str__(self):
 
         return (
-            f"{self.date_action} - "
+            f"{timezone.localtime(self.date_action):%d/%m/%Y %H:%M:%S} - "
             f"{self.action}"
         )
 
@@ -10189,7 +10189,7 @@ class AlerteMeshSOS(EnvironmentScopedModel):
     date_creation = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
-        return f"SOS mesh « {self.mot_cle_detecte} » ({self.protocole}, {self.date_creation:%d/%m %H:%M})"
+        return f"SOS mesh « {self.mot_cle_detecte} » ({self.protocole}, {timezone.localtime(self.date_creation):%d/%m %H:%M})"
 
 
 class MessageMeshLog(EnvironmentScopedModel):
@@ -11690,7 +11690,7 @@ class CalibrationRadio(EnvironmentScopedModel):
         indexes = [models.Index(fields=["-date_calcul"])]
 
     def __str__(self):
-        return f"Calibration radio {self.date_calcul:%d/%m/%Y} ({self.liaisons_retenues} liaisons)"
+        return f"Calibration radio {timezone.localtime(self.date_calcul):%d/%m/%Y} ({self.liaisons_retenues} liaisons)"
 
 
 class StatutCouvertureRadio(models.TextChoices):
@@ -13477,7 +13477,7 @@ class NotificationApplication(EnvironmentScopedModel):
         ]
 
     def __str__(self):
-        return f"{self.genre} → {self.utilisateur_id} ({self.date_creation:%d/%m %H:%M})"
+        return f"{self.genre} → {self.utilisateur_id} ({timezone.localtime(self.date_creation):%d/%m %H:%M})"
 
 
 # ── Protection de la connexion (15/11/2026) ───────────────────────────────────────────────────
@@ -14896,7 +14896,7 @@ class Manifestation(EnvironmentScopedModel):
         indexes = [models.Index(fields=["institution", "debut"])]
 
     def __str__(self) -> str:
-        return f"{self.get_type_display()} du {self.debut:%d/%m/%Y}"
+        return f"{self.get_type_display()} du {timezone.localtime(self.debut):%d/%m/%Y}"
 
 
 class PosteManifestation(EnvironmentScopedModel):

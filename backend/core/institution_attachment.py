@@ -13,6 +13,7 @@ from .audit import audit_log, send_mail_logged
 from .branding import branding_for_institution, send_branded_mail
 from .auth_validation import InstitutionEmailValidator
 from .crypto_fields import blind_index
+from .heure_locale import heure_pour
 from .matrix import MATRIX_SERVER_NAME
 from .models import (
     AffectationRoleOperationnel,
@@ -404,7 +405,7 @@ def _prevenir_les_membres(user, institution, role, request=None):
         if not destinataires:
             return 0
         qui = f"{user.first_name} {user.last_name}".strip() or user.email
-        quand = timezone.localtime().strftime("%d/%m/%Y à %Hh%M")
+        quand = heure_pour(timezone.now(), "%d/%m/%Y à %Hh%M", institution=institution)
         titre = f"{qui} a rejoint {institution.nom}"
         corps = f"{qui} ({user.email}) s'est rattaché(e) le {quand} avec le rôle « {role.libelle} »."
         for d in destinataires:

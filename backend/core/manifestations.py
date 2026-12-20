@@ -20,6 +20,8 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from .heure_locale import fuseau_pour, heure_pour
+
 from .models import (
     ContactInstitution, EngagementPersonnel, InscriptionPoste, Manifestation, PosteManifestation,
     SourceEngagement, StatutInscriptionPoste, StatutManifestation, UserRole,
@@ -86,8 +88,11 @@ def _inscrits(manifestation):
 
 
 def _quand(m) -> str:
-    debut = timezone.localtime(m.debut)
-    return f"le {debut:%d/%m} à {debut:%H:%M}".replace(":", " h ")
+    """« le 20/12 à 18 h 25 (heure de Paris) », dans le fuseau de l'association qui organise."""
+    # Une manifestation ou l'un de ses postes : l'association est celle de la manifestation.
+    institution = m.institution if hasattr(m, "institution") else m.manifestation.institution
+    fuseau = fuseau_pour(institution=institution)
+    return f"le {heure_pour(m.debut, '%d/%m', fuseau=fuseau, mention=False)} à {heure_pour(m.debut, '%H h %M', fuseau=fuseau)}"
 
 
 def publier(manifestation, par):
@@ -153,9 +158,11 @@ def poste_modifie(poste, avant):
         return
     gens = [i.utilisateur for i in poste.inscriptions.filter(
         statut__in=ACTIVES + (StatutInscriptionPoste.LISTE_ATTENTE,)).select_related("utilisateur")]
-    debut, fin = timezone.localtime(poste.debut), timezone.localtime(poste.fin)
+    fuseau = fuseau_pour(institution=poste.manifestation.institution)
+    jour, debut = (heure_pour(poste.debut, f, fuseau=fuseau, mention=False) for f in ("%d/%m", "%H:%M"))
+    fin = heure_pour(poste.fin, "%H:%M", fuseau=fuseau)
     _prevenir(gens, f"Horaires modifiés : {poste.manifestation.titre}",
-              f"Le poste « {poste.intitule} » a désormais lieu le {debut:%d/%m} de {debut:%H:%M} à {fin:%H:%M}. "
+              f"Le poste « {poste.intitule} » a désormais lieu le {jour} de {debut} à {fin}. "
               "Votre inscription est conservée ; prévenez le bureau si vous ne pouvez plus venir.", poste.manifestation)
 
 

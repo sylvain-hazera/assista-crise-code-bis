@@ -1,8 +1,8 @@
 from django.core.management.base import BaseCommand
-from django.utils import timezone
 
 from core import cloture_crise
 from core.audit import audit_log
+from core.heure_locale import fuseau_pour, heure_pour, libelle
 from core.models import Notification, ContactInstitution, ImplicationInstitution
 
 
@@ -23,7 +23,10 @@ class Command(BaseCommand):
             self.stdout.write("Aucune crise à clore.")
             return
         for crise in crises:
-            echeance = timezone.localtime(crise.fermeture_prevue_le).strftime("%d/%m/%Y %H:%M")
+            # Le journal de la crise est lu à l'heure de son département (le premier de sa zone).
+            fuseau = fuseau_pour(departement=next(iter(crise.zone_departements or []), None))
+            echeance = (f"{heure_pour(crise.fermeture_prevue_le, '%d/%m/%Y %H:%M', fuseau=fuseau, mention=False)}, "
+                        f"{libelle(fuseau, crise.fermeture_prevue_le)}")
             if options["dry_run"]:
                 self.stdout.write(f"Serait close : {crise.name} (échéance {echeance})")
                 continue

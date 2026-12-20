@@ -18,6 +18,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
 from .audit import audit_log
+from .heure_locale import fuseau_pour, heure_pour, libelle as libelle_fuseau
 from .models import (
     ActionCellule, Crisis, DecisionCellule, ImplicationInstitution, MessageTerrain, ReleveCellule,
     StatutImplication, Team, TypeImplication, UserRole,
@@ -154,10 +155,13 @@ class DecisionCelluleViewSet(viewsets.GenericViewSet):
                           for s in validees]
         audit_log(request=request, action_code="CREATION", objet_type="DecisionCellule", objet_id=decision.id, crise=crise,
                   commentaire=f"Décision de cellule ({institution.nom}), {len(validees)} action(s)")
+        fuseau = fuseau_pour(institution=institution)
         detail = "".join(f"\n– {a.intitule} ({a.get_priorite_display()}"
                          + (f", {_nom(a.responsable) if a.responsable_id else a.responsable_libre}" if (a.responsable_id or a.responsable_libre) else "")
-                         + (f", pour le {timezone.localtime(a.echeance):%d/%m %H:%M}" if a.echeance else "") + ")"
+                         + (f", pour le {heure_pour(a.echeance, '%d/%m %H:%M', fuseau=fuseau, mention=False)}" if a.echeance else "") + ")"
                          for a in actions_creees)
+        if any(a.echeance for a in actions_creees):
+            detail += f"\n(Échéances à l'{libelle_fuseau(fuseau)}.)"
         _mc(request, institution, crise, f"Décision : {decision.texte}{detail}", categorie="DECISION",
             importance="IMPORTANTE", lien=decision)
         return Response(DecisionCelluleSerializer(decision).data, status=status.HTTP_201_CREATED)

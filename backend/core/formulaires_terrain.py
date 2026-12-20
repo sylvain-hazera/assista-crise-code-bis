@@ -23,6 +23,7 @@ y répond, mais ne relit que ses propres réponses. Personne d'autre.
 **Rien en clair** : les réponses sont chiffrées en base. Seule la position reste lisible, comme
 partout dans l'application, parce que PostGIS doit pouvoir la lire.
 """
+from django.utils import timezone
 import csv
 import io
 import json
@@ -253,12 +254,14 @@ def en_csv(formulaire, tableau) -> str:
     """Pour un tableur : point-virgule et BOM, ce qu'Excel et LibreOffice ouvrent sans réglage."""
     sortie = io.StringIO()
     ecrire = csv.writer(sortie, delimiter=";")
-    ecrire.writerow(["Saisie le", "Par", "Institution", "Latitude", "Longitude"]
+    from .heure_locale import fuseau_pour, libelle
+    fuseau = fuseau_pour(institution=formulaire.institution)
+    ecrire.writerow([f"Saisie le ({libelle(fuseau)})", "Par", "Institution", "Latitude", "Longitude"]
                     + [q["libelle"] for q in formulaire.questions])
     for ligne in tableau:
         saisie = ligne["saisie_le"]
         ecrire.writerow(
-            [saisie.strftime("%d/%m/%Y %H:%M") if saisie else "", ligne["auteur"], ligne["institution"],
+            [saisie.astimezone(fuseau).strftime("%d/%m/%Y %H:%M") if saisie else "", ligne["auteur"], ligne["institution"],
              ligne["latitude"] if ligne["latitude"] is not None else "",
              ligne["longitude"] if ligne["longitude"] is not None else ""]
             + [_cellule(q, ligne) for q in formulaire.questions]

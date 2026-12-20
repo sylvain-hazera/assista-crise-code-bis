@@ -10,6 +10,7 @@ commande liste ce qu'elle détruirait et sort. C'est la même convention que
 le rappel à sept jours de l'échéance, puis la destruction de ce qui a dépassé trente jours.
 Prévenir après avoir détruit n'aurait évidemment aucun sens.
 """
+from django.utils import timezone
 from django.core.management.base import BaseCommand
 
 from core.conservation_pieces import JOURS_AVANT_PURGE_NON_VALIDEE, JOURS_AVANT_RAPPEL_PURGE
@@ -39,7 +40,7 @@ class Command(BaseCommand):
             for ligne in rappels:
                 self.stdout.write(
                     f"rappel  {ligne.utilisateur} — {ligne.qualification} "
-                    f"(déposé le {ligne.justificatif_depose_le:%d/%m/%Y})"
+                    f"(déposé le {timezone.localtime(ligne.justificatif_depose_le):%d/%m/%Y})"
                 )
             self.stdout.write(self.style.NOTICE(
                 f"{len(rappels)} rappel(s) à {JOURS_AVANT_RAPPEL_PURGE} jours de l'échéance."
@@ -49,7 +50,7 @@ class Command(BaseCommand):
         for ligne in purgees:
             self.stdout.write(
                 f"purge   {ligne.utilisateur} — {ligne.qualification} "
-                f"(déposé le {ligne.justificatif_depose_le:%d/%m/%Y})"
+                f"(déposé le {timezone.localtime(ligne.justificatif_depose_le):%d/%m/%Y})"
             )
 
         if appliquer:

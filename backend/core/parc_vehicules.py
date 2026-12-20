@@ -21,6 +21,8 @@ import datetime
 from django.db import transaction
 from django.utils import timezone
 
+from .heure_locale import heure_pour
+
 from .models import (
     AnomalieVehicule, ChecklistVehicule, ContactInstitution, ControleVehicule, EntretienVehicule,
     GraviteAnomalie, IndisponibiliteVehicule, MotifIndisponibiliteVehicule, PlanEntretien, PointChecklist,
@@ -470,8 +472,8 @@ def alertes(institution, environment, aujourd_hui=None) -> list[str]:
                               f"{b.pression_bar} bar.")
         for a in v.anomalies.exclude(statut=StatutAnomalie.RESOLUE).filter(
                 rdv_garage__date__gte=aujourd_hui, rdv_garage__date__lte=aujourd_hui + datetime.timedelta(days=2)):
-            lignes.append(f"{v.indicatif} — Garage le {timezone.localtime(a.rdv_garage):%d/%m à %H:%M}"
-                          + (f" ({a.garage})" if a.garage else "") + f" : {a.libelle}.")
+            lignes.append(f"{v.indicatif} — Garage le {heure_pour(a.rdv_garage, '%d/%m à %H:%M', institution=institution)}"
+                          + (f", {a.garage}" if a.garage else "") + f" : {a.libelle}.")
         for carte in v.cartes_carburant.filter(actif=True, expire_le__isnull=False, expire_le__lte=bientot):
             lignes.append(f"{v.indicatif} — Carte carburant {carte.fournisseur} …{carte.fin_numero} "
                           f"{'expirée' if carte.expire_le < aujourd_hui else 'expire'} le {carte.expire_le:%d/%m/%Y}.")
@@ -804,7 +806,10 @@ def supervision(institution, environment) -> list[dict]:
 def dossier_pdf(vehicule, du: datetime.date, au: datetime.date) -> dict:
     """Ce que dit le PDF (core/rapports_pdf.py, nature « vehicule ») sur la période."""
     j = lambda d: d.strftime("%d/%m/%Y") if d else ""               # noqa: E731
-    h = lambda d: timezone.localtime(d).strftime("%d/%m/%Y %H:%M") if d else ""   # noqa: E731
+    # Heures dans le fuseau du parc, nommé une fois dans la période (20/12/2026).
+    from .heure_locale import fuseau_pour, libelle
+    fuseau = fuseau_pour(institution=vehicule.institution)
+    h = lambda d: d.astimezone(fuseau).strftime("%d/%m/%Y %H:%M") if d else ""   # noqa: E731
     dans = {"date__date__gte": du, "date__date__lte": au}
     controles = []
     for c in vehicule.controles.filter(**dans).prefetch_related("reponses__point"):
@@ -828,7 +833,7 @@ def dossier_pdf(vehicule, du: datetime.date, au: datetime.date) -> dict:
     prets = [[j(p.date_debut), p.tiers.nom, j(p.date_retour), p.get_statut_display()]
              for p in vehicule.prets.filter(date_debut__lte=au).exclude(date_retour__lt=du).select_related("tiers")]
     return {
-        "indicatif": vehicule.indicatif, "periode": f"du {j(du)} au {j(au)}",
+        "indicatif": vehicule.indicatif, "periode": f"du {j(du)} au {j(au)} ({libelle(fuseau)})",
         "modele": vehicule.modele.nom if vehicule.modele_id else "", "immatriculation": vehicule.immatriculation,
         "institution": vehicule.institution.nom,
         "kilometrage": f"{vehicule.kilometrage} km" if vehicule.kilometrage is not None else "",

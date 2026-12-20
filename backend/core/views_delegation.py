@@ -29,6 +29,7 @@ from rest_framework.views import APIView
 import logging
 
 from .territoires import departement_de_commune
+from .heure_locale import heure_pour
 from .audit import audit_log
 from .delegation_gestion import (
     agit_pour, crise_touche, est_en_vigueur, personnes_qui_agissent,
@@ -681,7 +682,8 @@ class DelegationGestionViewSet(viewsets.ModelViewSet):
                                "texte": l.commentaire or ""})
         for a in AmorcageDepartement.objects.filter(delegation=delegation).order_by("-debut")[:20]:
             evenements.append({"date": a.debut, "type": "amorcage", "action": "Amorçage", "par": "",
-                               "texte": "Terminé le " + timezone.localtime(a.fin).strftime("%d/%m/%Y %H:%M") if a.fin
+                               "texte": "Terminé le " + heure_pour(a.fin, "%d/%m/%Y %H:%M", departement=dep,
+                                                                    institution=delegation.collectivite) if a.fin
                                else "En cours"})
         for c in delegation.campagnes_invitation.all()[:50]:
             evenements.append({"date": c.date_creation, "type": "campagne", "action": "Campagne d'invitation",
@@ -964,7 +966,7 @@ class ExportDonneesInstitutionView(APIView):
                     compte[nom] = len(lignes)
                     archive.writestr(f"{nom}.json", json.dumps(lignes, ensure_ascii=False, indent=1))
             archive.writestr("LISEZMOI.txt", (
-                f"Export des données de {institution.nom}, le {timezone.now():%d/%m/%Y %H:%M}.\n"
+                f"Export des données de {institution.nom}, le {heure_pour(timezone.now(), '%d/%m/%Y %H:%M', institution=institution)}.\n"
                 "Un fichier JSON par type d'objet ; les identifiants relient les fichiers entre eux.\n"
                 "Ces données appartiennent à la collectivité.\n\n"
                 + "\n".join(f"- {n} : {c}" for n, c in sorted(compte.items()))

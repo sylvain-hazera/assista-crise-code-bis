@@ -30,6 +30,8 @@ from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from .heure_locale import fuseau_de_l_institution, fuseau_pour, heure_pour
+
 logger = logging.getLogger(__name__)
 
 #: Qui peut annoncer : une commune (PCS) ou une intercommunalité (PICS).
@@ -152,21 +154,24 @@ def _court(texte, n=RUBRIQUE_MAX):
     return texte if len(texte) <= n else texte[: n - 1].rstrip() + "…"
 
 
-def _heure(d):
-    return timezone.localtime(d).strftime("%d/%m à %Hh%M") if d else ""
+def _heure(d, fuseau):
+    """Heure courte, sans mention : le message dit une seule fois, en tête, le fuseau utilisé."""
+    return heure_pour(d, "%d/%m à %Hh%M", fuseau=fuseau, mention=False) if d else ""
 
 
-def fiche_situation(crise, commune, etat):
+def fiche_situation(crise, commune, etat, fuseau=None):
     """La situation à date, en lignes de texte (05/12/2026) : ce que le SDIS, la préfecture ou
     le COD veulent savoir en ouvrant le message, sans avoir à rappeler la mairie. Rien n'y est
-    inventé : une rubrique sans donnée est omise."""
+    inventé : une rubrique sans donnée est omise. Les heures sont dans `fuseau` (celui du
+    destinataire, annoncé en tête du message), à défaut dans celui de la commune."""
+    fuseau = fuseau or fuseau_pour(institution=commune)
     from .astreintes import astreinte_du_moment
     from .geo_lookup import commune_from_code_cached
     from .models import PointOperationnel, PointSituation, RecueilFaits
 
-    lignes = [f"Événement : {crise.name} ({crise.get_type_display()}), déclaré le {_heure(crise.start_date)}."]
+    lignes = [f"Événement : {crise.name} ({crise.get_type_display()}), déclaré le {_heure(crise.start_date, fuseau)}."]
     if etat is not None:
-        lignes.append(f"Posture : {etat.get_posture_display()} depuis le {_heure(etat.posture_depuis)}.")
+        lignes.append(f"Posture : {etat.get_posture_display()} depuis le {_heure(etat.posture_depuis, fuseau)}.")
         lignes.append(f"Direction des opérations de secours : {etat.get_dos_display()}.")
 
     # Contact
@@ -208,7 +213,7 @@ def fiche_situation(crise, commune, etat):
         if p.capacite_accueil:
             bouts.append(f"{p.capacite_accueil} places")
         if p.date_ouverture:
-            bouts.append(f"ouvert le {_heure(p.date_ouverture)}")
+            bouts.append(f"ouvert le {_heure(p.date_ouverture, fuseau)}")
         return "- " + ", ".join(bouts)
 
     accueil = [p for p in points if p.type and p.type.code == "HEBERGEMENT"]
@@ -227,7 +232,7 @@ def fiche_situation(crise, commune, etat):
     # Dernier point de situation, sinon le premier recueil des faits
     point = PointSituation.objects.filter(crise=crise, institution=commune).order_by("-diffuse_le").first()
     if point:
-        lignes += ["", f"DERNIER POINT DE SITUATION (n° {point.numero or '?'}, {_heure(point.diffuse_le)})"]
+        lignes += ["", f"DERNIER POINT DE SITUATION (n° {point.numero or '?'}, {_heure(point.diffuse_le, fuseau)})"]
         for titre, texte in (("Bilan", point.bilan), ("Situation", point.situation), ("Évolution", point.evolution),
                              ("Actions en cours", point.actions_en_cours), ("Actions à prévoir", point.actions_a_prevoir),
                              ("Difficultés", point.difficultes), ("Observations", point.texte)):
@@ -236,7 +241,7 @@ def fiche_situation(crise, commune, etat):
     else:
         recueil = RecueilFaits.objects.filter(crise=crise, institution=commune).order_by("-cree_le").first()
         if recueil:
-            lignes += ["", f"PREMIERS ÉLÉMENTS (recueil des faits du {_heure(recueil.cree_le)})"]
+            lignes += ["", f"PREMIERS ÉLÉMENTS (recueil des faits du {_heure(recueil.cree_le, fuseau)})"]
             for titre, texte in (("Faits", recueil.quoi), ("Où", recueil.ou), ("Impact humain", recueil.impact_humain),
                                  ("Mesures prises", recueil.mesures_prises)):
                 if (texte or "").strip():
@@ -249,13 +254,14 @@ def fiche_situation(crise, commune, etat):
 def _message(crise, commune, destinataire, nom, evenement, detail, etat, lien_personnel):
     from .models import EvenementPCS
 
-    quand = timezone.localtime().strftime("%d/%m/%Y à %Hh%M")
+    fuseau = fuseau_de_l_institution(destinataire) or fuseau_pour(institution=commune)
+    quand = heure_pour(timezone.now(), "%d/%m/%Y à %Hh%M", fuseau=fuseau)
     titre = {
         EvenementPCS.PRE_ALERTE: f"Pré-alerte : {commune.nom} se met en vigilance",
         EvenementPCS.ACTIVATION: f"PCS activé : {commune.nom}",
         EvenementPCS.SUIVI: f"Suivi PCS : {commune.nom} — {detail}",
     }[evenement]
-    lignes = [f"{titre}.", f"Situation au {quand}.", ""] + fiche_situation(crise, commune, etat)
+    lignes = [f"{titre}.", f"Situation au {quand}.", ""] + fiche_situation(crise, commune, etat, fuseau)
     lignes += [
         "",
         "Ce message accompagne l'information directe de la commune ; il ne la remplace pas.",
@@ -314,7 +320,8 @@ def ouvrir_cod(prefecture, auteur):
     if not adresses:
         return ouverture, 0
     etats = communes_en_crise(prefecture.departement_code)
-    quand = timezone.localtime(ouverture.ouvert_le).strftime("%d/%m/%Y à %Hh%M")
+    fuseau = fuseau_pour(institution=prefecture)
+    quand = heure_pour(ouverture.ouvert_le, "%d/%m/%Y à %Hh%M", fuseau=fuseau)
     lignes = [f"COD ouvert le {quand}.", ""]
     if not etats:
         lignes.append("Aucune commune du département n'est en vigilance ni n'a activé son PCS pour l'instant.")
@@ -322,7 +329,7 @@ def ouvrir_cod(prefecture, auteur):
         lignes.append(f"{len(etats)} commune(s) du département en vigilance ou PCS activé :")
         for etat in etats:
             lignes += ["", "—" * 20, f"{etat.institution.nom} · {etat.crise.name}"]
-            lignes += fiche_situation(etat.crise, etat.institution, etat)
+            lignes += fiche_situation(etat.crise, etat.institution, etat, fuseau)
     lignes += ["", "Vous recevrez désormais les activations et les points de situation des communes, "
                    "jusqu'à la fermeture du COD dans Assista-Crise (menu « Activations de PCS »).", "", "{signature}"]
     prevenues = 0

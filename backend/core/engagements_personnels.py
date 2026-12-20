@@ -13,6 +13,8 @@ donne sa valeur au relevé.
 from django.db.models import Q
 from django.utils import timezone
 
+from .heure_locale import fuseau_pour, heure_pour, libelle
+
 from .models import (
     AffectationLogementIntervenant, Crisis, EngagementPersonnel, ImplicationInstitution,
     LieuDeDepart, Team,
@@ -409,9 +411,11 @@ def _verifier(utilisateur, environment, parti_le, rentre_le, sauf=None):
     fin = rentre_le or maintenant
     for autre in autres:
         if autre.parti_le < fin and (autre.rentre_le or maintenant) > parti_le:
+            fuseau = fuseau_pour(utilisateur=utilisateur)
             raise ErreurEngagement(
                 "Ces heures recouvrent une autre ligne de votre relevé "
-                f"(départ du {timezone.localtime(autre.parti_le).strftime('%d/%m à %H:%M')}).")
+                f"(départ du {heure_pour(autre.parti_le, '%d/%m à %H:%M', fuseau=fuseau, mention=False)}, "
+                f"{libelle(fuseau, autre.parti_le)}).")
 
 
 def completer(utilisateur, environment, *, crise=None, parti_le, rentre_le, equipe=None,

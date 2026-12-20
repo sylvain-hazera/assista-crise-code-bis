@@ -27,6 +27,9 @@ from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas as canvas_module
 from reportlab.platypus import Frame, Image as RLImage, Paragraph, Spacer
+from django.utils import timezone
+
+from .heure_locale import heure_pour
 
 LOGO_PATH = Path(__file__).parent / "static_assets" / "logo_assista_crise.png"
 
@@ -252,7 +255,7 @@ def _zone1_flowables(demande):
         flow.append(Paragraph(demande.motif, STYLE_VALEUR))
     flow.append(Paragraph(
         f"Réf. {str(demande.id)[:8].upper()} — émise le "
-        f"{demande.date_creation.strftime('%d/%m/%Y à %H:%M')}", STYLE_PETIT,
+        f"{heure_pour(demande.date_creation, institution=demande.institution_emettrice)}", STYLE_PETIT,
     ))
     return flow
 

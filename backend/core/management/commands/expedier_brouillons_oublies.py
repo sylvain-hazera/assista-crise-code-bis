@@ -44,7 +44,7 @@ class Command(BaseCommand):
                 self.stdout.write(
                     f"  partirait : « {brouillon.sujet[:60]} » "
                     f"({brouillon.institution.nom}, créé le "
-                    f"{brouillon.date_creation:%d/%m %H:%M})"
+                    f"{timezone.localtime(brouillon.date_creation):%d/%m %H:%M})"
                 )
                 envoyes += 1
                 continue

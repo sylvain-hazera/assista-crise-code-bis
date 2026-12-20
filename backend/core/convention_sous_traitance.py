@@ -190,6 +190,7 @@ def construire_texte_convention(institution, utilisateur, acceptee_le, base_url)
     """`base_url` : racine du site (ex. https://assista-crise.fr), pour construire les liens
     vers les pages légales dans le corps de l'email."""
     from django.conf import settings as django_settings
+    from .heure_locale import heure_pour
 
     sous_traitant_nom = getattr(django_settings, "CONVENTION_SOUS_TRAITANT_NOM", "[À COMPLÉTER]")
     sous_traitant_adresse = getattr(django_settings, "CONVENTION_SOUS_TRAITANT_ADRESSE", "[À COMPLÉTER]")
@@ -202,7 +203,7 @@ def construire_texte_convention(institution, utilisateur, acceptee_le, base_url)
         sous_traitant_adresse=sous_traitant_adresse,
         sous_traitant_email=sous_traitant_email,
         acceptee_par=f"{utilisateur.first_name} {utilisateur.last_name}".strip() or utilisateur.email,
-        acceptee_le=acceptee_le.strftime("%d/%m/%Y à %H:%M"),
+        acceptee_le=heure_pour(acceptee_le, institution=institution, utilisateur=utilisateur),
         url_convention=f"{base_url.rstrip('/')}/convention-sous-traitance",
         url_rgpd=f"{base_url.rstrip('/')}/rgpd",
         url_mentions_legales=f"{base_url.rstrip('/')}/mentions-legales",

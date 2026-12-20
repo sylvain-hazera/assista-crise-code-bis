@@ -12,6 +12,7 @@ from rest_framework.views import APIView
 
 from . import alertes_naturelles
 from .audit import audit_log
+from .heure_locale import fuseau_pour, heure_pour, libelle
 from .models import AlerteNaturelle, Institution, PorteeAlerte, RegleAlerte
 from .permissions import INSTITUTIONAL_TYPES, get_active_environment, get_effective_role
 
@@ -361,9 +362,11 @@ class CriseDepuisAlerteView(APIView):
     def get(self, request, alerte_id):
         alerte = _alerte(request, alerte_id)
         donnees = alerte_en_dict(alerte)
+        fuseau = fuseau_pour(institution=alerte.institution)
+        emise = heure_pour(alerte.emise_le, "%d/%m/%Y à %H h %M", fuseau=fuseau, mention=False)
         return Response({"type": donnees["type_crise"], "titre": alerte.titre[:120],
                          "description": f"{alerte.titre}\n\n{alerte.detail}\n\n(Ouverte depuis une alerte automatique du "
-                                        f"{timezone.localtime(alerte.emise_le):%d/%m/%Y à %H h %M}.)",
+                                        f"{emise}, {libelle(fuseau, alerte.emise_le)}.)",
                          "latitude": donnees["latitude"], "longitude": donnees["longitude"],
                          "institution": str(alerte.institution_id)})
 

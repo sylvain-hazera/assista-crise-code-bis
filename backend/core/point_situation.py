@@ -12,6 +12,8 @@ base du dossier d'indemnisation, sans tenir de comptabilité.
 from django.db.models import Q, Sum
 from django.utils import timezone
 
+from .heure_locale import heure_pour, localiser
+
 
 def construire(crise, institution, environment, nommer=None) -> dict:
     from . import relogement, standard_crise
@@ -181,7 +183,7 @@ def construire(crise, institution, environment, nommer=None) -> dict:
             ) if isinstance(logement.get(cle), int)
         ]
 
-    maintenant = timezone.localtime()
+    maintenant = localiser(timezone.now(), institution=institution)
     return {
         "crise": crise.name, "collectivite": institution.nom, "etabli_le": maintenant,
         "chiffres": {famille: [{"libelle": l, "valeur": v} for l, v in lignes] for famille, lignes in chiffres.items()},
@@ -203,7 +205,7 @@ def _en_texte(crise, institution, maintenant, chiffres, par_centre, equipes) -> 
     """Le même point, en texte brut : prêt à coller dans un courriel ou à lire au téléphone."""
     lignes = [
         f"POINT DE SITUATION — {crise.name}",
-        f"{institution.nom}, le {maintenant.strftime('%d/%m/%Y à %H:%M')}",
+        f"{institution.nom}, le {heure_pour(maintenant, '%d/%m/%Y à %H:%M', institution=institution)}",
     ]
     for famille, titre in TITRES.items():
         if famille not in chiffres or not chiffres[famille]:

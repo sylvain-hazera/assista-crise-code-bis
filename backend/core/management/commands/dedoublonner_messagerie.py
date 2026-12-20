@@ -7,6 +7,7 @@ de l'autre, et l'on retire l'autre.
 
 Par défaut, la commande ne fait que LISTER. `--appliquer` supprime (irréversible : sauvegarde
 de la base avant)."""
+from django.utils import timezone
 import datetime
 
 from django.core.management.base import BaseCommand
@@ -40,7 +41,7 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         paires = doublons_d_import()
         for garde, copie in paires:
-            self.stdout.write(f"{copie.emis_le:%d/%m/%Y %H:%M:%S} conversation {copie.conversation_id} : "
+            self.stdout.write(f"{timezone.localtime(copie.emis_le):%d/%m/%Y %H:%M:%S} conversation {copie.conversation_id} : "
                               f"{copie.origine} doublon de {garde.origine}")
         if not options["appliquer"]:
             self.stdout.write(f"{len(paires)} doublon(s). Rien n'est supprimé sans --appliquer.")
