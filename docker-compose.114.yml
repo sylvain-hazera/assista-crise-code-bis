@@ -755,7 +755,9 @@ services:
   # Journaux du WAF et de fail2ban -> pages admin Supervision WAF / Fail2ban (Grafana).
   loki:
     <<: *service-supervision
-    image: grafana/loki:3.7.11
+    # Loki recompilé (Go 1.27.5, x/net à jour) : security/images-tierces/go-exporter (20/12/2026).
+    image: assista-crise-loki:prod
+    build: { context: ./security/images-tierces/go-exporter, args: { BASE: "grafana/loki:3.7.11", DEPOT: https://github.com/grafana/loki, VERSION: v3.7.11, PAQUET: ./cmd/loki, BINAIRE: /usr/bin/loki, VPREFIX: github.com/grafana/loki/v3/pkg/util/build, MODULES: golang.org/x/net } }
     container_name: ac_loki
     command: ['-config.file=/etc/loki/loki.yml']
     volumes:
@@ -767,7 +769,7 @@ services:
     <<: *service-supervision
     # Image tierce + correctifs (security/images-tierces, 20/12/2026).
     image: assista-crise-alloy:prod
-    build: { context: ./security/images-tierces/maj-debian, args: { BASE: "grafana/alloy:v1.23.0" } }
+    build: { context: ./security/images-tierces/alloy, args: { BASE: "grafana/alloy:v1.23.0", VERSION: v1.23.0 } }
     container_name: ac_alloy
     # Lit les journaux (lecture seule) et n'envoie à Loki que des champs choisis : voir
     # monitoring/alloy/config.alloy (aucun en-tête Authorization/Cookie ni corps de requête).

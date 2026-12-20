@@ -10,15 +10,18 @@ RUN apk add --no-cache git
 ARG DEPOT
 ARG VERSION
 ARG DOSSIER=.
+# Préfixe des variables de version du projet (défaut : celui des projets Prometheus).
+ARG VPREFIX=github.com/prometheus/common/version
 ARG PAQUET=.
 ARG MODULES="golang.org/x/net golang.org/x/crypto golang.org/x/text"
 RUN git clone -q --depth 1 -b "${VERSION}" "${DEPOT}" /src
 WORKDIR /src
+# -mod=mod : certains dépôts livrent un vendor/ (Loki), qui ne suit pas les modules mis à jour.
 RUN cd "${DOSSIER}" && for m in ${MODULES}; do go get "${m}@latest"; done \
     && go mod tidy \
-    && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w \
-         -X github.com/prometheus/common/version.Version=${VERSION#v} \
-         -X github.com/prometheus/common/version.Revision=recompile-go1.27" \
+    && CGO_ENABLED=0 go build -mod=mod -trimpath -ldflags "-s -w \
+         -X ${VPREFIX}.Version=${VERSION#v} \
+         -X ${VPREFIX}.Revision=recompile-go1.27" \
          -o /sortie/binaire "${PAQUET}"
 
 FROM ${BASE}
