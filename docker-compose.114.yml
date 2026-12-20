@@ -496,7 +496,7 @@ services:
 
   redis:
     <<: *service
-    image: redis:7-alpine
+    image: redis:7.4.12-alpine
     container_name: ac_redis
     # Mot de passe (05/12/2026) : écrit dans un fichier de configuration à l'intérieur du conteneur,
     # jamais sur la ligne de commande (visible de tout l'hôte par ps). Le reste des réglages reste
@@ -623,7 +623,7 @@ services:
     # raisonnement que pour la pile de supervision (voir x-service-supervision) : un arrêt à la
     # main ne doit pas survivre à un redémarrage de la machine.
     restart: always
-    image: eclipse-mosquitto:2.1.2-alpine
+    image: eclipse-mosquitto:2.1.4-alpine
     container_name: ac_mqtt
     # Publié sur la SEULE IP du LAN, jamais sur 0.0.0.0 : Docker contourne UFW (§ 10.2), un port
     # publié sur 0.0.0.0 serait joignable depuis Internet malgré le pare-feu. Seuls les nœuds
@@ -736,7 +736,7 @@ services:
   # Journaux du WAF et de fail2ban -> pages admin Supervision WAF / Fail2ban (Grafana).
   loki:
     <<: *service-supervision
-    image: grafana/loki:3.5.3
+    image: grafana/loki:3.7.11
     container_name: ac_loki
     command: ['-config.file=/etc/loki/loki.yml']
     volumes:
@@ -746,7 +746,7 @@ services:
 
   alloy:
     <<: *service-supervision
-    image: grafana/alloy:v1.10.2
+    image: grafana/alloy:v1.23.0
     container_name: ac_alloy
     # Lit les journaux (lecture seule) et n'envoie à Loki que des champs choisis : voir
     # monitoring/alloy/config.alloy (aucun en-tête Authorization/Cookie ni corps de requête).
@@ -767,7 +767,7 @@ services:
 
   postgres-exporter:
     <<: *service-supervision
-    image: prometheuscommunity/postgres-exporter:v0.15.0
+    image: prometheuscommunity/postgres-exporter:v0.21.1
     container_name: ac_postgres_exporter
     environment:
       - DATA_SOURCE_URI=db:5432/assista-db?sslmode=disable
@@ -779,7 +779,7 @@ services:
 
   nginx-exporter:
     <<: *service-supervision
-    image: nginx/nginx-prometheus-exporter:1.1.0
+    image: nginx/nginx-prometheus-exporter:1.5.4
     container_name: ac_nginx_exporter
     command: ['--nginx.scrape-uri=http://proxy:8081/stub_status']
     networks: [monitoring, front]
@@ -807,7 +807,7 @@ services:
     # read-write layer ID »). Toutes les séries perdaient leur `name` et les alertes sur les
     # conteneurs ne pouvaient plus sonner — sans que rien ne le signale. Essayée ici même : les
     # 31 conteneurs sont nommés. L'alerte ContainerMetricsBlind garde ce cas désormais.
-    image: gcr.io/cadvisor/cadvisor:v0.55.1
+    image: ghcr.io/google/cadvisor:v0.61.1
     container_name: ac_cadvisor
     # Réglé le 19/11/2026 (revue des ressources) : par défaut, cAdvisor relève tout chaque
     # seconde (4 % de processeur et 620 Mo en continu) alors que Prometheus ne lit que toutes
@@ -827,7 +827,7 @@ services:
 
   node-exporter:
     <<: *service-supervision
-    image: prom/node-exporter:v1.8.2
+    image: prom/node-exporter:v1.13.1
     container_name: ac_node_exporter
     pid: host
     # Le dossier textfile : des mesures que seul un script de la machine peut faire (âge des
@@ -840,7 +840,7 @@ services:
 
   blackbox-exporter:
     <<: *service-supervision
-    image: prom/blackbox-exporter:v0.25.0
+    image: prom/blackbox-exporter:v0.30.0
     container_name: ac_blackbox_exporter
     networks: [monitoring]
 
