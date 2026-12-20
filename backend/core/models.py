@@ -3971,7 +3971,9 @@ class CumulPluieCommune(models.Model):
 
 class AnalyseOrages(models.Model):
     """Résumé de chaque analyse radar, gardé trente jours : de quoi comparer après coup les
-    cellules détectées aux orages réellement signalés, et régler les seuils avant toute annonce."""
+    cellules détectées aux orages réellement signalés, et régler les seuils avant toute annonce.
+    Les signatures Doppler d'une cellule (clé « doppler ») n'y restent que sept jours
+    (doppler.SIGNATURES_GARDEES)."""
 
     heure = models.DateTimeField(primary_key=True)
     radars_absents = models.JSONField(default=list, blank=True)

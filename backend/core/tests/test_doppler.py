@@ -112,9 +112,11 @@ def test_releve_met_a_jour_la_cellule_avec_le_radar_proche():
     from unittest import mock
     from django.contrib.gis.geos import Point
     from django.utils import timezone
-    from core.models import CelluleOrage, RadarMeteo
+    from core.models import AnalyseOrages, CelluleOrage, RadarMeteo
 
     maintenant = timezone.now()
+    AnalyseOrages.objects.create(heure=maintenant, releve_le=maintenant,
+                                 cellules=[{"identifiant": "c1", "max_mmh": 70}, {"identifiant": "c2", "max_mmh": 50}])
     RadarMeteo.objects.create(station=99, nom="Essai", tours=["A", "B", "C"], latitude=RADAR[0], longitude=RADAR[1], maj=maintenant)
     for k in range(20):                                    # registre réputé frais
         RadarMeteo.objects.create(station=100 + k, nom=f"Loin {k}", tours=["A"], latitude=60, longitude=30, maj=maintenant)
@@ -131,6 +133,26 @@ def test_releve_met_a_jour_la_cellule_avec_le_radar_proche():
     assert {c.args[0] for c in appel.call_args_list} == {99}         # le radar lointain n'est pas lu
     cellule = CelluleOrage.objects.get()
     assert cellule.doppler_rotation["radar"] == "Essai" and cellule.doppler_radars == ["Essai"]
+    # Recopiée dans le résumé de l'analyse de la même image.
+    resume = AnalyseOrages.objects.get().cellules
+    assert resume[0]["doppler"]["rotation"]["radar"] == "Essai" and "doppler" not in resume[1]
+
+
+@pytest.mark.django_db
+def test_signatures_effacees_du_resume_apres_sept_jours():
+    import datetime
+    from django.utils import timezone
+    from core.models import AnalyseOrages
+
+    maintenant = timezone.now()
+    signature = {"rotation": {"vrot_ms": 18}, "radars": ["Essai"]}
+    for jours in (6, 8):
+        AnalyseOrages.objects.create(heure=maintenant - datetime.timedelta(days=jours), releve_le=maintenant,
+                                     cellules=[{"identifiant": "c1", "max_mmh": 60, "doppler": signature}])
+    doppler.garder_signatures({}, maintenant)
+    recentes, anciennes = (AnalyseOrages.objects.get(heure=maintenant - datetime.timedelta(days=j)) for j in (6, 8))
+    assert recentes.cellules[0]["doppler"] == signature
+    assert anciennes.cellules == [{"identifiant": "c1", "max_mmh": 60}]          # le reste du résumé reste
 
 
 def _texte_pam(codes):

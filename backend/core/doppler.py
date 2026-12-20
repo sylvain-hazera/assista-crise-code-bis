@@ -497,6 +497,10 @@ def telecharger_balayage(station, tour):
 #: Radars d'outre-mer exclus : leurs cellules ne sont pas encore analysées (lame d'eau métropole).
 STATIONS_METROPOLE_MAX = 89
 POSITIONS_VALABLES = datetime.timedelta(days=7)
+# Signatures recopiées dans le résumé de l'analyse (AnalyseOrages, gardé trente jours) pour
+# confronter après coup nos détections aux tornades et grêles confirmées ; effacées au bout
+# de sept jours (choix du 20/12/2026), le reste du résumé reste.
+SIGNATURES_GARDEES = datetime.timedelta(days=7)
 CELLULES_MAX = 8
 INTENSITE_MIN_MMH = 40
 RADARS_PAR_CELLULE = 2
@@ -566,6 +570,7 @@ def relever(maintenant=None):
             if octets:
                 lus += decoder(octets)
         balayages[radar.station] = lus
+    signatures = {}
     for cellule in cellules:
         zone = cellule.contour.buffer(0.05)
         rotation_retenue, grele_retenue, divergence_retenue, noms = None, None, None, []
@@ -603,4 +608,28 @@ def relever(maintenant=None):
             doppler_rotation=rotation_retenue, doppler_grele=grele_retenue, doppler_divergence=divergence_retenue,
             doppler_polarimetrie=polar,
             doppler_radars=noms, doppler_heure=maintenant)
+        signatures.setdefault(cellule.heure_image, {})[cellule.identifiant] = {
+            "rotation": rotation_retenue, "grele": grele_retenue, "divergence": divergence_retenue,
+            "polarimetrie": polar, "radars": noms, "heure": maintenant.isoformat()}
+    garder_signatures(signatures, maintenant)
     return len(cellules)
+
+
+def garder_signatures(signatures, maintenant):
+    """Recopie les signatures dans le résumé de l'analyse de la même image ({heure_image:
+    {identifiant: signature}}), puis efface celles de plus de SIGNATURES_GARDEES."""
+    from django.db import transaction
+    from .models import AnalyseOrages
+
+    with transaction.atomic():
+        for analyse in AnalyseOrages.objects.select_for_update().filter(heure__in=list(signatures)):
+            siennes = signatures[analyse.heure]
+            for c in analyse.cellules:
+                if c.get("identifiant") in siennes:
+                    c["doppler"] = siennes[c["identifiant"]]
+            analyse.save(update_fields=["cellules"])
+        for analyse in AnalyseOrages.objects.select_for_update().filter(
+                heure__lt=maintenant - SIGNATURES_GARDEES, cellules__icontains='"doppler"'):
+            for c in analyse.cellules:
+                c.pop("doppler", None)
+            analyse.save(update_fields=["cellules"])
