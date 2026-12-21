@@ -12,3 +12,9 @@ images tierces déjà à leur dernière version publiée. Plutôt que d'attendre
 
 Pour monter de version : changer `BASE` / `VERSION` dans docker-compose.114.yml, reconstruire,
 vérifier la cible dans Prometheus (up=1) puis relancer le scan.
+
+`maj-debian/` accepte aussi `RETRAITS` (21/12/2026) : paquets de base retirés de l'image, même
+« essentiels », quand ils portent des failles sans correctif et que le service n'en a pas l'usage
+(util-linux, mount, login... pour le WAF). À valider image par image : aucune bibliothèque
+manquante (`ldd`), `apt-get check` propre, service démarré et testé. Pas pour PostgreSQL :
+postgresql-15 dépend de libuuid1, qui porte les mêmes failles que le reste de util-linux.

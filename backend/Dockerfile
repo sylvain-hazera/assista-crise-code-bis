@@ -28,10 +28,20 @@ COPY requirements.txt .
 # Puis (20/12/2026) les outils de compilation sont retirés de l'image finale : gcc, en-têtes
 # (python3-dev, libgdal-dev, libproj-dev, musl-dev, linux-libc-dev : 2 CVE critiques sans
 # correctif) et pip lui-même ne servent qu'à installer. Les bibliothèques d'exécution (GDAL,
-# PROJ, GEOS) restent, tirées par gdal-bin. L'image météo réinstalle pip le temps de ses ajouts.
+# PROJ, GEOS) restent, gardées par libgdal marquée « installée à la demande ».
+# 21/12/2026 : retirés aussi, faute d'usage, gdal-bin et python3-gdal (ce dernier tirait le
+# Python 3.13 de Debian, inutilisable par notre Python 3.12 : 5 CVE hautes), puis util-linux,
+# mount, login et leurs bibliothèques (4 CVE hautes sans correctif), paquets « essentiels » dont
+# un conteneur n'a pas l'usage. uuid de Python retombe sur sa version sans libuuid. apt-get check
+# vérifie que l'état des paquets reste cohérent : l'image météo installe encore par-dessus.
 RUN pip install --no-cache-dir -U pip setuptools \
     && pip install --no-cache-dir -r requirements.txt \
+    && apt-mark manual $(dpkg-query -W -f='${Package}\n' 'libgdal[0-9]*') >/dev/null \
     && apt-get purge -y --auto-remove gcc python3-dev libgdal-dev libproj-dev musl-dev linux-libc-dev \
+      gdal-bin python3-gdal \
+    && dpkg --purge --force-remove-essential --force-remove-protected --force-depends \
+      login util-linux mount bsdutils liblastlog2-2 libmount1 libblkid1 libsmartcols1 libuuid1 \
+    && apt-get check \
     && rm -rf /var/lib/apt/lists/* \
     && pip uninstall -y pip \
     && python -c "import django.contrib.gis.gdal, django.contrib.gis.geos; print('GDAL', django.contrib.gis.gdal.gdal_version())"
