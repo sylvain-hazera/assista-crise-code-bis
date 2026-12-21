@@ -125,3 +125,19 @@ def test_le_catalogue_des_departements_d_outre_mer(guadeloupe):
     cayenne = Institution.objects.get(nom="Préfecture de Guyane essai")
     codes = {p.code for p in alertes_naturelles.catalogue_de(cayenne)}
     assert "TSUNAMI" in codes and "CYCLONE" not in codes
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("territoire", alertes_territoire.TERRITOIRES_DECLARANTS)
+def test_chaque_phase_de_chaque_territoire_s_enregistre(territoire, create_user):
+    """La colonne `niveau` était trop courte pour les phases de l'océan Indien (21/12/2026)."""
+    admin = create_user(username="admin-om@test.fr", email="admin-om@test.fr", type="ADMIN")
+    client = _client(admin)
+    for nature, phases in alertes_territoire.niveaux_de(territoire).items():
+        alerte = None
+        for niveau in [*phases, "LEVEE"]:
+            reponse = client.post("/api/territoire/alertes/", {
+                "territoire": territoire, "nature": nature, "niveau": niveau,
+                **({"alerte": alerte} if alerte else {})}, format="json")
+            assert reponse.status_code == 201, (territoire, niveau, reponse.data)
+            alerte = reponse.data["id"]

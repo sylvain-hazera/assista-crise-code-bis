@@ -14,6 +14,7 @@ from .geo_lookup import (
     commune_center_from_code, commune_risques, commune_risques_date_maj,
 )
 from .permissions import (
+    est_administrateur_reel,
     INSTITUTIONAL_TYPES, get_active_environment, effective_role_or_none, mask_email, mask_phone,
     nom_affichable, pseudonyme, est_son_propre_compte,
     strip_masked_fields_in_demo, _peut_gerer_stock_point,
@@ -744,6 +745,16 @@ class UserSerializer(serializers.ModelSerializer):
             user_type = attrs.get('type')
             request = self.context.get('request')
 
+            # Aucun rôle ne se demande à l'inscription (21/12/2026) : `demo_role` et `enabled`
+            # étaient acceptés tels quels, et REGULATEUR donnait un compte actif avec les droits
+            # d'un acteur institutionnel.
+            if not (request and est_administrateur_reel(request)):
+                attrs.pop('demo_role', None)
+                attrs.pop('enabled', None)
+                if user_type == UserRole.REGULATEUR:
+                    raise serializers.ValidationError(
+                        {'type': "Seul un administrateur peut créer un compte Régulateur."})
+
             # PRÉNOM ET NOM exigés à l'inscription depuis le 11/11/2026, sur demande explicite.
             # Les deux restent `required: False` au niveau CHAMP (`extra_kwargs`) et c'est
             # voulu : le même sérialiseur sert les mises à jour partielles, où exiger un nom
@@ -791,11 +802,7 @@ class UserSerializer(serializers.ModelSerializer):
                 # ADMIN ne représente pas une institution : pas de domaine email à prouver. Seul un
                 # administrateur authentifié peut créer un compte ADMIN (la validation de domaine
                 # n'est pas un contrôle d'accès).
-                is_requester_admin = bool(
-                    request and request.user.is_authenticated
-                    and effective_role_or_none(request) == UserRole.ADMINISTRATOR
-                )
-                if not is_requester_admin:
+                if not (request and est_administrateur_reel(request)):
                     raise serializers.ValidationError(
                         {'type': "Seul un administrateur peut créer un compte Administrateur."}
                     )
@@ -929,15 +936,18 @@ class UserSerializer(serializers.ModelSerializer):
 
     def update(self, instance, validated_data):
         # Un compte peut modifier son propre profil, mais pas type, demo_role ni enabled (sinon il
-        # pourrait se donner ADMIN ou s'auto-valider).
+        # pourrait se donner ADMIN ou s'auto-valider). Réservés à l'administrateur RÉEL depuis le
+        # 21/12/2026 : le contrôle acceptait tout rôle institutionnel, démonstration comprise.
         request = self.context.get('request')
-        is_institutional = bool(
-            request and request.user.is_authenticated
-            and effective_role_or_none(request) in INSTITUTIONAL_TYPES
-        )
-        if not is_institutional:
+        if not (request and est_administrateur_reel(request)):
             for field in ('type', 'demo_role', 'enabled'):
                 validated_data.pop(field, None)
+            # L'adresse d'autrui ouvre son compte (« mot de passe oublié »).
+            if request is None or getattr(request.user, 'pk', None) != instance.pk:
+                for field in ('email', 'username'):
+                    validated_data.pop(field, None)
+        # Jamais ici : la valeur serait enregistrée en clair (voir ChangePasswordView).
+        validated_data.pop('password', None)
         validated_data = strip_masked_fields_in_demo(request, validated_data, ('email', 'username', 'phone_number'))
         return super().update(instance, validated_data)
 

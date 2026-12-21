@@ -73,6 +73,7 @@ from .perimetre_admin import (
     institutions_visibles,
 )
 from .permissions import (
+    est_administrateur_reel, IsAdministrateurReelOuLecture,
     EstComptePont,
     PeutAgirPourCompagnon,
     PeutEcrireMessageMesh, PeutEcrireMessageCanal,
@@ -322,7 +323,20 @@ FRONTEND_MAGIC_LINK_PATHS = {
 }
 
 
-def build_magic_link(request, user, action: str, next_url: str = None) -> str:
+def _lien_destine_a_un_autre(request, user, action, destinataire):
+    """Un lien porteur ne part qu'au titulaire du compte (21/12/2026). Deux cas l'envoyaient à
+    quelqu'un d'autre : une demande saisie par un agent pour un appelant (le compte est celui de
+    l'agent, l'adresse celle de l'appelant), et la zone DEMO, où le courriel est redirigé vers
+    celui qui agit (voir send_mail_env_aware)."""
+    if destinataire is not None and (destinataire or '').strip().lower() != (user.email or '').strip().lower():
+        return True
+    appelant = getattr(request, 'user', None)
+    return bool(action != "activate-account" and appelant is not None and appelant.is_authenticated
+                and appelant.pk != user.pk and hasattr(request, 'META')
+                and get_active_environment(request) == Environment.DEMO)
+
+
+def build_magic_link(request, user, action: str, next_url: str = None, destinataire: str = None) -> str:
     """Lien porteur d'identité : qui l'a peut agir comme `user` pendant 7 jours.
 
     **Chaque lien produit est déclaré sur la requête** (`_liens_magiques`) depuis le
@@ -333,6 +347,10 @@ def build_magic_link(request, user, action: str, next_url: str = None) -> str:
     quelqu'un d'autre (voir core/brouillons_envoi.py).
 
     Même motif que `audit_log`, qui dépose déjà sa ligne sur la requête."""
+    if _lien_destine_a_un_autre(request, user, action, destinataire):
+        # Lien ordinaire vers la page : il faudra se connecter.
+        return f"{settings.SERVER_URL.rstrip('/')}{next_url or '/login'}"
+
     uidb64 = urlsafe_base64_encode(force_bytes(str(user.pk)))
     token = MAGIC_LINK_SIGNER.sign(uidb64)
 
@@ -2020,6 +2038,26 @@ class CrisisSearchFilter(AuthorEmailFilter):
         fields = []
 
 
+def refus_anti_robot(request):
+    """La réponse à rendre si la création de compte n'a pas passé le contrôle anti-robot, sinon
+    None. Commune aux deux points d'inscription (21/12/2026 : le second ne le faisait pas)."""
+    from . import defi_inscription
+
+    verdict = defi_inscription.controler(request)
+    if verdict == defi_inscription.TROP_DE_DEMANDES:
+        return Response(
+            {"code": verdict,
+             "detail": "Trop d'inscriptions depuis ce réseau. Réessayez dans une heure."},
+            status=status.HTTP_429_TOO_MANY_REQUESTS)
+    if verdict == defi_inscription.DEFI_REQUIS:
+        # 428 et non 400 : ce n'est pas une erreur de saisie. Le client demande un défi
+        # (/api/inscription/defi/), le résout et renvoie le même formulaire.
+        return Response(
+            {"code": verdict, "detail": "Vérification requise avant la création du compte."},
+            status=status.HTTP_428_PRECONDITION_REQUIRED)
+    return None
+
+
 class UserViewSet(viewsets.ModelViewSet):
     # select_related('institution') : UserSerializer.get_ma_zone lit obj.institution sur
     # CHAQUE utilisateur sérialisé (list compris), sans ce select_related ce serait une requête
@@ -2058,6 +2096,12 @@ class UserViewSet(viewsets.ModelViewSet):
                 visible = filtre_utilisateurs_visibles(self.request.user)
             if visible is not None:
                 queryset = queryset.filter(visible).distinct()
+        elif self.action in ('update', 'partial_update', 'destroy', 'reactiver') \
+                and not est_administrateur_reel(self.request):
+            # Écrire suit la même règle que lire (21/12/2026) : tout compte institutionnel
+            # modifiait ou désactivait n'importe quel compte dont il connaissait l'identifiant.
+            # Le rôle de démonstration ne compte pas : `User` est commun aux deux zones.
+            queryset = queryset.filter(filtre_utilisateurs_visibles(self.request.user)).distinct()
 
         if self.action == 'list':
             institution_ids = [v for v in self.request.query_params.getlist('institution') if v]
@@ -2085,7 +2129,7 @@ class UserViewSet(viewsets.ModelViewSet):
         # compte pouvait modifier ou supprimer le compte de n'importe qui d'autre — vérifié en
         # le reproduisant, y compris une élévation de privilège via `type`/`demo_role`/
         # `enabled`, voir UserSerializer.update()).
-        if self.action in ('register', 'login'):
+        if self.action == 'register':
             return [AllowAny()]
         if self.action in ('list', 'retrieve'):
             return [IsInstitutionalActor()]
@@ -2222,6 +2266,9 @@ class UserViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['post'], permission_classes=[AllowAny])
     def register(self, request):
         """Inscription d'un nouvel utilisateur"""
+        refus = refus_anti_robot(request)
+        if refus is not None:
+            return refus
         serializer = self.get_serializer(data=request.data)
         if serializer.is_valid():
             user = serializer.save()
@@ -2442,66 +2489,6 @@ class UserViewSet(viewsets.ModelViewSet):
             status=status.HTTP_201_CREATED,
         )
 
-    @action(detail=False, methods=['post'], permission_classes=[AllowAny])
-    def login(self, request):
-        """Connexion utilisateur"""
-        email = request.data.get('email')
-        password = request.data.get('password')
-        
-        if not email or not password:
-            return Response(
-                {'error': 'Email et mot de passe requis'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-        
-        # Authentifier par email -- recherche par index aveugle (voir core/crypto_fields.py) :
-        # email est chiffré de façon non déterministe, une comparaison directe sur le champ ne
-        # pourrait jamais correspondre, même pour le bon email.
-        try:
-            user = User.objects.get(email_bidx=blind_index(email))
-            
-            # Vérifier que le compte est actif ET validé
-            if not user.is_active:
-                return Response(
-                    {'error': 'Ce compte a été désactivé'},
-                    status=status.HTTP_401_UNAUTHORIZED
-                )
-            
-            if not user.enabled:
-                return Response(
-                    {'error': 'Votre compte est en attente de validation par un administrateur'},
-                    status=status.HTTP_403_FORBIDDEN
-                )
-            
-            if user.check_password(password):
-                refresh = RefreshToken.for_user(user)
-                audit_log(
-                    request=request,
-                    action_code="CONNEXION",
-                    objet_type="User",
-                    objet_id=user.id,
-                    commentaire=(
-                        f"Connexion de "
-                        f"{user.email}"
-                    )
-                )
-                return Response({
-                    'user': UserSerializer(user, context={'request': request}).data,
-                    'token': str(refresh.access_token),
-                    'refresh': str(refresh),
-                    'message': 'Connexion réussie'
-                })
-            else:
-                return Response(
-                    {'error': 'Identifiants invalides'},
-                    status=status.HTTP_401_UNAUTHORIZED
-                )
-        except User.DoesNotExist:
-            return Response(
-                {'error': 'Identifiants invalides'},
-                status=status.HTTP_401_UNAUTHORIZED
-            )
-    
     @action(detail=False, methods=['post'])
     def logout(self, request):
         """Déconnexion (côté client, le token sera supprimé)"""
@@ -2769,7 +2756,7 @@ class UserViewSet(viewsets.ModelViewSet):
         passe sans connaître l'ancien (contrairement à ChangePasswordView) — déclenché depuis
         la page d'administration des utilisateurs, jamais en libre-service : réservé aux
         administrateurs, même garde-fou que le reste de la page (sysAdminGuard côté front)."""
-        if get_effective_role(request) != UserRole.ADMINISTRATOR:
+        if not est_administrateur_reel(request):
             return Response(
                 {'error': 'Permissions insuffisantes'},
                 status=status.HTTP_403_FORBIDDEN
@@ -3259,7 +3246,10 @@ class DashboardStatsView(APIView):
         # Courbe d'évolution : toujours les 30 derniers jours calendaires, bornés en plus par
         # la période sélectionnée (réplique le comportement de l'ancien buildLineChart, qui
         # comptait les occurrences par jour dans le sous-ensemble déjà filtré par période).
-        window_start = (now - datetime.timedelta(days=29)).replace(hour=0, minute=0, second=0, microsecond=0)
+        # En heure locale, comme TruncDate : en UTC, la journée en cours manquait à la courbe
+        # entre minuit et une ou deux heures du matin (22/12/2026).
+        aujourd_hui = timezone.localtime(now)
+        window_start = (aujourd_hui - datetime.timedelta(days=29)).replace(hour=0, minute=0, second=0, microsecond=0)
         effective_start = max(window_start, filter_start) if filter_start else window_start
 
         def day_counts(queryset, date_field):
@@ -3277,7 +3267,7 @@ class DashboardStatsView(APIView):
 
         day_points = []
         for i in range(29, -1, -1):
-            d = (now - datetime.timedelta(days=i)).date()
+            d = (aujourd_hui - datetime.timedelta(days=i)).date()
             day_points.append({
                 "date": d.isoformat(),
                 "crises": crises_by_day.get(d, 0),
@@ -4948,7 +4938,8 @@ def _assign_request_to_team(demande, team, request, mission=None):
         suivi_paragraph = ""
         if demandeur:
             suivi_link = build_magic_link(
-                request, demandeur, "magic-login", next_url=f"/dossier-suivi/{dossier.id}"
+                request, demandeur, "magic-login", next_url=f"/dossier-suivi/{dossier.id}",
+                destinataire=demande.email_request,
             )
             suivi_paragraph = (
                 f"\nVous pouvez suivre l'avancement de votre dossier, ajouter des "
@@ -5042,7 +5033,7 @@ def _assign_information_to_team(signalement, team, request):
             equipe_paragraph = (
                 "\nVous avez été associé(e) à l'équipe : vous pouvez consulter à tout moment "
                 "sa zone, ses membres, ses missions et ses dossiers ici :\n"
-                f"{_vue_equipe_link(request, team, signalement.author)}\n"
+                f"{_vue_equipe_link(request, team, signalement.author, signalement.email_information)}\n"
             )
         try:
             send_branded_mail_env_aware(
@@ -6067,12 +6058,13 @@ class CelluleUrgencesView(generics.GenericAPIView):
         } for m in messages_urgents(crise, get_active_environment(request))])
 
 
-def _vue_equipe_link(request, team, membre):
+def _vue_equipe_link(request, team, membre, destinataire=None):
     """Lien magique vers la "vue équipe" du bénévole (zone, membres, missions, dossiers) —
     utilisé par toutes les notifications d'association à une équipe, quel que soit le chemin
     d'affectation (voir TeamViewSet.perform_update, OfferViewSet.bulk_create_team,
     _assign_information_to_team)."""
-    return build_magic_link(request, membre, "magic-login", next_url=f"/mon-equipe/{team.id}")
+    return build_magic_link(request, membre, "magic-login", next_url=f"/mon-equipe/{team.id}",
+                            destinataire=destinataire)
 
 
 def _notify_new_team_member(team, membre, request):
@@ -9849,7 +9841,8 @@ class RattachementHabitationViewSet(EnvironmentScopedViewSetMixin, viewsets.Mode
             )
 
             suivi_link = build_magic_link(
-                request, utilisateur, "magic-login", next_url=f"/habitation-suivi/{rattachement.habitation.id}"
+                request, utilisateur, "magic-login", next_url=f"/habitation-suivi/{rattachement.habitation.id}",
+                destinataire=rattachement.email_demandeur,
             )
             try:
                 send_branded_mail_env_aware(
@@ -13442,7 +13435,7 @@ class OfferViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
             if offre.author_id:
                 equipe_paragraph = (
                     "\nVous pouvez consulter à tout moment la zone, les membres, les missions "
-                    f"et les dossiers de votre équipe ici :\n{_vue_equipe_link(request, team, offre.author)}\n"
+                    f"et les dossiers de votre équipe ici :\n{_vue_equipe_link(request, team, offre.author, offre.email_offer)}\n"
                 )
             try:
                 # team.institution n'est pas toujours posé par ce bulk_create (voir
@@ -15022,20 +15015,9 @@ class RegisterView(generics.CreateAPIView):
     def create(self, request, *args, **kwargs):
         """Le contrôle anti-robot passe AVANT toute validation : un robot ne doit ni apprendre
         qu'une adresse est déjà inscrite, ni faire partir un e-mail, sans avoir payé le calcul."""
-        from . import defi_inscription
-
-        verdict = defi_inscription.controler(request)
-        if verdict == defi_inscription.TROP_DE_DEMANDES:
-            return Response(
-                {"code": verdict,
-                 "detail": "Trop d'inscriptions depuis ce réseau. Réessayez dans une heure."},
-                status=status.HTTP_429_TOO_MANY_REQUESTS)
-        if verdict == defi_inscription.DEFI_REQUIS:
-            # 428 et non 400 : ce n'est pas une erreur de saisie. Le client demande un défi
-            # (/api/inscription/defi/), le résout et renvoie le même formulaire.
-            return Response(
-                {"code": verdict, "detail": "Vérification requise avant la création du compte."},
-                status=status.HTTP_428_PRECONDITION_REQUIRED)
+        refus = refus_anti_robot(request)
+        if refus is not None:
+            return refus
         return super().create(request, *args, **kwargs)
 
     def perform_create(self, serializer):
@@ -22135,6 +22117,9 @@ class InstitutionDomaineViewSet(
     serializer_class = (
         InstitutionDomaineSerializer
     )
+    # Un domaine vaut preuve d'appartenance à l'inscription : tout compte connecté pouvait en
+    # déclarer un pour la mairie de son choix (21/12/2026).
+    permission_classes = [IsAdministrateurReelOuLecture]
 
     def perform_create(self, serializer):
         domaine = serializer.save(environment=get_active_environment(self.request))

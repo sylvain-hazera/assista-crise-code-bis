@@ -267,6 +267,25 @@ class IsAdministrator(BasePermission):
         )
 
 
+def est_administrateur_reel(request) -> bool:
+    """Administrateur en PROD (`User.type`), jamais par le rôle de démonstration ni par une
+    délégation (21/12/2026). À exiger pour ce qui touche aux comptes : `User` est commun aux
+    deux zones, un `demo_role` ne doit donc rien pouvoir y changer."""
+    utilisateur = getattr(request, "user", None)
+    return bool(utilisateur and utilisateur.is_authenticated and utilisateur.type == UserRole.ADMINISTRATOR)
+
+
+class IsAdministrateurReelOuLecture(BasePermission):
+    """Lecture à tout compte connecté, écriture au seul administrateur réel."""
+
+    message = "Cette action est réservée aux administrateurs."
+
+    def has_permission(self, request, view):
+        if request.method in ("GET", "HEAD", "OPTIONS"):
+            return bool(request.user and request.user.is_authenticated)
+        return est_administrateur_reel(request)
+
+
 class PeutAgirPourCompagnon(BasePermission):
     """Écrire dans la file d'un companion radio, ou la lire.
 

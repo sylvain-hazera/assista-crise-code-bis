@@ -4299,7 +4299,7 @@ class AlerteTerritoriale(EnvironmentScopedModel):
     jusqu'à sa levée ; `historique` garde chaque changement."""
     territoire = models.CharField(max_length=3, db_index=True)
     nature = models.CharField(max_length=10)
-    niveau = models.CharField(max_length=12)
+    niveau = models.CharField(max_length=30)
     nom = models.CharField(max_length=80, blank=True, default="")
     #: Codes INSEE concernés ; vide = tout le territoire.
     communes = models.JSONField(default=list, blank=True)

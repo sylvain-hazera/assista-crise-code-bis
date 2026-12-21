@@ -271,9 +271,11 @@ class TestTeamDesactivation:
 @pytest.mark.django_db
 class TestUserDesactivation:
 
-    def test_destroy_sets_is_active_false_instead_of_deleting(self, institutional_client, create_user):
+    def test_destroy_sets_is_active_false_instead_of_deleting(self, institutional_client, create_user, institution):
         client, _ = institutional_client
         target = create_user(username="cible-desact@test.fr", email="cible-desact@test.fr", type="UTIL_SIMPLE")
+        # Membre de l'institution : hors d'elle, le compte n'est plus atteignable (21/12/2026).
+        ContactInstitution.objects.create(institution=institution, utilisateur=target, actif=True)
 
         response = client.delete(reverse('user-detail', args=[target.id]))
 
@@ -282,9 +284,11 @@ class TestUserDesactivation:
         assert target.is_active is False
         assert AuditLog.objects.filter(objet_id=target.id, action__code="DESACTIVATION").exists()
 
-    def test_reactiver_restores_is_active(self, institutional_client, create_user):
+    def test_reactiver_restores_is_active(self, institutional_client, create_user, institution):
         client, _ = institutional_client
         target = create_user(username="cible-react@test.fr", email="cible-react@test.fr", type="UTIL_SIMPLE")
+        # Membre de l'institution : hors d'elle, le compte n'est plus atteignable (21/12/2026).
+        ContactInstitution.objects.create(institution=institution, utilisateur=target, actif=True)
         target.is_active = False
         target.save(update_fields=['is_active'])
 

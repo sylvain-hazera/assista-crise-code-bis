@@ -89,7 +89,8 @@ class TestUserViewSetLockdown:
 
         response = client.patch(reverse('user-detail', args=[victim.id]), {'first_name': 'Pirate'}, format='json')
 
-        assert response.status_code == status.HTTP_403_FORBIDDEN
+        # 404 depuis le 21/12/2026 : le compte d'autrui n'est même plus visible.
+        assert response.status_code == status.HTTP_404_NOT_FOUND
         victim.refresh_from_db()
         assert victim.first_name != 'Pirate'
 
