@@ -5,22 +5,22 @@ import {
   AlerteTerritoire, AlertesTerritoire, AlertesTerritoireService, NatureAlerteTerritoire, NiveauAlerteTerritoire,
 } from '../../services/alertes-territoire.service';
 import { AuthService } from '../../auth/services/auth.service';
-import {
-  CommuneTerritoire, communesDuDepartement, estDepartementLocal, territoireActif,
-} from '../../shared/utils/territoire';
+import { estOutreMer, territoireActif } from '../../shared/utils/territoire';
 
-/** Le territoire suivi : celui de la structure de l'utilisateur s'il est dans une collectivité
- * d'outre-mer, sinon celui affiché, sinon la Nouvelle-Calédonie (administrateur de la plateforme). */
+/** Le territoire suivi : celui de la structure de l'utilisateur s'il est outre-mer, sinon celui
+ * affiché, sinon la Nouvelle-Calédonie (administrateur de la plateforme, qui peut en changer). */
 export function territoireSuivi(departementInstitution: string | null | undefined): string {
-  if (estDepartementLocal(departementInstitution)) { return departementInstitution as string; }
+  if (estOutreMer(departementInstitution)) { return departementInstitution as string; }
   const affiche = territoireActif().code;
-  return estDepartementLocal(affiche) ? affiche : '988';
+  return estOutreMer(affiche) ? affiche : '988';
 }
 
-/** « Alertes du territoire » (19/12/2026, Nouvelle-Calédonie) : les phases cycloniques et les
- * alertes tsunami en cours, déclarées par la sécurité civile du territoire (DSCGR), avec leur
- * historique. Chaque déclaration ou changement de phase prévient les structures du territoire
- * (backend/core/alertes_territoire.py). */
+/** « Alertes du territoire » (19/12/2026, Nouvelle-Calédonie ; 21/12 tout l'outre-mer) : les
+ * phases cycloniques et les alertes tsunami en cours, déclarées par l'autorité du territoire
+ * (sécurité civile, haut-commissariat, préfecture), avec leur historique. Les phases sont
+ * celles du bassin : pré-alerte et alertes 1 et 2 en Nouvelle-Calédonie, couleurs aux Antilles
+ * et dans l'océan Indien. Chaque déclaration ou changement de phase prévient les structures du
+ * territoire (backend/core/alertes_territoire.py). */
 @Component({
   selector: 'app-alertes-territoire',
   standalone: true,
@@ -34,7 +34,10 @@ export class AlertesTerritoireComponent implements OnInit {
 
   territoire = '988';
   donnees: AlertesTerritoire | null = null;
-  communes: CommuneTerritoire[] = [];
+  communes: { code: string; nom: string }[] = [];
+  /** Vrai si l'utilisateur n'appartient à aucun territoire d'outre-mer (administrateur de la
+   * plateforme) : il choisit le territoire suivi. */
+  choixTerritoire = false;
   chargement = true;
   envoi = false;
   erreur: string | null = null;
@@ -43,14 +46,31 @@ export class AlertesTerritoireComponent implements OnInit {
   saisie = { nature: 'CYCLONE' as NatureAlerteTerritoire, niveau: '', nom: '', message: '' };
   communesCochees = new Set<string>();
 
-  readonly natures: { code: NatureAlerteTerritoire; libelle: string }[] = [
+  private readonly toutesNatures: { code: NatureAlerteTerritoire; libelle: string }[] = [
     { code: 'CYCLONE', libelle: 'Cyclone' },
     { code: 'TSUNAMI', libelle: 'Tsunami' },
   ];
 
+  /** Les natures proposées sur ce territoire (pas de cyclone en Guyane). */
+  get natures(): { code: NatureAlerteTerritoire; libelle: string }[] {
+    return this.toutesNatures.filter(n => this.niveaux(n.code).length);
+  }
+
+  get nomTerritoire(): string {
+    return this.donnees?.territoires?.find(t => t.code === this.territoire)?.nom ?? '';
+  }
+
   ngOnInit(): void {
-    this.territoire = territoireSuivi(this.auth.getCurrentUser()?.institution_departement_code);
-    this.communes = communesDuDepartement(this.territoire);
+    const dep = this.auth.getCurrentUser()?.institution_departement_code;
+    this.choixTerritoire = !estOutreMer(dep);
+    this.territoire = territoireSuivi(dep);
+    this.charger();
+  }
+
+  changerTerritoire(): void {
+    this.donnees = null;
+    this.communesCochees.clear();
+    this.saisie = { nature: 'CYCLONE', niveau: '', nom: '', message: '' };
     this.charger();
   }
 
@@ -59,8 +79,12 @@ export class AlertesTerritoireComponent implements OnInit {
     this.service.lister(this.territoire).subscribe({
       next: d => {
         this.donnees = d;
+        this.communes = d.communes ?? [];
         this.chargement = false;
-        if (!this.saisie.niveau) { this.saisie.niveau = this.niveaux(this.saisie.nature)[0]?.code ?? ''; }
+        if (!this.niveaux(this.saisie.nature).length) { this.saisie.nature = this.natures[0]?.code ?? 'TSUNAMI'; }
+        if (!this.niveaux(this.saisie.nature).some(n => n.code === this.saisie.niveau)) {
+          this.saisie.niveau = this.niveaux(this.saisie.nature)[0]?.code ?? '';
+        }
       },
       error: e => { this.erreur = e?.error?.error ?? 'Alertes du territoire illisibles.'; this.chargement = false; },
     });
@@ -74,14 +98,17 @@ export class AlertesTerritoireComponent implements OnInit {
     this.saisie.niveau = this.niveaux(this.saisie.nature)[0]?.code ?? '';
   }
 
-  /** La phase suivante d'une alerte en cours (rang supérieur), ou null à la dernière. */
+  /** La phase suivante d'une alerte en cours, dans l'ordre du territoire, ou null à la dernière. */
   phaseSuivante(a: AlerteTerritoire): NiveauAlerteTerritoire | null {
-    return this.niveaux(a.nature).filter(n => n.rang > a.rang).sort((x, y) => x.rang - y.rang)[0] ?? null;
+    const phases = this.niveaux(a.nature);
+    const i = phases.findIndex(n => n.code === a.niveau);
+    return i >= 0 ? phases[i + 1] ?? null : null;
   }
 
-  /** Classe de couleur : jaune, orange, rouge, violet selon le rang ; vert pour la sauvegarde. */
+  /** Classe de couleur : jaune, orange, rouge, violet selon le rang ; vert pour la sauvegarde
+   * (vigilance grise aux Antilles). */
   classe(a: { niveau: string; rang: number }): string {
-    if (a.niveau.includes('SAUVEGARDE')) { return 'niveau-sauvegarde'; }
+    if (a.niveau.includes('SAUVEGARDE') || a.niveau === 'GRIS') { return 'niveau-sauvegarde'; }
     return `niveau-${Math.min(Math.max(a.rang, 1), 4)}`;
   }
 

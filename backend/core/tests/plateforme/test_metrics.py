@@ -121,3 +121,14 @@ def test_active_crises_gauge_ignores_test_crises():
     Crisis.objects.create(name="Crue réelle", type="INONDATION", location="POINT (5.72 45.18)")
     Crisis.objects.create(name="Crue d'essai", type="INONDATION", location="POINT (5.72 45.18)", essai=True)
     assert gauge("assista_active_crises") == 1
+
+
+@pytest.mark.django_db
+def test_every_status_of_every_environment_is_emitted_even_at_zero():
+    """21/12/2026 : une prod vide n'émettait aucune série, et la supervision ne voyait que DEMO."""
+    labels = {(s.labels["status"], s.labels["environment"]): s.value
+              for m in REGISTRY.collect() if m.name == "assista_requests_by_status" for s in m.samples}
+    assert labels == {(st, env): 0 for st in ("NON_TRAITEE", "EN_COURS", "TRAITEE") for env in ("PROD", "DEMO")}
+    offres = {(s.labels["status"], s.labels["environment"])
+              for m in REGISTRY.collect() if m.name == "assista_offers_by_status" for s in m.samples}
+    assert offres == {(st, env) for st in ("DISPONIBLE", "INDISPONIBLE") for env in ("PROD", "DEMO")}

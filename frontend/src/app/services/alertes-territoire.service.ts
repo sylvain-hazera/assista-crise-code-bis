@@ -3,8 +3,8 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import { environment } from '../../environments/environment';
 
-/** Alertes déclarées pour tout un territoire (19/12/2026, Nouvelle-Calédonie) : phases
- * cycloniques et alertes tsunami, déclarées par la sécurité civile du territoire. */
+/** Alertes déclarées pour tout un territoire (19/12/2026, Nouvelle-Calédonie ; 21/12 tout
+ * l'outre-mer) : phases cycloniques et alertes tsunami, déclarées par l'autorité du territoire. */
 export type NatureAlerteTerritoire = 'CYCLONE' | 'TSUNAMI';
 
 export interface NiveauAlerteTerritoire {
@@ -41,7 +41,13 @@ export interface AlerteTerritoire {
 export interface AlertesTerritoire {
   territoire: string;
   peut_declarer: boolean;
-  niveaux: Record<NatureAlerteTerritoire, NiveauAlerteTerritoire[]>;
+  /** Les phases du territoire, dans l'ordre : elles changent d'un bassin à l'autre, et la
+   * Guyane ou Saint-Pierre-et-Miquelon n'ont pas de cyclone. */
+  niveaux: Partial<Record<NatureAlerteTerritoire, NiveauAlerteTerritoire[]>>;
+  /** Les communes du territoire (21/12/2026). */
+  communes?: { code: string; nom: string }[];
+  /** Les territoires d'outre-mer, pour le choix d'un administrateur de la plateforme. */
+  territoires?: { code: string; nom: string }[];
   en_cours: AlerteTerritoire[];
   levees: AlerteTerritoire[];
 }

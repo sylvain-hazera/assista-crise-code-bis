@@ -22,6 +22,8 @@ const reponse = (peutDeclarer = true): AlertesTerritoire => ({
     ],
     TSUNAMI: [{ code: 'ALERTE', libelle: 'Alerte tsunami', rang: 3 }, { code: 'LEVEE', libelle: 'Levée', rang: 0 }],
   },
+  communes: [{ code: '98814', nom: 'Lifou' }, { code: '98818', nom: 'Nouméa' }],
+  territoires: [{ code: '971', nom: 'Guadeloupe' }, { code: '988', nom: 'Nouvelle-Calédonie' }],
   en_cours: [{
     id: 'a1', territoire: '988', nature: 'CYCLONE', niveau: 'ALERTE_1', libelle: 'Alerte cyclonique de niveau 1',
     rang: 2, nom: 'Niran', communes: ['98818'], message: 'Fermeture des écoles.', consigne: 'Restez chez vous.',
@@ -58,6 +60,45 @@ describe('Alertes du territoire (19/12/2026)', () => {
   it('suit le territoire de la structure, sinon celui de l’instance', () => {
     expect(territoireSuivi('988')).toBe('988');
     expect(territoireSuivi('33')).toBe('988');
+    expect(territoireSuivi('974')).toBe('974');
+  });
+
+  it('administrateur de la plateforme : choisit le territoire, les phases suivent', () => {
+    TestBed.configureTestingModule({ providers: [...fournisseursDeTest()] });
+    spyOn(TestBed.inject(AuthService), 'getCurrentUser').and.returnValue({ institution_departement_code: '33' } as any);
+    http = TestBed.inject(HttpTestingController);
+    const fixture = TestBed.createComponent(AlertesTerritoireComponent);
+    fixture.detectChanges();
+    http.expectOne(r => r.url === api && r.params.get('territoire') === '988').flush(reponse());
+    fixture.detectChanges();
+    const page = fixture.nativeElement as HTMLElement;
+    expect(page.querySelector('.choix-territoire select')).not.toBeNull();
+    const c = fixture.componentInstance;
+    c.territoire = '971';
+    c.changerTerritoire();
+    http.expectOne(r => r.url === api && r.params.get('territoire') === '971').flush({
+      ...reponse(), territoire: '971', en_cours: [],
+      niveaux: { CYCLONE: [
+        { code: 'JAUNE', libelle: 'Vigilance jaune cyclone : soyez attentifs', rang: 1 },
+        { code: 'ORANGE', libelle: 'Vigilance orange cyclone : préparez-vous', rang: 2 },
+      ] },
+      communes: [{ code: '97105', nom: 'Basse-Terre' }],
+    });
+    fixture.detectChanges();
+    expect(c.saisie.niveau).toBe('JAUNE');
+    expect(c.natures.map(n => n.code)).toEqual(['CYCLONE']);
+    expect(page.textContent).toContain('Guadeloupe');
+    expect(page.textContent).toContain('Basse-Terre');
+  });
+
+  it('aux Antilles, la vigilance violette mène à la grise malgré un rang égal', () => {
+    const { fixture } = monter();
+    const c = fixture.componentInstance;
+    c.donnees!.niveaux = { CYCLONE: [
+      { code: 'ROUGE', libelle: 'Rouge', rang: 3 }, { code: 'VIOLET', libelle: 'Violet', rang: 4 },
+      { code: 'GRIS', libelle: 'Gris', rang: 4 }] };
+    expect(c.phaseSuivante({ ...reponse().en_cours[0], niveau: 'VIOLET', rang: 4 })?.code).toBe('GRIS');
+    expect(c.classe({ niveau: 'GRIS', rang: 4 })).toBe('niveau-sauvegarde');
   });
 
   it('montre l’alerte en cours, sa couleur, ses communes et la phase suivante', () => {

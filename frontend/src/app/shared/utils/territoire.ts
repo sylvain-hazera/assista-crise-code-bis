@@ -254,6 +254,12 @@ export function estDepartementLocal(code: string | null | undefined): boolean {
   return !!code && COLLECTIVITES.includes(code);
 }
 
+/** Vrai pour un département ou une collectivité d'outre-mer (21/12/2026) : les départements
+ * 971 à 976 comme les collectivités servies localement. */
+export function estOutreMer(code: string | null | undefined): boolean {
+  return estDepartementLocal(code) || ['971', '972', '973', '974', '976'].includes(code ?? '');
+}
+
 /** Vrai pour un code commune INSEE d'une collectivité d'outre-mer (975xx, 977xx, 978xx,
  * 986xx à 988xx) : ni Géorisques ni les sources nationales ne les couvrent. */
 export function estCodeLocal(code: string | null | undefined): boolean {

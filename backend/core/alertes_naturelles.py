@@ -886,9 +886,12 @@ CATALOGUE = [
     _p("QUALITE_AIR", "Qualité de l'air", "Air et radioactivité", "QUALITE_AIR", "indice sur 5", 4, 5, 3, 5, _qualite_air,
        echelle={3: "moyen", 4: "mauvais", 5: "très mauvais"}, reglages={"rayon_km": (30, 5, 100)}, memoire_h=20,
        type_crise="AUTRE"),
-    # Nouvelle-Calédonie (19/12/2026) : déclarées par la sécurité civile, pas relevées.
+    # Outre-mer (19/12/2026, 21/12 hors Nouvelle-Calédonie) : déclarées par l'autorité, pas
+    # relevées. Les phases de chaque bassin sont ramenées à la même échelle de 1 à 4
+    # (core/alertes_territoire.py).
     _p("CYCLONE", "Phase cyclonique (déclarée)", "Météo", "DECLARATION_TERRITOIRE", "phase", 1, 3, 1, 4,
-       _alertes_territoire("CYCLONE"), echelle={1: "pré-alerte", 2: "alerte 1", 3: "alerte 2", 4: "sauvegarde"},
+       _alertes_territoire("CYCLONE"), echelle={1: "pré-alerte, jaune, vigilance", 2: "alerte 1, orange", 3: "alerte 2, rouge",
+                                             4: "violet, sauvegarde"},
        type_crise="CATASTROPHE_NATURELLE", memoire_h=24 * 7),
     _p("TSUNAMI", "Alerte tsunami (déclarée)", "Eau", "DECLARATION_TERRITOIRE", "niveau", 2, 4, 2, 4,
        _alertes_territoire("TSUNAMI"), echelle={2: "vigilance", 4: "alerte, évacuation"},
@@ -913,12 +916,21 @@ PHENOMENES_PAR_TERRITOIRE = {
 }
 
 
+#: Départements d'outre-mer (21/12/2026) : tout le catalogue, plus les alertes déclarées par le
+#: préfet là où elles existent (pas de cyclone en Guyane).
+DECLARES_PAR_DEPARTEMENT = {
+    "971": {"CYCLONE", "TSUNAMI"}, "972": {"CYCLONE", "TSUNAMI"}, "973": {"TSUNAMI"},
+    "974": {"CYCLONE", "TSUNAMI"}, "976": {"CYCLONE", "TSUNAMI"},
+}
+
+
 def catalogue_de(institution):
     """Les phénomènes proposés à une structure, selon son territoire."""
     dep = departement_de(institution) if institution is not None else None
     if dep in PHENOMENES_PAR_TERRITOIRE:
         return [p for p in CATALOGUE if p.code in PHENOMENES_PAR_TERRITOIRE[dep]]
-    return [p for p in CATALOGUE if p.code not in PHENOMENES_DECLARES]
+    declares = DECLARES_PAR_DEPARTEMENT.get(dep, set())
+    return [p for p in CATALOGUE if p.code not in PHENOMENES_DECLARES or p.code in declares]
 
 
 def valeurs_conseillees(phenomene):

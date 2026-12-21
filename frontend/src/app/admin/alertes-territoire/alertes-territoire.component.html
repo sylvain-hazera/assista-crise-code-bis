@@ -1,8 +1,16 @@
 <div class="page">
   <header>
-    <h1>Alertes du territoire</h1>
-    <p class="intro">Phases cycloniques et alertes tsunami déclarées par la sécurité civile du territoire.
-      Chaque déclaration et chaque changement de phase préviennent les structures concernées.</p>
+    <h1>Alertes du territoire{{ nomTerritoire ? ' — ' + nomTerritoire : '' }}</h1>
+    <p class="intro">Phases cycloniques et alertes tsunami déclarées par l'autorité du territoire
+      (sécurité civile, haut-commissariat ou préfecture). Chaque déclaration et chaque changement de phase
+      préviennent les structures concernées.</p>
+    @if (choixTerritoire && donnees?.territoires?.length) {
+      <label class="choix-territoire">Territoire
+        <select name="territoire" [(ngModel)]="territoire" (ngModelChange)="changerTerritoire()">
+          @for (t of donnees!.territoires!; track t.code) { <option [value]="t.code">{{ t.nom }}</option> }
+        </select>
+      </label>
+    }
   </header>
 
   @if (erreur) { <p class="alerte erreur" role="alert">{{ erreur }}</p> }

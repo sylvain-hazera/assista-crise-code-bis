@@ -185,6 +185,9 @@ groups:
 
       # « Was there during the last 6 hours, is not there now » : names the container, and
       # needs no list to maintain. `for: 5m` lets a redeployment recreate it in peace.
+      # Container removed on purpose: the alert fires for up to 6 hours. Silence it right away:
+      # docker exec ac_alertmanager amtool --alertmanager.url=http://127.0.0.1:9093 silence add
+      #   name=<container> alertname=ContainerDown --duration=7h --comment="<reason>"
       - alert: ContainerDown
         expr: |
           group by (name) (last_over_time(container_last_seen{name=~"ac_.+", name!="ac_mig_db", name!~"ac_test_.+"}[6h]))

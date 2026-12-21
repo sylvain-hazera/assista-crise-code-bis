@@ -57,7 +57,8 @@ class TerritoireView(APIView):
 class AlertesTerritoireView(APIView):
     """Les alertes déclarées par l'autorité du territoire (phases cycloniques, tsunami).
 
-    GET ?territoire=988 : celles en cours et les vingt dernières levées, et si le compte peut
+    GET ?territoire=988 : celles en cours et les vingt dernières levées, les phases du
+    territoire (elles changent d'un bassin à l'autre), ses communes, et si le compte peut
     déclarer. POST {territoire, nature, niveau, nom?, communes?, message?, alerte?} : déclare,
     change de phase (alerte = id) ou lève (niveau = LEVEE). Réservé à la sécurité civile et au
     haut-commissariat du territoire (et aux administrateurs)."""
@@ -69,7 +70,7 @@ class AlertesTerritoireView(APIView):
 
     def get(self, request):
         from . import alertes_territoire
-        from .models import AlerteTerritoriale
+        from .models import AlerteTerritoriale, Commune
         from .permissions import get_active_environment
 
         territoire = self._territoire(request, request.query_params.get("territoire"))
@@ -81,7 +82,12 @@ class AlertesTerritoireView(APIView):
             "territoire": territoire,
             "peut_declarer": alertes_territoire.peut_declarer(request.user, territoire),
             "niveaux": {n: [{"code": c, "libelle": l, "rang": r} for c, (l, r) in niv.items()]
-                        for n, niv in alertes_territoire.NIVEAUX.items()},
+                        for n, niv in alertes_territoire.niveaux_de(territoire).items()},
+            "communes": [{"code": c, "nom": nom} for c, nom in Commune.objects.filter(
+                departement_code=territoire).order_by("nom").values_list("code", "nom")],
+            # Les territoires d'outre-mer, pour le choix d'un administrateur de la plateforme.
+            "territoires": [{"code": c, "nom": (territoire_affichage(c).nom if territoire_affichage(c) else c)}
+                            for c in alertes_territoire.TERRITOIRES_DECLARANTS],
             "en_cours": [alertes_territoire.en_dict(a) for a in en_cours],
             "levees": [alertes_territoire.en_dict(a) for a in levees],
         })

@@ -19,8 +19,8 @@ export type GroupeNavId = 'permanent' | 'mon-activite' | 'crise' | 'post-critiqu
  * - `manifestations` : champ serveur `acces_manifestations` (membre ou bureau d'une association) ;
  * - `institutionnel-ou-bureau` : rôle effectif institutionnel, ou bureau d'une association ;
  * - `benevolat` : champ serveur `acces_benevolat` (bureau d'une association) ;
- * - `hors-metropole` : structure ou instance d'un territoire hors métropole (Nouvelle-Calédonie,
- *   19/12/2026), ou administrateur de la plateforme ;
+ * - `hors-metropole` : structure ou instance d'un territoire d'outre-mer (collectivités le
+ *   19/12/2026, départements d'outre-mer le 21/12), ou administrateur de la plateforme ;
  * - `radio` : champ serveur `acces_radio` (nœud personnel, passerelle de l'institution, ou
  *   droit accordé — voir backend/core/acces_radio.py). L'entrée « Accueil radio » reste en
  *   `tous` : c'est elle qui explique ce qu'il faut et permet de le demander. */
@@ -138,7 +138,7 @@ export const NAV_ITEMS: NavItem[] = [
   { icon: 'radar', label: 'Veille du territoire', route: '/admin/veille', groupe: 'crise', sousGroupe: 'crise-comprendre' },
   // Seuils par phénomène naturel, et ce qui part quand ils sont franchis (core/alertes_naturelles.py).
   { icon: 'notifications_active', label: 'Alertes automatiques', route: '/admin/alertes-automatiques', groupe: 'crise', sousGroupe: 'crise-comprendre' },
-  // Phases cycloniques et alertes tsunami déclarées par la sécurité civile du territoire.
+  // Phases cycloniques et alertes tsunami déclarées par l'autorité de chaque territoire d'outre-mer.
   { icon: 'cyclone', label: 'Alertes du territoire', route: '/admin/alertes-territoire', groupe: 'crise', sousGroupe: 'crise-comprendre', visibilite: 'hors-metropole' },
   // Pluie observée, orages, foudre et prévisions sur une carte, avec leur retranscription.
   { icon: 'thunderstorm', label: 'Carte météo', route: '/admin/carte-meteo', groupe: 'crise', sousGroupe: 'crise-comprendre' },

@@ -81,8 +81,10 @@ class BusinessStateCollector(Collector):
 
     def collect(self):
         try:
-            yield self._by_status(Request, "assista_requests_by_status", "Help requests by status")
-            yield self._by_status(Offer, "assista_offers_by_status", "Help offers by status")
+            yield self._by_status(Request, "assista_requests_by_status", "Help requests by status",
+                                  ("NON_TRAITEE", "EN_COURS", "TRAITEE"))
+            yield self._by_status(Offer, "assista_offers_by_status", "Help offers by status",
+                                  ("DISPONIBLE", "INDISPONIBLE"))
             yield self._active_crises()
             yield from self._pending_accounts()
         except Exception:
@@ -90,10 +92,17 @@ class BusinessStateCollector(Collector):
             logger.exception("Could not collect business metrics")
 
     @staticmethod
-    def _by_status(model, name, documentation):
+    def _by_status(model, name, documentation, statuts):
+        # Chaque statut de chaque environnement est émis, à 0 s'il n'y a rien (21/12/2026) : une
+        # série absente se lit comme un trou, et la prod vide ne montrait que les séries DEMO.
+        from .models import Environment
+
         family = GaugeMetricFamily(name, documentation, labels=["status", "environment"])
+        comptes = {(status, env): 0 for status in statuts for env in Environment.values}
         for row in model.objects.values("status", "environment").annotate(n=Count("pk")):
-            family.add_metric([row["status"], row["environment"]], row["n"])
+            comptes[(row["status"], row["environment"])] = row["n"]
+        for (status, env), n in sorted(comptes.items()):
+            family.add_metric([status, env], n)
         return family
 
     @staticmethod

@@ -11,7 +11,7 @@ import {
   CompteurNav, GROUPES_NAV, GroupeNav, GroupeNavId, NAV_ITEMS, NavItem,
   SOUS_GROUPES_NAV, SousGroupeNav, SousGroupeNavId,
 } from '../admin-nav.config';
-import { estMetropole, estDepartementLocal } from '../../../shared/utils/territoire';
+import { estMetropole, estOutreMer } from '../../../shared/utils/territoire';
 
 /** Réponse de GET /api/compteurs-menu/ (backend/core/views_menu.py). */
 interface CompteursMenu {
@@ -295,11 +295,11 @@ export class AdminSidebarComponent {
         // deux n'étant connu du navigateur (backend/core/acces_radio.py).
         return !!this.authService.getCurrentUser()?.acces_radio;
       case 'hors-metropole': {
-        // Collectivités d'outre-mer (19/12/2026) : une structure de l'une d'elles, une instance
-        // installée là-bas, ou l'administrateur de la plateforme.
+        // Outre-mer (19/12/2026 ; départements d'outre-mer le 21/12) : une structure de l'un
+        // d'eux, une instance installée là-bas, ou l'administrateur de la plateforme.
         const dep = this.authService.getCurrentUser()?.institution_departement_code ?? '';
         return this.authService.isAdminPlateforme()
-          || (this.authService.isInstitutionalEffective() && (estDepartementLocal(dep) || !estMetropole()));
+          || (this.authService.isInstitutionalEffective() && (estOutreMer(dep) || !estMetropole()));
       }
       case 'institutionnel':
         return this.authService.isInstitutionalEffective();
