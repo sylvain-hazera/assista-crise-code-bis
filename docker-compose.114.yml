@@ -162,20 +162,11 @@ services:
       - /home/sylvain/.config/assista-crise/fail2ban/jail.d:/data/jail.d
       - /home/sylvain/.config/assista-crise/fail2ban/action.d:/data/action.d
       - /home/sylvain/.config/assista-crise/fail2ban/filter.d:/data/filter.d
-      - ssh_journal_logs:/var/log/ssh-journal
+      # Journaux de la machine en lecture seule : jail sshd sur auth.log (21/12/2026 ; remplace
+      # le conteneur ac_ssh_log_shipper, dont l'image Debian portait des failles sans correctif).
+      - /var/log:/var/log/hote:ro
       - waf_nginx_logs:/var/log/waf
       - waf_modsec_logs:/var/log/waf-modsec
-
-  ssh-log-shipper:
-    <<: *service
-    image: assista-crise-ssh-log-shipper:prod
-    build: ./security/ssh-log-shipper
-    container_name: ac_ssh_log_shipper
-    network_mode: bridge
-    volumes:
-      - /etc/machine-id:/etc/machine-id:ro
-      - /var/log/journal:/var/log/journal:ro
-      - ssh_journal_logs:/logs
 
   # ------------------------------------------------------------------ application
   frontend:
@@ -947,7 +938,6 @@ volumes:
   media_volume:           { external: true, name: assista-crise_media_volume }
   matrix_bridge_data:     { external: true, name: matrix_bridge_data_114 }
   proxy_nginx_logs:       { external: true, name: proxy_nginx_logs }
-  ssh_journal_logs:       { external: true, name: ssh_journal_logs }
   waf_modsec_logs:        { external: true, name: waf_modsec_logs }
   waf_nginx_logs:         { external: true, name: waf_nginx_logs }
   # Jetons de validation ACME HTTP-01 des domaines partenaires : écrits par certbot,
