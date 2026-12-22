@@ -31,7 +31,7 @@ from core.models import (
     InstitutionType, Satellite, SecondFacteur, Team,
 )
 from core.second_facteur import code_au_pas, pas_courant, pas_du_code
-from core.views import MAGIC_LINK_SIGNER
+from core.views import _signataire_lien
 
 MDP = "Un-mot-de-passe-assez-long-2026"
 JETON = "/api/token/"
@@ -54,9 +54,10 @@ def _proteger(utilisateur):
     return codes
 
 
-def _lien(utilisateur):
+def _lien(utilisateur, action="magic-login"):
+    """Un lien par usage (22/12/2026) : celui de réinitialisation ne vaut que pour elle."""
     uid = urlsafe_base64_encode(force_bytes(str(utilisateur.pk)))
-    return uid, MAGIC_LINK_SIGNER.sign(uid)
+    return uid, _signataire_lien(utilisateur, action).sign(uid)
 
 
 @pytest.fixture
@@ -231,7 +232,7 @@ class TestContournements:
     def test_le_lien_d_activation_suit_la_meme_regle(self, client, maire):
         """Il reste valable sept jours et rouvre une session à chaque clic."""
         _proteger(maire)
-        uid, jeton = _lien(maire)
+        uid, jeton = _lien(maire, "activate-account")
         assert client.get(f"/api/activate-account/{uid}/{jeton}/").status_code == 401
         bon = client.post(f"/api/activate-account/{uid}/{jeton}/", {"code": _code(maire)}, format="json")
         assert bon.status_code == 200 and bon.data["token"]
@@ -273,7 +274,7 @@ class TestContournements:
 
     def test_reinitialiser_son_mot_de_passe_ne_retire_pas_le_second_facteur(self, client, maire):
         _proteger(maire)
-        uid, jeton = _lien(maire)
+        uid, jeton = _lien(maire, "reset-password")
         nouveau = "Un-tout-autre-mot-de-passe-2027"
         assert client.post(f"/api/reset-password/{uid}/{jeton}/",
                            {"new_password": nouveau}, format="json").status_code == 204
@@ -970,7 +971,7 @@ class TestCodeParMailALaDemande:
 class TestMotsDePasse:
     def test_la_reinitialisation_applique_les_regles_de_django(self, client, citoyen):
         """Avant, « huit caractères » suffisait : 12345678 passait."""
-        uid, jeton = _lien(citoyen)
+        uid, jeton = _lien(citoyen, "reset-password")
         for faible in ("12345678", "password", "court"):
             reponse = client.post(f"/api/reset-password/{uid}/{jeton}/", {"new_password": faible}, format="json")
             assert reponse.status_code == 400, faible
@@ -984,7 +985,7 @@ class TestMotsDePasse:
         assert c.post("/api/change-password/", {"old_password": MDP, "new_password": "cheval-agrafe-9"}, format="json").status_code == 204
 
     def test_douze_caracteres_pour_un_compte_a_pouvoir(self, client, maire):
-        uid, jeton = _lien(maire)
+        uid, jeton = _lien(maire, "reset-password")
         court = client.post(f"/api/reset-password/{uid}/{jeton}/", {"new_password": "cheval-agr9"}, format="json")
         assert court.status_code == 400 and "12 caractères" in court.data["error"]
         assert client.post(f"/api/reset-password/{uid}/{jeton}/",

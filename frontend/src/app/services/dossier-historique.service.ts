@@ -16,7 +16,8 @@ export class DossierHistoriqueService {
     private http: HttpClient
   ) {}
 
-  getAll(): Observable<any[]> {
-    return this.http.get<any[]>(this.apiUrl);
+  /** La chronologie d'un dossier, ou de tous ceux d'une équipe. */
+  getAll(params: { dossier: string } | { dossier__equipe: string }): Observable<any[]> {
+    return this.http.get<any[]>(this.apiUrl, { params: { ...params } });
   }
 }

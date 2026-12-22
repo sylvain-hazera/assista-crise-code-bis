@@ -136,6 +136,7 @@ export class InstitutionsComponent implements OnInit {
   roles: RoleOperationnel[] = [];
   users: User[] = [];
   contacts: ContactInstitution[] = [];
+  get peutModifierReferentiels(): boolean { return this.authService.isAdminPlateforme(); }
   domaines: InstitutionDomaine[] = [];
   competences: Competence[] = [];
   affectationsRoles: AffectationRoleOperationnel[] = [];

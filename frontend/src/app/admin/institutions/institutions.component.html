@@ -18,12 +18,15 @@
     <button class="tab" [class.active]="activeTab === 'institutions'" (click)="activeTab = 'institutions'">
       <span class="material-icons">apartment</span> Institutions
     </button>
+    <!-- Référentiels de la plateforme : l'administrateur seul les modifie (22/12/2026). -->
+    @if (peutModifierReferentiels) {
     <button class="tab" [class.active]="activeTab === 'types'" (click)="activeTab = 'types'">
       <span class="material-icons">category</span> Types d'institution
     </button>
     <button class="tab" [class.active]="activeTab === 'roles'" (click)="activeTab = 'roles'">
       <span class="material-icons">badge</span> Rôles opérationnels
     </button>
+    }
     <button class="tab" [class.active]="activeTab === 'organisation'" (click)="activeTab = 'organisation'">
       <span class="material-icons">lan</span> Organisation
     </button>
@@ -663,7 +666,7 @@
               avalanches, qualité de l'air, radioactivité…) se règlent désormais phénomène par phénomène
               dans une seule page : seuils, courriel, radio pour l'exceptionnel, silence la nuit.
               @if (!selectedInstitution.commune_code) {
-                <strong> Aucune commune renseignée pour cette institution : sans elle, aucun périmètre à surveiller.</strong>
+                <strong> Aucune commune renseignée pour cette institution : sans elle, aucun périmètre à surveiller. Un administrateur de la plateforme peut l'ajouter.</strong>
               }
             </p>
             <a class="btn-primary sm" routerLink="/admin/alertes-automatiques" [queryParams]="{ institution: selectedInstitution.id }">

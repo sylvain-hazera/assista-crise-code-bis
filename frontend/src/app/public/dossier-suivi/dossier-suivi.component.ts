@@ -108,13 +108,13 @@ export class DossierSuiviComponent implements OnInit, OnDestroy {
       }
     });
 
-    this.commentaireService.getAll().subscribe(data => {
+    this.commentaireService.getAll(this.dossierId).subscribe(data => {
       this.commentaires = data
         .filter(c => c.dossier === this.dossierId)
         .sort((a, b) => a.date_creation.localeCompare(b.date_creation));
     });
 
-    this.documentService.getAll().subscribe(data => {
+    this.documentService.getAll({ dossier: this.dossierId }).subscribe(data => {
       this.documents = data.filter(d => d.dossier === this.dossierId);
       this.documents.forEach(d => this.loadPreview(d));
     });

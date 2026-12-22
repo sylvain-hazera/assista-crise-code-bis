@@ -84,6 +84,9 @@ class TestSecteurOverrideEditRule:
         assert institution.secteur_override == "national"
 
     def test_demo_member_can_set_secteur_override(self, create_user, institution):
+        # Une institution de démonstration : sur une vraie, le secteur élargi vaudrait aussi en
+        # production (22/12/2026).
+        type(institution).objects.filter(pk=institution.pk).update(environment="DEMO")
         member = create_user(username="membre-demo@test.fr", email="membre-demo@test.fr", type="AUT_LOCALE", demo_role="AUT_LOCALE")
         _add_member(institution, member, environment="DEMO")
         client = APIClient()

@@ -6,6 +6,16 @@ from rest_framework.test import APIClient
 from core.models import Besoin, BesoinCompetence, Competence, InformationType, MaterielCatalogue
 
 
+@pytest.fixture
+def authenticated_client(create_user):
+    """Les référentiels s'écrivent par l'administrateur (22/12/2026)."""
+    from rest_framework.test import APIClient
+    user = create_user(type="ADMIN")
+    client = APIClient()
+    client.force_authenticate(user=user)
+    return client, user
+
+
 @pytest.mark.django_db
 class TestCompetenceKeywordSearch:
 

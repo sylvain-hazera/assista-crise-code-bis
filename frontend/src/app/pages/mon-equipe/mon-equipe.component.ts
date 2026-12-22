@@ -1,4 +1,5 @@
 import { Component, OnDestroy, OnInit, ViewChild, ElementRef, AfterViewInit, inject } from '@angular/core';
+import { html } from '../../shared/utils/html';
 import { CommonModule } from '@angular/common';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { forkJoin } from 'rxjs';
@@ -189,7 +190,7 @@ export class MonEquipeComponent implements OnInit, AfterViewInit, OnDestroy {
           const coords = (f.geometry as GeoJSON.Point).coordinates.slice() as [number, number];
           new maplibregl.Popup()
             .setLngLat(coords)
-            .setHTML(`<strong>${f.properties?.['titre']}</strong><br>${f.properties?.['numero']}<br>${f.properties?.['statut']}`)
+            .setHTML(html`<strong>${f.properties?.['titre']}</strong><br>${f.properties?.['numero']}<br>${f.properties?.['statut']}`.toString())
             .addTo(this.map!);
         });
         this.map.on('mouseenter', 'dossiers-layer', () => { this.map!.getCanvas().style.cursor = 'pointer'; });
@@ -221,7 +222,7 @@ export class MonEquipeComponent implements OnInit, AfterViewInit, OnDestroy {
           const dateTxt = f.properties?.['horodatage'] ? new Date(f.properties['horodatage']).toLocaleString('fr-FR') : 'inconnue';
           new maplibregl.Popup()
             .setLngLat(coords)
-            .setHTML(`<strong>${f.properties?.['nom']}</strong><br>Dernière position connue : ${dateTxt}`)
+            .setHTML(html`<strong>${f.properties?.['nom']}</strong><br>Dernière position connue : ${dateTxt}`.toString())
             .addTo(this.map!);
         });
         this.map.on('mouseenter', 'membres-layer', () => { this.map!.getCanvas().style.cursor = 'pointer'; });

@@ -25,13 +25,13 @@
       <td>{{ c.nom }}</td>
       <td>{{ c.description }}</td>
       <td>
-        <select [ngModel]="c.parent ?? ''" (ngModelChange)="setParent(c, $event)">
+        <select [disabled]="!peutModifier" [ngModel]="c.parent ?? ''" (ngModelChange)="setParent(c, $event)">
           <option value="">— Thème de premier niveau —</option>
           <option *ngFor="let p of parentOptions(c)" [value]="p.id">{{ p.nom }}</option>
         </select>
       </td>
       <td><span class="pastille" [class.inactive]="!c.active">{{ c.active ? 'Oui' : 'Non' }}</span></td>
-      <td><button type="button" (click)="toggleActive(c)">{{ c.active ? 'Désactiver' : 'Activer' }}</button></td>
+      <td>@if (peutModifier) { <button type="button" (click)="toggleActive(c)">{{ c.active ? 'Désactiver' : 'Activer' }}</button> }</td>
     </tr>
   </tbody>
 </table>

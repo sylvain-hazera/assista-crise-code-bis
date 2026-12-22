@@ -3546,6 +3546,10 @@ class InstitutionSerializer(
             "convention_sous_traitance_acceptee_le",
             "convention_sous_traitance_acceptee_par",
             "convention_sous_traitance_version",
+            # Calculés par Institution.save() ou posés par la délégation (22/12/2026) : un membre
+            # élargissait son secteur, ou sortait du mode « export seul », par un simple PATCH.
+            "secteur_niveau_effectif", "secteur_nom", "epci_code", "departement_code", "region_code",
+            "acces_fourni_par",
         ]
 
     def validate(self, attrs):
@@ -5507,6 +5511,34 @@ class HabitationSerializer(serializers.ModelSerializer):
             return False
         from .habitations import institution_accede_commune
         return institution_accede_commune(request, obj.commune_code, crise=obj.crise)
+
+    #: Ce qui dit à un inconnu quel logement est vide ou habité (22/12/2026). L'adresse et l'état
+    #: restent publics : la carte et la demande de rattachement en ont besoin.
+    CHAMPS_NON_PUBLICS = ('personne_sur_place', 'a_reloger', 'dangers', 'valeur_estimee', 'valeur_source',
+                          'surface_habitable_totale', 'surface_habitable_impactee',
+                          'surface_non_habitable_totale', 'surface_non_habitable_impactee')
+
+    def _voit_le_detail(self, obj):
+        request = self.context.get('request')
+        if request is None:   # usage interne (rapports, tâches)
+            return True
+        if not request.user.is_authenticated:
+            return False
+        if effective_role_or_none(request) in INSTITUTIONAL_TYPES:
+            return True
+        # Le propriétaire ou locataire dont le rattachement est accepté ; lu une fois par requête.
+        if not hasattr(request, '_habitations_rattachees'):
+            request._habitations_rattachees = set(RattachementHabitation.objects.filter(
+                utilisateur=request.user, statut='ACCEPTE').values_list('habitation_id', flat=True))
+        return obj.pk in request._habitations_rattachees
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if not self._voit_le_detail(instance):
+            for champ in self.CHAMPS_NON_PUBLICS:
+                if champ in data:
+                    data[champ] = [] if champ == 'dangers' else None
+        return data
 
     def create(self, validated_data):
         latitude = self.initial_data.get('latitude')

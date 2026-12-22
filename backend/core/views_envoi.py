@@ -10,8 +10,8 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
 from .audit import audit_log
-from .models import ConnecteurSMTP, ContactInstitution, UserRole
-from .permissions import get_active_environment, get_effective_role
+from .models import ConnecteurSMTP, ContactInstitution
+from .permissions import est_administrateur_reel, get_active_environment
 
 
 class ConnecteurSMTPSerializer(serializers.ModelSerializer):
@@ -39,11 +39,20 @@ class ConnecteurSMTPSerializer(serializers.ModelSerializer):
             if not validated_data.get(champ):
                 validated_data.pop(champ, None)
         validated_data.pop("institution", None)
+        # Changer de serveur sans redonner le mot de passe l'enverrait au nouveau : « écriture
+        # seule » ne voudrait plus rien dire (22/12/2026).
+        change = any(c in validated_data and validated_data[c] != getattr(instance, c)
+                     for c in ("hote", "port", "chiffrement"))
+        if change and instance.mot_de_passe and "mot_de_passe" not in validated_data:
+            raise serializers.ValidationError(
+                {"mot_de_passe": "Le serveur change : saisissez à nouveau le mot de passe."})
         return super().update(instance, validated_data)
 
 
 def _peut_gerer(request, institution) -> bool:
-    if get_effective_role(request) == UserRole.ADMINISTRATOR:
+    # L'administrateur RÉEL : un rôle de démonstration listait les connecteurs de production et
+    # pouvait en détourner le mot de passe (22/12/2026).
+    if est_administrateur_reel(request):
         return True
     return ContactInstitution.objects.filter(institution=institution, utilisateur=request.user,
                                              membre_bureau=True, actif=True).exists()
@@ -59,7 +68,7 @@ class ConnecteurSMTPViewSet(viewsets.ModelViewSet):
         institution = self.request.query_params.get("institution")
         if institution:
             qs = qs.filter(institution_id=institution)
-        if get_effective_role(self.request) == UserRole.ADMINISTRATOR:
+        if est_administrateur_reel(self.request):
             return qs
         bureaux = ContactInstitution.objects.filter(utilisateur=self.request.user, membre_bureau=True, actif=True)
         return qs.filter(institution_id__in=bureaux.values("institution_id"))

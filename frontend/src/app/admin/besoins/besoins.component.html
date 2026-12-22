@@ -25,19 +25,19 @@
       <td>{{ b.nom }}</td>
       <td>{{ b.description }}</td>
       <td>
-        <select [ngModel]="b.parent ?? ''" (ngModelChange)="setParent(b, $event)">
+        <select [disabled]="!peutModifier" [ngModel]="b.parent ?? ''" (ngModelChange)="setParent(b, $event)">
           <option value="">— Besoin de premier niveau —</option>
           <option *ngFor="let p of parentOptions(b)" [value]="p.id">{{ p.nom }}</option>
         </select>
       </td>
       <td>
-        <select [ngModel]="b.nature ?? ''" (ngModelChange)="setNature(b, $event)">
+        <select [disabled]="!peutModifier" [ngModel]="b.nature ?? ''" (ngModelChange)="setNature(b, $event)">
           <option value="">— Non qualifié —</option>
           <option *ngFor="let n of natureOptions" [value]="n.value">{{ n.label }}</option>
         </select>
       </td>
       <td>{{ b.actif ? 'Oui' : 'Non' }}</td>
-      <td><button type="button" (click)="toggleActif(b)">{{ b.actif ? 'Désactiver' : 'Activer' }}</button></td>
+      <td>@if (peutModifier) { <button type="button" (click)="toggleActif(b)">{{ b.actif ? 'Désactiver' : 'Activer' }}</button> }</td>
     </tr>
   </tbody>
 </table>

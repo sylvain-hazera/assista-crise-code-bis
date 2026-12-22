@@ -99,7 +99,7 @@ class TestMotDePasse:
         requete.user = benevole
         lien = build_magic_link(requete, benevole, "magic-login")
         uidb64, token = lien.rstrip('/').split('/')[-2:]
-        assert get_user_from_magic_link(uidb64, token) == benevole
+        assert get_user_from_magic_link(uidb64, token, "magic-login") == benevole
 
     def test_un_mot_de_passe_trop_faible_est_refuse_avec_la_raison(self, client):
         """Les messages de Django disent QUOI corriger (« trop court », « trop courant ») :

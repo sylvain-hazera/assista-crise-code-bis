@@ -371,11 +371,22 @@ class StockPointView(APIView):
     permission_classes = [IsAuthenticated]
 
     def _point(self, request, point_id):
-        point = PointOperationnel.objects.select_related("crise", "equipe", "responsable").filter(pk=point_id).first()
+        point = PointOperationnel.objects.select_related("crise", "equipe", "responsable").filter(
+            pk=point_id, environment=get_active_environment(request)).first()
         if point is None:
             raise ValidationError({"detail": "Point introuvable."})
-        tient = _peut_gerer_stock_point(request, point)
+        # `tient` : son équipe, l'institution qui le tient ou à qui est le lieu, ou qui pilote sa
+        # crise. Compter et distribuer leur reviennent ; les autres consultent (22/12/2026 : toute
+        # institution modifiait le stock de n'importe quel centre). Y avoir doté du matériel ne
+        # suffit pas : on se donnait ainsi la main sur le stock des autres.
+        from . import role_crise
+        miennes = role_crise.institutions_de(request)
         institutionnel = get_effective_role(request) in INSTITUTIONAL_TYPES
+        tenante = stocks_points.institution_du_point(point)
+        tient = _peut_gerer_stock_point(request, point) or (institutionnel and (
+            (tenante is not None and tenante.pk in miennes)
+            or (point.lieu_de_stock_id is not None and point.lieu_de_stock.institution_id in miennes)
+            or bool(point.crise_id and role_crise.est_gestionnaire(request, point.crise))))
         if not (tient or institutionnel):
             raise PermissionDenied("Le stock d'un point se consulte par son équipe ou par une institution.")
         return point, tient, institutionnel
@@ -396,7 +407,7 @@ class StockPointView(APIView):
         mon_institution = institution_regardee(request) if institutionnel else None
         denrees = stocks_points.denrees(point)
         return {
-            "point": str(point.id), "point_nom": point.nom, "peut_distribuer": tient or institutionnel,
+            "point": str(point.id), "point_nom": point.nom, "peut_distribuer": tient,
             # Installé dans un lieu de la commune : son stock est celui du lieu, il y reste.
             "lieu_de_stock": str(point.lieu_de_stock_id) if point.lieu_de_stock_id else None,
             "lieu_de_stock_nom": point.lieu_de_stock.nom if point.lieu_de_stock_id else "",
@@ -419,12 +430,17 @@ class StockPointView(APIView):
 
     def post(self, request, point_id, geste=None):
         point, tient, institutionnel = self._point(request, point_id)
+        from . import role_crise
         environment = get_active_environment(request)
         donnees = request.data
+        if geste in ("recevoir", "compter", "distribuer", "moyens") and not tient:
+            raise PermissionDenied("Réservé à l'équipe du point et à la collectivité qui pilote la crise.")
         if point.crise is not None and point.crise.end_date is not None and geste != "rapatrier":
             raise ValidationError({"detail": "Cette crise est close : on peut seulement rapatrier le stock restant."})
         try:
             if geste == "doter":
+                if point.crise_id and not tient and not role_crise.est_membre(request, point.crise):
+                    raise PermissionDenied("Votre institution n'intervient pas sur cette crise.")
                 institution = _institution_ou_refus(request) if institutionnel else None
                 if institution is None:
                     raise PermissionDenied("Doter un point depuis un dépôt revient à l'institution à qui le stock appartient.")
@@ -437,8 +453,6 @@ class StockPointView(APIView):
                                     lot=donnees.get("lot") or "", date_peremption=peremption, motif=donnees.get("motif") or "")
                 resume = f"dotation de {article.reference} depuis {source.nom}"
             elif geste in ("recevoir", "compter"):
-                if not (tient or institutionnel):
-                    raise PermissionDenied("Réservé à l'équipe du point.")
                 institution = stocks_points.institution_du_point(point, a_defaut=institution_regardee(request))
                 if institution is None:
                     raise ValidationError({"detail": "Ce point n'est rattaché à aucune institution : affectez-lui une équipe pour tenir son stock."})

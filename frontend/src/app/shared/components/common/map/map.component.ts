@@ -1,4 +1,5 @@
 import { Component, OnInit, OnDestroy, AfterViewInit, Input, Output, EventEmitter, ViewChild, ElementRef, inject } from '@angular/core';
+import { FragmentHtml, html } from '../../../utils/html';
 import { HttpClient } from '@angular/common/http';
 import { environment } from '../../../../../environments/environment';
 import { CommonModule } from '@angular/common';
@@ -2420,7 +2421,7 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
 
       new maplibregl.Popup()
         .setLngLat(coordinates)
-        .setHTML(`<strong>${nom}</strong><br>Équipe(s) : ${equipes}<br>Dernière position connue : ${dateTxt}`)
+        .setHTML(html`<strong>${nom}</strong><br>Équipe(s) : ${equipes}<br>Dernière position connue : ${dateTxt}`.toString())
         .addTo(this.map!);
     });
 
@@ -2505,7 +2506,7 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
       const nom = e.features[0].properties?.['nom'] || 'Nœud';
       const batterie = e.features[0].properties?.['batterie'];
       new maplibregl.Popup().setLngLat(coordinates).setHTML(
-        `<strong>${nom}</strong><br>Nœud MeshCore personnel${batterie ? `<br>Batterie : ${batterie}` : ''}`
+        html`<strong>${nom}</strong><br>Nœud MeshCore personnel${batterie ? html`<br>Batterie : ${batterie}` : ''}`.toString()
       ).addTo(this.map!);
     });
     this.map.on('mouseenter', 'noeuds-meshcore-layer', () => { this.map!.getCanvas().style.cursor = 'pointer'; });
@@ -2575,7 +2576,7 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
       const geometry = e.features[0].geometry as GeoJSON.Point;
       const coordinates = geometry.coordinates.slice() as [number, number];
       const nom = e.features[0].properties?.['nom'] || 'Nœud';
-      new maplibregl.Popup().setLngLat(coordinates).setHTML(`<strong>${nom}</strong><br>Nœud Meshtastic personnel`).addTo(this.map!);
+      new maplibregl.Popup().setLngLat(coordinates).setHTML(html`<strong>${nom}</strong><br>Nœud Meshtastic personnel`.toString()).addTo(this.map!);
     });
     this.map.on('mouseenter', 'noeuds-meshtastic-layer', () => { this.map!.getCanvas().style.cursor = 'pointer'; });
     this.map.on('mouseleave', 'noeuds-meshtastic-layer', () => { this.map!.getCanvas().style.cursor = ''; });
@@ -2615,7 +2616,7 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
 
       new maplibregl.Popup()
         .setLngLat(coordinates)
-        .setHTML(`<strong>${nom}</strong><br>${type}`)
+        .setHTML(html`<strong>${nom}</strong><br>${type}`.toString())
         .addTo(this.map!);
     });
 
@@ -2664,7 +2665,7 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
 
       new maplibregl.Popup()
         .setLngLat(coordinates)
-        .setHTML(`<strong>${nom}</strong><br>Ancien sapeur-pompier bénévole${competences ? '<br>' + competences : ''}`)
+        .setHTML(html`<strong>${nom}</strong><br>Ancien sapeur-pompier bénévole${competences ? html`<br>${competences}` : ''}`.toString())
         .addTo(this.map!);
     });
 
@@ -2739,7 +2740,7 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
       const props = e.features[0].properties || {};
       new maplibregl.Popup()
         .setLngLat(coordinates)
-        .setHTML(`<strong>${props['nom'] || 'Centre'}</strong><br>${props['type_libelle'] || ''}${props['accepte_animaux'] ? '<br>🐾 Animaux acceptés' : ''}`)
+        .setHTML(html`<strong>${props['nom'] || 'Centre'}</strong><br>${props['type_libelle'] || ''}${props['accepte_animaux'] ? html`<br>🐾 Animaux acceptés` : ''}`.toString())
         .addTo(this.map!);
     });
     this.map.on('mouseenter', layerId, () => { this.map!.getCanvas().style.cursor = 'pointer'; });
@@ -2804,7 +2805,7 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
         const props = e.features[0].properties || {};
         new maplibregl.Popup()
           .setLngLat(coordinates)
-          .setHTML(`<strong>${props['nom'] || 'Poste de secours'}</strong>`)
+          .setHTML(html`<strong>${props['nom'] || 'Poste de secours'}</strong>`.toString())
           .addTo(this.map!);
       });
       this.map.on('mouseenter', 'postes-secours-layer', () => { this.map!.getCanvas().style.cursor = 'pointer'; });
@@ -2877,33 +2878,33 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
           const statut = e.features[0].properties['status'] || 'N/A';
           const title = e.features[0].properties['title'] || 'N/A';
           const description = e.features[0].properties['description'] || 'Pas de description';
-          let name: string = '';
-          let first_name: string = '';
+          let name: string | FragmentHtml = '';
+          let first_name: string | FragmentHtml = '';
           if ('last_name_request' in e.features[0].properties) {
             offerRequest = 'la demande';
             if (isAdmin){ // Only show requester/offerer/informater names to admins
                   name = e.features[0].properties['last_name_request'] || 'N/A';
-                  name = `<br>Nom demandeur: ${name}`
+                  name = html`<br>Nom demandeur: ${name}`
                   first_name = e.features[0].properties['first_name_request'] || 'N/A';
-                  first_name = `<br>Prénom demandeur: ${first_name}`
+                  first_name = html`<br>Prénom demandeur: ${first_name}`
             }
           }
           else if ('last_name_offer' in e.features[0].properties) {
             offerRequest = 'l\'offre';
             if (isAdmin){
                   name = e.features[0].properties['last_name_offer'] || 'N/A';
-                  name = `<br>Nom offreur: ${name}`
+                  name = html`<br>Nom offreur: ${name}`
                   first_name = e.features[0].properties['first_name_offer'] || 'N/A';
-                  first_name = `<br>Prénom offreur: ${first_name}`
+                  first_name = html`<br>Prénom offreur: ${first_name}`
                   }
           }
           else {
             offerRequest = 'l\'information';
             if (isAdmin){
                   name = e.features[0].properties['last_name_information'] || 'N/A';
-                  name = `<br>Nom informateur: ${name}`
+                  name = html`<br>Nom informateur: ${name}`
                   first_name = e.features[0].properties['first_name_information'] || 'N/A';
-                  first_name = `<br>Prénom informateur: ${first_name}`
+                  first_name = html`<br>Prénom informateur: ${first_name}`
             }
           }
           while (Math.abs(e.lngLat.lng - coordinates[0]) > 180) {
@@ -2913,7 +2914,7 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
           new maplibregl.Popup() // Create a popup with details about the request/offer/information
               .setLngLat(coordinates)
               .setHTML(
-                  `Nom de ${offerRequest}: ${title}<br>Statut de ${offerRequest}: ${statut}<br>Description: ${description}${name}${first_name}`
+                  html`Nom de ${offerRequest}: ${title}<br>Statut de ${offerRequest}: ${statut}<br>Description: ${description}${name}${first_name}`.toString()
               )
               .addTo(this.map!);
       });
@@ -3151,7 +3152,7 @@ private addHoverEffect() { // Show convex hull around clusters on hover
         this.map!.on('click', 'location-radius', (e) => { // Show popup with crisis details when clicking on a crisis circle
         const properties = e.features?.[0]?.properties || {};
         new maplibregl.Popup()
-        .setHTML(`
+        .setHTML(html`
           <div style="color: black; font-family: sans-serif;">
             <h3 style="margin: 0 0 5px 0;">${properties?.['name'] || 'Nom inconnu'}</h3>
             <p style="margin: 0;">${properties?.['description'] || 'Pas de description'}</p>
@@ -3159,7 +3160,7 @@ private addHoverEffect() { // Show convex hull around clusters on hover
             <br>
             <small>Créé le : ${new Date(properties?.['start_date'] || Date.now()).toLocaleDateString()}</small>
           </div>
-        `)
+        `.toString())
         .setLngLat(e.lngLat)
         .addTo(this.map!);
         });

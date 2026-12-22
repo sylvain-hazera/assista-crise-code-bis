@@ -8,7 +8,8 @@ from django.http import FileResponse, StreamingHttpResponse, HttpResponse
 from rest_framework.decorators import action
 from rest_framework.views import APIView
 from rest_framework import viewsets, status, generics, permissions, mixins
-from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+from rest_framework.exceptions import MethodNotAllowed, NotFound, PermissionDenied, ValidationError
+from rest_framework.generics import get_object_or_404 as drf_get_object_or_404
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticatedOrReadOnly, AllowAny
@@ -73,7 +74,7 @@ from .perimetre_admin import (
     institutions_visibles,
 )
 from .permissions import (
-    est_administrateur_reel, IsAdministrateurReelOuLecture,
+    est_administrateur_reel, institution_agit_sur, IsAdministrateurReelOuLecture, PeutAccederRadioOuPont,
     EstComptePont,
     PeutAgirPourCompagnon,
     PeutEcrireMessageMesh, PeutEcrireMessageCanal,
@@ -313,7 +314,38 @@ from .branding import (
 
 
 MAGIC_LINK_SALT = "assista-crise-magic-link"
+#: Liens envoyés avant le 22/12/2026, sans usage : acceptés pour se connecter ou activer, jamais
+#: pour changer un mot de passe. Ils s'éteignent d'eux-mêmes en sept jours.
 MAGIC_LINK_SIGNER = TimestampSigner(salt=MAGIC_LINK_SALT)
+
+
+#: Marque d'un compte refusé : « ! » en fait un mot de passe inutilisable pour Django.
+MOT_DE_PASSE_REFUSE = "!REFUSE"
+
+
+def marquer_refus(user):
+    """Le lien d'activation d'un compte refusé (ou désactivé avant d'avoir servi) ne l'ouvre plus.
+    L'ancienne empreinte reste derrière la marque : un refus se corrige."""
+    if not (user.password or "").startswith(MOT_DE_PASSE_REFUSE):
+        user.password = f"{MOT_DE_PASSE_REFUSE}{user.password}"[:128]
+
+
+def lever_le_refus(user) -> bool:
+    """Rend son mot de passe à un compte approuvé, réactivé ou réinvité. Vrai s'il était marqué."""
+    if not (user.password or "").startswith(MOT_DE_PASSE_REFUSE):
+        return False
+    user.password = user.password[len(MOT_DE_PASSE_REFUSE):]
+    return True
+
+
+def _signataire_lien(user, action):
+    """Un lien ne sert qu'à ce pour quoi il a été envoyé (22/12/2026) : un lien de suivi de dossier
+    permettait de changer le mot de passe. Celui de réinitialisation dépend en plus du mot de
+    passe actuel : il ne sert donc qu'une fois."""
+    sel = f"{MAGIC_LINK_SALT}:{action}"
+    if action == "reset-password":
+        sel += ":" + hashlib.sha256((user.password or "").encode()).hexdigest()
+    return TimestampSigner(salt=sel)
 
 
 FRONTEND_MAGIC_LINK_PATHS = {
@@ -352,7 +384,7 @@ def build_magic_link(request, user, action: str, next_url: str = None, destinata
         return f"{settings.SERVER_URL.rstrip('/')}{next_url or '/login'}"
 
     uidb64 = urlsafe_base64_encode(force_bytes(str(user.pk)))
-    token = MAGIC_LINK_SIGNER.sign(uidb64)
+    token = _signataire_lien(user, action).sign(uidb64)
 
     frontend_path = FRONTEND_MAGIC_LINK_PATHS.get(action)
     if frontend_path:
@@ -410,15 +442,27 @@ def mot_de_passe_refuse(mot_de_passe, utilisateur):
     return None
 
 
-def get_user_from_magic_link(uidb64: str, token: str):
+def get_user_from_magic_link(uidb64: str, token: str, action: str):
+    """Le compte du lien, ou None : lien faux, expiré, prévu pour autre chose, ou compte
+    désactivé depuis (un lien récent le réactivait)."""
     try:
-        unsigned = MAGIC_LINK_SIGNER.unsign(token, max_age=60 * 60 * 24 * 7)
-        if unsigned != uidb64:
-            return None
-        user_id = force_str(urlsafe_base64_decode(uidb64))
-        return User.objects.get(pk=user_id)
-    except (BadSignature, SignatureExpired, ValueError, User.DoesNotExist):
+        user = User.objects.get(pk=force_str(urlsafe_base64_decode(uidb64)))
+    except (ValueError, TypeError, DjangoValidationError, User.DoesNotExist):
         return None
+    signataires = [_signataire_lien(user, action)]
+    if action != "reset-password":
+        signataires.append(MAGIC_LINK_SIGNER)
+    for signataire in signataires:
+        try:
+            if signataire.unsign(token, max_age=60 * 60 * 24 * 7) == uidb64:
+                break
+        except (BadSignature, SignatureExpired):
+            continue
+    else:
+        return None
+    if not user.is_active and (user.enabled or (user.password or "").startswith(MOT_DE_PASSE_REFUSE)):
+        return None
+    return user
 
 
 def send_institution_account_email(request, user):
@@ -910,6 +954,13 @@ class BesoinViewSet(TagLikeViewSetMixin, viewsets.ModelViewSet):
     queryset = Besoin.objects.all()
     serializer_class = BesoinSerializer
 
+    def get_permissions(self):
+        # Une institution peut proposer un thème ; le modifier ou le supprimer (ses
+        # correspondances partent avec) revient à l'administrateur (22/12/2026).
+        if self.action == 'create':
+            return [IsInstitutionalActor()]
+        return [IsAdministrateurReelOuLecture()]
+
     def perform_create(self, serializer):
         besoin = serializer.save()
         audit_log(
@@ -930,7 +981,8 @@ class CorrespondanceViewSetMixin:
     def get_permissions(self):
         if self.action in ('list', 'retrieve'):
             return [permissions.IsAuthenticated()]
-        return [IsAdministrator()]
+        # Le rôle réel : ces correspondances sont communes aux deux zones (22/12/2026).
+        return [IsAdministrateurReelOuLecture()]
 
     def perform_create(self, serializer):
         correspondance = serializer.save()
@@ -1127,7 +1179,9 @@ class CompetenceViewSet(TagLikeViewSetMixin, viewsets.ModelViewSet):
         # n'importe qui, sans compte, de modifier/supprimer une compétence.
         if self.action in ('list', 'retrieve', 'create'):
             return [AllowAny()]
-        return super().get_permissions()
+        # Référentiel commun à toute la plateforme et aux deux zones : jusqu'au 22/12/2026 tout
+        # compte connecté pouvait le modifier (vider les formulaires publics, par exemple).
+        return [IsAdministrateurReelOuLecture()]
 
     def get_search_queryset(self, queryset, query):
         # Élargit la recherche par mots-clés aux compétences reliées à un Besoin dont le nom
@@ -1171,7 +1225,17 @@ class AffectationCompetenceViewSet(EnvironmentScopedViewSetMixin, viewsets.Model
             return [IsInstitutionalActor()]
         return [permissions.IsAuthenticated()]
 
+    def _exiger_droit(self, equipe, crise):
+        """Son équipe, ou une crise que sa collectivité pilote (22/12/2026)."""
+        from . import role_crise
+        if get_effective_role(self.request) == UserRole.ADMINISTRATOR \
+                or (equipe is not None and _appartient_a_equipe(self.request, equipe)) \
+                or (crise is not None and role_crise.est_gestionnaire(self.request, crise)):
+            return
+        raise PermissionDenied("Cette équipe et cette crise relèvent d'autres structures.")
+
     def perform_create(self, serializer):
+        self._exiger_droit(serializer.validated_data.get('equipe'), serializer.validated_data.get('crise'))
         # Idempotent (24/10/2026) : le wizard de démarrage de crise crée une affectation par
         # compétence cochée, et peut être rejoué (retour en arrière, double clic, reprise d'une
         # crise déjà démarrée). Sans ce get_or_create, chaque passage empilait des doublons —
@@ -1204,6 +1268,9 @@ class AffectationCompetenceViewSet(EnvironmentScopedViewSetMixin, viewsets.Model
 
     def perform_update(self, serializer):
         ancienne = AffectationCompetence.objects.get(pk=serializer.instance.pk)
+        self._exiger_droit(ancienne.equipe, ancienne.crise)
+        self._exiger_droit(serializer.validated_data.get('equipe', ancienne.equipe),
+                           serializer.validated_data.get('crise', ancienne.crise))
         affectation = serializer.save()
         audit_log(
             request=self.request,
@@ -1218,6 +1285,7 @@ class AffectationCompetenceViewSet(EnvironmentScopedViewSetMixin, viewsets.Model
             resuggerer_dossiers(ancienne.crise_id, ancienne.competence_id)
 
     def perform_destroy(self, instance):
+        self._exiger_droit(instance.equipe, instance.crise)
         crise_id, competence_id = instance.crise_id, instance.competence_id
         audit_log(
             request=self.request,
@@ -2204,7 +2272,9 @@ class UserViewSet(viewsets.ModelViewSet):
         # Team. `enabled` n'est pas touché ici : un compte déjà approuvé le reste, il suffit de
         # reposer is_active=True pour le réactiver (voir reactiver ci-dessous).
         instance.is_active = False
-        instance.save(update_fields=['is_active'])
+        if not instance.enabled:
+            marquer_refus(instance)   # jamais activé : son lien l'ouvrirait encore
+        instance.save(update_fields=['is_active', 'password'])
         audit_log(
             request=self.request,
             action_code="DESACTIVATION",
@@ -2235,6 +2305,8 @@ class UserViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        if lever_le_refus(utilisateur):
+            utilisateur.save(update_fields=['password'])
         envoye = envoyer_email_creation_compte(request, utilisateur)
         if not envoye:
             return Response(
@@ -2253,7 +2325,8 @@ class UserViewSet(viewsets.ModelViewSet):
         institutionnels, comme approve_account/reject_account."""
         user_to_reactivate = self.get_object()
         user_to_reactivate.is_active = True
-        user_to_reactivate.save(update_fields=['is_active'])
+        lever_le_refus(user_to_reactivate)
+        user_to_reactivate.save(update_fields=['is_active', 'password'])
         audit_log(
             request=request,
             action_code="REACTIVATION",
@@ -2551,6 +2624,7 @@ class UserViewSet(viewsets.ModelViewSet):
         # enabled seul ne suffit pas à bloquer la connexion)
         user_to_approve.enabled = True
         user_to_approve.is_active = True
+        lever_le_refus(user_to_approve)
         user_to_approve.save()
 
         # Rattachement institution pour les comptes SECOURS (AASC/RCSC) : pas de lien magique
@@ -2690,6 +2764,8 @@ class UserViewSet(viewsets.ModelViewSet):
         # compte comme traité, sinon un compte "Secours organisés" rejeté resterait listé dans
         # pending_validations (même état enabled/is_active qu'un compte encore en attente).
         user_to_reject.is_active = False
+        # Le lien d'activation reçu à l'inscription rouvrait un compte refusé (22/12/2026).
+        marquer_refus(user_to_reject)
         user_to_reject.pending_institution_name = None
         user_to_reject.pending_institution_type = None
         user_to_reject.pending_commune_name = None
@@ -3320,14 +3396,21 @@ def _crisis_zone_resolver(niveau, code):
     """Resolver Crisis pour _widen_zone_for_reporting/apply_zone : pas de code géo dénormalisé
     (zone_communes/zone_departements, une crise pouvant couvrir plusieurs secteurs) —
     approximé par containment sur ces listes pour commune/departement, même limite que
-    DashboardStatsView._scope_to_zone. epci/region : aucune correspondance directe possible
-    sans agréger les communes membres — laisse passer sans filtre supplémentaire à ces deux
-    niveaux plutôt que de deviner."""
+    DashboardStatsView._scope_to_zone. epci/region : par les communes et départements membres du
+    référentiel (22/12/2026 ; jusque-là tout passait : une intercommunalité recevait les crises de
+    tout le pays)."""
     if niveau == "commune":
         return Q(zone_communes__contains=[code])
     if niveau == "departement":
         return Q(zone_departements__contains=[code])
-    return Q()
+    champ = {"epci": "epci_code", "region": "region_code"}.get(niveau)
+    if champ is None:
+        return Q()
+    membres = list(Commune.objects.filter(**{champ: code}).values_list("code", "departement_code"))
+    filtre = Q(zone_communes__has_any_keys=[c for c, _ in membres])
+    if niveau == "region":
+        filtre |= Q(zone_departements__has_any_keys=sorted({d for _, d in membres if d}))
+    return filtre
 
 
 def _widen_zone_for_reporting(request, queryset, resolver=None):
@@ -5283,6 +5366,8 @@ class RequestViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         jusqu'à la clôture de la crise rattachée, purge automatique uniquement des demandes
         toujours désactivées à ce moment-là."""
         demande = self.get_object()
+        if not institution_agit_sur(request, demande):
+            raise PermissionDenied("Ce dépôt ne relève ni de votre zone ni d'une crise où vous intervenez.")
         demande.actif = True
         demande.save(update_fields=['actif'])
         audit_log(
@@ -5312,6 +5397,8 @@ class RequestViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         """Recrée cette demande sous forme d'offre ou de signalement (voir
         _transformer_soumission) — réservé aux demandes pas encore affectées."""
         demande = self.get_object()
+        if not institution_agit_sur(request, demande):
+            raise PermissionDenied("Ce dépôt ne relève ni de votre zone ni d'une crise où vous intervenez.")
         cible = request.data.get('cible')
         if cible not in ('OFFER', 'INFORMATION'):
             return Response({'error': "cible doit être 'OFFER' ou 'INFORMATION'."}, status=status.HTTP_400_BAD_REQUEST)
@@ -5704,6 +5791,21 @@ class RequestPhotoViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
             return [AllowAny()]
         return [permissions.IsAuthenticated()]
 
+    def _exiger_droit(self, photo):
+        """Sa propre demande, ou un compte institutionnel (22/12/2026 : tout compte
+        connecté modifiait et supprimait les photos des autres)."""
+        if photo.request.author_id != self.request.user.id \
+                and get_effective_role(self.request) not in INSTITUTIONAL_TYPES:
+            raise PermissionDenied("Vous ne pouvez modifier que vos propres photos.")
+
+    def perform_update(self, serializer):
+        self._exiger_droit(serializer.instance)
+        serializer.save(request=serializer.instance.request)
+
+    def perform_destroy(self, instance):
+        self._exiger_droit(instance)
+        instance.delete()
+
     @action(detail=True, methods=["get"])
     def preview(self, request, pk=None):
         photo = self.get_object()
@@ -5952,8 +6054,20 @@ class CelluleCriseView(generics.GenericAPIView):
     permission_classes = [IsInstitutionalActor]
 
     def get(self, request, crise_id):
-        crise = get_object_or_404(Crisis, pk=crise_id)
-        equipe = self._get_or_create_cellule(request, crise)
+        from . import role_crise
+        crise = drf_get_object_or_404(Crisis, pk=crise_id, environment=get_active_environment(request))
+        if not role_crise.est_membre(request, crise):
+            raise PermissionDenied("Votre institution n'intervient pas sur cette crise.")
+        ouverte = PointOperationnel.objects.filter(
+            crise=crise, type__code="CELLULE_CRISE", equipe__isnull=False).exists()
+        if ouverte:
+            equipe = self._get_or_create_cellule(request, crise)
+        else:
+            with transaction.atomic():
+                # Deux premières visites simultanées créaient deux cellules. Verrou à la création
+                # seulement : la page se relit toutes les minutes.
+                Crisis.objects.select_for_update(no_key=True).get(pk=crise.pk)
+                equipe = self._get_or_create_cellule(request, crise)
         # Le salon de la cellule de crise, et non celui de son encadrement : voir la note de
         # TeamViewSet.salon_matrix_messages sur le `.first()` arbitraire.
         salon = SalonMatrixEquipe.objects.filter(
@@ -6009,6 +6123,12 @@ class CelluleCriseView(generics.GenericAPIView):
         point = None
         if point_type is not None:
             point = PointOperationnel.objects.filter(crise=crise, type=point_type).first()
+            # La première visite crée la cellule au nom de celui qui regarde : seulement qui pilote
+            # la crise (22/12/2026 : une association pouvait se l'approprier avant la mairie).
+            from . import role_crise
+            if (point is None or not point.equipe_id) and not role_crise.est_gestionnaire(request, crise):
+                raise PermissionDenied("La cellule de crise n'a pas encore été ouverte par la collectivité "
+                                       "qui pilote la crise.")
             if point is None:
                 point = PointOperationnel.objects.create(
                     nom=f"Cellule de crise — {crise.name}", type=point_type, crise=crise,
@@ -6048,8 +6168,11 @@ class CelluleUrgencesView(generics.GenericAPIView):
 
     def get(self, request, crise_id):
         from . import conversations as conv
+        from . import role_crise
         from .cellule_coordination import messages_urgents
-        crise = get_object_or_404(Crisis, pk=crise_id)
+        crise = drf_get_object_or_404(Crisis, pk=crise_id, environment=get_active_environment(request))
+        if not role_crise.est_membre(request, crise):
+            raise PermissionDenied("Votre institution n'intervient pas sur cette crise.")
         return Response([{
             "event_id": str(m.id), "texte": m.texte, "horodatage": int(m.emis_le.timestamp() * 1000),
             "expediteur_nom": conv.nom_auteur(m, request),
@@ -6512,7 +6635,9 @@ def _definir_mission(request, team, titre, crise=None):
         refus = _refus_equipe_privee_sur_crise(team, crise)
         if refus:
             raise PermissionDenied(refus)
-    mission = Mission.objects.create(titre=titre, crise=crise, environment=get_active_environment(request))
+    # L'institution de l'équipe : sans elle, une mission hors crise n'était à personne.
+    mission = Mission.objects.create(titre=titre, crise=crise, institution=team.institution,
+                                     environment=get_active_environment(request))
     mission.equipes.add(team)
     team.mission_active = mission
     team.save(update_fields=['mission_active'])
@@ -6524,7 +6649,7 @@ def _definir_mission(request, team, titre, crise=None):
     # peut rester absente de assigned_crises, invisible du recrutement/matching hébergement/
     # stats qui filtrent dessus (voir doc de conception, doublon relevé explicitement).
     if crise:
-        team.assigned_crises.add(crise)
+        _rattacher_equipe_a_crise(team, crise)
         affecter_competences_aux_crises(team, request)
         _assurer_implication_impliquee(request, team.institution_id, crise)
 
@@ -6560,6 +6685,30 @@ def _refus_equipe_privee_sur_crise(team, crise):
         return None
     return ("Votre association n'est pas encore acceptée sur cette crise : proposez votre aide, "
             "l'équipe y sera rattachée quand une mairie l'acceptera.")
+
+
+def _rattacher_equipe_a_crise(team, crise, exiger=True):
+    """LE seul chemin pour rattacher une équipe à une crise (22/12/2026). La règle du 15/12 (une
+    association n'intervient qu'une fois acceptée par une mairie) n'était vérifiée que dans trois
+    chemins sur neuf."""
+    if team.assigned_crises.filter(pk=crise.pk).exists():
+        return   # déjà engagée : enregistrer une fiche ne rejuge pas le passé
+    if not exiger and _refus_equipe_privee_sur_crise(team, crise):
+        return   # l'appelant a vérifié ce qui CHANGE ; l'ancien lien reste comme il est
+    _exiger_equipe_admise(team, crise)
+    team.assigned_crises.add(crise)
+
+
+def _exiger_equipe_admise(team, crise):
+    """À appeler AVANT d'écrire quoi que ce soit : il n'y a pas de transaction par requête, et un
+    refus après coup laissait une mission, un point ou une équipe à moitié créés."""
+    if team is None or crise is None:
+        return
+    if getattr(team, 'pk', None) and team.assigned_crises.filter(pk=crise.pk).exists():
+        return
+    refus = _refus_equipe_privee_sur_crise(team, crise)
+    if refus:
+        raise PermissionDenied(refus)
 
 
 def _assurer_implication_impliquee(request, institution_id, crise):
@@ -7482,6 +7631,9 @@ class ConfigurationAlerteSismiqueViewSet(EnvironmentScopedViewSetMixin, viewsets
         institution = Institution.objects.filter(pk=institution_id).first() if institution_id else None
         if institution is None:
             institution = _resolve_institution_or_400(self.request)
+        visibles = institutions_visibles(self.request)
+        if visibles is not None and institution.pk not in set(visibles):
+            raise PermissionDenied("Vous ne pouvez configurer les alertes que de votre institution.")
         if ConfigurationAlerteSismique.objects.filter(institution=institution).exists():
             raise ValidationError("Une configuration d'alerte sismique existe déjà pour cette institution.")
         serializer.save(institution=institution, environment=get_active_environment(self.request))
@@ -7503,14 +7655,42 @@ class InterlocuteurAlertePCSViewSet(EnvironmentScopedViewSetMixin, viewsets.Mode
     def get_permissions(self):
         if self.action in ('create', 'update', 'partial_update', 'destroy', 'rattacher', 'detacher'):
             return [IsInstitutionalActor()]
-        return [permissions.IsAuthenticated()]
+        # Noms, téléphones et courriels d'astreinte : pas pour un compte citoyen (22/12/2026).
+        return [IsInstitutionalActor()]
 
     def get_queryset(self):
         qs = super().get_queryset()
         institution_id = self.request.query_params.get('institution')
         if institution_id:
             qs = qs.filter(institutions__id=institution_id)
-        return qs
+        if get_effective_role(self.request) == UserRole.ADMINISTRATOR:
+            return qs
+        # Les miens, et ceux de mon département : l'annuaire est partagé, pas national.
+        from . import role_crise
+        miennes = role_crise.institutions_de(self.request)
+        departements = [d for d in Institution.objects.filter(pk__in=miennes).values_list('departement_code', flat=True) if d]
+        return qs.filter(Q(institutions__in=miennes) | Q(departement_code__in=departements)).distinct()
+
+    def _exiger_le_mien(self, interlocuteur):
+        from . import role_crise
+        if get_effective_role(self.request) != UserRole.ADMINISTRATOR and not interlocuteur.institutions.filter(
+                pk__in=role_crise.institutions_de(self.request)).exists():
+            raise PermissionDenied("Cette fiche est tenue par une autre collectivité : rattachez-la d'abord à la vôtre.")
+
+    def perform_update(self, serializer):
+        self._exiger_le_mien(serializer.instance)
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        self._exiger_le_mien(instance)
+        # Fiche partagée : la supprimer la retirerait à toutes les autres collectivités.
+        from . import role_crise
+        miennes = role_crise.institutions_de(self.request)
+        if get_effective_role(self.request) != UserRole.ADMINISTRATOR \
+                and instance.institutions.exclude(pk__in=miennes).exists():
+            instance.institutions.remove(*instance.institutions.filter(pk__in=miennes))
+            return
+        instance.delete()
 
     def list(self, request, *args, **kwargs):
         query = request.query_params.get('q', '').strip()
@@ -7583,8 +7763,10 @@ class RisqueMajeurTypeViewSet(TagLikeViewSetMixin, viewsets.ModelViewSet):
     serializer_class = RisqueMajeurTypeSerializer
 
     def get_permissions(self):
-        if self.action in ('create', 'update', 'partial_update', 'destroy'):
+        if self.action == 'create':
             return [IsInstitutionalActor()]
+        if self.action in ('update', 'partial_update', 'destroy'):
+            return [IsAdministrateurReelOuLecture()]
         return [permissions.IsAuthenticated()]
 
 
@@ -7695,8 +7877,10 @@ class TypeVulnerabiliteViewSet(TagLikeViewSetMixin, viewsets.ModelViewSet):
     serializer_class = TypeVulnerabiliteSerializer
 
     def get_permissions(self):
-        if self.action in ('create', 'update', 'partial_update', 'destroy'):
+        if self.action == 'create':
             return [IsInstitutionalActor()]
+        if self.action in ('update', 'partial_update', 'destroy'):
+            return [IsAdministrateurReelOuLecture()]
         return [permissions.IsAuthenticated()]
 
 
@@ -8666,7 +8850,17 @@ class ModuleDegatsCriseViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelView
             commentaire=f"Module dégâts activé : {institution.nom} / {module.crise.name}",
         )
 
+    def _exiger_le_mien(self, module):
+        if get_effective_role(self.request) != UserRole.ADMINISTRATOR \
+                and not _appartient_a_institution(self.request, module.institution):
+            raise PermissionDenied("Ce module a été activé par une autre collectivité.")
+
+    def perform_destroy(self, instance):
+        self._exiger_le_mien(instance)
+        instance.delete()
+
     def perform_update(self, serializer):
+        self._exiger_le_mien(serializer.instance)
         etait_actif = serializer.instance.actif
         module = serializer.save()
         if etait_actif and not module.actif:
@@ -9725,10 +9919,23 @@ class HabitationCommentaireViewSet(EnvironmentScopedViewSetMixin, viewsets.Model
         serializer.save(auteur=self.request.user, environment=get_active_environment(self.request))
 
 
-class HabitationHistoriqueViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
+class HabitationHistoriqueViewSet(EnvironmentScopedViewSetMixin, viewsets.ReadOnlyModelViewSet):
+    """Chronologie d'un bien, écrite par le serveur seul, lue par qui accède au bien
+    (22/12/2026 : tout compte connecté la lisait et la réécrivait)."""
     queryset = HabitationHistorique.objects.select_related('auteur').all()
     serializer_class = HabitationHistoriqueSerializer
     filterset_fields = ['habitation']
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        if admin_sans_filtre(self.request, self):
+            return qs
+        rattachees = RattachementHabitation.objects.filter(
+            utilisateur=self.request.user, statut=StatutRattachementHabitation.ACCEPTE).values('habitation_id')
+        visible = Q(habitation_id__in=rattachees)
+        if get_effective_role(self.request) in INSTITUTIONAL_TYPES:
+            visible |= Q(habitation__in=_habitations_de_ma_zone(self.request))
+        return qs.filter(visible)
 
 
 class RattachementHabitationViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
@@ -10009,11 +10216,26 @@ class PlanViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
 
         crise_id = request.data.get('crise_id')
         nouvelle_crise = request.data.get('nouvelle_crise')
+        # Une collectivité qui a inscrit une équipe à SON plan l'a, par là même, acceptée.
+        plan_public = plan.institution is not None and _institution_est_publique(plan.institution)
+        demandees = [e.get('team_id') for e in (request.data.get('equipes') or []) if e.get('team_id')]
         if crise_id:
-            crise = Crisis.objects.filter(pk=crise_id).first()
+            from . import role_crise
+            crise = Crisis.objects.filter(pk=crise_id, environment=get_active_environment(request)).first()
             if not crise:
                 return Response({"error": "Crise introuvable."}, status=status.HTTP_400_BAD_REQUEST)
+            if not role_crise.est_membre(request, crise):
+                raise PermissionDenied("Votre institution n'intervient pas sur cette crise.")
+            if not plan_public:
+                for t in plan.equipes.filter(pk__in=demandees).select_related('institution__type'):
+                    _exiger_equipe_admise(t, crise)
         elif nouvelle_crise:
+            # Avant de créer la crise : refusée ensuite, chaque essai en laissait une de plus.
+            if not plan_public and any(
+                    t.institution is not None and not _institution_est_publique(t.institution)
+                    for t in plan.equipes.filter(pk__in=demandees).select_related('institution__type')):
+                raise PermissionDenied("Une association engage ses équipes sur une crise ouverte par une collectivité : "
+                                       "proposez votre aide depuis la page Crises.")
             crisis_serializer = CrisisSerializer(data=nouvelle_crise)
             crisis_serializer.is_valid(raise_exception=True)
             crise = crisis_serializer.save(
@@ -10034,7 +10256,7 @@ class PlanViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
             team = Team.objects.filter(pk=team_id, id__in=plan_team_ids).first()
             if not team:
                 continue
-            team.assigned_crises.add(crise)
+            team.assigned_crises.add(crise)   # admises plus haut, avant toute écriture
             themes_ids = entry.get('themes_ids')
             if themes_ids is not None:
                 team.themes.set(themes_ids)
@@ -10325,6 +10547,17 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
             commentaire=f"Désactivation équipe : {instance.name}",
         )
 
+    @staticmethod
+    def _verifier_crises(serializer, institution, delegataire, deja=()):
+        """Les crises ajoutées depuis la fiche de l'équipe suivent la même règle que les autres
+        chemins (voir _rattacher_equipe_a_crise)."""
+        from types import SimpleNamespace
+        equipe = SimpleNamespace(institution=institution, institution_delegataire=delegataire)
+        for crise in serializer.validated_data.get('assigned_crises') or []:
+            refus = None if crise.pk in deja else _refus_equipe_privee_sur_crise(equipe, crise)
+            if refus:
+                raise PermissionDenied(refus)
+
     def perform_create(self, serializer):
         parente = serializer.validated_data.get('equipe_parente')
         if parente is not None and not peut_gerer_equipe(self.request, parente):
@@ -10341,6 +10574,7 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         institution = demandee or getattr(self.request.user, 'institution', None)
         _refuser_equipe_homonyme(serializer.validated_data.get('name'), institution,
                                  get_active_environment(self.request))
+        self._verifier_crises(serializer, institution, serializer.validated_data.get('institution_delegataire'))
         team = serializer.save(environment=get_active_environment(self.request), institution=institution)
         if 'themes' in serializer.validated_data and 'competences' not in serializer.validated_data:
             _synchroniser_competences_des_domaines(team, [])
@@ -10453,6 +10687,8 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         # d'affectation. Calculé AVANT serializer.save() : _assign_request_to_team fait son
         # propre `.add()` (idempotent), le `.set()` du serializer juste après retombe sur la
         # même liste cible, sans effet une fois la demande déjà ajoutée ici.
+        self._verifier_crises(serializer, new_institution, instance.institution_delegataire,
+                              deja=set(instance.assigned_crises.values_list('pk', flat=True)))
         previous_request_ids = set(instance.assigned_requests.values_list('id', flat=True))
         if 'assigned_requests' in serializer.validated_data:
             added_request_ids = {r.id for r in serializer.validated_data['assigned_requests']} - previous_request_ids
@@ -11334,6 +11570,8 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
                 return Response({"error": "Crise introuvable."},
                                 status=status.HTTP_400_BAD_REQUEST)
             validate_crisis_open(crise, field_name="crise_id")
+            from types import SimpleNamespace
+            _exiger_equipe_admise(SimpleNamespace(institution=institution, institution_delegataire=None), crise)
 
         campagne = None
         campagne_id = request.data.get('campagne')
@@ -11378,7 +11616,7 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
             # Rattachement à la crise même sans mission : affecter une équipe à une crise est
             # une décision à part entière, et l'exiger accompagnée d'un titre de mission
             # forcerait à inventer une phrase (même chemin que `assigner_crise`).
-            team.assigned_crises.add(crise)
+            _rattacher_equipe_a_crise(team, crise)
 
         creneaux, creneaux_ignores = _creneaux_choisis(
             request.data.get('creneaux'), a_ajouter)
@@ -11847,7 +12085,7 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         point.equipe = team
         point.save(update_fields=['equipe'])
         if point.crise_id:
-            team.assigned_crises.add(point.crise)
+            _rattacher_equipe_a_crise(team, point.crise)
             # Voir assigner_crise : même invariant spécialités ↔ crise.
             affecter_competences_aux_crises(team, request)
             _assurer_implication_impliquee(request, team.institution_id, point.crise)
@@ -11891,7 +12129,7 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         if refus:
             return Response({"error": refus}, status=status.HTTP_403_FORBIDDEN)
 
-        team.assigned_crises.add(crise)
+        _rattacher_equipe_a_crise(team, crise)
         # Les spécialités de la fiche équipe doivent exister comme AffectationCompetence SUR
         # CETTE CRISE, sinon meilleure_equipe_pour_competence ne connaît pas l'équipe et aucune
         # demande ne lui est jamais suggérée : une équipe EXISTANTE rattachée à une nouvelle
@@ -12836,7 +13074,7 @@ class MissionViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         if not mission.crise_id:
             return
         for team in mission.equipes.all():
-            team.assigned_crises.add(mission.crise_id)
+            _rattacher_equipe_a_crise(team, mission.crise, exiger=False)
             _assurer_implication_impliquee(self.request, team.institution_id, mission.crise)
 
     def _institution_qui_commande(self, proposee=None):
@@ -12848,7 +13086,34 @@ class MissionViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
             return proposee
         return institution_regardee(self.request)
 
+    def _exiger_droit(self, mission):
+        """Sa structure, l'une de ses équipes, ou la crise qu'elle pilote (22/12/2026 : tout compte
+        institutionnel modifiait et supprimait la mission d'une autre)."""
+        from . import role_crise
+        if get_effective_role(self.request) == UserRole.ADMINISTRATOR:
+            return
+        miennes = role_crise.institutions_de(self.request)
+        if (mission.institution_id is None and not mission.equipes.exists() and mission.crise_id is None) \
+                or mission.institution_id in miennes \
+                or mission.equipes.filter(Q(institution_id__in=miennes) | Q(institution_delegataire_id__in=miennes)
+                                          | Q(regulateur=self.request.user) | Q(leader=self.request.user)).exists() \
+                or (mission.crise_id and role_crise.est_gestionnaire(self.request, mission.crise)):
+            return
+        raise PermissionDenied("Cette mission relève d'une autre structure.")
+
+    @staticmethod
+    def _verifier_equipes(crise, equipes):
+        for equipe in equipes or []:
+            _exiger_equipe_admise(equipe, crise)
+
+    def perform_destroy(self, instance):
+        self._exiger_droit(instance)
+        audit_log(request=self.request, action_code="SUPPRESSION", objet_type="Mission", objet_id=instance.id,
+                  crise=instance.crise, commentaire=f"Suppression mission : {instance.titre}")
+        instance.delete()
+
     def perform_create(self, serializer):
+        self._verifier_equipes(serializer.validated_data.get('crise'), serializer.validated_data.get('equipes'))
         mission = serializer.save(
             environment=get_active_environment(self.request),
             institution=self._institution_qui_commande(serializer.validated_data.get('institution')),
@@ -12945,6 +13210,12 @@ class MissionViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
                         status=status.HTTP_201_CREATED)
 
     def perform_update(self, serializer):
+        instance, valeurs = serializer.instance, serializer.validated_data
+        self._exiger_droit(instance)
+        if 'crise' in valeurs or 'equipes' in valeurs:
+            deja = set(instance.equipes.values_list('pk', flat=True)) if valeurs.get('crise', instance.crise) == instance.crise else set()
+            self._verifier_equipes(valeurs.get('crise', instance.crise),
+                                   [e for e in valeurs.get('equipes', instance.equipes.all()) if e.pk not in deja])
         mission = serializer.save()
         self._synchroniser_equipes(mission)
 
@@ -13028,6 +13299,8 @@ class OfferViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
     def reactiver(self, request, pk=None):
         """Réactive une offre désactivée (voir perform_destroy)."""
         offre = self.get_object()
+        if not institution_agit_sur(request, offre):
+            raise PermissionDenied("Ce dépôt ne relève ni de votre zone ni d'une crise où vous intervenez.")
         offre.actif = True
         offre.save(update_fields=['actif'])
         audit_log(
@@ -13048,6 +13321,8 @@ class OfferViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         comme logement disponible (on envoie quelqu'un chez un inconnu jamais vérifié sinon).
         Idempotent : revalider une offre déjà validée se contente de mettre à jour qui/quand."""
         offre = self.get_object()
+        if not institution_agit_sur(request, offre):
+            raise PermissionDenied("Ce dépôt ne relève ni de votre zone ni d'une crise où vous intervenez.")
         if not offre.accueil_intervenants:
             return Response(
                 {"error": "Cette offre ne propose pas d'accueillir des intervenants."},
@@ -13072,6 +13347,8 @@ class OfferViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         reponse_token si besoin et notifie le propriétaire par email avec le lien public de
         réponse/édition (voir OfferReponsePublicView)."""
         offre = self.get_object()
+        if not institution_agit_sur(request, offre):
+            raise PermissionDenied("Cette offre ne relève ni de votre zone ni d'une crise où vous intervenez.")
         if request.method == "GET":
             # Marque tout le fil comme lu par l'institution -- alimente la file "Retours
             # externes" de la page Cellule de crise (voir OfferMessage.lu_par_institution).
@@ -13204,6 +13481,8 @@ class OfferViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         """Recrée cette offre sous forme de demande ou de signalement — réservé aux offres pas
         encore affectées à une équipe (voir _transformer_soumission)."""
         offre = self.get_object()
+        if not institution_agit_sur(request, offre):
+            raise PermissionDenied("Ce dépôt ne relève ni de votre zone ni d'une crise où vous intervenez.")
         cible = request.data.get('cible')
         if cible not in ('REQUEST', 'INFORMATION'):
             return Response({'error': "cible doit être 'REQUEST' ou 'INFORMATION'."}, status=status.HTTP_400_BAD_REQUEST)
@@ -13336,7 +13615,10 @@ class OfferViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        dossier = get_object_or_404(Dossier, pk=request.data.get("dossier"), environment=get_active_environment(request))
+        dossier = drf_get_object_or_404(Dossier, pk=request.data.get("dossier"), environment=get_active_environment(request))
+        # Rattacher quelqu'un à un dossier lui en ouvre tout le contenu : qui le régule seulement
+        # (22/12/2026 : on y rattachait sa propre offre).
+        _exiger_regulation(request, dossier)
         participant, created = DossierParticipant.objects.get_or_create(
             dossier=dossier, utilisateur=offer.author, role=DossierParticipant.Role.OFFRANT,
             defaults={"environment": dossier.environment},
@@ -13395,8 +13677,10 @@ class OfferViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         regulateur_id = request.data.get("regulateur")
         regulateur = get_object_or_404(User, pk=regulateur_id) if regulateur_id else None
 
+        # Sans institution, son créateur ne la retrouvait pas et toute structure la modifiait.
         team = Team.objects.create(
             name=team_name, regulateur=regulateur,
+            institution=getattr(request.user, 'institution', None),
             environment=get_active_environment(request),
         )
         team.assigned_offers.set(offres)
@@ -13548,6 +13832,21 @@ class OfferPhotoViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
             return [AllowAny()]
         return [permissions.IsAuthenticated()]
 
+    def _exiger_droit(self, photo):
+        """Sa propre offre, ou un compte institutionnel (22/12/2026 : tout compte
+        connecté modifiait et supprimait les photos des autres)."""
+        if photo.offer.author_id != self.request.user.id \
+                and get_effective_role(self.request) not in INSTITUTIONAL_TYPES:
+            raise PermissionDenied("Vous ne pouvez modifier que vos propres photos.")
+
+    def perform_update(self, serializer):
+        self._exiger_droit(serializer.instance)
+        serializer.save(offer=serializer.instance.offer)
+
+    def perform_destroy(self, instance):
+        self._exiger_droit(instance)
+        instance.delete()
+
     @action(detail=True, methods=["get"])
     def preview(self, request, pk=None):
         photo = self.get_object()
@@ -13664,6 +13963,8 @@ class InformationViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
     def reactiver(self, request, pk=None):
         """Réactive un signalement désactivé (voir perform_destroy)."""
         signalement = self.get_object()
+        if not institution_agit_sur(request, signalement):
+            raise PermissionDenied("Ce dépôt ne relève ni de votre zone ni d'une crise où vous intervenez.")
         signalement.actif = True
         signalement.save(update_fields=['actif'])
         audit_log(
@@ -13695,6 +13996,8 @@ class InformationViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         description, si le régulateur en saisit une ensuite côté demande/offre, n'existe pas
         sur Information : seul le titre est repris."""
         signalement = self.get_object()
+        if not institution_agit_sur(request, signalement):
+            raise PermissionDenied("Ce dépôt ne relève ni de votre zone ni d'une crise où vous intervenez.")
         cible = request.data.get('cible')
         if cible not in ('REQUEST', 'OFFER'):
             return Response({'error': "cible doit être 'REQUEST' ou 'OFFER'."}, status=status.HTTP_400_BAD_REQUEST)
@@ -13884,7 +14187,9 @@ class RequestTypeViewSet(viewsets.ModelViewSet):
         # n'importe qui, sans compte, de créer/modifier/supprimer un type de demande.
         if self.action in ('list', 'retrieve'):
             return [AllowAny()]
-        return super().get_permissions()
+        # Référentiel commun à toute la plateforme et aux deux zones : jusqu'au 22/12/2026 tout
+        # compte connecté pouvait le modifier (vider les formulaires publics, par exemple).
+        return [IsAdministrateurReelOuLecture()]
 
     def get_queryset(self):
         return RequestType.objects.filter(actif=True)
@@ -13908,7 +14213,9 @@ class OfferTypeViewSet(viewsets.ModelViewSet):
         # AllowAny restreint à list/retrieve, même correctif que RequestTypeViewSet ci-dessus.
         if self.action in ('list', 'retrieve'):
             return [AllowAny()]
-        return super().get_permissions()
+        # Référentiel commun à toute la plateforme et aux deux zones : jusqu'au 22/12/2026 tout
+        # compte connecté pouvait le modifier (vider les formulaires publics, par exemple).
+        return [IsAdministrateurReelOuLecture()]
 
     def get_queryset(self):
         return OfferType.objects.filter(actif=True)
@@ -13939,7 +14246,9 @@ class InformationTypeViewSet(TagLikeViewSetMixin, viewsets.ModelViewSet):
         # n'importe qui, sans compte, de modifier/supprimer un type de signalement.
         if self.action in ('list', 'retrieve', 'create'):
             return [AllowAny()]
-        return super().get_permissions()
+        # Référentiel commun à toute la plateforme et aux deux zones : jusqu'au 22/12/2026 tout
+        # compte connecté pouvait le modifier (vider les formulaires publics, par exemple).
+        return [IsAdministrateurReelOuLecture()]
 
     def perform_create(self, serializer):
         information_type = serializer.save()
@@ -15092,7 +15401,7 @@ class AccountActivationView(generics.GenericAPIView):
     authentication_classes = []
 
     def get(self, request, uidb64, token, *args, **kwargs):
-        user = get_user_from_magic_link(uidb64, token)
+        user = get_user_from_magic_link(uidb64, token, "activate-account")
         if not user:
             return Response({'error': 'Lien invalide ou expiré'}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -15184,7 +15493,7 @@ class MagicLoginView(generics.GenericAPIView):
     authentication_classes = []
 
     def get(self, request, uidb64, token, *args, **kwargs):
-        user = get_user_from_magic_link(uidb64, token)
+        user = get_user_from_magic_link(uidb64, token, "magic-login")
         if not user or not user.enabled:
             return Response({'error': 'Lien invalide ou expiré'}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -15417,7 +15726,7 @@ class PasswordResetConfirmView(generics.GenericAPIView):
     permission_classes = [permissions.AllowAny]
 
     def post(self, request, uidb64, token, *args, **kwargs):
-        user = get_user_from_magic_link(uidb64, token)
+        user = get_user_from_magic_link(uidb64, token, "reset-password")
         if not user:
             return Response({'error': 'Lien invalide ou expiré'}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -15428,6 +15737,9 @@ class PasswordResetConfirmView(generics.GenericAPIView):
 
         user.set_password(new_password)
         user.save(update_fields=['password'])
+        # On réinitialise souvent parce qu'on craint un accès : les sessions ouvertes s'arrêtent.
+        from .views_application import _revoquer_sessions
+        _revoquer_sessions(user)
 
         audit_log(
             request=request,
@@ -15533,6 +15845,102 @@ def _contribue_au_dossier(user, dossier) -> bool:
     ):
         return True
     return dossier.participants.filter(utilisateur=user).exists()
+
+
+def _exiger_auteur(request, auteur_id):
+    """Un commentaire ou une photo ne se modifie ou ne s'efface que par son auteur, ou par
+    l'autorité locale et l'administrateur à qui le dossier est visible (22/12/2026)."""
+    if auteur_id == request.user.id or get_effective_role(request) in (
+            UserRole.ADMINISTRATOR, UserRole.LOCAL_AUTHORITY):
+        return
+    raise PermissionDenied("Seul son auteur, ou la collectivité, peut le modifier ou le supprimer.")
+
+
+def _dossiers_consultables(request):
+    """Les dossiers dont un compte institutionnel lit les commentaires, photos et chronologie :
+    ceux de sa zone, ceux de ses équipes, ceux des crises que sa collectivité pilote. Le même
+    périmètre que l'ouverture d'un dossier (role_crise.peut_voir_dossier), en requête."""
+    from . import role_crise
+    environment = get_active_environment(request)
+    base = Dossier._base_manager.filter(environment=environment)
+    if get_effective_role(request) == UserRole.ADMINISTRATOR:
+        return base
+    vue = DossierViewSet(request=request, action='list')
+    miennes = role_crise.institutions_de(request)
+    # En une requête : les crises qu'il a ouvertes, ou qu'une de ses collectivités pilote.
+    publiques = [i.pk for i in Institution.objects.filter(pk__in=miennes).select_related('type')
+                 if _institution_est_publique(i)]
+    crises = Crisis.objects.filter(environment=environment).filter(
+        Q(author=request.user)
+        | Q(pk__in=ImplicationInstitution.objects.filter(
+            institution_id__in=publiques, actif=True, renfort=False,
+            statut=StatutImplication.VALIDEE).values('crise_id'))).values('pk')
+    return base.filter(
+        Q(pk__in=vue._dans_la_zone(environment).values('pk'))
+        | Q(equipe__institution_id__in=miennes) | Q(equipe__institution_delegataire_id__in=miennes)
+        | Q(crise_id__in=crises))
+
+
+def _dossier_de_l_objet(vue):
+    """Le dossier du commentaire ou de la photo désigné par l'URL, pour les routes de détail."""
+    pk = vue.kwargs.get('pk') if getattr(vue, 'kwargs', None) else None
+    if not pk:
+        return None
+    try:
+        return vue.queryset.model.objects.filter(pk=pk).values_list('dossier_id', flat=True).first()
+    except (DjangoValidationError, ValueError):
+        return None
+
+
+def _q_contenu_des_dossiers(request, prefixe="dossier", dossier_vise=None):
+    """Commentaires, photos et chronologie visibles par l'appelant. Un dossier précis (`?dossier=`,
+    ou celui de l'objet ouvert) est vérifié avec la règle exacte d'ouverture d'un dossier."""
+    visible = _q_dossiers_ou_je_contribue(request.user, f"{prefixe}__")
+    if get_effective_role(request) not in INSTITUTIONAL_TYPES:
+        return visible
+    visible |= Q(**{f"{prefixe}__in": _dossiers_consultables(request).values('pk')})
+    demande = dossier_vise or (request.query_params.get('dossier') if hasattr(request, 'query_params') else None)
+    if demande:
+        try:
+            dossier = Dossier.objects.filter(pk=demande, environment=get_active_environment(request)).first()
+        except (DjangoValidationError, ValueError):
+            dossier = None
+        if dossier is not None and _voit_le_dossier(request, dossier):
+            visible |= Q(**{prefixe: dossier})
+    return visible
+
+
+def _voit_le_dossier(request, dossier) -> bool:
+    from . import role_crise
+    vue = DossierViewSet(request=request, action='list')
+    return role_crise.peut_voir_dossier(
+        request, dossier, lambda: vue._dans_la_zone(dossier.environment).filter(pk=dossier.pk).exists())
+
+
+def _peut_contribuer_au_dossier(request, dossier) -> bool:
+    if _contribue_au_dossier(request.user, dossier):
+        return True
+    return get_effective_role(request) in INSTITUTIONAL_TYPES and _voit_le_dossier(request, dossier)
+
+
+def _habitations_de_ma_zone(request):
+    # Habitation ne porte que sa commune : même traduction que les signalements.
+    return filter_queryset_to_viewer_zone(
+        request, Habitation.objects.filter(environment=get_active_environment(request)),
+        resolver=_information_zone_resolver).values('pk')
+
+
+def _q_documents_de_ma_zone(request, environment):
+    from . import role_crise
+    return (
+        Q(habitation__in=_habitations_de_ma_zone(request))
+        | Q(demande__in=filter_queryset_to_viewer_zone(
+            request, Request.objects.filter(environment=environment)).values('pk'))
+        | Q(offre__in=filter_queryset_to_viewer_zone(
+            request, offres_visibles(request, Offer.objects.filter(environment=environment))).values('pk'))
+        | Q(offre__assigned_teams__institution_id__in=role_crise.institutions_de(request))
+        | Q(bien__in=_biens_visibles(request, BienSinistre.objects.filter(environment=environment)).values('pk'))
+    )
 
 
 def _q_dossiers_ou_je_contribue(user, prefixe="dossier__"):
@@ -15665,10 +16073,7 @@ class DocumentViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         if not user.is_authenticated:
             return Document.objects.none()
 
-        if get_effective_role(self.request) in [
-            UserRole.ADMINISTRATOR,
-            UserRole.LOCAL_AUTHORITY,
-        ]:
+        if get_effective_role(self.request) == UserRole.ADMINISTRATOR:
             return Document.objects.filter(environment=environment)
 
         habitations_rattachees = RattachementHabitation.objects.filter(
@@ -15679,10 +16084,13 @@ class DocumentViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         mes_prets = Q(pk__in=[])
         if get_effective_role(self.request) in INSTITUTIONAL_TYPES:
             mes_prets = Q(pret__institution_id__in=institutions_visibles(self.request) or [])
+            # Demandes, offres, biens et habitations de ma zone (22/12/2026) : une autorité locale
+            # voyait jusque-là tous les documents de la plateforme.
+            mes_prets |= _q_documents_de_ma_zone(self.request, environment)
 
         return Document.objects.filter(
             Q(auteur=user)
-            | _q_dossiers_ou_je_contribue(user)
+            | _q_contenu_des_dossiers(self.request, dossier_vise=_dossier_de_l_objet(self))
             | Q(habitation_id__in=habitations_rattachees)
             | mes_prets,
             environment=environment,
@@ -15692,9 +16100,8 @@ class DocumentViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
 
         user = self.request.user
         dossier = serializer.validated_data.get('dossier')
-        if dossier and get_effective_role(self.request) not in INSTITUTIONAL_TYPES:
-            if not _contribue_au_dossier(user, dossier):
-                raise PermissionDenied("Vous n'êtes pas participant de ce dossier.")
+        if dossier and not _peut_contribuer_au_dossier(self.request, dossier):
+            raise PermissionDenied("Vous n'êtes pas participant de ce dossier.")
 
         habitation = serializer.validated_data.get('habitation')
         if habitation:
@@ -15799,35 +16206,19 @@ class DocumentViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
 
         if not user.is_authenticated:
             return False
+        # Les mêmes règles que la liste, en un seul endroit (22/12/2026).
+        return self.get_queryset().filter(pk=document.pk).exists()
 
-        if get_effective_role(request) in [
-            UserRole.ADMINISTRATOR,
-            UserRole.LOCAL_AUTHORITY,
-        ]:
-            return True
+    def perform_update(self, serializer):
+        _exiger_auteur(self.request, serializer.instance.auteur_id)
+        instance = serializer.instance
+        # Le rattachement est contrôlé à la création : il ne se déplace pas ensuite.
+        serializer.save(**{c: getattr(instance, c) for c in
+                           ('dossier', 'habitation', 'demande', 'offre', 'bien', 'pret')})
 
-        if document.auteur_id == user.id:
-            return True
-
-        dossier = document.dossier
-
-        if not dossier:
-            return False
-
-        if dossier.equipe:
-
-            if dossier.equipe.leader_id == user.id:
-                return True
-
-            if dossier.equipe.members.filter(
-                id=user.id
-            ).exists():
-                return True
-
-        if dossier.participants.filter(utilisateur=user).exists():
-            return True
-
-        return False
+    def perform_destroy(self, instance):
+        _exiger_auteur(self.request, instance.auteur_id)
+        instance.delete()
 
     @action(
         detail=True,
@@ -15835,9 +16226,8 @@ class DocumentViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
     )
     def download(self, request, pk=None):
 
-        document = Document.objects.get(
-            pk=pk
-        )
+        document = drf_get_object_or_404(
+            Document, pk=pk, environment=get_active_environment(request))
 
         if not self.check_document_access(
             request,
@@ -15887,7 +16277,8 @@ class DocumentViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
     )
     def preview(self, request, pk=None):
 
-        document = Document.objects.get(pk=pk)
+        document = drf_get_object_or_404(
+            Document, pk=pk, environment=get_active_environment(request))
 
         if not self.check_document_access(
             request,
@@ -15913,19 +16304,24 @@ class DossierCommentaireViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelVie
         environment = get_active_environment(self.request)
         if not user.is_authenticated:
             return DossierCommentaire.objects.none()
-        if get_effective_role(self.request) in INSTITUTIONAL_TYPES:
-            return DossierCommentaire.objects.filter(environment=environment)
         return DossierCommentaire.objects.filter(
-            _q_dossiers_ou_je_contribue(user), environment=environment
+            _q_contenu_des_dossiers(self.request, dossier_vise=_dossier_de_l_objet(self)), environment=environment
         ).distinct()
+
+    def perform_update(self, serializer):
+        _exiger_auteur(self.request, serializer.instance.auteur_id)
+        serializer.save(dossier=serializer.instance.dossier)
+
+    def perform_destroy(self, instance):
+        _exiger_auteur(self.request, instance.auteur_id)
+        instance.delete()
 
     def perform_create(self, serializer):
 
         user = self.request.user
         dossier = serializer.validated_data.get('dossier')
-        if dossier and get_effective_role(self.request) not in INSTITUTIONAL_TYPES:
-            if not _contribue_au_dossier(user, dossier):
-                raise PermissionDenied("Vous n'êtes pas participant de ce dossier.")
+        if dossier and not _peut_contribuer_au_dossier(self.request, dossier):
+            raise PermissionDenied("Vous n'êtes pas participant de ce dossier.")
 
         commentaire = serializer.save(auteur=user, environment=get_active_environment(self.request))
 
@@ -16250,14 +16646,25 @@ class JournalCollectiviteViewSet(
         )
 
 
-class DossierHistoriqueViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
+class DossierHistoriqueViewSet(EnvironmentScopedViewSetMixin, viewsets.ReadOnlyModelViewSet):
+    """La chronologie d'un dossier, écrite par le serveur seul. Tout compte connecté la lisait, la
+    réécrivait et l'effaçait, pour tous les dossiers, jusqu'au 22/12/2026."""
     queryset = DossierHistorique.objects.all()
     serializer_class = DossierHistoriqueSerializer
+    filterset_fields = ['dossier', 'dossier__equipe']
+
+    def get_queryset(self):
+        return super().get_queryset().filter(_q_contenu_des_dossiers(self.request)).distinct()
 
 class NotificationViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
     """Notifications de l'utilisateur connecté (ex: régulateur d'équipe averti d'une nouvelle
     affectation). Chacun ne voit et ne modifie que les siennes."""
     serializer_class = NotificationSerializer
+    # Écrites par le serveur seul (22/12/2026).
+    http_method_names = ['get', 'patch', 'post', 'delete', 'head', 'options']
+
+    def create(self, request, *args, **kwargs):
+        raise MethodNotAllowed('POST')
 
     def get_queryset(self):
         return Notification.objects.filter(
@@ -16310,6 +16717,10 @@ class DemandeMobilisationViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelVi
     ).order_by('-date_creation')
     serializer_class = DemandeMobilisationSerializer
     permission_classes = [IsInstitutionalActor]
+    # Ni modification ni suppression (22/12/2026) : l'institution visée pouvait réécrire
+    # l'émettrice, et le QR public annonçait « attestation valide » au nom d'une autre autorité.
+    # Une demande se révoque (action `revoquer`).
+    http_method_names = ['get', 'post', 'head', 'options']
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -17218,7 +17629,9 @@ class InstitutionTypeViewSet(
         # pour les formulaires publics équivalents. Écriture inchangée (défaut IsAuthenticated).
         if self.action in ('list', 'retrieve'):
             return [AllowAny()]
-        return super().get_permissions()
+        # Référentiel commun à toute la plateforme et aux deux zones : jusqu'au 22/12/2026 tout
+        # compte connecté pouvait le modifier (vider les formulaires publics, par exemple).
+        return [IsAdministrateurReelOuLecture()]
 
     def perform_create(self, serializer):
         institution_type = serializer.save()
@@ -17436,6 +17849,14 @@ class InstitutionViewSet(
                         "Le rattachement d'une institution à sa structure mère ne peut être "
                         "modifié que par un administrateur de la plateforme.",
                 })
+        # Le type et la commune décident du territoire et des droits de l'institution, `actif` de
+        # son existence : un membre pouvait passer sa mairie en préfecture (22/12/2026).
+        if not est_administrateur_reel(self.request):
+            instance = serializer.instance
+            for champ in ("type", "commune_code", "epci_code", "departement_code", "region_code", "actif"):
+                if champ in serializer.validated_data and serializer.validated_data[champ] != getattr(instance, champ):
+                    raise ValidationError({champ: "Seul un administrateur de la plateforme peut changer le "
+                                                  "type, la commune ou l'état d'une institution."})
         serializer.save()
 
     def perform_destroy(self, instance):
@@ -17721,6 +18142,8 @@ class RoleOperationnelViewSet(
     serializer_class = (
         RoleOperationnelSerializer
     )
+    # Référentiel de la plateforme : tout compte connecté pouvait l'écrire (22/12/2026).
+    permission_classes = [IsAdministrateurReelOuLecture]
 
     def perform_create(self, serializer):
         role = serializer.save()
@@ -17753,6 +18176,8 @@ class InstitutionCompetenceViewSet(
     serializer_class = (
         InstitutionCompetenceSerializer
     )
+    # Référentiel de la plateforme : tout compte connecté pouvait l'écrire (22/12/2026).
+    permission_classes = [IsAdministrateurReelOuLecture]
 class AffectationRoleOperationnelViewSet(
     EnvironmentScopedViewSetMixin, viewsets.ModelViewSet
 ):
@@ -17801,9 +18226,24 @@ class AffectationRoleOperationnelViewSet(
             ),
         )
 
+    def perform_destroy(self, instance):
+        self._check_own_institution(instance.institution)
+        audit_log(
+            request=self.request,
+            action_code="SUPPRESSION",
+            objet_type="AffectationRoleOperationnel",
+            objet_id=instance.id,
+            commentaire=f"Suppression affectation rôle opérationnel : {instance}",
+        )
+        instance.delete()
+
     def perform_update(self, serializer):
         institution = serializer.instance.institution
         self._check_own_institution(institution)
+        # La nouvelle institution aussi : on transférait sa responsabilité chez une autre.
+        nouvelle = serializer.validated_data.get("institution", institution)
+        if nouvelle != institution:
+            self._check_own_institution(nouvelle)
 
         affectation = serializer.save()
         audit_log(
@@ -18312,6 +18752,8 @@ class PointTypeViewSet(
     serializer_class = (
         PointTypeSerializer
     )
+    # Référentiel de la plateforme : tout compte connecté pouvait l'écrire (22/12/2026).
+    permission_classes = [IsAdministrateurReelOuLecture]
 
     def perform_destroy(self, instance):
         # PointOperationnel.type est en PROTECT : supprimer un type encore utilisé lève
@@ -18575,6 +19017,10 @@ class PointOperationnelViewSet(
         if not self._peut_modifier_point(serializer.instance):
             raise PermissionDenied("Seuls ceux qui tiennent ce point, ou la collectivité qui pilote la crise, peuvent le modifier.")
         self._valider_responsable(serializer)
+        avant, valeurs = serializer.instance, serializer.validated_data
+        equipe, crise = valeurs.get('equipe', avant.equipe), valeurs.get('crise', avant.crise)
+        if (equipe, crise) != (avant.equipe, avant.crise):
+            _exiger_equipe_admise(equipe, crise)
         point = serializer.save()
         from . import stocks_points
         stocks_points.adopter_le_lieu(point, point.environment)
@@ -18607,7 +19053,7 @@ class PointOperationnelViewSet(
         # Même correctif qu'en création (voir perform_create) : couvre aussi le cas d'une
         # crise ou d'une équipe ajoutée/changée après coup sur un point déjà existant.
         if point.crise_id and point.equipe_id:
-            point.equipe.assigned_crises.add(point.crise)
+            _rattacher_equipe_a_crise(point.equipe, point.crise, exiger=False)
             # Voir TeamViewSet.assigner_crise : sans AffectationCompetence sur CETTE crise,
             # l'équipe du point ne reçoit aucune suggestion automatique.
             affecter_competences_aux_crises(point.equipe, self.request)
@@ -18637,6 +19083,7 @@ class PointOperationnelViewSet(
         return institution
 
     def perform_create(self, serializer):
+        _exiger_equipe_admise(serializer.validated_data.get('equipe'), serializer.validated_data.get('crise'))
         # Devenir responsable d'un point sur une crise vaut déclaration "acteur" pour
         # l'institution — pas besoin de le déclarer une seconde fois. `institution` n'est pas un
         # champ de PointOperationnel : c'est un choix fait dans le formulaire de création, lu
@@ -18711,7 +19158,7 @@ class PointOperationnelViewSet(
         # équipe titulaire n'était jamais formellement assignée. Couvre les deux cas : équipe
         # créée à la volée juste au-dessus, ou équipe existante choisie directement au payload.
         if point.crise_id and point.equipe_id:
-            point.equipe.assigned_crises.add(point.crise)
+            _rattacher_equipe_a_crise(point.equipe, point.crise, exiger=False)
             # Voir TeamViewSet.assigner_crise : sans AffectationCompetence sur CETTE crise,
             # l'équipe du point ne reçoit aucune suggestion automatique.
             affecter_competences_aux_crises(point.equipe, self.request)
@@ -19153,6 +19600,15 @@ class DisponibilitePointEquipeViewSet(EnvironmentScopedViewSetMixin, viewsets.Mo
             )
         serializer.save(environment=get_active_environment(self.request))
 
+    def perform_update(self, serializer):
+        ancienne, valeurs = serializer.instance, serializer.validated_data
+        for point, membre in ((ancienne.point, ancienne.membre),
+                              (valeurs.get('point', ancienne.point), valeurs.get('membre', ancienne.membre))):
+            if not self._can_manage(self.request, point, membre):
+                raise PermissionDenied("Vous ne pouvez modifier que vos propres disponibilités, ou celles "
+                                       "de l'équipe dont vous êtes responsable.")
+        serializer.save()
+
     def perform_destroy(self, instance):
         if not self._can_manage(self.request, instance.point, instance.membre):
             raise PermissionDenied(
@@ -19179,7 +19635,9 @@ class MaterielCatalogueViewSet(TagLikeViewSetMixin, viewsets.ModelViewSet):
         # n'importe qui, sans compte, de modifier/supprimer un item du catalogue.
         if self.action in ('list', 'retrieve', 'create'):
             return [AllowAny()]
-        return super().get_permissions()
+        # Référentiel commun à toute la plateforme et aux deux zones : jusqu'au 22/12/2026 tout
+        # compte connecté pouvait le modifier (vider les formulaires publics, par exemple).
+        return [IsAdministrateurReelOuLecture()]
 
     def get_queryset(self):
         queryset = super().get_queryset()
@@ -19446,6 +19904,28 @@ class AffecterLogementView(generics.GenericAPIView):
         })
 
 
+def _peut_voir_intervenant(request, personne, crise_id=None) -> bool:
+    """Un membre qu'on voit déjà, une personne des équipes de son institution, ou quelqu'un mobilisé
+    sur une crise dont l'institution est membre (22/12/2026 : tout compte institutionnel ouvrait la
+    fiche de n'importe qui)."""
+    from . import role_crise
+    from .visibilite_membres import filtre_utilisateurs_visibles
+    if get_effective_role(request) == UserRole.ADMINISTRATOR:
+        return True
+    if User.objects.filter(filtre_utilisateurs_visibles(request.user), pk=personne.pk).exists():
+        return True
+    miennes = role_crise.institutions_de(request)
+    equipes = Team.objects.filter(Q(members=personne) | Q(leader=personne) | Q(regulateur=personne),
+                                  environment=get_active_environment(request))
+    if equipes.filter(Q(institution_id__in=miennes) | Q(institution_delegataire_id__in=miennes)).exists():
+        return True
+    crises = Crisis.objects.filter(environment=get_active_environment(request)).filter(
+        Q(pk__in=equipes.values('assigned_crises'))
+        | Q(pk__in=AffectationPointBenevole.objects.filter(benevole=personne).values('point__crise'))
+        | Q(pk__in=AffectationLogementIntervenant.objects.filter(intervenant=personne).values('crise')))
+    return any(role_crise.est_membre(request, c) for c in crises)
+
+
 class FicheIntervenantView(generics.GenericAPIView):
     """Fiche d'une personne mobilisée, ouverte depuis Ressources mobilisées (24/09, demande
     explicite précisée le même jour : DEUX historiques distincts, pas un seul --
@@ -19471,7 +19951,12 @@ class FicheIntervenantView(generics.GenericAPIView):
         user_id = request.query_params.get('user')
         if not user_id:
             return Response({"error": "user est requis."}, status=status.HTTP_400_BAD_REQUEST)
-        personne = get_object_or_404(User, pk=user_id)
+        personne = drf_get_object_or_404(User, pk=user_id)
+        if not _peut_voir_intervenant(request, personne):
+            raise PermissionDenied("Cette personne n'intervient ni dans vos équipes ni sur vos crises.")
+        environment = get_active_environment(request)
+        # Adresses IP, consultations et vie du compte : à l'administrateur, comme la main courante.
+        voit_le_journal = est_administrateur_reel(request)
         equipe_id = request.query_params.get('equipe')
         crise_id = request.query_params.get('crise')
 
@@ -19536,7 +20021,9 @@ class FicheIntervenantView(generics.GenericAPIView):
             # impossible sur un ciphertext, filtrage côté Python après déchiffrement (décision
             # utilisateur du 2026-10-06).
             terme = nom_complet.lower()
-            toutes = RegistrePresence.objects.select_related('point').order_by('-date_arrivee')
+            toutes = RegistrePresence.objects.filter(environment=environment).select_related('point').order_by('-date_arrivee')
+            if crise_id:
+                toutes = toutes.filter(point__crise_id=crise_id)
             ids = [p.id for p in toutes if terme in (p.nom or '').lower()]
             presences = toutes.filter(id__in=ids)
         else:
@@ -19578,17 +20065,19 @@ class FicheIntervenantView(generics.GenericAPIView):
                     "action_code": a.action.code, "action_libelle": a.action.libelle,
                     "objet_type": a.objet_type, "objet_id": str(a.objet_id) if a.objet_id else None,
                     "commentaire": a.commentaire,
-                    "adresse_ip": a.adresse_ip,
+                    "adresse_ip": a.adresse_ip if voit_le_journal else None,
                     "succes": a.succes,
                 }
-                for a in qs.select_related('action')[:100]
+                # Une liste déjà filtrée en Python (historique d'équipe) n'a pas de select_related : la
+                # fiche répondait 500 dès qu'une équipe était précisée.
+                for a in (qs.select_related('action') if hasattr(qs, 'select_related') else qs)[:100]
             ]
 
         # Historique du compte : ce qui est arrivé À ce compte (création, activation, reset mot
         # de passe...) -- objet_type=User ciblant CETTE personne.
         historique_compte = _serialiser_audit(
             AuditLog.objects.filter(objet_type='User', objet_id=personne.id).order_by('-date_action')
-        )
+        ) if voit_le_journal else []
         # Historique d'activité : tout ce que CETTE personne a fait sur la plateforme (voir
         # docstring -- inclut les simples consultations, générées automatiquement par
         # AuditTraceMiddleware). Volontairement pas filtré sur `crise` : la plupart des
@@ -19601,7 +20090,7 @@ class FicheIntervenantView(generics.GenericAPIView):
             AuditLog.objects.filter(utilisateur=personne)
             .exclude(objet_type='notification-resume')
             .order_by('-date_action')
-        )
+        ) if voit_le_journal else []
         # "Affecté à telle équipe" (ajout/retrait) : c'est quelqu'un D'AUTRE (le régulateur) qui
         # agit, donc absent de historique_activite (qui ne trace QUE les actions de la personne
         # elle-même) -- seul rapprochement possible, texte libre sur le nom complet dans le
@@ -19675,7 +20164,14 @@ class FicheMaterielView(generics.GenericAPIView):
         offre_id = request.query_params.get('offre')
         if not offre_id:
             return Response({"error": "offre est requis."}, status=status.HTTP_400_BAD_REQUEST)
-        offre = get_object_or_404(Offer, pk=offre_id)
+        offre = drf_get_object_or_404(Offer, pk=offre_id, environment=get_active_environment(request))
+        # L'offre visible en liste, celle d'une de mes équipes, ou d'une crise dont on est membre.
+        from . import role_crise
+        miennes = role_crise.institutions_de(request)
+        if not (offres_visibles(request, Offer.objects.filter(pk=offre.pk)).exists()
+                or offre.assigned_teams.filter(institution_id__in=miennes).exists()
+                or (offre.crisis_id and role_crise.est_membre(request, offre.crisis))):
+            raise PermissionDenied("Cette offre ne relève pas de votre structure.")
 
         evenements_qs = (
             SuiviMaterielEvenement.objects.filter(offre=offre)
@@ -19741,6 +20237,26 @@ class RegistrePresenceViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewS
     queryset = RegistrePresence.objects.select_related("point", "enregistre_par", "declaration_securite").all()
     serializer_class = RegistrePresenceSerializer
     filterset_fields = ["point", "type_personne"]
+
+    def get_queryset(self):
+        """Noms et commentaires des personnes accueillies : l'équipe du point, ou une institution
+        membre de la crise (22/12/2026 : tout compte connecté les lisait, partout)."""
+        from . import role_crise
+        qs = super().get_queryset()
+        if admin_sans_filtre(self.request, self):
+            return qs
+        # Le point demandé d'abord : la liste sert surtout à l'écran d'un centre.
+        concernes = qs.values('point_id')
+        if self.kwargs.get('pk'):
+            concernes = qs.filter(pk=self.kwargs['pk']).values('point_id')
+        elif self.request.query_params.get('point'):
+            concernes = [self.request.query_params['point']]
+        points = [p.pk for p in PointOperationnel.objects.filter(
+                      pk__in=concernes).select_related('crise', 'equipe')
+                  if _peut_gerer_stock_point(self.request, p)
+                  or (get_effective_role(self.request) in INSTITUTIONAL_TYPES
+                      and p.crise_id and role_crise.est_membre(self.request, p.crise))]
+        return qs.filter(point_id__in=points)
 
     def _can_manage(self, request, point):
         return _peut_gerer_stock_point(request, point)
@@ -20393,7 +20909,9 @@ def _engager_equipes(request, implication):
             continue
         if team.assigned_crises.filter(pk=crise.pk).exists():
             continue
-        team.assigned_crises.add(crise)
+        _rattacher_equipe_a_crise(team, crise, exiger=False)
+        if not team.assigned_crises.filter(pk=crise.pk).exists():
+            continue   # implication d'avant le 15/12, jamais acceptée par une mairie
         affecter_competences_aux_crises(team, request)
         _notifier_membres_equipe(
             request, team, "Équipe engagée sur une crise",
@@ -21028,7 +21546,11 @@ class ContactInstitutionViewSet(
     CHAMPS_GOUVERNANCE = ("membre_bureau", "statut", "date_adhesion",
                           "adhesion_valide_jusquau", "aptitude_valide_jusquau")
 
-    def _est_admin(self):
+    def _est_admin(self, institution=None):
+        # Un administrateur de démonstration n'écrit que sur les institutions de démonstration :
+        # les vraies sont montrées dans les deux zones (22/12/2026).
+        if institution is not None and institution.environment == Environment.PROD:
+            return est_administrateur_reel(self.request)
         return get_effective_role(self.request) == UserRole.ADMINISTRATOR
 
     def _bureau_de(self, institution):
@@ -21051,7 +21573,7 @@ class ContactInstitutionViewSet(
           aucun bureau peut s'en désigner un, sinon elle ne pourrait jamais en avoir ;
         - la personne elle-même : seulement quitter (se désactiver).
         """
-        if self._est_admin():
+        if self._est_admin(institution):
             return
         if self._bureau_de(institution):
             return
@@ -22326,10 +22848,13 @@ class CompagnonMeshCoreViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelView
             return [IsInstitutionalActor()]
         if self.action == 'liberer_emplacement':
             return [IsInstitutionalActor(), DenyInDemo()]
-        # `rapporter_etat`, `signaler_canaux_detectes`, `canaux_a_liberer`,
-        # `rapporter_canal_libere`, `rapporter_batterie`, `traceroutes_a_executer`,
-        # `rapporter_traceroute` : appelés par le service-pont (compte de service authentifié,
-        # pas un acteur institutionnel) : authentifié suffit.
+        # Appelés par le seul pont. « Authentifié » suffisait jusqu'au 22/12/2026 : tout compte
+        # pouvait déclarer une passerelle en panne ou lui prêter de faux contacts.
+        if self.action in ('rapporter_etat', 'signaler_canaux_detectes', 'canaux_a_liberer',
+                           'rapporter_canal_libere', 'rapporter_canal_provisionne', 'canaux_provisionnes',
+                           'rapporter_batterie', 'traceroutes_a_executer', 'synchroniser_contacts',
+                           'pubkeys_a_suivre'):
+            return [EstComptePont()]
         return [permissions.IsAuthenticated()]
 
     @action(detail=True, methods=['post'], url_path='envoyer-advert')
@@ -23010,6 +23535,16 @@ class CompagnonMeshCoreViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelView
         return Response({"ok": True})
 
 
+def _noeuds_visibles(vue, queryset):
+    """Un opérateur radio non institutionnel ouvre les pages radio, mais n'apprend pas qui porte
+    les autres nœuds : il ne voit que les siens."""
+    if vue.action not in ('list', 'retrieve'):
+        return queryset
+    if EstComptePont().has_permission(vue.request, vue) or get_effective_role(vue.request) in INSTITUTIONAL_TYPES:
+        return queryset
+    return queryset.filter(utilisateur=vue.request.user)
+
+
 class NoeudMeshUtilisateurViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
     """Correspondance clé publique MeshCore <-> compte utilisateur — voir docstring du modèle.
 
@@ -23032,13 +23567,16 @@ class NoeudMeshUtilisateurViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelV
         # par environment) : un nœud personnel reste rattaché à son utilisateur quelle que soit
         # la zone consultée, voir docstring de la classe. `.all()` : sans lui, le résultat restait
         # en mémoire d'un appel à l'autre (18/12/2026, voir CompagnonMeshCoreViewSet).
-        return self.queryset.all()
+        return _noeuds_visibles(self, self.queryset.all())
 
     def get_permissions(self):
         if self.action in ('create', 'update', 'partial_update', 'destroy'):
             return [IsInstitutionalActor(), DenyInDemo()]
-        if self.action == 'positions_en_mission':
+        # Qui porte quel nœud : pas pour un simple compte (22/12/2026) ; il garde « mes-noeuds ».
+        if self.action in ('positions_en_mission', 'messageables'):
             return [IsInstitutionalActor()]
+        if self.action in ('list', 'retrieve'):
+            return [PeutAccederRadioOuPont()]
         return [permissions.IsAuthenticated()]
 
     @action(detail=False, methods=['get'])
@@ -23620,7 +24158,7 @@ class CommandeMeshCoreViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewS
             return [IsInstitutionalActor()]
         # partial_update/a_executer : appelés par le service-pont (compte de service
         # authentifié, pas un acteur institutionnel) — même principe que MessageMeshLogViewSet.
-        return [permissions.IsAuthenticated()]
+        return [EstComptePont()]
 
     @action(detail=False, methods=['get'], url_path='a-executer')
     def a_executer(self, request):
@@ -23829,6 +24367,8 @@ class SalonMatrixEquipeViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelView
     queryset = SalonMatrixEquipe.objects.select_related('equipe').all()
     serializer_class = SalonMatrixEquipeSerializer
     http_method_names = ['get', 'patch', 'head', 'options']
+    # Le pont seul les lit : noms des membres, coordonnées du régulateur (22/12/2026).
+    permission_classes = [EstComptePont]
 
     def perform_update(self, serializer):
         serializer.save(derniere_synchronisation=timezone.now())
@@ -23844,6 +24384,8 @@ class SalonMatrixMissionViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelVie
     queryset = SalonMatrixMission.objects.select_related('mission', 'mission__institution').all()
     serializer_class = SalonMatrixMissionSerializer
     http_method_names = ['get', 'patch', 'head', 'options']
+    # Le pont seul les lit : noms des membres, coordonnées du régulateur (22/12/2026).
+    permission_classes = [EstComptePont]
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -23863,6 +24405,8 @@ class SalonMatrixInstitutionViewSet(EnvironmentScopedViewSetMixin, viewsets.Mode
     queryset = SalonMatrixInstitution.objects.select_related('institution').all()
     serializer_class = SalonMatrixInstitutionSerializer
     http_method_names = ['get', 'patch', 'head', 'options']
+    # Le pont seul les lit : noms des membres, coordonnées du régulateur (22/12/2026).
+    permission_classes = [EstComptePont]
 
     def perform_update(self, serializer):
         serializer.save(derniere_synchronisation=timezone.now())
@@ -23879,7 +24423,8 @@ class PositionMatrixView(generics.GenericAPIView):
     insère dans HistoriquePositionUtilisateur (trajet complet, propre au suivi permanent
     Matrix, voir docstring du modèle)."""
 
-    permission_classes = [permissions.IsAuthenticated]
+    # Tout compte pouvait déplacer n'importe qui sur la carte (22/12/2026).
+    permission_classes = [EstComptePont]
 
     def post(self, request):
         from .matrix import user_id_from_matrix_id
@@ -23918,6 +24463,20 @@ class PositionMatrixView(generics.GenericAPIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+def _marquer_envoi(vue, serializer):
+    """Le PATCH d'un message de canal. Un pont écrit ce qu'il rapporte ; un relais (navigateur, APK)
+    ne fait que marquer envoyé, ou en échec, un message qui attend : il pouvait réécrire le texte
+    d'une alerte, ou changer son canal (22/12/2026)."""
+    if EstComptePont().has_permission(vue.request, vue):
+        serializer.save()
+        return
+    if set(serializer.validated_data) - {'statut', 'erreur'}:
+        raise PermissionDenied("Un relais ne modifie que l'état d'envoi d'un message.")
+    message = serializer.instance
+    if message.direction == DirectionMessageMesh.SORTANT and message.statut == 'EN_ATTENTE':
+        serializer.save()
+
+
 class MessageCanalMeshCoreViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
     """Messages postés sur un canal MeshCore partagé — visibilité alignée sur le canal
     (institution/crise), pas de cloisonnement par équipe (voir MessageMeshLogViewSet pour les
@@ -23929,6 +24488,9 @@ class MessageCanalMeshCoreViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelV
     # Lu par PeutAgirPourCompagnon : une session sur une radio de l'autre protocole ne
     # donne pas la main sur cette file.
     protocole_relais = "MESHCORE"
+
+    def perform_update(self, serializer):
+        _marquer_envoi(self, serializer)
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -24223,7 +24785,10 @@ class CompagnonMeshtasticViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelVi
         # Ces deux actions livrent des SECRETS en clair (mot de passe MQTT, clé privée X25519) :
         # « authentifié » ne suffit pas, voir EstComptePont.
         if self.action in ('avec_cle_privee', 'actifs_avec_identifiants', 'annuaire_cles',
-                           'rapporter_telemetrie', 'positions_a_demander'):
+                           'rapporter_telemetrie', 'positions_a_demander',
+                           # Tout compte pouvait les appeler jusqu'au 22/12/2026.
+                           'rapporter_etat', 'rapporter_cle_publique', 'rapporter_liaisons',
+                           'synchroniser_contacts'):
             return [EstComptePont()]
         if self.action == 'tableau':
             return [PeutAccederRadio()]
@@ -24600,9 +25165,14 @@ class NoeudUtilisateurMeshtasticViewSet(EnvironmentScopedViewSetMixin, viewsets.
     queryset = NoeudUtilisateurMeshtastic.objects.select_related('utilisateur').all()
     serializer_class = NoeudUtilisateurMeshtasticSerializer
 
+    def get_queryset(self):
+        return _noeuds_visibles(self, super().get_queryset())
+
     def get_permissions(self):
         if self.action in ('create', 'update', 'partial_update', 'destroy', 'positions_en_mission'):
             return [IsInstitutionalActor()]
+        if self.action in ('list', 'retrieve'):
+            return [PeutAccederRadioOuPont()]
         return [permissions.IsAuthenticated()]
 
     def perform_create(self, serializer):
@@ -24980,6 +25550,9 @@ class MessageCanalMeshtasticViewSet(EnvironmentScopedViewSetMixin, viewsets.Mode
     # Lu par PeutAgirPourCompagnon : une session sur une radio de l'autre protocole ne
     # donne pas la main sur cette file.
     protocole_relais = "MESHTASTIC"
+
+    def perform_update(self, serializer):
+        _marquer_envoi(self, serializer)
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -25458,10 +26031,11 @@ class TacheAdminMeshtasticViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelV
     http_method_names = ['get', 'post', 'head', 'options']
 
     def get_permissions(self):
-        # prendre/rapporter : appelés par le compte de service du pont, qui n'est pas un acteur
-        # institutionnel -- même principe que CommandeMeshCoreViewSet.
+        # prendre/rapporter : le pont seul. `prendre` rend les secrets des tâches (mot de passe
+        # d'un répéteur, clé d'un canal d'équipe) et tout compte connecté l'obtenait jusqu'au
+        # 22/12/2026 ; `rapporter` permettait de fabriquer une preuve de contrôle.
         if self.action in ('prendre', 'rapporter'):
-            return [permissions.IsAuthenticated()]
+            return [EstComptePont()]
         return [PeutAccederRadio()]
 
     def get_queryset(self):
@@ -26016,12 +26590,47 @@ def _notifier_conflit_synchronisation(satellite, nom_modele, objet_id):
         )
 
 
+def _portee_evenement_satellite(satellite, nom_modele, payload, objet):
+    """(environnement, motif de refus) d'un événement reçu d'un satellite (22/12/2026).
+
+    - Un satellite n'écrit que chez lui (core/sync_pieces.dans_le_perimetre) : ses identifiants
+      tiennent dans un fichier chez un tiers.
+    - La zone est celle de la crise, du dossier ou du bien visé : un exercice mené sur un
+      satellite arrivait en production."""
+    from .sync_pieces import dans_le_perimetre, situation
+
+    def lie(modele, cle):
+        ident = getattr(objet, cle, None) or payload.get(cle)
+        return apps.get_model('core', modele).objects.filter(pk=ident).first() if ident else None
+
+    from . import sync_stock
+    crise = Crisis.objects.filter(pk=payload["crise_id"]).values_list("environment", flat=True).first() \
+        if payload.get("crise_id") else None
+    if nom_modele in sync_stock.CHAMPS:
+        # Le stock a son propre contrôle (celui de l'institution du satellite, plus bas) ; la crise
+        # n'y est qu'un renseignement.
+        return crise or satellite.environment, None
+    parent = objet or lie("Dossier", "dossier_id") or lie("Habitation", "habitation_id")
+    canal = lie("CanalMeshCore" if nom_modele == "MessageCanalMeshCore" else "CanalMeshtastic", "canal_id")
+    lieux = [situation(o) for o in ((parent, canal) if parent is objet else (objet, parent, canal)) if o is not None]
+    # Ce que l'événement annonce lui-même ; la crise de son dossier ou de son bien est déjà vue.
+    vues = {str(l["crise"]) for l in lieux if l["crise"]}
+    lieux.append({"crise": None if str(payload.get("crise_id")) in vues else payload.get("crise_id"), "commune": payload.get("commune_code"),
+                  "institution": payload.get("institution_id"), "environment": None})
+    # La crise visée ET celle de l'objet existant doivent être chez lui.
+    for lieu in lieux:
+        if not dans_le_perimetre(satellite, **{c: lieu[c] for c in ("crise", "commune", "institution")}):
+            return satellite.environment, "Cet élément n'est pas dans le périmètre du satellite."
+    environments = [l["environment"] for l in lieux if l["environment"]]
+    return (environments[0] if environments else crise) or satellite.environment, None
+
+
 def _appliquer_evenement_synchronisation(satellite, evenement, request):
     """Applique (ou met en conflit) un événement de synchronisation local -> central — voir
     SatelliteViewSet.synchroniser et core/sync_outbox.py pour le contexte complet. Ne lève
     jamais : toute erreur devient un résultat "erreur" pour ne pas bloquer les événements
     suivants du même lot."""
-    from .sync_outbox import APPEND_ONLY, MUTABLE, construire_payload
+    from .sync_outbox import APPEND_ONLY, CHAMPS_PAR_MODELE, MUTABLE, construire_payload
 
     evenement_id = evenement.get('id')
     nom_modele = evenement.get('modele')
@@ -26040,8 +26649,18 @@ def _appliquer_evenement_synchronisation(satellite, evenement, request):
     if nom_modele == "CandidatureAssociation":
         return _appliquer_decision_candidature(satellite, evenement, objet_id, payload, request)
 
+    # Seulement les champs prévus : tout autre passait par `setattr` (22/12/2026).
+    # `catalogue_cle` n'est pas un champ : core/sync_stock.preparer y retrouve le catalogue.
+    prevus = set(CHAMPS_PAR_MODELE[nom_modele]) | ({"catalogue_cle"} if nom_modele == "ArticleStock" else set())
+    payload = {c: v for c, v in payload.items() if c in prevus}
     try:
         with transaction.atomic():
+            existant = ModeleClasse.objects.filter(pk=objet_id).first()
+            environnement, refus = _portee_evenement_satellite(satellite, nom_modele, payload, existant)
+            if refus:
+                _logger_sync.warning("Synchronisation du satellite %s refusée (%s %s) : %s",
+                                     satellite.nom, nom_modele, objet_id, refus)
+                return {"id": evenement_id, "resultat": "erreur", "detail": refus}
             if nom_modele in APPEND_ONLY:
                 from . import sync_stock
                 if nom_modele in sync_stock.CHAMPS:
@@ -26053,7 +26672,7 @@ def _appliquer_evenement_synchronisation(satellite, evenement, request):
                         apps.get_model("core", "ArticleStock").objects.filter(pk=payload.get("article_id")).values_list("institution_id", flat=True).first() or ""))
                     if str(proprietaire) != str(satellite.institution_id):
                         return {"id": evenement_id, "resultat": "erreur", "detail": "Ce stock n'est pas celui de l'institution du satellite."}
-                zone = {"environment": satellite.environment} if hasattr(ModeleClasse, "environment") else {}
+                zone = {"environment": environnement} if hasattr(ModeleClasse, "environment") else {}
                 _, cree = ModeleClasse.objects.get_or_create(id=objet_id, defaults={**payload, **zone})
                 if cree and nom_modele in sync_stock.CHAMPS:
                     sync_stock.apres(nom_modele, objet_id)
@@ -26066,9 +26685,9 @@ def _appliquer_evenement_synchronisation(satellite, evenement, request):
                 return {"id": evenement_id, "resultat": resultat}
 
             # MUTABLE (Dossier, Mission) : conflit possible, voir la docstring du module sync_outbox.
-            objet_existant = ModeleClasse.objects.filter(pk=objet_id).first()
+            objet_existant = existant
             if objet_existant is None:
-                cree = ModeleClasse.objects.create(id=objet_id, environment=satellite.environment, **payload)
+                cree = ModeleClasse.objects.create(id=objet_id, environment=environnement, **payload)
                 if nom_modele == "MarqueurTerrain":
                     # Reçu par la radio d'un satellite : la régulation du central est prévenue à son tour.
                     from .marqueurs_terrain import prevenir_regulation
@@ -26949,7 +27568,11 @@ class SatelliteViewSet(
         # synchroniser_entrant côté satellite) — un payload de sync sortant ne l'inclut jamais
         # (géré par le central), mais un payload de PULL entrant le doit.
         dossiers_qs = Dossier.objects.filter(environment=env, crise_id__in=crise_ids)
-        missions_qs = Mission.objects.filter(environment=env).filter(Q(crise_id__in=crise_ids) | Q(crise__isnull=True))
+        missions_qs = Mission.objects.filter(environment=env).filter(
+            Q(crise_id__in=crise_ids)
+            # Hors crise : les siennes, pas celles de toute la plateforme (22/12/2026).
+            | Q(crise__isnull=True, institution=satellite.institution)
+            | Q(crise__isnull=True, equipes__institution=satellite.institution)).distinct()
 
         from .sync_outbox import construire_payload_pull
         from .sync_referentiel import referentiel_pour_satellite
@@ -28262,10 +28885,11 @@ class TacheAdminMeshCoreViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelVie
     http_method_names = ['get', 'post', 'head', 'options']
 
     def get_permissions(self):
-        # prendre/rapporter : appelés par le compte de service du pont, qui n'est pas un acteur
-        # institutionnel -- même principe que CommandeMeshCoreViewSet.
+        # prendre/rapporter : le pont seul. `prendre` rend les secrets des tâches (mot de passe
+        # d'un répéteur, clé d'un canal d'équipe) et tout compte connecté l'obtenait jusqu'au
+        # 22/12/2026 ; `rapporter` permettait de fabriquer une preuve de contrôle.
         if self.action in ('prendre', 'rapporter'):
-            return [permissions.IsAuthenticated()]
+            return [EstComptePont()]
         return [PeutAccederRadio()]
 
     def get_queryset(self):

@@ -17,10 +17,11 @@ from rest_framework.exceptions import NotFound, PermissionDenied, ValidationErro
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from . import conversations as conv
+from . import conversations as conv, role_crise
 from .audit import audit_log
 from .models import Conversation, GenreConversation, MessageConversation, SourceMessage
 from .permissions import get_active_environment
+from .routage_canaux import CANAUX_COMMUNAUTAIRES_RECOPIES
 
 SOURCES_AFFICHEES = {
     SourceMessage.APPLICATION: "application", SourceMessage.SITE: "site", SourceMessage.MESHTASTIC: "meshtastic",
@@ -225,6 +226,16 @@ class RadioEntendusView(APIView):
             modele_canal, modele_msg = ((CanalMeshtastic, MessageCanalMeshtastic) if protocole == "MESHTASTIC"
                                         else (CanalMeshCore, MessageCanalMeshCore))
             canal = _canal_par_nom(modele_canal, nom)
+            # Rapporter ce que sa radio a entendu suppose d'être de la crise ou de l'équipe : sinon
+            # n'importe quel compte fabriquait un message « reçu par radio » (22/12/2026).
+            if canal is not None and not (
+                    (canal.equipe_id and conv.dans_equipe(request.user, canal.equipe))
+                    or (canal.crise_id and (conv.dans_la_crise(request.user, canal.crise)
+                                            or role_crise.est_membre(request, canal.crise)))
+                    # Canal communautaire recopié (Fr_EMCOM) : à personne en particulier.
+                    or nom.lstrip("#").lower() in CANAUX_COMMUNAUTAIRES_RECOPIES):
+                acceptes.append(ident)   # le téléphone ne le représente pas
+                continue
             if canal is not None and not _echo_de_nos_messages(modele_msg, texte, minutes=24 * 60):
                 origine = "tel:" + hashlib.sha256(f"{request.user.id}|{ident or texte}|{entendu:%Y%m%d%H%M}".encode()).hexdigest()[:40]
                 ranger(canal, protocole, texte, auteur_libre=(str(e.get("auteur") or "").strip()[:60] or None),

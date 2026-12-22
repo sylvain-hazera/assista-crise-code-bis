@@ -72,7 +72,14 @@ def administrateur(create_user, institution):
 @pytest.fixture
 def pont(create_user, institution):
     """Compte de service du pont : authentifié, pas institutionnel."""
-    return _client(create_user, "UTIL_SIMPLE", institution, "pont-admin-mesh@x.fr")
+    from core.models import User
+    client = _client(create_user, "UTIL_SIMPLE", institution, "pont-admin-mesh@x.fr")
+    user = User.objects.get(pk=client.handler._force_user.pk)
+    # Le compte de service du pont, marqué comme en production (22/12/2026).
+    type(user).objects.filter(pk=user.pk).update(compte_service_pont=True)
+    user.refresh_from_db()
+    client.force_authenticate(user=user)
+    return client
 
 
 @pytest.mark.django_db

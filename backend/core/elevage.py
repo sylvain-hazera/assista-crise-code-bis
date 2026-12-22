@@ -269,7 +269,7 @@ def lots_vises(environment, zone=None, perimetre=None, lots=None, communes=None)
     from .models import LotAnimaux
 
     qs = LotAnimaux.objects.filter(environment=environment, actif=True)
-    if lots:
+    if lots is not None:   # une liste vide ne vise personne : jamais « tout le monde »
         return list(qs.filter(id__in=lots))
     if perimetre is not None:
         return list(qs.filter(location__within=perimetre))
@@ -299,6 +299,13 @@ def _prevenir(lot, ordre):
              + (ordre.message or "")
              + " Répondez depuis « Mes chevaux, troupeaux et basse-cour » : j'évacue moi-même, ou j'ai besoin d'aide.")
     canaux = []
+    # Crise d'essai ou démonstration : rien ne part à un éleveur, sauf s'il est l'auteur de
+    # l'essai. Il recevait un vrai courriel « évacuation demandée » (22/12/2026).
+    from .alerte_population import MARQUE_EXERCICE, est_exercice
+    if est_exercice(ordre.crise) or ordre.environment == "DEMO":
+        if not (ordre.emis_par_id and ordre.emis_par_id == lot.detenteur_id):
+            return []
+        titre = f"{MARQUE_EXERCICE} {titre}"
     if lot.detenteur_id:
         try:
             if notifier(lot.detenteur, "INFORMATION", titre, corps, urgent=ordre.niveau == NiveauOrdreAnimaux.EVACUER,
@@ -323,7 +330,7 @@ def emettre_ordre(crise, niveau, *, auteur=None, institution=None, zone=None, pe
         EtatLotAnimaux, LotOrdreAnimaux, NiveauOrdreAnimaux, OrdreEvacuationAnimaux,
     )
 
-    communes = None if (zone or perimetre or lots) else [c for c in (crise.zone_communes or []) if c]
+    communes = None if (zone or perimetre or lots is not None) else [c for c in (crise.zone_communes or []) if c]
     vises = lots_vises(crise.environment, zone=zone, perimetre=perimetre, lots=lots, communes=communes)
     with transaction.atomic():
         ordre = OrdreEvacuationAnimaux.objects.create(

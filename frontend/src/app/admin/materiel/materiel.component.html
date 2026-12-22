@@ -27,13 +27,13 @@
     <tr *ngFor="let m of materiels">
       <td>{{ m.nom }}</td>
       <td>
-        <select [ngModel]="m.parent ?? ''" (ngModelChange)="setParent(m, $event)">
+        <select [disabled]="!peutModifier" [ngModel]="m.parent ?? ''" (ngModelChange)="setParent(m, $event)">
           <option value="">— Matériel de premier niveau —</option>
           <option *ngFor="let p of parentOptions(m)" [value]="p.id">{{ p.nom }}</option>
         </select>
       </td>
       <td>{{ m.actif !== false ? 'Oui' : 'Non' }}</td>
-      <td><button type="button" (click)="toggleActif(m)">{{ m.actif !== false ? 'Désactiver' : 'Activer' }}</button></td>
+      <td>@if (peutModifier) { <button type="button" (click)="toggleActif(m)">{{ m.actif !== false ? 'Désactiver' : 'Activer' }}</button> }</td>
     </tr>
   </tbody>
 </table>

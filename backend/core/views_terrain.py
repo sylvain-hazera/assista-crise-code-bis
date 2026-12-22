@@ -1,13 +1,14 @@
 """API des messages de terrain (22/11/2026) : voir core/messages_terrain.py."""
+from django.db.models import Q
 from django.utils.dateparse import parse_datetime
 from rest_framework import permissions, serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
-from . import messages_terrain as mt
-from .models import MessageTerrain, Mission
-from .permissions import INSTITUTIONAL_TYPES, get_effective_role
+from . import messages_terrain as mt, role_crise
+from .models import MessageTerrain, Mission, UserRole
+from .permissions import INSTITUTIONAL_TYPES, get_active_environment, get_effective_role
 
 
 class MessageTerrainSerializer(serializers.ModelSerializer):
@@ -42,9 +43,18 @@ class MessageTerrainSerializer(serializers.ModelSerializer):
 
 
 def _voit_la_mission(request, mission) -> bool:
-    if get_effective_role(request) in INSTITUTIONAL_TYPES:
+    if mt.peut_ecrire(request.user, mission):
         return True
-    return mt.peut_ecrire(request.user, mission)
+    if get_effective_role(request) not in INSTITUTIONAL_TYPES:
+        return False
+    # Les messages « Danger » et les positions des intervenants : la structure de la mission, ou
+    # une institution membre de la crise (22/12/2026 : tout compte institutionnel les lisait).
+    if get_effective_role(request) == UserRole.ADMINISTRATOR:
+        return True
+    miennes = role_crise.institutions_de(request)
+    return mission.institution_id in miennes or mission.equipes.filter(
+        Q(institution_id__in=miennes) | Q(institution_delegataire_id__in=miennes)).exists() or (
+        mission.crise_id is not None and role_crise.est_membre(request, mission.crise))
 
 
 class MessageTerrainViewSet(viewsets.GenericViewSet):
@@ -55,7 +65,7 @@ class MessageTerrainViewSet(viewsets.GenericViewSet):
     queryset = MessageTerrain.objects.select_related("auteur", "equipe")
 
     def _mission(self, request, ident):
-        mission = Mission.objects.filter(pk=ident).first() if ident else None
+        mission = Mission.objects.filter(pk=ident, environment=get_active_environment(request)).first() if ident else None
         if mission is None:
             raise ValidationError({"error": "Mission introuvable."})
         return mission
@@ -72,7 +82,8 @@ class MessageTerrainViewSet(viewsets.GenericViewSet):
         dossier = None
         if d.get("dossier"):
             from .models import Dossier
-            dossier = Dossier.objects.select_related("mission", "equipe").filter(pk=d.get("dossier")).first()
+            dossier = Dossier.objects.select_related("mission", "equipe").filter(
+                pk=d.get("dossier"), environment=get_active_environment(request)).first()
             if dossier is None:
                 raise ValidationError({"error": "Dossier introuvable."})
             mission = mission or dossier.mission
@@ -109,13 +120,14 @@ class MessageTerrainViewSet(viewsets.GenericViewSet):
         Danger et Premiers secours non prises en compte en tête, le dernier statut de chaque
         intervenant sur toutes les missions de la crise, et les derniers messages."""
         from .models import Crisis
-        from .permissions import get_active_environment
 
         if get_effective_role(request) not in INSTITUTIONAL_TYPES:
             raise PermissionDenied("Réservé au poste de commandement.")
         crise = Crisis.objects.filter(pk=request.query_params.get("crise") or None).first()
         if crise is None:
             raise ValidationError({"error": "Crise introuvable."})
+        if not role_crise.est_membre(request, crise):
+            raise PermissionDenied("Votre institution n'intervient pas sur cette crise.")
         qs = self.get_queryset().select_related("dossier", "pris_en_compte_par").filter(
             crise=crise, environment=get_active_environment(request))
         alertes = qs.filter(type__in=mt.PRIORITAIRES, pris_en_compte_le__isnull=True)
@@ -140,9 +152,15 @@ class MessageTerrainViewSet(viewsets.GenericViewSet):
 
         if get_effective_role(request) not in INSTITUTIONAL_TYPES:
             raise PermissionDenied("Réservé au poste de commandement.")
-        message = MessageTerrain.objects.select_related("auteur").filter(pk=pk).first()
+        message = MessageTerrain.objects.select_related("auteur", "crise", "mission").filter(
+            pk=pk, environment=get_active_environment(request)).first()
         if message is None:
             raise ValidationError({"error": "Message introuvable."})
+        # Prendre en compte retire l'alerte de l'écran de la vraie cellule : seulement qui en est.
+        if not ((message.crise_id and role_crise.est_membre(request, message.crise))
+                or (message.mission_id and _voit_la_mission(request, message.mission))
+                or get_effective_role(request) == UserRole.ADMINISTRATOR):
+            raise PermissionDenied("Votre institution n'intervient pas sur cette crise.")
         if message.pris_en_compte_le is None:
             message.pris_en_compte_par = request.user
             message.pris_en_compte_le = timezone.now()

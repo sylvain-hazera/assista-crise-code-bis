@@ -47,6 +47,13 @@ def _utilisateur(create_user, email, type_role="UTIL_SIMPLE", institution=None, 
     return create_user(username=email, email=email, type=type_role, institution=institution, **extra)
 
 
+def _pont(utilisateur):
+    """Le compte de service du pont : `prendre` et `rapporter` lui sont réservés (22/12/2026)."""
+    type(utilisateur).objects.filter(pk=utilisateur.pk).update(compte_service_pont=True)
+    utilisateur.refresh_from_db()
+    return _client(utilisateur)
+
+
 def _client(utilisateur):
     client = APIClient()
     client.force_authenticate(user=utilisateur)
@@ -1130,7 +1137,7 @@ class TestFileAdminMeshCore:
         from core.models import StatutPreuveRadio
 
         _client(agent).post(f"{self.URL_RATTACHEMENTS}{rattachement.id}/verifier/")
-        pont = _client(_utilisateur(create_user, "pont-mc@x.fr"))
+        pont = _pont(_utilisateur(create_user, "pont-mc@x.fr"))
         prises = pont.post(f"{self.URL_TACHES}prendre/", {"compagnon": str(compagnon.id)},
                            format="json")
         assert prises.status_code == 200
@@ -1157,7 +1164,7 @@ class TestFileAdminMeshCore:
         from core.models import StatutPreuveRadio
 
         _client(agent).post(f"{self.URL_RATTACHEMENTS}{rattachement.id}/verifier/")
-        pont = _client(_utilisateur(create_user, "pont-mc-2@x.fr"))
+        pont = _pont(_utilisateur(create_user, "pont-mc-2@x.fr"))
         prises = pont.post(f"{self.URL_TACHES}prendre/", {"compagnon": str(compagnon.id)},
                            format="json")
         tache_id = prises.data[0]["id"]
@@ -1176,7 +1183,7 @@ class TestFileAdminMeshCore:
         tache.tentatives = TENTATIVES_MAX_TACHE_ADMIN
         tache.save(update_fields=["tentatives"])
 
-        pont = _client(_utilisateur(create_user, "pont-mc-3@x.fr"))
+        pont = _pont(_utilisateur(create_user, "pont-mc-3@x.fr"))
         pont.post(f"{self.URL_TACHES}{tache.id}/rapporter/",
                   {"succes": False, "erreur": "mot de passe refuse"}, format="json")
 
@@ -1297,7 +1304,7 @@ class TestVoisinageMeshCore:
             compagnon=compagnon, pubkey_cible=self.CLE,
             type_tache=TypeTacheAdminMeshCore.LIRE_VOISINS, demande_par=agent,
         )
-        _client(agent).post(f"{self.URL_TACHES}{tache.id}/rapporter/",
+        _pont(agent).post(f"{self.URL_TACHES}{tache.id}/rapporter/",
                             {"succes": True, "reponse": reponse}, format="json")
         return tache
 
@@ -1404,6 +1411,6 @@ class TestVoisinageMeshCore:
             compagnon=compagnon, pubkey_cible=self.CLE,
             type_tache=TypeTacheAdminMeshCore.LIRE_VOISINS, demande_par=agent,
         )
-        _client(agent).post(f"{self.URL_TACHES}{tache.id}/rapporter/",
+        _pont(agent).post(f"{self.URL_TACHES}{tache.id}/rapporter/",
                             {"succes": False, "erreur": "pas de reponse"}, format="json")
         assert LiaisonMeshCore.objects.count() == 0

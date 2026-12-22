@@ -5,6 +5,16 @@ from rest_framework import status
 from core.models import Besoin, BesoinMateriel, MaterielCatalogue
 
 
+@pytest.fixture
+def authenticated_client(create_user):
+    """Les référentiels s'écrivent par l'administrateur (22/12/2026)."""
+    from rest_framework.test import APIClient
+    user = create_user(type="ADMIN")
+    client = APIClient()
+    client.force_authenticate(user=user)
+    return client, user
+
+
 @pytest.mark.django_db
 class TestBesoinNature:
 
@@ -70,8 +80,10 @@ class TestBesoinMateriel:
         assert response.status_code == status.HTTP_204_NO_CONTENT
         assert not BesoinMateriel.objects.filter(id=lien.id).exists()
 
-    def test_compte_non_administrateur_ne_modifie_pas(self, authenticated_client):
-        client, _ = authenticated_client
+    def test_compte_non_administrateur_ne_modifie_pas(self, create_user):
+        from rest_framework.test import APIClient
+        client = APIClient()
+        client.force_authenticate(user=create_user(username='simple-bm@test.fr', email='simple-bm@test.fr'))
         besoin = Besoin.objects.create(nom="Besoin materiel interdit test", nature='MATERIEL')
         materiel = MaterielCatalogue.objects.create(nom="Materiel interdit test")
         response = client.post(reverse('besoinmateriel-list'), {

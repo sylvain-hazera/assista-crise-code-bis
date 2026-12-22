@@ -31,7 +31,7 @@ import json
 import os
 import threading
 import time
-from collections import deque
+from collections import Counter, deque
 from dataclasses import dataclass
 
 from cryptography.hazmat.primitives import hashes, serialization
@@ -222,7 +222,13 @@ class Coffre:
         if not isinstance(elements, list) or len(elements) > 100000:
             raise Refus("Demande mal formée.", code="incomplet")
         fiches = sorted({str(e.get("objet_id")) for e in elements if isinstance(e, dict)})
-        nombre = len(fiches)
+        # L'identifiant de fiche et le drapeau « fichier » sont déclarés par le backend, celui-là
+        # même dont on se protège : répéter le même identifiant sortait tout le registre pour une
+        # fiche comptée (22/12/2026). L'usage, lui, est authentifié dans l'enveloppe, et une fiche
+        # n'a qu'une enveloppe par usage : autant d'enveloppes du même usage, autant de fiches.
+        usages = Counter(str(e.get("usage")) for e in elements if isinstance(e, dict))
+        nombre = max(len(fiches), max(usages.values(), default=0))
+        fichier = fichier or any(u.endswith(".fichier") for u in usages)
         ligne = {"instant": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "utilisateur": utilisateur,
                  "motif": motif, "objet_type": objet_type, "fiches": nombre, "fichier": fichier,
                  "objets": fiches[:200]}

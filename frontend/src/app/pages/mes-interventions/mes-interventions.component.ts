@@ -1,4 +1,5 @@
 import { Component, OnDestroy, OnInit, ViewChild, ElementRef } from '@angular/core';
+import { html } from '../../shared/utils/html';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
@@ -300,7 +301,7 @@ export class MesInterventionsComponent implements OnInit, OnDestroy {
         const coordinates = (f.geometry as GeoJSON.Point).coordinates.slice() as [number, number];
         new maplibregl.Popup()
           .setLngLat(coordinates)
-          .setHTML(`<strong>${f.properties?.['titre']}</strong><br>${f.properties?.['numero']}`)
+          .setHTML(html`<strong>${f.properties?.['titre']}</strong><br>${f.properties?.['numero']}`.toString())
           .addTo(map);
       });
       map.on('mouseenter', 'dossiers-equipe-layer', () => { map.getCanvas().style.cursor = 'pointer'; });

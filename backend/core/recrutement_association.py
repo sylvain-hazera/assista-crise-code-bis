@@ -202,6 +202,9 @@ def accepter(candidature, par, request=None):
 
     _avancer(candidature, CandidatureAssociation.Etape.ACCEPTE, par, request)
     utilisateur = candidature.utilisateur
+    from .views import lever_le_refus
+    if lever_le_refus(utilisateur):   # refusé d'abord, accepté ensuite : il garde son mot de passe
+        utilisateur.save(update_fields=["password"])
     institution = candidature.institution
 
     champs_compte = []

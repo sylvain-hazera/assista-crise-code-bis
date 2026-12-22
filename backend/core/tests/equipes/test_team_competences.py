@@ -60,7 +60,8 @@ class TestTeamCompetences:
 class TestAffectationCompetencePermissions:
 
     def test_institutional_actor_can_create(self, institutional_client, crisis, competence, team):
-        client, _ = institutional_client
+        client, user = institutional_client
+        _rattacher(team, user)   # son équipe (22/12/2026)
 
         response = client.post(
             reverse('affectationcompetence-list'),
@@ -85,7 +86,8 @@ class TestAffectationCompetencePermissions:
         assert response.status_code == status.HTTP_403_FORBIDDEN
 
     def test_update_logs_modification(self, institutional_client, crisis, competence, team):
-        client, _ = institutional_client
+        client, user = institutional_client
+        _rattacher(team, user)   # son équipe (22/12/2026)
         affectation = AffectationCompetence.objects.create(crise=crisis, competence=competence, equipe=team, active=True)
 
         response = client.patch(

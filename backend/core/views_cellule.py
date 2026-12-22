@@ -9,6 +9,7 @@ Même règle que la main courante (JournalCollectiviteViewSet) : chaque institut
 cellule, et ne l'ouvre que sur une crise où elle est impliquée et validée. Tout ce qui est
 saisi est chiffré ; chaque geste est inscrit à la main courante de la plateforme.
 """
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -44,6 +45,10 @@ def institution_de_la_cellule(request, crise):
     validée (un administrateur : la sienne, sans condition d'implication)."""
     if get_effective_role(request) not in INSTITUTIONAL_TYPES:
         raise PermissionDenied("Réservé aux cellules de crise des institutions.")
+    # Ici et pas seulement dans `_crise` : les objets (actions, relèves, mesures…) sont retrouvés
+    # par leur identifiant, et leur crise peut être de l'autre zone.
+    if crise.environment != get_active_environment(request):
+        raise PermissionDenied("Cette crise n'est pas dans la zone où vous travaillez.")
     institution = getattr(request.user, "institution", None)
     if institution is None:
         raise PermissionDenied("Aucune institution associée à votre compte.")
@@ -59,7 +64,12 @@ def institution_de_la_cellule(request, crise):
 
 
 def _crise(request, ident):
-    crise = Crisis.objects.filter(pk=ident or None).first()
+    # Dans la zone active : la cellule d'une vraie crise ne se tient pas depuis la démonstration
+    # (un point de situation y partait réellement à la préfecture, 22/12/2026).
+    try:
+        crise = Crisis.objects.filter(pk=ident or None, environment=get_active_environment(request)).first()
+    except (DjangoValidationError, ValueError):
+        crise = None
     if crise is None:
         raise ValidationError({"error": "Crise introuvable."})
     return crise

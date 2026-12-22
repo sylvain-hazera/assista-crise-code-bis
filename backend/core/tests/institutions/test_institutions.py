@@ -96,11 +96,14 @@ class TestInstitutionCRUD:
         institution = Institution.objects.create(nom="Institution commune", type=institution_type)
         ContactInstitution.objects.create(institution=institution, utilisateur=user, actif=True)
 
-        response = client.patch(
-            reverse('institution-detail', args=[institution.id]),
-            {"commune_code": "38185", "commune_nom": "Grenoble", "commune_code_postal": "38000"},
-            format='json',
-        )
+        # La commune fixe le territoire : l'administrateur seul (22/12/2026).
+        corps = {"commune_code": "38185", "commune_nom": "Grenoble", "commune_code_postal": "38000"}
+        url = reverse('institution-detail', args=[institution.id])
+        assert client.patch(url, corps, format='json').status_code == status.HTTP_400_BAD_REQUEST
+        type(user).objects.filter(pk=user.pk).update(type="ADMIN")
+        user.refresh_from_db()
+        client.force_authenticate(user=user)
+        response = client.patch(url, corps, format='json')
 
         assert response.status_code == status.HTTP_200_OK
         institution.refresh_from_db()

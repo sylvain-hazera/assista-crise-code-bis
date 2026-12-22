@@ -1,9 +1,10 @@
-import { Component, OnInit } from '@angular/core';
+import { Component, OnInit, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 
 import { BesoinService } from '../../services/besoin.service';
 import { Besoin, BesoinNature } from '../../shared/models/besoin.model';
+import { AuthService } from '../../auth/services/auth.service';
 import { TagSearchInputComponent } from '../../shared/components/common/tag-search-input/tag-search-input.component';
 
 @Component({
@@ -13,6 +14,9 @@ import { TagSearchInputComponent } from '../../shared/components/common/tag-sear
   templateUrl: './besoins.component.html'
 })
 export class BesoinsComponent implements OnInit {
+
+  /** Référentiel commun à toute la plateforme : seul l'administrateur le modifie (22/12/2026). */
+  readonly peutModifier = inject(AuthService).isAdminPlateforme();
 
   besoins: Besoin[] = [];
 

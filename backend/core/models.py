@@ -108,7 +108,10 @@ class Environment(models.TextChoices):
 class EnvironmentScopedModel(models.Model):
     """Base commune à toutes les données "de contenu" isolées entre PROD et DEMO — voir
     Environment. `EnvironmentScopedViewSetMixin` (views.py) filtre automatiquement dessus."""
-    environment = models.CharField(max_length=4, choices=Environment.choices, default=Environment.PROD)
+    # `editable=False` : l'API le rend en lecture seule partout (22/12/2026). Il se modifiait par
+    # PATCH, et une crise d'exercice pouvait passer en production.
+    environment = models.CharField(max_length=4, choices=Environment.choices, default=Environment.PROD,
+                                   editable=False)
 
     class Meta:
         abstract = True

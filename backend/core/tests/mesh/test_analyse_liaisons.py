@@ -227,6 +227,9 @@ def institutionnel(create_user, db):
     institution = Institution.objects.create(nom="Mairie Liaisons", type=itype)
     user = create_user(username="secours-liaisons@x.fr", email="secours-liaisons@x.fr",
                        type="SECOURS", institution=institution)
+    # Le compte de service du pont, marqué comme en production (22/12/2026).
+    type(user).objects.filter(pk=user.pk).update(compte_service_pont=True)
+    user.refresh_from_db()
     client = APIClient()
     client.force_authenticate(user=user)
     return client

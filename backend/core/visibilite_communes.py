@@ -26,9 +26,10 @@ def est_collectivite(institution) -> bool:
     return (getattr(getattr(institution, "type", None), "code", "") or "").upper() in TYPES_COLLECTIVITE_TERRITORIALE
 
 
-def _crises_de(institution, zone_propre):
+def _crises_de(institution, zone_propre, environment):
     """Crises en cours auxquelles la collectivité prend part : acteur validé, ou crise qui
-    touche sa commune."""
+    touche sa commune. Dans la zone demandée seulement : une crise d'exercice n'ouvre rien en
+    production (22/12/2026)."""
     from .models import Crisis, ImplicationInstitution, StatutImplication, TypeImplication
 
     filtre = Q(pk__in=ImplicationInstitution.objects.filter(
@@ -37,13 +38,13 @@ def _crises_de(institution, zone_propre):
     ).values("crise_id"))
     if zone_propre and zone_propre[0] == "commune" and zone_propre[1]:
         filtre |= Q(zone_communes__contains=[zone_propre[1]])
-    return Crisis.objects.filter(filtre, end_date__isnull=True)
+    return Crisis.objects.filter(filtre, end_date__isnull=True, environment=environment)
 
 
-def communes_ouvertes_a(institution, zone_propre) -> set:
+def communes_ouvertes_a(institution, zone_propre, environment) -> set:
     """Communes dont le détail a été ouvert, sur les crises en cours de cette collectivité."""
     ouvertes = set()
-    for zone, ouvert in _crises_de(institution, zone_propre).values_list("zone_communes", "communes_detail_ouvert"):
+    for zone, ouvert in _crises_de(institution, zone_propre, environment).values_list("zone_communes", "communes_detail_ouvert"):
         ouvertes.update(c for c in (ouvert or []) if c and c in set(zone or []))
     return ouvertes
 

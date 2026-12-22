@@ -49,7 +49,11 @@ def institution(db):
 
 
 @pytest.fixture
-def local_authority_client(create_user, institution):
+def local_authority_client(create_user, institution, crisis):
+    # Elle intervient sur la crise de l'offre : sinon le fil n'est pas le sien (22/12/2026).
+    from core.tests.outils_droits import impliquer, type_public
+    type_public(institution.type.code)
+    impliquer(institution, crisis)
     user = create_user(username="autorite-messages@test.fr", email="autorite-messages@test.fr", type="AUT_LOCALE")
     ContactInstitution.objects.create(institution=institution, utilisateur=user, actif=True)
     client = APIClient()

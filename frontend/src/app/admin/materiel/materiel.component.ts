@@ -1,9 +1,10 @@
-import { Component, OnInit } from '@angular/core';
+import { Component, OnInit, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 
 import { MaterielCatalogueService } from '../../services/materiel-catalogue.service';
 import { MaterielCatalogue } from '../../shared/models/materiel-catalogue.model';
+import { AuthService } from '../../auth/services/auth.service';
 import { TagSearchInputComponent } from '../../shared/components/common/tag-search-input/tag-search-input.component';
 
 /** Administration du catalogue matériel du formulaire public "Proposer mon aide" — même
@@ -18,6 +19,9 @@ import { TagSearchInputComponent } from '../../shared/components/common/tag-sear
   templateUrl: './materiel.component.html'
 })
 export class MaterielComponent implements OnInit {
+
+  /** Référentiel commun à toute la plateforme : seul l'administrateur le modifie (22/12/2026). */
+  readonly peutModifier = inject(AuthService).isAdminPlateforme();
 
   materiels: MaterielCatalogue[] = [];
 

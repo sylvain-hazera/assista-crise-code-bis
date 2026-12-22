@@ -1330,7 +1330,10 @@ class TestCommandeMeshCore:
         assert response.status_code == status.HTTP_403_FORBIDDEN
 
     def test_a_executer_returns_only_pending_for_compagnon(self, mairie_client, compagnon, institution_a):
-        client, _ = mairie_client
+        client, user = mairie_client
+        type(user).objects.filter(pk=user.pk).update(compte_service_pont=True)   # le pont seul (22/12/2026)
+        user.refresh_from_db()
+        client.force_authenticate(user=user)
         autre_compagnon = CompagnonMeshCore.objects.create(nom='Autre companion advert', connexion_type='TCP', institution=institution_a)
         cmd_attente = CommandeMeshCore.objects.create(compagnon=compagnon, type_commande='ADVERT')
         CommandeMeshCore.objects.create(compagnon=compagnon, type_commande='ADVERT', statut='EXECUTEE')
@@ -1344,7 +1347,8 @@ class TestCommandeMeshCore:
     def test_bridge_can_mark_commande_executed(self, compagnon):
         commande = CommandeMeshCore.objects.create(compagnon=compagnon, type_commande='ADVERT')
         from core.models import User
-        pont = User.objects.create_user(username='pont-test@test.fr', email='pont-test@test.fr', type='UTIL_SIMPLE')
+        pont = User.objects.create_user(username='pont-test@test.fr', email='pont-test@test.fr', type='UTIL_SIMPLE',
+                                        compte_service_pont=True)
         client = APIClient()
         client.force_authenticate(user=pont)
 

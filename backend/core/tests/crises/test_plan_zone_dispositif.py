@@ -123,6 +123,14 @@ class TestPlanViewSet:
         assert 'Plan B' not in noms_a
 
 
+def _chez(crise, institution):
+    """La collectivité n'active son plan que sur une crise où elle intervient (22/12/2026)."""
+    from core.tests.outils_droits import impliquer, type_public
+    type_public(institution.type.code)
+    impliquer(institution, crise)
+    return crise
+
+
 @pytest.mark.django_db
 class TestPlanActiver:
 
@@ -133,7 +141,7 @@ class TestPlanActiver:
         plan.equipes.add(team)
         plan.points.add(point)
 
-        crise = Crisis.objects.create(name='Crise cible', location=Point(5.7, 45.2, srid=4326))
+        crise = _chez(Crisis.objects.create(name='Crise cible', location=Point(5.7, 45.2, srid=4326)), institution_a)
 
         response = client_a.post(
             reverse('plan-activer', args=[plan.id]),
@@ -157,7 +165,7 @@ class TestPlanActiver:
         plan = Plan.objects.create(institution=institution_a, nom='Plan thèmes')
         plan.equipes.add(team)
 
-        crise = Crisis.objects.create(name='Crise thèmes', location=Point(5.7, 45.2, srid=4326))
+        crise = _chez(Crisis.objects.create(name='Crise thèmes', location=Point(5.7, 45.2, srid=4326)), institution_a)
 
         response = client_a.post(
             reverse('plan-activer', args=[plan.id]),
@@ -180,7 +188,7 @@ class TestPlanActiver:
         plan = Plan.objects.create(institution=institution_a, nom='Plan sans override')
         plan.equipes.add(team)
 
-        crise = Crisis.objects.create(name='Crise sans override', location=Point(5.7, 45.2, srid=4326))
+        crise = _chez(Crisis.objects.create(name='Crise sans override', location=Point(5.7, 45.2, srid=4326)), institution_a)
 
         response = client_a.post(
             reverse('plan-activer', args=[plan.id]),
@@ -195,7 +203,7 @@ class TestPlanActiver:
     def test_ignores_team_not_in_plan(self, client_a, institution_a):
         plan = Plan.objects.create(institution=institution_a, nom='Plan restreint')
         equipe_hors_plan = Team.objects.create(name='Equipe hors plan', institution=institution_a)
-        crise = Crisis.objects.create(name='Crise spoof', location=Point(5.7, 45.2, srid=4326))
+        crise = _chez(Crisis.objects.create(name='Crise spoof', location=Point(5.7, 45.2, srid=4326)), institution_a)
 
         response = client_a.post(
             reverse('plan-activer', args=[plan.id]),
@@ -212,7 +220,7 @@ class TestPlanActiver:
         team = Team.objects.create(name='Equipe Idempotente', institution=institution_a)
         plan = Plan.objects.create(institution=institution_a, nom='Plan idempotent')
         plan.equipes.add(team)
-        crise = Crisis.objects.create(name='Crise idempotente', location=Point(5.7, 45.2, srid=4326))
+        crise = _chez(Crisis.objects.create(name='Crise idempotente', location=Point(5.7, 45.2, srid=4326)), institution_a)
 
         payload = {'crise_id': str(crise.id), 'equipes': [{'team_id': str(team.id)}]}
         first = client_a.post(reverse('plan-activer', args=[plan.id]), payload, format='json')
@@ -251,7 +259,7 @@ class TestPlanActiver:
         # action, y compris activer : un plan d'une autre institution n'existe simplement pas
         # pour cet appelant, jamais un 403 qui confirmerait son existence.
         plan = Plan.objects.create(institution=institution_a, nom='Plan protégé')
-        crise = Crisis.objects.create(name='Crise protégée', location=Point(5.7, 45.2, srid=4326))
+        crise = _chez(Crisis.objects.create(name='Crise protégée', location=Point(5.7, 45.2, srid=4326)), institution_a)
 
         response = client_b.post(
             reverse('plan-activer', args=[plan.id]),
@@ -273,7 +281,7 @@ class TestPlanActiverNotifications:
         team = Team.objects.create(name='Equipe Notif', institution=institution_a, leader=leader, regulateur=regulateur)
         plan = Plan.objects.create(institution=institution_a, nom='Plan notif équipe')
         plan.equipes.add(team)
-        crise = Crisis.objects.create(name='Crise notif équipe', location=Point(5.7, 45.2, srid=4326))
+        crise = _chez(Crisis.objects.create(name='Crise notif équipe', location=Point(5.7, 45.2, srid=4326)), institution_a)
 
         response = client_a.post(
             reverse('plan-activer', args=[plan.id]),
@@ -293,7 +301,7 @@ class TestPlanActiverNotifications:
         point.responsables.add(autre_responsable)
         plan = Plan.objects.create(institution=institution_a, nom='Plan notif point')
         plan.points.add(point)
-        crise = Crisis.objects.create(name='Crise notif point', location=Point(5.7, 45.2, srid=4326))
+        crise = _chez(Crisis.objects.create(name='Crise notif point', location=Point(5.7, 45.2, srid=4326)), institution_a)
 
         response = client_a.post(
             reverse('plan-activer', args=[plan.id]),
@@ -312,7 +320,7 @@ class TestPlanActiverNotifications:
         team_hors_plan = Team.objects.create(name='Equipe non activée', institution=institution_a, leader=leader)
         plan = Plan.objects.create(institution=institution_a, nom='Plan partiel')
         plan.equipes.add(team_dans_plan, team_hors_plan)
-        crise = Crisis.objects.create(name='Crise partielle', location=Point(5.7, 45.2, srid=4326))
+        crise = _chez(Crisis.objects.create(name='Crise partielle', location=Point(5.7, 45.2, srid=4326)), institution_a)
 
         response = client_a.post(
             reverse('plan-activer', args=[plan.id]),
@@ -332,7 +340,7 @@ class TestClotureNonRegression:
 
     def test_cloturer_does_not_detach_points_or_teams(self, create_user, institution_a, point_type):
         responsable = create_user(username='resp-cloture@test.fr', email='resp-cloture@test.fr', type='AUT_LOCALE')
-        crise = Crisis.objects.create(name='Crise à clôturer', location=Point(5.7, 45.2, srid=4326))
+        crise = _chez(Crisis.objects.create(name='Crise à clôturer', location=Point(5.7, 45.2, srid=4326)), institution_a)
         from core.models import ImplicationInstitution, TypeImplication
         ImplicationInstitution.objects.create(
             crise=crise, institution=institution_a, responsable=responsable,
@@ -411,7 +419,7 @@ class TestPlanActiverInstancieMissions:
             plan=plan, equipe=team, titre='Patrouille le long des berges',
             description='Surveiller la montée des eaux', referent=referent,
         )
-        crise = Crisis.objects.create(name='Crise crue', location=Point(5.7, 45.2, srid=4326))
+        crise = _chez(Crisis.objects.create(name='Crise crue', location=Point(5.7, 45.2, srid=4326)), institution_a)
 
         response = client_a.post(
             reverse('plan-activer', args=[plan.id]),
@@ -444,7 +452,7 @@ class TestPlanActiverInstancieMissions:
         team = Team.objects.create(name='Equipe sans modele', institution=institution_a)
         plan = Plan.objects.create(institution=institution_a, nom='Plan sans modele')
         plan.equipes.add(team)
-        crise = Crisis.objects.create(name='Crise sans modele', location=Point(5.7, 45.2, srid=4326))
+        crise = _chez(Crisis.objects.create(name='Crise sans modele', location=Point(5.7, 45.2, srid=4326)), institution_a)
 
         response = client_a.post(
             reverse('plan-activer', args=[plan.id]),
@@ -460,7 +468,7 @@ class TestPlanActiverInstancieMissions:
         plan = Plan.objects.create(institution=institution_a, nom='Plan idempotent modele')
         plan.equipes.add(team)
         PlanMissionModele.objects.create(plan=plan, equipe=team, titre='Mission répétée')
-        crise = Crisis.objects.create(name='Crise idempotente modele', location=Point(5.7, 45.2, srid=4326))
+        crise = _chez(Crisis.objects.create(name='Crise idempotente modele', location=Point(5.7, 45.2, srid=4326)), institution_a)
         payload = {'crise_id': str(crise.id), 'equipes': [{'team_id': str(team.id)}]}
 
         first = client_a.post(reverse('plan-activer', args=[plan.id]), payload, format='json')

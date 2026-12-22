@@ -260,6 +260,8 @@ def _calculer_communes_accordees(request) -> list:
         return []
 
     zones = set()
+    from .permissions import get_active_environment
+    environment = get_active_environment(request)
     from .visibilite_communes import communes_ouvertes_a, est_collectivite
     collectivite = est_collectivite(institution)
 
@@ -273,6 +275,9 @@ def _calculer_communes_accordees(request) -> list:
             statut=StatutImplication.VALIDEE,
             actif=True,
             crise__end_date__isnull=True,
+            # La même institution existe dans les deux zones : sans ce filtre, une association
+            # acceptée pendant un exercice en DEMO voyait la vraie commune en PROD (22/12/2026).
+            crise__environment=environment,
         )
         .values_list("communes", "crise__zone_communes", "crise__zone_departements", "renfort")
     )
@@ -295,7 +300,7 @@ def _calculer_communes_accordees(request) -> list:
 
     # 1 bis. Les communes dont le maire a ouvert le détail aux collectivités de la crise.
     if collectivite:
-        zones.update(("commune", c) for c in communes_ouvertes_a(institution, viewer_zone_code(request)))
+        zones.update(("commune", c) for c in communes_ouvertes_a(institution, viewer_zone_code(request), environment))
 
     # 2. Les conventions actives, indépendantes de toute crise.
     zones.update(_zones_par_convention(institution))

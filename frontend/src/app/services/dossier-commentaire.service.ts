@@ -17,8 +17,8 @@ export class DossierCommentaireService {
     private http: HttpClient
   ) {}
 
-  getAll(): Observable<DossierCommentaire[]> {
-    return this.http.get<DossierCommentaire[]>(this.apiUrl);
+  getAll(dossier: string): Observable<DossierCommentaire[]> {
+    return this.http.get<DossierCommentaire[]>(this.apiUrl, { params: { dossier } });
   }
 
   create(payload: { dossier: string; commentaire: string }): Observable<DossierCommentaire> {

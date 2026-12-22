@@ -118,7 +118,8 @@ class TestRegistrePresenceSortie:
 
         response = client.post(reverse('registrepresence-sortie', args=[entree.id]))
 
-        assert response.status_code == status.HTTP_403_FORBIDDEN
+        # 404 depuis le 22/12/2026 : le registre d'un centre étranger n'est même plus visible.
+        assert response.status_code == status.HTTP_404_NOT_FOUND
 
 
 @pytest.mark.django_db

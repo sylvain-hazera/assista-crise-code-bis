@@ -11,6 +11,7 @@ Voir core/delegation_gestion.py pour les règles (qui agit, contexte délégué,
 """
 import io
 import json
+import re
 import uuid
 import zipfile
 
@@ -38,7 +39,8 @@ from .models import (
     Commune, ContactInstitution, Crisis, DelegationGestion, Institution, InstitutionType, User,
     UserRole,
 )
-from .permissions import get_active_environment, get_effective_role
+from .institution_attachment import est_type_associatif
+from .permissions import INSTITUTIONAL_TYPES, get_active_environment, get_effective_role
 
 CODES_COLLECTIVITE = {"mairie", "epci", "cg"}
 CODE_AASC = "aasc"
@@ -913,10 +915,25 @@ def _valeur(v):
     return str(v)
 
 
+#: Ce qui ouvre un accès ne sort jamais dans l'export (22/12/2026) : l'archive contenait les
+#: empreintes de mots de passe, les identifiants SMTP, les clés des canaux radio et les jetons
+#: d'invitation. Par motif, pour qu'un champ ajouté demain soit écarté sans qu'on y pense.
+CHAMP_SECRET = re.compile(
+    r"token|jeton|password|mot_de_passe|empreinte|_hash$|cle_api|^cle_hex$|cle_partagee|psk|private_key"
+    r"|secret_recuperation|totp")
+#: Secrets dont le nom ne dit rien : {modèle: champs}.
+CHAMPS_SECRETS = {"CarteCarburant": {"code"}, "ConnecteurSMTP": {"identifiant"}}
+
+
+def champ_exportable(champ) -> bool:
+    return not (champ.name == "environment" or champ.name.endswith("_bidx") or CHAMP_SECRET.search(champ.name)
+                or champ.name in CHAMPS_SECRETS.get(champ.model.__name__, ()))
+
+
 def _ligne(objet):
     ligne = {}
     for champ in objet._meta.concrete_fields:
-        if champ.name in ("environment",) or champ.name.endswith("_bidx") or "token" in champ.name:
+        if not champ_exportable(champ):
             continue
         ligne[champ.name] = _valeur(getattr(objet, champ.attname if champ.is_relation else champ.name))
     return ligne
@@ -942,8 +959,9 @@ def modeles_de_la_collectivite():
 class ExportDonneesInstitutionView(APIView):
     """GET : archive ZIP (un JSON par type d'objet) de tout ce qui appartient à la collectivité.
 
-    Ouvert à ses membres — même en mode export seul, c'est précisément ce qui leur reste — et à
-    ceux qui agissent pour elle par délégation. Journalisé."""
+    Ouvert à ses agents — même en mode export seul, c'est précisément ce qui leur reste —, au
+    bureau pour une association, et à ceux qui agissent pour elle par délégation. Pas à un simple
+    bénévole membre (22/12/2026) : l'archive contient les coordonnées de tous. Journalisé."""
 
     permission_classes = [permissions.IsAuthenticated]
 
@@ -953,8 +971,14 @@ class ExportDonneesInstitutionView(APIView):
         institution = Institution.objects.filter(pk=pk).first()
         if institution is None:
             return Response({"error": "Institution inconnue."}, status=status.HTTP_404_NOT_FOUND)
-        if not (_membre(request.user, institution) or est_delegue(request.user, institution)):
-            raise PermissionDenied("Seuls les membres de la collectivité exportent ses données.")
+        # Le type RÉEL du compte, pas le rôle effectif : en « export seul », celui-ci est ramené à
+        # utilisateur simple alors que l'export est justement ce qui reste.
+        if est_type_associatif(getattr(institution.type, "code", None)):
+            autorise = _membre(request.user, institution, bureau=True)
+        else:
+            autorise = request.user.type in INSTITUTIONAL_TYPES and _membre(request.user, institution)
+        if not (autorise or est_delegue(request.user, institution)):
+            raise PermissionDenied("Seuls les responsables de la structure exportent ses données.")
         tampon = io.BytesIO()
         compte = {}
         with zipfile.ZipFile(tampon, "w", zipfile.ZIP_DEFLATED) as archive:

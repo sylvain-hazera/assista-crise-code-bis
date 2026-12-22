@@ -71,6 +71,78 @@ class PieceRefusee(Exception):
         self.code = code
 
 
+def situation(objet) -> dict:
+    """À qui et où est cet objet : crise, commune, institution, zone PROD/DEMO."""
+    commune = getattr(objet, "commune_code", None)
+    institution = getattr(objet, "institution_id", None)
+    if type(objet).__name__ == "Dossier":
+        origine = objet.demande or objet.information
+        commune = getattr(origine, "commune_code", None)
+        institution = objet.equipe.institution_id if objet.equipe_id else None
+    elif type(objet).__name__ == "Mission":
+        institution = [institution, *objet.equipes.values_list("institution_id", flat=True)]
+    return {"crise": getattr(objet, "crise_id", None), "commune": commune, "institution": institution,
+            "environment": getattr(objet, "environment", None)}
+
+
+def dans_le_perimetre(satellite, crise=None, commune=None, institution=None) -> bool:
+    """Un satellite n'écrit que chez son institution : une crise ou une commune de son secteur, une
+    crise où elle intervient, ou ce qui lui appartient. Rien d'indiqué : rien à refuser. Les crises
+    sont mémorisées sur le satellite, un lot en vise peu."""
+    from .models import Commune, Crisis, ImplicationInstitution
+    from .zone_scoping import _zones_par_convention
+
+    if not (crise or commune or institution):
+        return True
+    if isinstance(institution, list):
+        institution = next((i for i in institution if str(i) == str(satellite.institution_id)), next(filter(None, institution), None))
+        if not (crise or commune or institution):
+            return True
+    if institution and str(institution) == str(satellite.institution_id):
+        return True
+    sienne = satellite.institution
+    niveau = sienne.secteur_niveau_effectif or "commune"
+    champ = {"commune": "commune_code", "epci": "epci_code", "departement": "departement_code",
+             "region": "region_code"}.get(niveau)
+    code = getattr(sienne, champ, None) if champ else None
+
+    def commune_a_nous(codes):
+        codes = [c for c in codes if c]
+        if niveau == "national":
+            return True
+        if not codes:
+            return False
+        # Ce qu'une convention lui a confié descend chez lui : il peut donc le remonter.
+        conventions = satellite.__dict__.setdefault("_conventions", _zones_par_convention(sienne))
+        if any(("commune", c) in conventions for c in codes) or (
+                departements := [c for n, c in conventions if n == "departement"]) and Commune.objects.filter(
+                    code__in=codes, departement_code__in=departements).exists():
+            return True
+        if not code:
+            return False
+        return code in codes if niveau == "commune" else Commune.objects.filter(
+            code__in=codes, **{champ: code}).exists()
+
+    if commune and commune_a_nous([commune]):
+        return True
+    if not crise:
+        return False
+    memo = satellite.__dict__.setdefault("_crises_du_perimetre", {})
+    if str(crise) not in memo:
+        from .role_crise import _crise_chez, commune_du_point_de
+        objet = Crisis.objects.filter(pk=crise).first()
+        # Crise inconnue ici : la clé étrangère refusera d'elle-même. Crise que rien ne situe : on
+        # ne bloque pas la remontée du satellite, qui la retenterait sans fin.
+        muette = objet is not None and not (objet.zone_communes or objet.zone_departements) \
+            and commune_du_point_de(objet)[0] is None
+        # En exercice, un SDIS travaille sur tout le pays (zone_scoping._sdis_en_demo).
+        sdis_en_demo = objet is not None and objet.environment == "DEMO" \
+            and (sienne.type.code or "").upper() == "SDIS"
+        memo[str(crise)] = objet is None or muette or sdis_en_demo or commune_a_nous(objet.zone_communes or []) or _crise_chez(objet, sienne) \
+            or ImplicationInstitution.objects.filter(crise=objet, institution=sienne, actif=True).exists()
+    return memo[str(crise)]
+
+
 def recevoir(satellite, donnees, fichier):
     """Enregistre une photo envoyée par un satellite. Rend (document, créé). Lève PieceRefusee."""
     import uuid
@@ -98,15 +170,23 @@ def recevoir(satellite, donnees, fichier):
     environnement = satellite.environment
     habitation = dossier = None
     if donnees.get("habitation"):
-        habitation = Habitation.objects.filter(pk=donnees["habitation"], environment=environnement).first()
+        habitation = Habitation.objects.filter(pk=donnees["habitation"]).first()
         if habitation is None:
             raise PieceRefusee("bien inconnu du central (pas encore synchronisé)", code=404)
     if donnees.get("dossier"):
-        dossier = Dossier.objects.filter(pk=donnees["dossier"], environment=environnement).first()
+        dossier = Dossier.objects.filter(pk=donnees["dossier"]).first()
         if dossier is None:
             raise PieceRefusee("dossier inconnu du central (pas encore synchronisé)", code=404)
     if habitation is None and dossier is None:
         raise PieceRefusee("une pièce se rattache à un bien ou à un dossier")
+    # La zone du bien ou du dossier (22/12/2026) : une photo d'exercice, cherchée en production,
+    # était refusée sans fin et bloquait les suivantes.
+    for objet in (habitation, dossier):
+        if objet is not None:
+            lieu = situation(objet)
+            environnement = lieu.pop("environment") or environnement
+            if not dans_le_perimetre(satellite, **lieu):
+                raise PieceRefusee("ce bien ou ce dossier n'est pas dans le périmètre du satellite", code=403)
 
     def _json(texte):
         try:

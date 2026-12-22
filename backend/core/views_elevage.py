@@ -27,7 +27,7 @@ from . import elevage
 from .audit import audit_log
 from .models import (
     AccueilAnimaux, AutonomieEvacuation, Crisis, EtatElectricite, LivraisonAnimaux, NatureLivraison, Offer,
-    StatutLivraison, DeclarantLot, EspeceElevage, LotAnimaux,
+    UserRole, StatutLivraison, DeclarantLot, EspeceElevage, LotAnimaux,
     LotOrdreAnimaux, NiveauOrdreAnimaux, OrdreEvacuationAnimaux, ReponseOrdreAnimaux,
     SignalementAnimaux, StatutSignalementAnimaux, StatutTransfert, TransfertAnimaux,
     TypeAccueilAnimaux, TypeSignalementAnimaux, Zone,
@@ -910,7 +910,15 @@ class OrdreAnimauxViewSet(viewsets.ReadOnlyModelViewSet):
     def get_queryset(self):
         if not est_institutionnel(self.request):
             return OrdreEvacuationAnimaux.objects.none()
-        qs = OrdreEvacuationAnimaux.objects.filter(environment=get_active_environment(self.request))
+        from . import role_crise
+        env = get_active_environment(self.request)
+        qs = OrdreEvacuationAnimaux.objects.filter(environment=env)
+        # Noms, téléphones et lieux-dits des éleveurs : ceux de ma zone, ou que ma structure a
+        # émis (22/12/2026 : toute institution lisait ceux de tout le pays).
+        if get_effective_role(self.request) != UserRole.ADMINISTRATOR:
+            lots = filter_queryset_to_viewer_zone(self.request, LotAnimaux.objects.filter(environment=env))
+            qs = qs.filter(Q(lignes__lot__in=lots.values("pk"))
+                           | Q(institution_id__in=role_crise.institutions_de(self.request))).distinct()
         if self.request.query_params.get("crise"):
             qs = qs.filter(crise_id=self.request.query_params["crise"])
         return qs
@@ -922,15 +930,24 @@ class OrdreAnimauxViewSet(viewsets.ReadOnlyModelViewSet):
         crise = Crisis.objects.filter(id=request.data.get("crise"), environment=env, end_date__isnull=True).first()
         if crise is None:
             raise ValidationError({"crise": "Choisissez une crise en cours."})
+        from . import role_crise
+        if not role_crise.est_gestionnaire(request, crise):
+            raise PermissionDenied("Un ordre d'évacuation est émis par la collectivité qui pilote la crise.")
         niveau = request.data.get("niveau")
         if niveau not in NiveauOrdreAnimaux.values:
             raise ValidationError({"niveau": "Niveau inconnu."})
         zone = Zone.objects.filter(id=request.data.get("zone")).first() if request.data.get("zone") else None
         perimetre = _polygone(request.data.get("perimetre"))
         lots = request.data.get("lots") or None
-        if lots:
-            visibles = filter_queryset_to_viewer_zone(request, LotAnimaux.objects.filter(id__in=lots, environment=env))
-            lots = [str(i) for i in visibles.values_list("id", flat=True)]
+        # Les lots visés, toujours ramenés à ma zone. Une liste choisie mais entièrement hors zone
+        # devenait vide, donc « pas de choix », et l'ordre partait à TOUS les lots (22/12/2026).
+        vises = elevage.lots_vises(env, zone=zone, perimetre=perimetre, lots=lots,
+                                   communes=[c for c in (crise.zone_communes or []) if c])
+        visibles = filter_queryset_to_viewer_zone(
+            request, LotAnimaux.objects.filter(id__in=[l.id for l in vises], environment=env))
+        lots = [str(i) for i in visibles.values_list("id", flat=True)]
+        if request.data.get("lots") and not lots:
+            raise ValidationError({"lots": "Aucun des lots choisis n'est dans votre zone."})
         ordre = elevage.emettre_ordre(crise, niveau, auteur=request.user, institution=_institution(request),
                                       zone=zone, perimetre=perimetre, lots=lots, message=request.data.get("message", ""))
         audit_log(request, "CREATION", "OrdreEvacuationAnimaux", objet_id=ordre.id, crise=crise,

@@ -1,9 +1,10 @@
-import { Component, OnInit } from '@angular/core';
+import { Component, OnInit, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 
 import { CompetenceService } from '../../services/competence.service';
 import { Competence } from '../../shared/models/competence.model';
+import { AuthService } from '../../auth/services/auth.service';
 import { TagSearchInputComponent } from '../../shared/components/common/tag-search-input/tag-search-input.component';
 
 @Component({
@@ -13,6 +14,9 @@ import { TagSearchInputComponent } from '../../shared/components/common/tag-sear
   templateUrl: './competences.component.html'
 })
 export class CompetencesComponent implements OnInit {
+
+  /** Référentiel commun à toute la plateforme : seul l'administrateur le modifie (22/12/2026). */
+  readonly peutModifier = inject(AuthService).isAdminPlateforme();
 
   competences: Competence[] = [];
 

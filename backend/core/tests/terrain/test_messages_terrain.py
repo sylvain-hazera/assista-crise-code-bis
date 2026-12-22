@@ -172,6 +172,9 @@ def test_le_pilotage_voit_le_terrain_et_prend_en_compte_le_danger(terrain):
     _envoyer(terrain["benevole"], terrain["mission"], "ARRIVE", ident="aaaaa1")
     _envoyer(terrain["benevole"], terrain["mission"], "DANGER", ident="aaaaa2", texte="Mur fissuré")
     pc = User.objects.create_user(username="pc-t@test.fr", email="pc-t@test.fr", password="x", type="AUT_LOCALE")
+    # Le poste de commandement d'une collectivité de la crise, pas n'importe quel compte (22/12/2026).
+    from core.tests.outils_droits import rendre_gestionnaire
+    rendre_gestionnaire(pc, terrain["crise"])
     vue = _client(pc).get(reverse("messageterrain-crise"), {"crise": str(terrain["crise"].id)}).data
     assert [a["type"] for a in vue["alertes"]] == ["DANGER"]
     assert vue["statuts"][0]["statut"] == "Danger signalé" and len(vue["derniers"]) == 2

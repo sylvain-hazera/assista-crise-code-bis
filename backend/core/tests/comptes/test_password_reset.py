@@ -6,7 +6,7 @@ from django.utils.http import urlsafe_base64_encode
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from core.views import MAGIC_LINK_SIGNER
+from core.views import _signataire_lien
 
 
 @pytest.mark.django_db
@@ -52,7 +52,7 @@ class TestSendPasswordReset:
 class TestPasswordResetConfirm:
     def _valid_link_parts(self, user):
         uidb64 = urlsafe_base64_encode(force_bytes(str(user.pk)))
-        token = MAGIC_LINK_SIGNER.sign(uidb64)
+        token = _signataire_lien(user, "reset-password").sign(uidb64)
         return uidb64, token
 
     def test_valid_token_sets_new_password(self, create_user):

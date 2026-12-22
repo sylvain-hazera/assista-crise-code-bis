@@ -69,6 +69,13 @@ def crise(db):
     return Crisis.objects.create(name="Risque d'incendie", type="INCENDIE", location=Point(4.39, 45.44, srid=4326))
 
 
+def _pont(utilisateur):
+    """Les salons ne sont servis qu'au compte de service du pont (22/12/2026)."""
+    type(utilisateur).objects.filter(pk=utilisateur.pk).update(compte_service_pont=True)
+    utilisateur.refresh_from_db()
+    return _client(utilisateur)
+
+
 def _client(utilisateur):
     client = APIClient()
     client.force_authenticate(user=utilisateur)
@@ -147,6 +154,9 @@ class TestSalonsDOffice:
     def test_la_page_de_la_cellule_de_crise_supporte_les_deux_salons(self, cadre, crise):
         """Erreur 500 en production le 16/11/2026, juste après le rattrapage : la page cherchait
         « le » salon de la cellule sans dire lequel, et en trouvait deux."""
+        from core.tests.outils_droits import impliquer, type_public
+        type_public(cadre.institution.type.code)
+        impliquer(cadre.institution, crise, cadre)
         adresse = reverse("cellule_crise", args=[crise.id])
         reponse = _client(cadre).get(adresse, **PROD)
         assert reponse.status_code == 200, reponse.content
@@ -199,7 +209,7 @@ class TestSalonDeMissionPourLePont:
         mission = Mission.objects.create(titre="Garde du feu", environment="PROD", institution=mairie)
         mission.equipes.add(equipe, autre)
 
-        salons = _client(cadre).get(reverse("salonmatrixmission-list"), **PROD).data
+        salons = _pont(cadre).get(reverse("salonmatrixmission-list"), **PROD).data
         salon = next(s for s in (salons["results"] if isinstance(salons, dict) else salons)
                      if s["mission"] == mission.id)
 
@@ -214,7 +224,7 @@ class TestSalonDeMissionPourLePont:
         assert filtrer_chiffre(SalonMatrixMission.objects.filter(), mission__titre="Close").exists()
         filtrer_chiffre(Mission.objects.filter(), titre="Close").update(statut=Mission.Statut.TERMINEE)
 
-        salons = _client(cadre).get(reverse("salonmatrixmission-list"), **PROD).data
+        salons = _pont(cadre).get(reverse("salonmatrixmission-list"), **PROD).data
         titres = [s["mission_titre"] for s in (salons["results"] if isinstance(salons, dict) else salons)]
 
         assert "Close" not in titres
@@ -224,7 +234,7 @@ class TestSalonDeMissionPourLePont:
         mission.equipes.add(equipe)
         salon = mission.salon_matrix
 
-        reponse = _client(cadre).patch(reverse("salonmatrixmission-detail", args=[salon.id]),
+        reponse = _pont(cadre).patch(reverse("salonmatrixmission-detail", args=[salon.id]),
                                        {"room_id": "!abc:matrix.test"}, format="json", **PROD)
 
         assert reponse.status_code == 200

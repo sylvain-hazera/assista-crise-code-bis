@@ -1,4 +1,5 @@
 import { AfterViewInit, Component, ElementRef, OnDestroy, OnInit, ViewChild } from '@angular/core';
+import { html } from '../../shared/utils/html';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
@@ -383,7 +384,7 @@ export class CarteRadioComponent implements OnInit, AfterViewInit, OnDestroy {
       const proprietes = e.features[0].properties || {};
       new maplibregl.Popup()
         .setLngLat(geometrie.coordinates.slice() as [number, number])
-        .setHTML(`<strong>${proprietes['nom']}</strong><br>${proprietes['detail']}`)
+        .setHTML(html`<strong>${proprietes['nom']}</strong><br>${proprietes['detail']}`.toString())
         .addTo(this.carte!);
     });
     this.carte.on('mouseenter', `${cle}-points`, () => { this.carte!.getCanvas().style.cursor = 'pointer'; });
@@ -503,14 +504,13 @@ export class CarteRadioComponent implements OnInit, AfterViewInit, OnDestroy {
       // La taille de préfixe est dite ici parce qu'elle décide de ce qu'on peut conclure des
       // chemins de ce nœud : à un octet, 256 valeurs possibles, aucune preuve de topologie.
       const prefixe = p['taille_hash'] === 1
-        ? '<br><em>préfixe d\'un octet : ses sauts ne prouvent pas de topologie</em>'
-        : p['taille_hash'] != null ? `<br>préfixe de ${p['taille_hash']} octets` : '';
-      const vu = p['dernier_vu'] ? `<br>vu le ${new Date(p['dernier_vu']).toLocaleString('fr-FR')}` : '';
+        ? html`<br><em>préfixe d'un octet : ses sauts ne prouvent pas de topologie</em>`
+        : p['taille_hash'] != null ? html`<br>préfixe de ${p['taille_hash']} octets` : '';
+      const vu = p['dernier_vu'] ? html`<br>vu le ${new Date(p['dernier_vu']).toLocaleString('fr-FR')}` : '';
       new maplibregl.Popup()
         .setLngLat(geometrie.coordinates.slice() as [number, number])
-        .setHTML(`<strong>${p['nom']}</strong><br>${role} public — ${utilite}`
-                 + `<br>${p['relais_24h'] ?? 0} relayage(s) sur 24 h`
-                 + (p['actif'] ? '' : '<br><em>ne relaie plus</em>') + prefixe + vu)
+        .setHTML(html`<strong>${p['nom']}</strong><br>${role} public — ${utilite}
+                 <br>${p['relais_24h'] ?? 0} relayage(s) sur 24 h${p['actif'] ? '' : html`<br><em>ne relaie plus</em>`}${prefixe}${vu}`.toString())
         .addTo(this.carte!);
     });
     this.carte.on('mouseenter', 'reseauPublic-points', () => { this.carte!.getCanvas().style.cursor = 'pointer'; });

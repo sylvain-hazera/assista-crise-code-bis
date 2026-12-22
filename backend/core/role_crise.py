@@ -79,8 +79,14 @@ def role(request, crise) -> str:
 def _calculer(request, crise) -> str:
     from .models import Institution
 
+    from .permissions import get_active_environment
+
     user = request.user
     if not (user and user.is_authenticated):
+        return AUCUN
+    # Une crise n'existe que dans sa zone (22/12/2026) : un rôle de démonstration ne donne rien
+    # sur une vraie crise, ni l'inverse.
+    if crise.environment != get_active_environment(request):
         return AUCUN
     if _est_administrateur(request):
         return GESTIONNAIRE
@@ -109,15 +115,74 @@ def _calculer(request, crise) -> str:
         return meilleur
     # Une autorité publique dont le territoire est dans la zone pilote chez elle, même sans
     # s'être déclarée (une mairie touchée n'a pas à se déclarer pour agir).
-    publiques = [i for i in Institution.objects.filter(pk__in=miennes).select_related("type") if _publique(i)]
+    from .delegation_gestion import en_mode_export_seul
+    publiques = [i for i in Institution.objects.filter(pk__in=miennes).select_related("type")
+                 if _publique(i) and not en_mode_export_seul(i)]
     if publiques:
         from .zone_scoping import communes_delegables
         try:
             if communes_delegables(request, crise):
                 return GESTIONNAIRE
+            for i in publiques:
+                if not _crise_chez(crise, i):
+                    continue
+                # Déclarée par département : la préfecture, le SDIS ou le département pilotent.
+                # Une mairie y intervient (cellule, terrain) sans pouvoir la clôturer ; elle se
+                # déclare si elle doit piloter.
+                if crise.zone_departements and (i.secteur_niveau_effectif or "commune") in ("commune", "epci"):
+                    meilleur = ACTEUR
+                else:
+                    return GESTIONNAIRE
         except Exception:  # noqa: BLE001 -- un périmètre illisible ne donne aucun droit
             pass
     return meilleur
+
+
+def commune_du_point_de(crise):
+    """(commune, exacte) du point d'une crise qui ne dit rien d'autre de son territoire. Lue en base
+    seulement, jamais sur le réseau : le rôle se calcule à chaque requête. Exacte si le point a
+    déjà été géocodé ; sinon la commune au centre le plus proche, bonne pour un département mais
+    pas pour désigner LA mairie."""
+    from .models import Commune, PointCommune
+
+    if crise.zone_communes or crise.zone_departements or crise.location is None:
+        return None, False
+    lat, lon = crise.location.y, crise.location.x
+    connu = PointCommune.objects.filter(lat=round(lat, 4), lon=round(lon, 4)).select_related("commune").first()
+    if connu is not None and connu.commune_id:
+        return connu.commune, True
+    marge = 0.2
+    proches = Commune.objects.filter(centre_latitude__range=(lat - marge, lat + marge),
+                                     centre_longitude__range=(lon - marge, lon + marge))
+    proches = list(proches)
+    if len({c.departement_code for c in proches}) > 1:
+        return None, False   # en limite de département, ne pas deviner
+    return min(proches, key=lambda c: (c.centre_latitude - lat) ** 2 + (c.centre_longitude - lon) ** 2,
+               default=None), False
+
+
+def _crise_chez(crise, institution) -> bool:
+    """La crise touche le territoire de cette institution, quand elle ne nomme pas ses communes une
+    par une : déclarée par département, ou connue par son seul point (activation d'un plan,
+    tablette). `communes_delegables` ne rend rien dans ces cas (22/12/2026)."""
+    from .models import Commune
+
+    niveau = institution.secteur_niveau_effectif or "commune"
+    if niveau == "national":
+        return True
+    departements = [d for d in (crise.zone_departements or []) if d]
+    if departements:
+        if niveau == "region":
+            return bool(institution.region_code) and Commune.objects.filter(
+                region_code=institution.region_code, departement_code__in=departements).exists()
+        return institution.departement_code in departements
+    commune, exacte = commune_du_point_de(crise)
+    if commune is None or (niveau == "commune" and not exacte):
+        return False
+    champ = {"commune": "commune_code", "epci": "epci_code", "departement": "departement_code",
+             "region": "region_code"}.get(niveau)
+    code = getattr(institution, champ, None) if champ else None
+    return bool(code) and code == (commune.code if champ == "commune_code" else getattr(commune, champ))
 
 
 def est_gestionnaire(request, crise) -> bool:

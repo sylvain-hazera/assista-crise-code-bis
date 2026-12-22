@@ -99,8 +99,8 @@ class TestDisponibiliteOffre:
 class TestAssignOfferToDossier:
 
     def test_institutional_actor_can_assign_offer_to_dossier(self, local_authority_client, offer):
-        client, _ = local_authority_client
-        crisis = Crisis.objects.create(name="Crise test", type="INCENDIE", location="POINT (5.72 45.18)")
+        client, user = local_authority_client
+        crisis = Crisis.objects.create(name="Crise test", type="INCENDIE", location="POINT (5.72 45.18)", author=user)
         dossier = Dossier.objects.create(
             numero="DOS-TEST-1", crise=crisis, titre="Dossier test", description="desc",
         )

@@ -397,7 +397,7 @@ export class TeamsComponent implements OnInit {
       next: (entries) => { this.auditEntries = entries; this.historyLoading = false; },
       error: () => { this.auditEntries = []; this.historyLoading = false; },
     });
-    this.dossierHistoriqueService.getAll().subscribe({
+    this.dossierHistoriqueService.getAll({ dossier__equipe: team.id }).subscribe({
       next: (entries) => this.dossierHistoriqueEntries = entries,
       error: () => this.dossierHistoriqueEntries = [],
     });

@@ -35,6 +35,9 @@ def passerelle(db):
 def pont(create_user, passerelle):
     user = create_user(username="pont-battement@x.fr", email="pont-battement@x.fr",
                        type="UTIL_SIMPLE", institution=passerelle.institution)
+    # Le compte de service du pont, marqué comme en production (22/12/2026).
+    type(user).objects.filter(pk=user.pk).update(compte_service_pont=True)
+    user.refresh_from_db()
     client = APIClient()
     client.force_authenticate(user=user)
     return client

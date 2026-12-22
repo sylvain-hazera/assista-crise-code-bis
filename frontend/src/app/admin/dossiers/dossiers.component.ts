@@ -161,34 +161,15 @@ export class DossiersComponent implements OnInit {
     this.requalification = null;
     this.loadOrigineDossierPhoto(dossier);
 
-    this.commentaireService.getAll()
-      .subscribe(data => {
-
-        this.commentaires =
-          data.filter(
-            c => c.dossier === dossier.id
-          );
-
-      });
-
-    this.historiqueService.getAll()
-      .subscribe(data => {
-
-        this.historique =
-          data.filter(
-            h => h.dossier === dossier.id
-          );
-
-      });
-     this.documentService.getAll()
-      .subscribe(data => {
-
-        this.documents =
-          data.filter(
-            doc => doc.dossier === dossier.id
-          );
-
-      });  
+    // Vidés d'abord, et une réponse en retard est ignorée : en ouvrant deux dossiers de suite, le
+    // second pouvait montrer les commentaires du premier.
+    this.commentaires = [];
+    this.historique = [];
+    this.documents = [];
+    const courant = () => this.selectedDossier?.id === dossier.id;
+    this.commentaireService.getAll(dossier.id).subscribe(data => { if (courant()) { this.commentaires = data; } });
+    this.historiqueService.getAll({ dossier: dossier.id }).subscribe(data => { if (courant()) { this.historique = data; } });
+    this.documentService.getAll({ dossier: dossier.id }).subscribe(data => { if (courant()) { this.documents = data; } });
   }
 
   onFileSelected(event: any): void {

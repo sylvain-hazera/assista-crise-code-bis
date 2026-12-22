@@ -151,6 +151,31 @@ class IsInstitutionalActor(BasePermission):
         )
 
 
+def institution_agit_sur(request, obj) -> bool:
+    """Une demande, une offre ou un signalement que l'institution de l'appelant peut traiter : dans
+    sa zone, rattaché à une crise où elle intervient, déposé pour elle, ou confié à l'une de ses
+    équipes. Un objet sans commune ni crise reste ouvert : rien ne dit de qui il relève."""
+    from . import role_crise
+    from .zone_scoping import object_in_viewer_zone_via_commune
+
+    if effective_role_or_none(request) == UserRole.ADMINISTRATOR:
+        return True
+    crise = getattr(obj, "crisis", None)
+    if crise is None and not getattr(obj, "commune_code", None):
+        return True
+    if object_in_viewer_zone_via_commune(request, obj):
+        return True
+    if crise is not None and role_crise.est_membre(request, crise):
+        return True
+    miennes = role_crise.institutions_de(request)
+    if getattr(obj, "institution_id", None) in miennes:
+        return True
+    equipes = getattr(obj, "assigned_teams", None)
+    return equipes is not None and equipes.filter(
+        Q(institution_id__in=miennes) | Q(institution_delegataire_id__in=miennes)
+        | Q(regulateur=request.user) | Q(leader=request.user)).exists()
+
+
 class IsOwnerOrInstitutional(BasePermission):
     """Autorise l'auteur (compte lié, `obj.author`) d'un contenu public à le modifier ou le
     supprimer lui-même, en plus des acteurs institutionnels. Offer/Request/Information sont en
@@ -167,9 +192,10 @@ class IsOwnerOrInstitutional(BasePermission):
         return bool(request.user and request.user.is_authenticated)
 
     def has_object_permission(self, request, view, obj):
-        if IsInstitutionalActor().has_permission(request, view):
+        if obj.author_id == request.user.id:
             return True
-        return obj.author_id == request.user.id
+        # Une institution, seulement chez elle ou sur ses crises (22/12/2026).
+        return IsInstitutionalActor().has_permission(request, view) and institution_agit_sur(request, obj)
 
 
 class IsOfferOwnerOrInstitutional(BasePermission):
@@ -204,6 +230,11 @@ class IsInstitutionMemberOrAdministrator(BasePermission):
         return bool(request.user and request.user.is_authenticated)
 
     def has_object_permission(self, request, view, obj):
+        # En démonstration, les vraies institutions sont montrées mais ne s'écrivent pas : un
+        # rôle de démonstration n'a aucun droit sur elles (22/12/2026).
+        if getattr(obj, "environment", None) == Environment.PROD \
+                and get_active_environment(request) == Environment.DEMO:
+            return est_administrateur_reel(request)
         if get_effective_role(request) == UserRole.ADMINISTRATOR:
             return True
         from .delegation_gestion import est_delegue
@@ -367,19 +398,23 @@ class PeutAgirPourCompagnon(BasePermission):
         `PATCH /messages-meshcore/<id>/ {statut}`, sans répéter son companion. La permission le
         refusait donc toujours, et en situation le navigateur aurait renvoyé le même message à
         chaque cycle, indéfiniment, faute de pouvoir le marquer envoyé."""
-        compagnon_id = (request.data.get("compagnon") if hasattr(request, "data") else None) \
-            or request.query_params.get("compagnon")
-        if compagnon_id:
-            return compagnon_id
+        # L'objet d'abord (22/12/2026) : nommer SA radio dans le corps donnait la main sur le
+        # message d'une autre.
         pk = getattr(view, "kwargs", {}).get("pk")
         queryset = getattr(view, "queryset", None)
         if pk and queryset is not None:
             try:
-                return queryset.model.objects.filter(pk=pk).values_list(
+                de_l_objet = queryset.model.objects.filter(pk=pk).values_list(
                     "compagnon_id", flat=True).first()
-            except Exception:  # identifiant mal formé : rien à résoudre
-                return None
-        return None
+            except Exception:  # identifiant mal formé, ou objet sans radio attitrée
+                de_l_objet = None
+            if de_l_objet:
+                return de_l_objet
+            # Un message de canal ne vise en général aucune radio : le relais nomme la sienne
+            # dans l'URL. Sans cela il ne pouvait plus le marquer envoyé, et le réémettait à
+            # chaque cycle.
+        return (request.data.get("compagnon") if hasattr(request, "data") else None) \
+            or request.query_params.get("compagnon")
 
 
 class PeutEcrireMessageMesh(BasePermission):
@@ -719,3 +754,12 @@ class IsInstitutionalActorOrBureau(BasePermission):
 
     def has_permission(self, request, view):
         return IsInstitutionalActor().has_permission(request, view) or est_bureau_association(request.user)
+
+
+class PeutAccederRadioOuPont(BasePermission):
+    """Le domaine radio, ou le compte de service d'un pont ou d'un satellite."""
+
+    message = PeutAccederRadio.message
+
+    def has_permission(self, request, view):
+        return PeutAccederRadio().has_permission(request, view) or EstComptePont().has_permission(request, view)
