@@ -16,11 +16,12 @@
   "views_comptes",
   "affectation_dossiers",
   "views_referentiels",
-  "views_equipes_outils"
+  "views_equipes_outils",
+  "views_dossiers"
  ],
  "modules_modeles": [],
  "plafonds": {
-  "views.py": 17231,
+  "views.py": 15891,
   "models.py": 16717
  }
 }
