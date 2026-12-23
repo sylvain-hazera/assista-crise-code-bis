@@ -56,10 +56,11 @@
   "models_equipes",
   "models_personnes",
   "models_stocks",
-  "models_benevoles"
+  "models_benevoles",
+  "models_pcs"
  ],
  "plafonds": {
   "views.py": 931,
-  "models.py": 3474
+  "models.py": 2782
  }
 }
