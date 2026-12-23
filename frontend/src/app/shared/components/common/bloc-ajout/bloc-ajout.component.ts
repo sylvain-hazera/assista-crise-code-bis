@@ -1,10 +1,11 @@
-import { Component, EventEmitter, Input, Output } from '@angular/core';
+import { Component, EventEmitter, Input, Output, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
 import { RouterLink } from '@angular/router';
 
 import { messageErreurServeur } from '../../../utils/message-erreur';
+import { AuthService } from '../../../../auth/services/auth.service';
 
 /** Un champ du formulaire d'invitation, déclaré par la page hôte.
  *
@@ -106,6 +107,14 @@ export class BlocAjoutComponent {
   invitation: Record<string, string> = {};
 
   constructor(private http: HttpClient) {}
+
+  private readonly auth = inject(AuthService, { optional: true });
+
+  /** En formation, l'invitation crée un vrai compte et envoie un vrai courriel (23/12/2026) :
+   *  on le dit avant l'envoi. */
+  get enFormation(): boolean {
+    return this.auth?.getEnvironment() === 'DEMO';
+  }
 
   get libelleBoutonManuel(): string {
     return this.libelleManuel || `Ajouter ${this.quoi}`;

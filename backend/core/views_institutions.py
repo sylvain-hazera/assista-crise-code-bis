@@ -1623,10 +1623,12 @@ class ContactInstitutionViewSet(
 
         return Response(annuaire(institution, request))
 
-    # Jamais depuis la zone de formation (23/12/2026) : l'invitation crée ou promeut un vrai
-    # compte (`User` est commun aux deux zones) et envoie un vrai courriel.
+    # Possible depuis la zone de formation (décision de Sylvain, 23/12/2026) : l'invitation crée
+    # ou promeut un vrai compte (`User` est commun aux deux zones) et envoie un vrai courriel,
+    # donc le courriel dit qu'il part d'une formation (`send_institution_account_email`) et le
+    # site prévient avant l'envoi. Les droits restent ceux du compte réel, jamais du rôle prêté.
     @action(detail=False, methods=['post'], url_path='inviter',
-            permission_classes=[IsInstitutionalActorOrBureau, DenyInDemo])
+            permission_classes=[IsInstitutionalActorOrBureau])
     def inviter(self, request):
         """Invite une personne à rejoindre l'annuaire d'une institution, par son seul email.
 

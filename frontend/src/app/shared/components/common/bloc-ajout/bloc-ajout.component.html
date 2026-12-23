@@ -154,6 +154,15 @@
         </div>
       }
 
+      @if (enFormation) {
+        <div class="toast toast-err avis-formation">
+          <span class="material-icons">warning_amber</span>
+          Vous êtes en formation, mais ce courriel part vraiment : la personne le recevra et
+          un vrai compte sera créé pour elle. Le message précisera qu'il lui est envoyé dans le
+          cadre de votre formation.
+        </div>
+      }
+
       <button type="button" class="btn-primary sm" [disabled]="!invitationValide || enCours"
               (click)="inviter()">
         <span class="material-icons">send</span>

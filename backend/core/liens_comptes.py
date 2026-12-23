@@ -285,6 +285,27 @@ def get_user_from_magic_link(uidb64: str, token: str, action: str):
     return user
 
 
+def _contexte_de_formation(request, nom_plateforme):
+    """Phrase d'en-tête d'un courriel réel parti de la zone de formation (23/12/2026) : le
+    destinataire doit savoir qui lui écrit et que c'est dans le cadre d'une formation. Vide hors
+    formation."""
+    try:
+        en_formation = get_active_environment(request) == Environment.DEMO
+    except ValidationError:
+        en_formation = False
+    if not en_formation:
+        return ""
+    auteur = getattr(request, "user", None)
+    # nom-reel-assume: l'invité doit savoir qui lui écrit ; l'auteur signe son propre envoi.
+    nom = " ".join(p for p in (getattr(auteur, "first_name", ""), getattr(auteur, "last_name", "")) if p).strip()
+    institution = getattr(getattr(auteur, "institution", None), "nom", "") or ""
+    qui = " – ".join(p for p in (nom, institution) if p) or "Un utilisateur"
+    return (
+        f"Ce message vous est envoyé par {qui}, dans le cadre de sa formation à "
+        f"{nom_plateforme}. Le compte dont il est question est bien réel.\n\n"
+    )
+
+
 def send_institution_account_email(request, user):
     activation_link = build_magic_link(request, user, "activate-account")
     login_link = build_magic_link(request, user, "magic-login")
@@ -299,6 +320,7 @@ def send_institution_account_email(request, user):
 
     message = (
         "Bonjour,\n\n"
+        f"{_contexte_de_formation(request, branding.nom_affichage)}"
         f"Votre compte institutionnel sur {branding.nom_affichage} a été créé.\n\n"
         "Il est encore inactif : cliquez sur le lien ci-dessous pour confirmer que vous êtes bien "
         "le propriétaire de cette adresse email et activer votre compte.\n\n"

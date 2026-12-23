@@ -598,7 +598,7 @@ export class SatellitesComponent implements OnInit {
   }
 
   confirmer(satellite: Satellite): void {
-    if (!confirm(`Confirmer « ${satellite.nom} » (${satellite.institution_nom}) ? Il recevra les empreintes des mots de passe des comptes de son institution, pour qu'ils s'y connectent sans internet.`)) return;
+    if (!confirm(`Confirmer « ${satellite.nom} » (${satellite.institution_nom}) ? Il recevra aussi les comptes d'administrateur de la plateforme rattachés à son institution, pour qu'ils s'y connectent sans internet.`)) return;
     this.basculerEteint(satellite, this.service.confirmer(satellite.id), 'Impossible de confirmer ce satellite.');
   }
 

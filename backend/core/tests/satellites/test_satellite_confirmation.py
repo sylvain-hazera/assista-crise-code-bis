@@ -1,5 +1,5 @@
-"""La confirmation d'un satellite par l'administrateur réel (23/12/2026) : elle seule ouvre
-l'envoi des empreintes de mots de passe, et elle ne s'écrit pas par un simple PATCH."""
+"""La confirmation d'un satellite par l'administrateur réel (23/12/2026) : elle ouvre la copie des
+comptes d'administrateur de la plateforme, et elle ne s'écrit pas par un simple PATCH."""
 import pytest
 from django.urls import reverse
 from rest_framework.test import APIClient

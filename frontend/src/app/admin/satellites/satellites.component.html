@@ -192,7 +192,7 @@
             <td>
               {{ satellite.statut_enrolement_libelle }}
               @if (aConfirmer(satellite)) {
-                <div class="page-hint">À confirmer par l'administrateur : pas encore de connexion hors ligne.</div>
+                <div class="page-hint">Validé par son institution : les comptes d'administrateur de la plateforme n'y sont pas copiés.</div>
               }
             </td>
             <td><span class="statut" [ngClass]="etatClass(satellite)">{{ etatLabel(satellite) }}</span></td>
@@ -253,7 +253,7 @@
               }
               @if (!isDemo && estAdministrateur && aConfirmer(satellite)) {
                 <button type="button" class="btn-secondary-sm" [disabled]="actionEnCours === satellite.id" (click)="confirmer(satellite)"
-                        title="Validé par son institution seule : votre confirmation ouvre la connexion hors ligne">
+                        title="Validé par son institution seule : votre confirmation y copie aussi les comptes d'administrateur de la plateforme rattachés à elle">
                   Confirmer
                 </button>
               }

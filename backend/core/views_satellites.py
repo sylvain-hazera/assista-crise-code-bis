@@ -1421,11 +1421,11 @@ class SatelliteViewSet(
                 # nom-reel-assume: réplication vers le Django local d'un satellite (voir ci-dessus)
                 "first_name": u.first_name, "last_name": u.last_name, "type": u.type,
                 "demo_role": u.demo_role,
-                # Empreintes seulement vers un satellite validé par l'administrateur réel
-                # (23/12/2026) : un membre du bureau qui enrôle et valide seul son satellite
-                # recevait celles de toute l'institution. Sinon le compte voyage sans mot de
-                # passe utilisable (« ! ») jusqu'à la confirmation (`confirmer`).
-                "password": u.password if satellite.valide_par_administrateur else "!",
+                # Un satellite approuvé qui se synchronise reçoit les empreintes des comptes de
+                # son institution (décision de Sylvain, 23/12/2026) : la confirmation par
+                # l'administrateur réel n'ouvre plus que les comptes d'administrateur de la
+                # plateforme, écartés plus haut.
+                "password": u.password,
             }
             for u in utilisateurs
             if not (u.email or "").endswith(".assista-crise.local")

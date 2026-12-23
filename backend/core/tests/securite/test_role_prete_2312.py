@@ -128,13 +128,21 @@ class TestDonneesDesMembresReels:
             r = _client(monde["stagiaire"]).post("/api/contacts-institutions/inviter/", corps, format="json")
             assert r.status_code == 403, r.data
             assert not User.objects.filter(type="AUT_LOCALE").exclude(pk__in=[monde["admin"].pk]).exists()
-            # Depuis la formation, personne : l'invitation crée un vrai compte et écrit vraiment.
+            # Depuis la formation, celui qui en a réellement le droit invite (décision du
+            # 23/12/2026) : le courriel dit alors qu'il part d'une formation.
             r = _client(monde["admin"]).post("/api/contacts-institutions/inviter/", corps, format="json")
-            assert r.status_code == 403, r.data
-            assert not User.objects.filter(type="AUT_LOCALE").exclude(pk__in=[monde["admin"].pk]).exists()
-            reel = {"institution": str(monde["mairie"].id), "email": "invite-2312@exemple.test"}
-            r = _client(monde["admin"], zone="PROD").post("/api/contacts-institutions/inviter/", reel, format="json")
             assert r.status_code == 201, r.data
+
+    def test_le_courriel_parti_de_la_formation_le_dit(self, monde, mailoutbox):
+        corps = {"institution": str(monde["mairie_demo"].id), "email": "invite-formation@exemple.test"}
+        r = _client(monde["admin"]).post("/api/contacts-institutions/inviter/", corps, format="json")
+        assert r.status_code == 201, r.data
+        assert "dans le cadre de sa formation" in mailoutbox[-1].body
+
+        reel = {"institution": str(monde["mairie"].id), "email": "invite-reel@exemple.test"}
+        r = _client(monde["admin"], zone="PROD").post("/api/contacts-institutions/inviter/", reel, format="json")
+        assert r.status_code == 201, r.data
+        assert "formation" not in mailoutbox[-1].body
 
 
 # --------------------------------------------------------------------------- institutions

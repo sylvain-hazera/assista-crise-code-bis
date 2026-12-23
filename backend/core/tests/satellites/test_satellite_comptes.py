@@ -35,8 +35,6 @@ class TestComptesCentral:
 
     def test_renvoie_les_comptes_de_l_institution_avec_hash(self, create_user, institution):
         satellite, service, maire = _satellite_valide(create_user, institution)
-        # Les empreintes ne voyagent que vers un satellite confirmé par l'administrateur (23/12/2026).
-        Satellite.objects.filter(pk=satellite.pk).update(valide_par_administrateur=True)
         agent = create_user(username="agent-sat@test.fr", email="agent-sat@test.fr", type="AUT_LOCALE", institution=institution)
         create_user(username="ailleurs@test.fr", email="ailleurs@test.fr", type="AUT_LOCALE")   # autre institution
 
@@ -51,12 +49,16 @@ class TestComptesCentral:
         assert compte["password"] == agent.password and not compte["password"].startswith("password")
         assert r.data["institution"]["id"] == str(institution.id)
 
-    def test_sans_confirmation_de_l_administrateur_pas_d_empreinte(self, create_user, institution):
+    def test_valide_par_son_institution_il_recoit_les_empreintes_de_ses_comptes(self, create_user, institution):
+        """Décision du 23/12/2026 : le satellite approuvé qui se synchronise reçoit les empreintes
+        des comptes de son institution, sans attendre la confirmation de l'administrateur."""
         satellite, service, _ = _satellite_valide(create_user, institution)
-        create_user(username="agent2-sat@test.fr", email="agent2-sat@test.fr", type="AUT_LOCALE", institution=institution)
+        agent = create_user(username="agent2-sat@test.fr", email="agent2-sat@test.fr", type="AUT_LOCALE", institution=institution)
         r = service.get(reverse("satellite-comptes", args=[satellite.id]))
         assert r.status_code == 200, r.data
-        assert r.data["comptes"] and all(c["password"] == "!" for c in r.data["comptes"])
+        compte = next(c for c in r.data["comptes"] if c["email"] == "agent2-sat@test.fr")
+        assert compte["password"] == agent.password
+        assert all(c["password"] != "!" for c in r.data["comptes"])
 
     def test_refuse_un_satellite_gw(self, create_user, institution):
         satellite, service, _ = _satellite_valide(create_user, institution, profil="GW")
