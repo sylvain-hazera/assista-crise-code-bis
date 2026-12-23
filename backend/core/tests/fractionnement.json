@@ -21,11 +21,12 @@
   "views_radio_reseau",
   "views_missions",
   "views_implications",
-  "views_plans_risques"
+  "views_plans_risques",
+  "views_points"
  ],
  "modules_modeles": [],
  "plafonds": {
-  "views.py": 11311,
+  "views.py": 9729,
   "models.py": 16717
  }
 }
