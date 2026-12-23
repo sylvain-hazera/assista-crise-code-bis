@@ -42,10 +42,11 @@
   "models_soumissions",
   "models_habitations",
   "models_risques",
-  "models_radio"
+  "models_radio",
+  "models_elevage"
  ],
  "plafonds": {
   "views.py": 931,
-  "models.py": 10025
+  "models.py": 9673
  }
 }
