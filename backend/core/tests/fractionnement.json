@@ -17,11 +17,12 @@
   "affectation_dossiers",
   "views_referentiels",
   "views_equipes_outils",
-  "views_dossiers"
+  "views_dossiers",
+  "views_radio_reseau"
  ],
  "modules_modeles": [],
  "plafonds": {
-  "views.py": 15891,
+  "views.py": 14761,
   "models.py": 16717
  }
 }
