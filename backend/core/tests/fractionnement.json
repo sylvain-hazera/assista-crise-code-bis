@@ -46,10 +46,11 @@
   "models_elevage",
   "models_cellule",
   "models_points_eau",
-  "models_mobilisations"
+  "models_mobilisations",
+  "models_conversations"
  ],
  "plafonds": {
   "views.py": 931,
-  "models.py": 9102
+  "models.py": 9019
  }
 }
