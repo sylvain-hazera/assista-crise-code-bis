@@ -14,11 +14,12 @@
   "views_satellites",
   "views_institutions",
   "views_comptes",
-  "affectation_dossiers"
+  "affectation_dossiers",
+  "views_referentiels"
  ],
  "modules_modeles": [],
  "plafonds": {
-  "views.py": 18373,
+  "views.py": 17968,
   "models.py": 16717
  }
 }
