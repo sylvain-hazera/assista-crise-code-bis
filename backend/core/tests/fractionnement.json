@@ -35,10 +35,11 @@
   "models_veille",
   "models_meshcore",
   "models_meshtastic",
-  "models_alertes"
+  "models_alertes",
+  "models_comptes"
  ],
  "plafonds": {
   "views.py": 931,
-  "models.py": 13578
+  "models.py": 13277
  }
 }
