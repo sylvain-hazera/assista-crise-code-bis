@@ -49,10 +49,11 @@
   "models_mobilisations",
   "models_conversations",
   "models_dossiers",
-  "models_points"
+  "models_points",
+  "models_referentiels"
  ],
  "plafonds": {
   "views.py": 931,
-  "models.py": 7830
+  "models.py": 7599
  }
 }
