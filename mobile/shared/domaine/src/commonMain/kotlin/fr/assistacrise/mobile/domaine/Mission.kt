@@ -30,6 +30,9 @@ data class Mission(
     @SerialName("date_creation") val dateCreation: String? = null,
     /** Circuit feu (24/11/2026) : la mission « Pompe au point d'eau X » porte son point. */
     @SerialName("point_eau") val pointEau: PointEauMission? = null,
+    /** Ce compte a-t-il la main sur cette mission (sa structure, l'une de ses équipes, ou
+     * gestionnaire de la crise) ? Un serveur qui ne le dit pas encore est pris pour « oui ». */
+    val modifiable: Boolean = true,
 )
 
 /**

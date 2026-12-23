@@ -47,6 +47,13 @@ SPEC = (
         "m2m": ("members", "assigned_crises", "assigned_offers", "assigned_requests", "assigned_informations"),
         "m2m_catalogue": {"competences": ("Competence", "nom"), "themes": ("Besoin", "nom")},
     }),
+    # Les implications de l'institution sur les crises servies (23/12/2026) : une association ou
+    # une commune en renfort ne tient son rôle sur une crise que d'une implication acceptée
+    # (role_crise) ; sans elle, ses membres se voyaient refuser la crise hors ligne.
+    ("ImplicationInstitution", "implications", {
+        "cles_naturelles": (("crise", "institution", "type_implication"),),
+        "m2m_catalogue": {"themes": ("Besoin", "nom")},
+    }),
     ("CompagnonMeshCore", "compagnons_meshcore", {"cles_naturelles": ()}),
     ("CompagnonMeshtastic", "compagnons_meshtastic", {"cles_naturelles": (("node_num",),)}),
     ("RelaisMeshCore", "relais_meshcore", {"cles_naturelles": (("pubkey_hex",),)}),
@@ -92,6 +99,8 @@ def selection(institution, environnement):
     return {
         "equipes": m("Team").objects.filter(environment=environnement)
             .filter(Q(institution=institution) | Q(institution_delegataire=institution)).distinct(),
+        "implications": m("ImplicationInstitution").objects.filter(
+            environment=environnement, institution=institution, actif=True, crise__end_date__isnull=True),
         "compagnons_meshcore": compagnons_mc,
         "compagnons_meshtastic": compagnons_mt,
         "relais_meshcore": m("RelaisMeshCore").objects.filter(environment=environnement)

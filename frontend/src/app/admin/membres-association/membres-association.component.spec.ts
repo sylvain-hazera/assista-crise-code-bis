@@ -935,5 +935,91 @@ describe('MembresAssociationComponent', () => {
       expect(composant.parentesPossibles('t1').map(e => e.id)).toEqual(['t3']);
     });
   });
-});
 
+  describe('les modifications de l\'annuaire', () => {
+    const lectureDeLAnnuaire = () => http.expectOne(r => r.method === 'GET'
+      && r.url.endsWith('/contacts-institutions/') && r.params.get('institution') === 'i1');
+    const ecriture = () => http.expectOne(r => r.method === 'PUT'
+      && r.url.endsWith('/contacts-institutions/c1/'));
+
+    it('demande confirmation avant de sortir un membre, et remet la liste si l\'on renonce', () => {
+      spyOn(window, 'confirm').and.returnValue(false);
+      const liste = document.createElement('select');
+      liste.innerHTML = '<option value="ACTIF">Actif</option><option value="SORTI">Sorti</option>';
+      liste.value = 'SORTI';
+
+      composant.changerStatut(membre({ statut: 'ACTIF', utilisateur_nom: 'Jeanne Essai' }), 'SORTI', liste);
+
+      expect(window.confirm).toHaveBeenCalled();
+      expect(liste.value).toBe('ACTIF');
+      http.expectNone(r => r.url.endsWith('/contacts-institutions/c1/'));
+    });
+
+    it('revenir de « Sorti » rend le rattachement actif', () => {
+      const sorti = membre({ statut: 'SORTI', actif: false });
+      composant.membres = [sorti];
+
+      composant.changerStatut(sorti, 'ACTIF');
+
+      lectureDeLAnnuaire().flush([sorti]);
+      const req = ecriture();
+      expect(req.request.body.statut).toBe('ACTIF');
+      expect(req.request.body.actif).toBeTrue();
+      req.flush({ ...sorti, statut: 'ACTIF', actif: true });
+      expect(composant.membres[0].actif).toBeTrue();
+    });
+
+    it('corriger la fonction ne remet pas au bureau quelqu\'un qu\'un collègue en a retiré', () => {
+      // La page date d'avant le retrait : elle croit encore la personne au bureau.
+      const perimee = membre({ membre_bureau: true, fonction: 'Trésorier' });
+      composant.membres = [perimee];
+
+      composant.enregistrerChamp(perimee, 'fonction', 'Trésorière adjointe');
+
+      lectureDeLAnnuaire().flush([{ ...perimee, membre_bureau: false }]);
+      const req = ecriture();
+      expect(req.request.body.fonction).toBe('Trésorière adjointe');
+      expect(req.request.body.membre_bureau).toBeFalse();
+      req.flush({ ...perimee, membre_bureau: false, fonction: 'Trésorière adjointe' });
+    });
+
+    it('ne part pas au serveur quand rien n\'a changé', () => {
+      composant.enregistrerChamp(membre({ adhesion_valide_jusquau: null }), 'adhesion_valide_jusquau', null);
+      composant.enregistrerChamp(membre({ fonction: 'Chef' }), 'fonction', 'Chef');
+
+      http.expectNone(r => r.url.endsWith('/contacts-institutions/'));
+    });
+
+    it('l\'entrée au bureau demande confirmation', () => {
+      spyOn(window, 'confirm').and.returnValue(false);
+
+      composant.basculerBureau(membre({ membre_bureau: false }));
+
+      expect(window.confirm).toHaveBeenCalled();
+      http.expectNone(r => r.url.endsWith('/contacts-institutions/'));
+    });
+
+    it('un titre ne se retire pas sans confirmation', () => {
+      spyOn(window, 'confirm').and.returnValue(false);
+
+      composant.supprimerQualification({ id: 'qm1', qualification_nom: 'PSE1' } as any);
+
+      http.expectNone(r => r.url.includes('/qualifications-membres/'));
+    });
+  });
+
+  describe('le changement d\'association', () => {
+    it('ignore l\'annuaire d\'une association quittée entre-temps', () => {
+      composant.institutionChoisie = 'i1';
+      composant.chargerInstitution();
+      const deA = http.expectOne(r => r.url.endsWith('/contacts-institutions/') && r.params.get('institution') === 'i1');
+
+      composant.changerInstitution('i2');
+      const deB = http.expectOne(r => r.url.endsWith('/contacts-institutions/') && r.params.get('institution') === 'i2');
+      deB.flush([membre({ id: 'cB', institution: 'i2' })]);
+      deA.flush([membre({ id: 'cA', institution: 'i1' })]);      // la réponse lente arrive après
+
+      expect(composant.membres.map(m => m.id)).toEqual(['cB']);
+    });
+  });
+});

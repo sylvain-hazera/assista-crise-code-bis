@@ -114,6 +114,17 @@ class TestEnvoi:
         assert mc.statut == "ENVOYE"                  # le téléphone l'a déjà émis
         assert r.data["messages"][-1]["texte"] == "on arrive" and r.data["indicatif"] == "ALPHA"
 
+    def test_un_envoi_rejoue_ne_repart_pas_sur_les_ondes(self, scene):
+        """22/12/2026 : réponse perdue, le téléphone renvoie le même geste (même identifiant)."""
+        corps = {"texte": "on arrive", "identifiant": "geste-0001"}
+        for _ in range(2):
+            r = _client(scene["membre"]).post(reverse("team-messagerie-unifiee", args=[scene["alpha"].id]),
+                                              corps, format="json")
+            assert r.status_code == 200, r.data
+        assert conv.conversation_equipe(scene["alpha"], scene["crise"]).messages.count() == 1
+        assert MessageCanalMeshtastic.objects.filter(canal=scene["mt"], direction="SORTANT").count() == 1
+        assert MessageCanalMeshCore.objects.filter(canal=scene["mc"], direction="SORTANT").count() == 1
+
     def test_une_equipe_sans_indicatif_en_recoit_un(self, scene):
         _client(scene["regul"]).post(reverse("team-messagerie-unifiee", args=[scene["bravo"].id]),
                                      {"texte": "point à 18h"}, format="json")

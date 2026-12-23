@@ -172,6 +172,36 @@ class TestReponses:
         assert seconde.data == {"id": premiere.data["id"], "deja_recue": True}
         assert ReponseFormulaireTerrain.objects.count() == 1
 
+    def test_le_rejeu_d_une_reponse_recue_ne_depend_pas_de_la_fermeture(self, formulaire, agent, benevole, mairie,
+                                                                         association):
+        """22/12/2026 : fermé entre l'envoi et son rejeu, le questionnaire dit encore « déjà
+        reçue », au délégué comme à la collectivité (un refus ferait effacer la saisie du téléphone)."""
+        _deleguer(mairie, association)
+        url = reverse("formulaireterrain-repondre", args=[formulaire.id])
+        corps = {"identifiant_client": str(uuid.uuid4()), "donnees": {"logement_habitable": True}}
+        assert benevole.post(url, corps, format="json").status_code == 201
+        agent.patch(reverse("formulaireterrain-detail", args=[formulaire.id]), {"actif": False}, format="json")
+        rejeu = benevole.post(url, corps, format="json")
+        assert rejeu.status_code == 200 and rejeu.data["deja_recue"] is True
+
+    def test_une_saisie_faite_avant_la_fermeture_arrive_apres(self, formulaire, agent, benevole, mairie, association):
+        """22/12/2026 : sans réseau sur place, la réponse saisie à 17 h 30 arrive après la
+        fermeture de 18 h : elle est rangée. Une saisie postérieure reste refusée."""
+        import datetime
+
+        from django.utils import timezone
+        _deleguer(mairie, association)
+        avant = (timezone.now() - datetime.timedelta(minutes=30)).isoformat()
+        agent.patch(reverse("formulaireterrain-detail", args=[formulaire.id]), {"actif": False}, format="json")
+        r = _repondre(benevole, formulaire, {"logement_habitable": True}, saisie_le=avant)
+        assert r.status_code == 201, r.data
+        assert _repondre(benevole, formulaire, {"logement_habitable": True}).status_code == 400
+        assert ReponseFormulaireTerrain.objects.count() == 1
+
+    def test_une_date_de_saisie_impossible_ne_fait_pas_d_erreur(self, formulaire, agent):
+        r = _repondre(agent, formulaire, {"logement_habitable": True}, saisie_le="2026-13-45T00:00:00")
+        assert r.status_code == 201, r.data
+
     def test_une_reponse_fausse_n_est_pas_rangee(self, formulaire, agent):
         reponse = _repondre(agent, formulaire, {"logement_habitable": False})
         assert reponse.status_code == 400

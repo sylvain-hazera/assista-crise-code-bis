@@ -1,0 +1,101 @@
+# Versions exactes de toutes les bibliothèques Python de l'image du backend, relevées le
+# 22/12/2026 dans l'image en service (assista-crise-backend:prod, Python 3.12).
+#
+# requirements.txt dit CE DONT le code a besoin, avec des planchers ; ce fichier dit QUELLE
+# version est installée, dépendances indirectes comprises. Le Dockerfile installe l'un sous la
+# contrainte de l'autre (pip install -r requirements.txt -c contraintes.txt) : une
+# reconstruction, même après une purge du cache Docker, redonne les versions essayées, au lieu
+# de prendre la dernière parution de chaque bibliothèque le jour d'un correctif urgent. Les
+# satellites, qui construisent la même image depuis le dépôt, ont ainsi les mêmes versions que
+# le central.
+#
+# Monter une version (correctif de sécurité, besoin nouveau) : changer la ligne ici, reconstruire,
+# relancer les tests. Ajouter une bibliothèque : l'ajouter à requirements.txt, construire, puis
+# reporter ici la version installée et celles de ses dépendances (liste des versions d'une image :
+#   docker run --rm --entrypoint python assista-crise-backend:prod -c "import importlib.metadata as m; print('\n'.join(sorted(f'{d.metadata[\"Name\"]}=={d.version}' for d in m.distributions())))"
+# ). Une bibliothèque absente d'ici s'installe sans contrainte.
+# pip et setuptools n'y sont pas : ce sont les outils d'installation, tenus à jour à part.
+amqp==5.4.2
+asgiref==3.14.0
+attrs==26.1.0
+billiard==4.3.2
+bleak==3.1.0
+celery==5.7.0
+certifi==2026.11.20
+cffi==2.1.1
+charset-normalizer==3.5.3
+click==8.5.1
+click-didyoumean==0.3.1
+click-plugins==1.1.1.2
+click-repl==0.4.1
+coverage==7.18.0
+cryptography==51.0.1
+dbus-fast==5.2.0
+Django==5.2.20
+django-cleanup==9.0.0
+django-cors-headers==4.9.0
+django-filter==26.2
+django-oauth-toolkit==3.4.2
+django-prometheus==2.5.0
+djangorestframework==3.18.3
+djangorestframework_simplejwt==5.5.1
+drf-spectacular==0.30.0
+et_xmlfile==2.0.0
+execnet==2.1.2
+Faker==40.83.0
+gunicorn==27.0.1
+h11==0.16.0
+h5py==3.16.0
+idna==3.22
+inflection==0.6.1
+iniconfig==2.3.1
+jsonschema==4.26.0
+jsonschema-specifications==2025.9.1
+jwcrypto==1.6.4
+kombu==5.7.0
+meshcore==2.3.25
+meshtastic==2.7.11
+numpy==2.5.5
+oauthlib==4.0.1
+openpyxl==3.1.5
+packaging==26.4
+paho-mqtt==2.2.0
+pillow==13.0.0
+pluggy==1.7.0
+prometheus_client==0.27.0
+prompt_toolkit==3.0.53
+protobuf==7.37.1
+psycopg2-binary==2.9.13
+pycayennelpp==2.4.0
+pycparser==3.12
+pycryptodome==4.8.0
+Pygments==2.21.0
+PyJWT==2.15.1
+Pypubsub==4.0.7
+pyserial==3.5
+pyserial-asyncio-fast==0.16
+pytest==9.2.0
+pytest-cov==7.1.0
+pytest-django==4.14.0
+pytest-xdist==3.9.0
+python-dateutil==2.9.0.post0
+PyYAML==6.0.5
+qrcode==8.3.1
+redis==8.2.1
+referencing==0.37.0
+reportlab==5.1.3
+requests==2.34.2
+rpds-py==2026.9.1
+scipy==1.18.1
+six==1.17.0
+sqlparse==0.6.1
+tabulate==0.9.0
+typing_extensions==4.16.0
+tzlocal==5.4.5
+uritemplate==4.2.0
+urllib3==2.8.1
+uvicorn==0.32.1
+vine==5.1.0
+wcwidth==0.9.6
+websockets==17.4
+whitenoise==6.12.0

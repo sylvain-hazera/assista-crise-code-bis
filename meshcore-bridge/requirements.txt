@@ -1,5 +1,9 @@
-meshcore
-httpx>=0.27
-zeroconf
-pyserial-asyncio-fast
-paho-mqtt>=2.0
+# Versions figées (22/12/2026) sur celles de l'image en service : le pont s'appuie sur des
+# détails internes des bibliothèques (meshcore._reader.packet_parser), une reconstruction ne
+# doit pas en changer sans qu'on l'ait décidé. Pour monter une version : la changer ici,
+# reconstruire, relancer les tests du dossier.
+meshcore==2.3.25
+httpx==0.29.0
+zeroconf==0.154.1
+pyserial-asyncio-fast==0.16
+paho-mqtt==2.2.0

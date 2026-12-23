@@ -11,6 +11,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from core import marqueurs_terrain as mt
+from core.tests.outils_droits import rendre_acteur, rendre_gestionnaire
 from core.models import (
     CanalMeshCore, CanalMeshtastic, ContactInstitution, Crisis, DernierePositionUtilisateur, DirectionMessageMesh,
     InscriptionPoste, Institution, InstitutionType, Manifestation, MarqueurTerrain, MessageCanalMeshCore,
@@ -151,6 +152,7 @@ class TestRoutes:
         _entrant(scene, "MESHCORE", "Léa: S:⛔:0:44.85000,-0.57000")
         marqueur = MarqueurTerrain.objects.get()
         pc = create_user(username="pc-mq@test.fr", email="pc-mq@test.fr", type="AUT_LOCALE")
+        rendre_gestionnaire(pc, scene["crise"])
         r = _client(pc).patch(reverse("marqueur_terrain", args=[marqueur.id]), {"etat_route": "ROUTE_LIBEREE"}, format="json")
         assert r.status_code == 200, r.data
         assert r.data["emoji"] == "✅"
@@ -254,6 +256,7 @@ class TestApi:
         url = reverse("marqueur_terrain", args=[marqueur.id])
         assert _client(scene["max"]).patch(url, {"decision": "CLOS"}, format="json").status_code == 403
         pc = create_user(username="pc2-mq@test.fr", email="pc2-mq@test.fr", type="AUT_LOCALE")
+        rendre_gestionnaire(pc, scene["crise"])
         assert _client(pc).patch(url, {"decision": "CLOS"}, format="json").status_code == 200
         assert _client(pc).get(reverse("marqueurs_terrain")).data == []
 
@@ -353,3 +356,149 @@ class TestSynchronisation:
         payload = sync_outbox.construire_payload(MarqueurTerrain.objects.get(), "MarqueurTerrain")
         assert "MarqueurTerrain" in sync_outbox.MUTABLE
         assert payload["emoji"] == "🔥" and payload["note"] == "fumée" and payload["crise_id"] == str(scene["crise"].id)
+
+
+@pytest.mark.django_db
+class TestDroitsSurLesMarqueursDUneCrise:
+    """Un compte d'institution ne voit, ne pose et ne décide que sur les crises où son
+    institution est engagée (22/12/2026)."""
+
+    @pytest.fixture
+    def marqueur(self, scene):
+        _entrant(scene, "MESHCORE", "Léa: S:🧑:0:44.85000,-0.57000:secours à personne")
+        return MarqueurTerrain.objects.get()
+
+    @pytest.fixture
+    def mairie_lointaine(self, create_user):
+        t, _ = InstitutionType.objects.get_or_create(code="mairie", defaults={"libelle": "Mairie"})
+        mairie = Institution.objects.create(nom="Mairie de Brest (essai)", type=t, commune_code="29019")
+        agent = create_user(username="agent-brest@test.fr", email="agent-brest@test.fr", type="AUT_LOCALE")
+        ContactInstitution.objects.create(institution=mairie, utilisateur=agent, actif=True)
+        return agent
+
+    def test_une_institution_etrangere_a_la_crise_ne_voit_rien(self, scene, marqueur, mairie_lointaine):
+        c = _client(mairie_lointaine)
+        assert c.get(reverse("marqueurs_terrain")).data == []
+        assert c.get(reverse("marqueurs_terrain"), {"crise": str(scene["crise"].id), "tous": "1"}).data == []
+
+    def test_elle_ne_pose_rien(self, scene, mairie_lointaine):
+        r = _client(mairie_lointaine).post(reverse("marqueurs_terrain"), {
+            "crise": str(scene["crise"].id), "emoji": "⛔", "latitude": 44.85, "longitude": -0.57}, format="json")
+        assert r.status_code == 403
+        assert not MarqueurTerrain.objects.exists()
+        assert MessageCanalMeshCore.objects.filter(direction=DirectionMessageMesh.SORTANT).count() == 0
+
+    def test_elle_ne_clot_ni_ne_change_l_etat(self, scene, marqueur, mairie_lointaine):
+        url = reverse("marqueur_terrain", args=[marqueur.id])
+        assert _client(mairie_lointaine).patch(url, {"decision": "CLOS"}, format="json").status_code == 403
+        _entrant(scene, "MESHCORE", "Léa: S:⛔:0:44.86000,-0.57000")
+        route = MarqueurTerrain.objects.get(genre__startswith="ROUTE")
+        r = _client(mairie_lointaine).patch(reverse("marqueur_terrain", args=[route.id]),
+                                            {"etat_route": "ROUTE_LIBEREE"}, format="json")
+        assert r.status_code == 403
+        marqueur.refresh_from_db()
+        route.refresh_from_db()
+        assert marqueur.actif and route.actif
+
+    def test_les_membres_de_la_crise_gardent_tout(self, scene, marqueur, create_user):
+        pilote = create_user(username="pilote-mq@test.fr", email="pilote-mq@test.fr", type="AUT_LOCALE")
+        rendre_gestionnaire(pilote, scene["crise"])
+        acteur = create_user(username="acteur-mq@test.fr", email="acteur-mq@test.fr", type="SECOURS")
+        rendre_acteur(acteur, scene["crise"])
+        for u in (pilote, acteur):
+            assert len(_client(u).get(reverse("marqueurs_terrain")).data) == 1
+        r = _client(acteur).post(reverse("marqueurs_terrain"), {
+            "crise": str(scene["crise"].id), "emoji": "🔥", "latitude": 44.85, "longitude": -0.57}, format="json")
+        assert r.status_code == 201 and r.data["source"] == "SITE"
+        assert _client(pilote).patch(reverse("marqueur_terrain", args=[marqueur.id]), {"decision": "CLOS"},
+                                     format="json").status_code == 200
+
+    def test_un_identifiant_mal_forme_est_refuse_proprement(self, scene):
+        c = _client(scene["lea"])
+        assert c.get(reverse("marqueurs_terrain"), {"crise": "pas-un-identifiant"}).status_code == 400
+        r = c.post(reverse("marqueurs_terrain"), {"crise": "pas-un-identifiant", "emoji": "🔥", "latitude": 44.85,
+                                                  "longitude": -0.57}, format="json")
+        assert r.status_code == 400
+
+
+@pytest.mark.django_db
+class TestSourceDuMarqueur:
+    """« Posé depuis le site » vaut validation : seule la régulation l'obtient, quoi que le
+    client déclare (22/12/2026)."""
+
+    def test_un_equipier_sans_source_reste_un_marqueur_du_terrain(self, scene):
+        r = _client(scene["lea"]).post(reverse("marqueurs_terrain"), {
+            "crise": str(scene["crise"].id), "emoji": "⛔", "latitude": 44.85, "longitude": -0.57}, format="json")
+        assert r.status_code == 201, r.data
+        assert r.data["source"] == "APPLICATION"
+
+    def test_ses_controles_de_zone_et_de_phase_s_appliquent(self, scene):
+        corps = {"crise": str(scene["crise"].id), "emoji": "⛔", "longitude": -0.58}
+        r = _client(scene["lea"]).post(reverse("marqueurs_terrain"), dict(corps, latitude=47.0), format="json")
+        assert r.status_code == 400 and "hors de la zone" in r.data["detail"]
+        Crisis.objects.filter(id=scene["crise"].id).update(end_date=timezone.now())
+        r = _client(scene["lea"]).post(reverse("marqueurs_terrain"), dict(corps, latitude=44.85), format="json")
+        assert r.status_code == 400 and "close" in r.data["detail"]
+
+    def test_son_marqueur_n_est_pas_une_fermeture_validee(self, scene):
+        from core import itineraire
+        _client(scene["lea"]).post(reverse("marqueurs_terrain"), {
+            "crise": str(scene["crise"].id), "emoji": "⛔", "latitude": 44.85, "longitude": -0.57, "note": "2 sens"},
+            format="json")
+        r = _client(scene["max"]).get(reverse("itineraire_fermetures"), {"cadre": "-0.8,44.7,-0.4,45.0"})
+        fermetures = [f for f in r.data["fermetures"] if f["id"].startswith("m-")]
+        assert [f["genre"] for f in fermetures] == [itineraire.DECONSEILLE]
+
+    def test_l_equipier_qui_change_l_etat_d_une_route_ne_la_valide_pas(self, scene):
+        _entrant(scene, "MESHCORE", "Léa: S:⛔:0:44.85000,-0.57000:1 sens")
+        marqueur = MarqueurTerrain.objects.get()
+        r = _client(scene["max"]).patch(reverse("marqueur_terrain", args=[marqueur.id]), {"etat_route": "ROUTE_COUPEE_2S"},
+                                        format="json")
+        assert r.status_code == 200 and r.data["source"] == "APPLICATION"
+
+    def test_la_regulation_ne_pose_plus_sur_une_crise_close(self, scene, create_user):
+        pc = create_user(username="pc3-mq@test.fr", email="pc3-mq@test.fr", type="AUT_LOCALE")
+        rendre_gestionnaire(pc, scene["crise"])
+        corps = {"crise": str(scene["crise"].id), "emoji": "⛔", "latitude": 44.85, "longitude": -0.57}
+        assert _client(pc).post(reverse("marqueurs_terrain"), corps, format="json").data["source"] == "SITE"
+        Crisis.objects.filter(id=scene["crise"].id).update(end_date=timezone.now())
+        assert _client(pc).post(reverse("marqueurs_terrain"), dict(corps, latitude=44.86), format="json").status_code == 400
+
+
+@pytest.mark.django_db
+class TestDoublonEtChangementDEtat:
+    """Un marqueur remplacé ou clos n'est plus un doublon : l'état redéclaré dans les dix
+    minutes est bien enregistré (22/12/2026)."""
+
+    def test_la_route_recoupee_apres_une_liberation_par_erreur(self, scene, create_user):
+        _entrant(scene, "MESHCORE", "Léa: S:⛔:0:44.85000,-0.57000:2 sens")
+        coupee = MarqueurTerrain.objects.get()
+        pc = create_user(username="pc4-mq@test.fr", email="pc4-mq@test.fr", type="AUT_LOCALE")
+        rendre_gestionnaire(pc, scene["crise"])
+        r = _client(pc).patch(reverse("marqueur_terrain", args=[coupee.id]), {"etat_route": "ROUTE_LIBEREE"}, format="json")
+        liberee = r.data["id"]
+        # Le terrain remet « coupée 2 sens » au même endroit, cinq minutes après.
+        r = _client(scene["max"]).patch(reverse("marqueur_terrain", args=[liberee]), {"etat_route": "ROUTE_COUPEE_2S"},
+                                        format="json")
+        assert r.status_code == 200, r.data
+        assert r.data["id"] not in (str(coupee.id), liberee) and r.data["genre"] == "ROUTE_COUPEE_2S" and r.data["actif"]
+        actifs = list(MarqueurTerrain.objects.filter(actif=True))
+        assert [m.genre for m in actifs] == ["ROUTE_COUPEE_2S"]
+
+    def test_un_feu_clos_puis_resignale_au_meme_endroit(self, scene, create_user):
+        _entrant(scene, "MESHCORE", "Léa: S:🔥:0:44.85000,-0.57000")
+        feu = MarqueurTerrain.objects.get()
+        pc = create_user(username="pc5-mq@test.fr", email="pc5-mq@test.fr", type="AUT_LOCALE")
+        rendre_gestionnaire(pc, scene["crise"])
+        _client(pc).patch(reverse("marqueur_terrain", args=[feu.id]), {"decision": "CLOS"}, format="json")
+        r = _client(scene["lea"]).post(reverse("marqueurs_terrain"), {
+            "crise": str(scene["crise"].id), "emoji": "🔥", "latitude": 44.85, "longitude": -0.57,
+            "source": "APPLICATION"}, format="json")
+        assert r.status_code == 201 and r.data["id"] != str(feu.id)
+
+    def test_le_meme_marqueur_encore_actif_reste_un_doublon(self, scene):
+        corps = {"crise": str(scene["crise"].id), "emoji": "🔥", "latitude": 44.85, "longitude": -0.57,
+                 "source": "APPLICATION"}
+        premier = _client(scene["lea"]).post(reverse("marqueurs_terrain"), corps, format="json")
+        second = _client(scene["lea"]).post(reverse("marqueurs_terrain"), corps, format="json")
+        assert (premier.status_code, second.status_code) == (201, 200) and second.data["id"] == premier.data["id"]

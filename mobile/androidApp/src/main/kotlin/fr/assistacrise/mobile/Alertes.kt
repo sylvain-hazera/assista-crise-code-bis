@@ -261,6 +261,7 @@ class Alertes(private val contexte: Context) {
         private const val CANAL_MENTION = "mention"
         private const val CANAL_ETAT = "etat"
         private const val TACHE = "veille"
+        private const val TACHE_RELANCE = "relance-terrain"
         private const val ID_GEOLOC = 7_001
 
         /**
@@ -274,10 +275,15 @@ class Alertes(private val contexte: Context) {
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .build()
             WorkManager.getInstance(contexte).enqueueUniquePeriodicWork(TACHE, ExistingPeriodicWorkPolicy.KEEP, tache)
+            // Sans condition de réseau, celle-ci : en zone blanche, c'est elle qui relance le
+            // service de terrain (radio, position) s'il a été tué. Elle ne fait rien d'autre.
+            val relance = PeriodicWorkRequestBuilder<TacheRelance>(15, TimeUnit.MINUTES).build()
+            WorkManager.getInstance(contexte).enqueueUniquePeriodicWork(TACHE_RELANCE, ExistingPeriodicWorkPolicy.KEEP, relance)
         }
 
         fun arreterLaVeille(contexte: Context) {
             WorkManager.getInstance(contexte).cancelUniqueWork(TACHE)
+            WorkManager.getInstance(contexte).cancelUniqueWork(TACHE_RELANCE)
         }
     }
 }
@@ -296,6 +302,22 @@ class TacheVeille(contexte: Context, parametres: WorkerParameters) : CoroutineWo
         runCatching { app.chef.releverEtPiloter() }
         app.veille.relever(relire = false) { app.alertes.afficher(it) }
         // Une radio choisie mais le service tué : on le relance.
+        app.radio.reprendreSiChoisie()
+        ServiceTerrain.actualiser(app)
+        return Result.success()
+    }
+}
+
+/**
+ * Le filet du service de terrain, avec ou sans réseau : s'il a été tué (mémoire, plantage) alors
+ * qu'une radio est choisie ou qu'une mission est en cours, il repart. Hors réseau, c'est
+ * justement là que la radio doit rester reliée.
+ */
+class TacheRelance(contexte: Context, parametres: WorkerParameters) : CoroutineWorker(contexte, parametres) {
+    override suspend fun doWork(): Result {
+        val app = applicationContext as Application
+        app.restaurer()
+        if (app.session.compte.value == null) return Result.success()
         app.radio.reprendreSiChoisie()
         ServiceTerrain.actualiser(app)
         return Result.success()

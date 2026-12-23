@@ -111,8 +111,9 @@ describe('Alertes du territoire (19/12/2026)', () => {
     expect(page.querySelectorAll('.communes input[type=checkbox]').length).toBe(2);
   });
 
-  it('passe à la phase suivante', () => {
+  it('passe à la phase suivante, après confirmation', () => {
     const { fixture, page } = monter();
+    const question = spyOn(window, 'confirm').and.returnValue(true);
     (Array.from(page.querySelectorAll('[data-alerte="a1"] button')) as HTMLButtonElement[])
       .find(b => b.textContent?.includes('Passer en'))!.click();
     const req = http.expectOne(r => r.method === 'POST' && r.url === api);
@@ -121,6 +122,38 @@ describe('Alertes du territoire (19/12/2026)', () => {
     http.expectOne(r => r.method === 'GET' && r.url === api).flush(reponse());
     fixture.detectChanges();
     expect(page.textContent).toContain('les structures du territoire sont prévenues');
+    expect(question.calls.mostRecent().args[0]).toContain('Alerte cyclonique de niveau 2');
+    expect(question.calls.mostRecent().args[0]).toContain('Nouméa');
+  });
+
+  it('sans confirmation, ni changement de phase ni déclaration ne partent (22/12/2026)', () => {
+    const { fixture, page } = monter();
+    spyOn(window, 'confirm').and.returnValue(false);
+    (Array.from(page.querySelectorAll('[data-alerte="a1"] button')) as HTMLButtonElement[])
+      .find(b => b.textContent?.includes('Passer en'))!.click();
+    const c = fixture.componentInstance;
+    c.saisie = { nature: 'CYCLONE', niveau: 'PRE_ALERTE', nom: 'Oma', message: '' };
+    c.declarer();
+    http.expectNone(r => r.method === 'POST');
+    expect((window.confirm as jasmine.Spy).calls.mostRecent().args[0]).toContain('tout le territoire');
+  });
+
+  it('une réponse perdue ne s’affiche pas comme un refus : l’état est relu', () => {
+    const { fixture, page } = monter();
+    spyOn(window, 'confirm').and.returnValue(true);
+    const c = fixture.componentInstance;
+    c.saisie = { nature: 'CYCLONE', niveau: 'PRE_ALERTE', nom: 'Oma', message: '' };
+    c.declarer();
+    http.expectOne(r => r.method === 'POST').flush('', { status: 504, statusText: 'Gateway Timeout' });
+    http.expectOne(r => r.method === 'GET' && r.url === api).flush(reponse());
+    fixture.detectChanges();
+    expect(page.textContent).toContain('a pu être enregistrée');
+    expect(page.textContent).not.toContain('Déclaration refusée');
+  });
+
+  it('l’historique affiche le libellé de la phase, pas son code', () => {
+    const { page } = monter();
+    expect(page.querySelector('.historique')?.textContent).toContain('Pré-alerte cyclonique');
   });
 
   it('déclare une alerte sur les communes cochées', () => {
@@ -128,6 +161,7 @@ describe('Alertes du territoire (19/12/2026)', () => {
     const c = fixture.componentInstance;
     c.saisie = { nature: 'CYCLONE', niveau: 'PRE_ALERTE', nom: 'Oma', message: '' };
     c.basculerCommune('98814');
+    spyOn(window, 'confirm').and.returnValue(true);
     c.declarer();
     const req = http.expectOne(r => r.method === 'POST');
     expect(req.request.body).toEqual(jasmine.objectContaining(

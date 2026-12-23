@@ -13,6 +13,8 @@ import { InformationService } from '../../services/information.service';
 
 import { Team } from '../../shared/models/team.model';
 import { Dossier } from '../../shared/models/dossier.model';
+import { finalize } from 'rxjs';
+import { messageEchecEnvoi } from '../../shared/utils/envoi-public';
 
 const STATUT_LABELS: Record<string, string> = {
   EN_ATTENTE_DISTRIBUTION: 'En attente de distribution',
@@ -64,6 +66,14 @@ export class MesInterventionsComponent implements OnInit, OnDestroy {
 
   photoUrls: Record<string, string> = {};
   savingDossierId: string | null = null;
+  /** Un changement (statut, priorité, important) qui n'a pas été enregistré : dit à l'écran. */
+  erreurAction = '';
+
+  /** Sans ce message, l'écran gardait la valeur choisie alors que le serveur ne l'avait pas reçue. */
+  private echecAction(dossier: Dossier, quoi: string, err: unknown): void {
+    this.erreurAction = `Dossier ${dossier.numero ?? ''} : ${quoi} n'a pas été enregistré. `
+      + (messageEchecEnvoi(err, false) ?? 'Réessayez.');
+  }
 
   readonly priorites = PRIORITE_OPTIONS;
   readonly statutModifiableOptions = STATUTS_MODIFIABLES.map(value => ({ value, label: STATUT_LABELS[value] }));
@@ -186,37 +196,51 @@ export class MesInterventionsComponent implements OnInit, OnDestroy {
       this.savingDossierId = d.id;
       this.dossierService.definirPriorite(d.id, { ordre: index }).subscribe({
         next: (updated) => { d.ordre = updated.ordre; },
-        error: () => { d.ordre = previous; },
+        error: () => { d.ordre = previous; this.savingDossierId = null; },
         complete: () => { this.savingDossierId = null; },
       });
     });
   }
 
+  // Pour la priorité et le statut : la valeur choisie est posée tout de suite, puis remise à
+  // l'ancienne si le serveur ne l'a pas enregistrée (la liste déroulante revient alors d'elle-même
+  // à ce qui est vrai). `finalize` libère la ligne dans tous les cas, échec compris.
+
   onPrioriteChange(dossier: Dossier, priorite: Dossier['priorite']): void {
+    const avant = dossier.priorite;
+    dossier.priorite = priorite;
     this.savingDossierId = dossier.id;
-    this.dossierService.definirPriorite(dossier.id, { priorite }).subscribe({
-      next: (updated) => { dossier.priorite = updated.priorite; },
-      error: () => {},
-      complete: () => { this.savingDossierId = null; },
-    });
+    this.erreurAction = '';
+    this.dossierService.definirPriorite(dossier.id, { priorite })
+      .pipe(finalize(() => { this.savingDossierId = null; }))
+      .subscribe({
+        next: (updated) => { dossier.priorite = updated.priorite; },
+        error: (err) => { dossier.priorite = avant; this.echecAction(dossier, 'le changement de priorité', err); },
+      });
   }
 
   onStatutChange(dossier: Dossier, statut: string): void {
+    const avant = dossier.statut;
+    dossier.statut = statut;
     this.savingDossierId = dossier.id;
-    this.dossierService.definirStatut(dossier.id, statut).subscribe({
-      next: (updated) => { dossier.statut = updated.statut; },
-      error: () => {},
-      complete: () => { this.savingDossierId = null; },
-    });
+    this.erreurAction = '';
+    this.dossierService.definirStatut(dossier.id, statut)
+      .pipe(finalize(() => { this.savingDossierId = null; }))
+      .subscribe({
+        next: (updated) => { dossier.statut = updated.statut; },
+        error: (err) => { dossier.statut = avant; this.echecAction(dossier, 'le changement de statut', err); },
+      });
   }
 
   toggleImportant(dossier: Dossier): void {
     this.savingDossierId = dossier.id;
-    this.dossierService.marquerImportant(dossier.id).subscribe({
-      next: (updated) => { dossier.important = updated.important; },
-      error: () => {},
-      complete: () => { this.savingDossierId = null; },
-    });
+    this.erreurAction = '';
+    this.dossierService.marquerImportant(dossier.id)
+      .pipe(finalize(() => { this.savingDossierId = null; }))
+      .subscribe({
+        next: (updated) => { dossier.important = updated.important; },
+        error: (err) => this.echecAction(dossier, 'le marquage « important »', err),
+      });
   }
 
   /** Itinéraire Google Maps depuis la position actuelle (appli native sur mobile). */

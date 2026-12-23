@@ -155,13 +155,14 @@
                 }
               </td>
               <td>
-                <input type="text" class="cellule" [ngModel]="m.fonction"
-                       (ngModelChange)="enregistrerChamp(m, 'fonction', $event)"
+                <!-- Enregistré en quittant le champ (ou par Entrée), pas à chaque frappe. -->
+                <input type="text" class="cellule" [ngModel]="m.fonction" #champFonction
+                       (change)="enregistrerChamp(m, 'fonction', champFonction.value)"
                        [name]="'fonction-' + m.id" placeholder="—">
               </td>
               <td>
-                <select class="cellule" [ngModel]="m.statut"
-                        (ngModelChange)="changerStatut(m, $event)"
+                <select class="cellule" [ngModel]="m.statut" #champStatut
+                        (ngModelChange)="changerStatut(m, $event, champStatut)"
                         [name]="'statut-' + m.id">
                   <option value="ACTIF">Actif</option>
                   <option value="CONGE">En congé</option>
@@ -179,14 +180,14 @@
               </td>
               <td [class]="'echeance ' + etatEcheance(m.adhesion_valide_jusquau)">
                 <input type="date" class="cellule"
-                       [ngModel]="m.adhesion_valide_jusquau"
-                       (ngModelChange)="enregistrerChamp(m, 'adhesion_valide_jusquau', $event)"
+                       [ngModel]="m.adhesion_valide_jusquau" #champAdhesion
+                       (blur)="enregistrerChamp(m, 'adhesion_valide_jusquau', champAdhesion.value || null)"
                        [name]="'adhesion-' + m.id">
               </td>
               <td [class]="'echeance ' + etatEcheance(m.aptitude_valide_jusquau)">
                 <input type="date" class="cellule"
-                       [ngModel]="m.aptitude_valide_jusquau"
-                       (ngModelChange)="enregistrerChamp(m, 'aptitude_valide_jusquau', $event)"
+                       [ngModel]="m.aptitude_valide_jusquau" #champAptitude
+                       (blur)="enregistrerChamp(m, 'aptitude_valide_jusquau', champAptitude.value || null)"
                        [name]="'aptitude-' + m.id"
                        title="Date de fin de validité du certificat médical. Date seule : aucune information d'aptitude n'est conservée.">
               </td>

@@ -73,6 +73,15 @@ interface Onglet { lien: string; libelle: string; icone: string; avecCrise?: boo
           Formation — données fictives de démonstration
         </div>
       }
+      @if (pilotage.releveEnEchec(); as echec) {
+        <div class="bandeau-releve" role="alert">
+          <span class="material-icons" aria-hidden="true">sync_problem</span>
+          <span>{{ echec }}
+            @if (pilotage.releveLe(); as le) { Les pastilles et le terrain datent de {{ le | date:'HH:mm' }}. }
+            @else { Rien n'a encore pu être relu pour cette crise. }
+          </span>
+        </div>
+      }
       <div class="corps">
         <nav class="rail" aria-label="Poste de pilotage">
           @for (o of onglets; track o.lien; let i = $index) {
@@ -180,6 +189,8 @@ interface Onglet { lien: string; libelle: string; icone: string; avecCrise?: boo
                       color: var(--ac-text-muted, #6b7280); text-decoration: none; font-size: .85rem; font-weight: 600;
                       border: 1px solid var(--ac-border, #e5e7eb); }
     .masque { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+    .bandeau-releve { flex: none; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 12px;
+      font-size: .88rem; font-weight: 600; background: var(--ac-red-bg, #fef2f2); color: var(--ac-red-text, #b91c1c); }
     .bandeau-formation { flex: none; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 12px;
                          background: #f97316; color: #fff; font-size: .85rem; font-weight: 600; }
     .corps { flex: 1 1 auto; min-height: 0; display: flex; }
@@ -365,7 +376,7 @@ export class PilotageLayoutComponent implements OnInit, OnDestroy {
   ngOnInit(): void {
     this.pilotage.chargerCrises()
       .then(() => this.pilotage.rafraichirTerrain())
-      .catch(() => this.erreurCrises.set('Crises indisponibles : vérifiez le réseau.'));
+      .catch(e => this.erreurCrises.set('Crises indisponibles. ' + this.pilotage.motif(e)));
     // Le terrain en direct : l'onglet affiche le nombre d'alertes non prises en compte. Onglet
     // caché, rien (30/11/2026 : une relève toutes les 30 s par poste oublié ouvert) ; au retour
     // à l'écran, relève immédiate.

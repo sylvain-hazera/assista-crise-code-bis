@@ -18,6 +18,7 @@ import {
 import { Team, teamDisplayName } from '../../shared/models/team.model';
 import { UserRole } from '../../shared/models/user.model';
 import { MinimapComponent } from '../../shared/components/common/minimap/minimap.component';
+import { messageErreurServeur } from '../../shared/utils/message-erreur';
 
 // Même mapping que mes-interventions/dossier-suivi (vocabulaire terrain) — affichage
 // uniquement, les valeurs de statut en base sont inchangées.
@@ -117,6 +118,10 @@ export class DossiersComponent implements OnInit {
     this.load();
   }
 
+  /** Numéro de la dernière lecture de la liste : une réponse plus ancienne est ignorée. */
+  private lecture = 0;
+  erreurListe = '';
+
   load(): void {
     const crise = this.dansPilotage ? this.pilotage.criseId() : null;
     this.criseChargee = crise;
@@ -124,9 +129,21 @@ export class DossiersComponent implements OnInit {
       ? this.dossierService.getMaFile()
       : crise ? this.dossierService.parCrise(crise) : this.dossierService.getAll();
 
-    source.subscribe(data => {
-      this.dossiers = data;
-      this.selection.clear();
+    const lecture = ++this.lecture;
+    this.erreurListe = '';
+    source.subscribe({
+      next: data => {
+        // Un changement d'onglet ou de crise plus récent a déjà lancé une autre lecture.
+        if (lecture !== this.lecture) return;
+        this.dossiers = data;
+        this.selection.clear();
+      },
+      error: err => {
+        if (lecture !== this.lecture) return;
+        this.dossiers = [];
+        this.selection.clear();
+        this.erreurListe = messageErreurServeur(err, 'Les dossiers n\'ont pas pu être chargés.');
+      },
     });
   }
 
@@ -159,6 +176,7 @@ export class DossiersComponent implements OnInit {
 
     this.selectedDossier = dossier;
     this.requalification = null;
+    this.erreurPublication = '';
     this.loadOrigineDossierPhoto(dossier);
 
     // Vidés d'abord, et une réponse en retard est ignorée : en ouvrant deux dossiers de suite, le
@@ -173,114 +191,65 @@ export class DossiersComponent implements OnInit {
   }
 
   onFileSelected(event: any): void {
-
     if (event.target.files.length > 0) {
-
-      this.selectedFile =
-        event.target.files[0];
-
-        console.log(
-          'FICHIER SELECTIONNE',
-          this.selectedFile
-        );
+      this.selectedFile = event.target.files[0];
     }
   }
 
-  uploadDocument(
-    dossierId: string,
-    auteurId: string
-  ): void {
+  /** Vrai pendant l'envoi d'une mise à jour : le bouton « Publier » attend la réponse. */
+  publicationEnCours = false;
+  /** Le refus du serveur (« Vous n'êtes pas participant de ce dossier »), affiché sous la saisie. */
+  erreurPublication = '';
 
-    if (!this.selectedFile) {
-      console.log(
-        'AUCUN FICHIER SELECTIONNE'
-      ); 
-
-      return;
-    }
-
+  private formulaireDocument(fichier: File, dossierId: string, auteurId: string, commentaire: string): FormData {
     const formData = new FormData();
-
-    formData.append(
-      'fichier',
-      this.selectedFile
-    );
-
-    formData.append(
-      'dossier',
-      dossierId
-    );
-
-    formData.append(
-      'auteur',
-      auteurId
-    );
-
-    formData.append(
-      'commentaire',
-      this.nouveauCommentaire
-    );
-    console.log(
-      'UPLOAD DOCUMENT',
-      this.selectedFile.name
-    );
-    this.documentService
-      .create(formData)
-      .subscribe({
-        next: res => {
-          console.log(
-            'DOCUMENT CREE',
-            res
-          );
-        },
-        error: err => {
-          console.error(
-            'ERREUR DOCUMENT',
-            err
-          );
-          this.reloadDossier();
-        }
-      });
-
+    formData.append('fichier', fichier);
+    formData.append('dossier', dossierId);
+    formData.append('auteur', auteurId);
+    formData.append('commentaire', commentaire);
+    return formData;
   }
 
+  /** Publie le commentaire, puis la pièce jointe. La saisie n'est vidée qu'à mesure que le
+   * serveur confirme : un refus (droits, fichier non admis) s'affiche et rien n'est perdu. */
   publierMiseAJour(): void {
-
-    if (!this.selectedDossier) {
+    const dossier = this.selectedDossier;
+    const currentUser = this.authService.getCurrentUser();
+    if (!dossier || !currentUser || this.publicationEnCours) {
+      return;
+    }
+    const commentaire = this.nouveauCommentaire.trim();
+    const fichier = this.selectedFile;
+    if (!commentaire && !fichier) {
       return;
     }
 
-    const currentUser =
-      this.authService.getCurrentUser();
+    this.publicationEnCours = true;
+    this.erreurPublication = '';
+    const relire = () => { if (this.selectedDossier?.id === dossier.id) { this.reloadDossier(); } };
+    const fin = () => { this.publicationEnCours = false; relire(); };
 
-    if (!currentUser) {
-      return;
-    }
+    const envoyerPiece = () => {
+      if (!fichier) { fin(); return; }
+      this.documentService.create(this.formulaireDocument(fichier, dossier.id, currentUser.id, commentaire)).subscribe({
+        next: () => { this.selectedFile = null; fin(); },
+        error: err => {
+          this.publicationEnCours = false;
+          this.erreurPublication = messageErreurServeur(err, "La pièce jointe n'a pas pu être envoyée.")
+            + (commentaire ? ' Le commentaire, lui, est publié.' : '');
+          if (commentaire) { relire(); }
+        },
+      });
+    };
 
-    if (this.nouveauCommentaire.trim()) {
-
-      this.commentaireService.create({
-        dossier: this.selectedDossier.id,
-        commentaire: this.nouveauCommentaire
-      }).subscribe();
-    }
-
-    if (this.selectedFile) {
-
-      this.uploadDocument(
-        this.selectedDossier.id,
-        currentUser.id
-      );
-    }
-
-    this.nouveauCommentaire = '';
-
-    this.selectedFile = null;
-
-    if (!this.selectedFile) {
-      this.reloadDossier();
-    }
-
+    if (!commentaire) { envoyerPiece(); return; }
+    this.commentaireService.create({ dossier: dossier.id, commentaire: this.nouveauCommentaire }).subscribe({
+      next: () => { this.nouveauCommentaire = ''; envoyerPiece(); },
+      error: err => {
+        this.publicationEnCours = false;
+        this.erreurPublication = messageErreurServeur(err, "Le commentaire n'a pas pu être publié.");
+      },
+    });
   }
 
   reloadDossier(): void {

@@ -67,9 +67,16 @@ export class BiensSinistresComponent implements OnInit {
 
   charger(): void {
     this.chargement = true;
-    this.service.lister(this.criseId || undefined).subscribe({
-      next: (biens) => { this.biens = biens; this.chargement = false; },
-      error: () => { this.chargement = false; this.erreur = 'Impossible de lire les biens sinistrés.'; },
+    const crise = this.criseId;
+    this.service.lister(crise || undefined).subscribe({
+      next: (biens) => {
+        if (crise !== this.criseId) { return; }            // crise changée entre-temps
+        this.biens = biens; this.chargement = false;
+      },
+      error: () => {
+        if (crise !== this.criseId) { return; }
+        this.chargement = false; this.erreur = 'Impossible de lire les biens sinistrés.';
+      },
     });
   }
 

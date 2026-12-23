@@ -102,13 +102,28 @@ export class SuiviPositionPermanentService {
     if (this.actif || !navigator.geolocation) return;
     this.watchId = navigator.geolocation.watchPosition(
       (position) => this.surNouvellePosition(position),
-      () => { /* refus ou position indisponible : on retentera à la prochaine session */ },
+      (erreur) => {
+        // Permission refusée ou retirée : plus rien ne partira. On libère la surveillance pour
+        // que l'en-tête ne montre pas un suivi « actif » à une personne qui se croit suivie.
+        if (erreur?.code === 1 /* PERMISSION_DENIED */) this.suspendre();
+        /* position indisponible : on retentera à la prochaine session */
+      },
       { enableHighAccuracy: false, maximumAge: 60_000, timeout: 30_000 },
     );
     if (demarrageManuel) {
       this.ecrire(CLE_DESACTIVATION, null);
       this.ecrire(CLE_CONSENTEMENT, 'true');
     }
+  }
+
+  /** Arrête le suivi sans toucher à la préférence : à la déconnexion, la position de la personne
+   * suivante ne part pas tant qu'elle ne s'est pas connectée (le suivi reprend alors selon SA
+   * session, voir `demarrerSiConsentement`). */
+  suspendre(): void {
+    if (this.watchId !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+      navigator.geolocation.clearWatch(this.watchId);
+    }
+    this.watchId = null;
   }
 
   desactiver(): void {

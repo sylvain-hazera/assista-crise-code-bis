@@ -4,6 +4,17 @@
 // ci-dessous sont conservés, la ligne d'origine n'est jamais transmise.
 // Positions de lecture dans --storage.path (volume ac_alloy_data) : au premier démarrage, les
 // fichiers sont relus depuis leur début.
+//
+// Jetons portés dans le CHEMIN (22/12/2026). Les liens envoyés par courriel ou SMS (suivi d'une
+// demande, connexion par lien, mot de passe oublié, remise d'un rapport, réponse à une offre...)
+// portent leur jeton dans le chemin, pas dans la requête, où seuls les « xxx=valeur » étaient
+// masqués. Un jeton de lien n'a pas sa place dans un journal consultable depuis Grafana : tout ce
+// qui suit le nom de ces pages est remplacé par ***, dans les trois flux qui portent des
+// adresses (audit du WAF, accès du WAF, sortie des conteneurs). Deux expressions : les pages
+// reconnues n'importe où dans le chemin (site ou /api/), et « /rapport/ » et « /codis/ », trop
+// courts pour cela, reconnus seulement en tête de chemin.
+// LISTE À TENIR À JOUR : toute nouvelle route à jeton (frontend/src/app/app.routes.ts,
+// backend/core/urls.py) s'ajoute ici. Un seul groupe par expression : c'est lui qui est remplacé.
 
 loki.write "loki" {
   endpoint {
@@ -59,6 +70,17 @@ loki.process "waf_audit" {
     replace    = "***"
   }
 
+  stage.replace {
+    source     = "uri"
+    expression = "/(?:activate-account|magic-login|connexion-magique|reset-password|reinitialiser-mot-de-passe|suivi-pcs|confirmation-pcs|accuser-reception-pcs|confirmation-ressource|engagement-ressource|rejoindre-collectivite|verifier-mobilisation|confirmer-affectation-benevole|repondre-offre|modifier-demande|modifier-signalement|edit-request|edit-information|delete-request|delete-offer|delete-information|rapports/recevoir|public/codis)/([^?\\s]+)"
+    replace    = "***"
+  }
+  stage.replace {
+    source     = "uri"
+    expression = "^/(?:rapport|codis)/([^?\\s]+)"
+    replace    = "***"
+  }
+
   stage.timestamp {
     source   = "ts"
     format   = "Mon Jan _2 15:04:05 2006"
@@ -109,6 +131,17 @@ loki.process "waf_access" {
   stage.replace {
     source     = "uri"
     expression = "(?i)(?:token|key|code|password|passwd|secret|signature|sig|session)=([^&\\s]*)"
+    replace    = "***"
+  }
+
+  stage.replace {
+    source     = "uri"
+    expression = "/(?:activate-account|magic-login|connexion-magique|reset-password|reinitialiser-mot-de-passe|suivi-pcs|confirmation-pcs|accuser-reception-pcs|confirmation-ressource|engagement-ressource|rejoindre-collectivite|verifier-mobilisation|confirmer-affectation-benevole|repondre-offre|modifier-demande|modifier-signalement|edit-request|edit-information|delete-request|delete-offer|delete-information|rapports/recevoir|public/codis)/([^?\\s]+)"
+    replace    = "***"
+  }
+  stage.replace {
+    source     = "uri"
+    expression = "^/(?:rapport|codis)/([^?\\s]+)"
     replace    = "***"
   }
 
@@ -213,7 +246,10 @@ discovery.relabel "applicatifs" {
   // Liste blanche : voir le garde-fou 1 ci-dessus.
   rule {
     source_labels = ["container"]
-    regex         = "ac_(backend|celery_worker|frontend|proxy|matrix_bridge|meshcore_bridge|meshtastic_bridge|synapse)"
+    // Liste revue le 22/12/2026 : elle datait d'avant les ponts MeshCore regroupés, le worker
+    // des travaux lourds, la sonnette, le coffre... dont les journaux disparaissaient donc à
+    // chaque redéploiement. Un service applicatif ajouté au compose s'ajoute ici.
+    regex         = "ac_(backend|celery_worker|celery_worker_lourd|sonnette|coffre_fort|orages|blitzortung|observateurs_meshcore|frontend|platexco|proxy|meshcore_ponts|meshcore_proxy|meshtastic_bridge|meshtastic_proxy|rotation_journaux)"
     action        = "keep"
   }
 
@@ -240,6 +276,16 @@ loki.process "conteneurs" {
     // silencieux.
     expression = "([a-zA-Z0-9._%+\\-]+@[a-zA-Z0-9.\\-]+\\.[a-zA-Z]{2,})"
     replace    = "[email masque]"
+  }
+
+  // Jetons de chemin (voir l'en-tête) : le journal d'accès du proxy sort aussi par ici.
+  stage.replace {
+    expression = "/(?:activate-account|magic-login|connexion-magique|reset-password|reinitialiser-mot-de-passe|suivi-pcs|confirmation-pcs|accuser-reception-pcs|confirmation-ressource|engagement-ressource|rejoindre-collectivite|verifier-mobilisation|confirmer-affectation-benevole|repondre-offre|modifier-demande|modifier-signalement|edit-request|edit-information|delete-request|delete-offer|delete-information|rapports/recevoir|public/codis)/([^?\\s\"]+)"
+    replace    = "***"
+  }
+  stage.replace {
+    expression = "(?:GET|POST|PUT|PATCH|DELETE|HEAD) /(?:rapport|codis)/([^?\\s\"]+)"
+    replace    = "***"
   }
 
   // Niveau extrait quand la ligne en porte un, pour pouvoir filtrer dans Grafana sans relire

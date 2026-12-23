@@ -114,6 +114,36 @@ class TestDiffusion:
         assert diffusion_pcs.diffuser(*args) == 0
         assert len(mail.outbox) == 3
 
+    def test_un_envoi_en_echec_est_repris_et_l_echec_se_voit(self, terrain):
+        """22/12/2026 : relais muet au moment de l'activation, le partenaire n'était jamais prévenu
+        et la cellule le croyait prévenu."""
+        from core import branding
+        from core.models import EnvoiActivationPCS
+        args = (str(terrain["crise"].pk), str(terrain["mairie"].pk), "ACTIVATION", "Activation du plan", "ACTIVATION:y")
+        vrai_envoi = branding.send_branded_mail
+        refuses = []
+
+        def relais_capricieux(*a, **k):
+            if not refuses:
+                refuses.append(k["recipient_list"][0])
+                raise OSError("relais muet")
+            return vrai_envoi(*a, **k)
+
+        with patch("core.branding.send_branded_mail", side_effect=relais_capricieux):
+            assert diffusion_pcs.diffuser(*args) == 2
+        assert diffusion_pcs.reste_a_envoyer(*args[:2], args[4]) == 1
+        assert EnvoiActivationPCS.objects.filter(statut="ECHEC").count() == 1
+
+        # Dernier essai manqué : la main courante nomme celui qui manque.
+        assert diffusion_pcs.noter_les_echecs(*args[:2], args[4]) == 1
+        journal = [j.contenu for j in JournalCollectivite.objects.filter(crise=terrain["crise"])]
+        assert any("NON REMIS" in c and "téléphone" in c for c in journal)
+
+        # Le relais répond de nouveau : seul l'envoi manqué repart.
+        assert diffusion_pcs.diffuser(*args) == 1
+        assert diffusion_pcs.reste_a_envoyer(*args[:2], args[4]) == 0
+        assert len(mail.outbox) == 3 and refuses[0] in _destinataires()
+
     def test_declarer_la_crise_vaut_activation(self, terrain):
         with patch("core.diffusion_pcs.transaction.on_commit", side_effect=lambda f: f()):
             diffusion_pcs.annoncer(terrain["crise"], terrain["mairie"], "ACTIVATION", "Activation du plan",

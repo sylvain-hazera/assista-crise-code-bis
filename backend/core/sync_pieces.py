@@ -18,10 +18,18 @@ logger = logging.getLogger(__name__)
 
 PIECES_PAR_PASSAGE = 20
 
+#: Échecs passagers par pièce, pour la durée du processus en boucle (23/12/2026) : une pièce qui
+#: échoue passe derrière les autres au lieu de rester en tête et de bloquer la file.
+_ECHECS = {}
+
+#: Codes par lesquels le central refuse une pièce pour de bon (sa réponse JSON porte `error`) :
+#: la renvoyer ne changera rien. 404 (bien pas encore connu), 429 et 5xx se retentent.
+REFUS_DEFINITIFS = (400, 403, 409, 413)
+
 
 # ── Côté satellite ──
 
-def a_envoyer():
+def a_envoyer(combien=PIECES_PAR_PASSAGE):
     """Les photos de biens et de dossiers déposées ici et pas encore acceptées par le central."""
     from django.db.models import Q
 
@@ -29,7 +37,14 @@ def a_envoyer():
 
     deja = PieceEnvoyee.objects.values_list("document_id", flat=True)
     return (Document.objects.filter(Q(habitation__isnull=False) | Q(dossier__isnull=False))
-            .exclude(id__in=deja).order_by("date_upload")[:PIECES_PAR_PASSAGE])
+            .exclude(id__in=deja).order_by("date_upload")[:combien])
+
+
+def _du_passage():
+    """Les pièces de ce passage : celles qui ont échoué le moins d'abord, puis les plus anciennes."""
+    candidates = list(a_envoyer(PIECES_PAR_PASSAGE * 10))
+    candidates.sort(key=lambda d: _ECHECS.get(d.id, 0))
+    return candidates[:PIECES_PAR_PASSAGE]
 
 
 def envoyer(poster):
@@ -38,12 +53,13 @@ def envoyer(poster):
     from .models import PieceEnvoyee
 
     envoyees = en_attente = 0
-    for document in a_envoyer():
+    for document in _du_passage():
         try:
             with document.fichier.open("rb") as flux:
                 octets = flux.read()
         except (OSError, ValueError):
             logger.warning("Photo %s illisible sur le satellite : non envoyée.", document.id)
+            _ECHECS[document.id] = _ECHECS.get(document.id, 0) + 1
             en_attente += 1
             continue
         donnees = {
@@ -57,8 +73,17 @@ def envoyer(poster):
         code, _corps = poster(donnees, {"fichier": (document.fichier.name.rsplit("/", 1)[-1], octets)})
         if code in (200, 201):
             PieceEnvoyee.objects.get_or_create(document_id=document.id)
+            _ECHECS.pop(document.id, None)
             envoyees += 1
+        elif code in REFUS_DEFINITIFS and isinstance(_corps, dict) and _corps.get("error"):
+            # Refus motivé du central (23/12/2026) : noté comme traité pour ne plus bloquer les
+            # suivantes ; le motif reste au journal. La photo reste sur le satellite.
+            logger.warning("Photo %s refusée par le central (%s) : %s. Elle reste sur le satellite.",
+                           document.id, code, _corps.get("error"))
+            PieceEnvoyee.objects.get_or_create(document_id=document.id)
+            _ECHECS.pop(document.id, None)
         else:
+            _ECHECS[document.id] = _ECHECS.get(document.id, 0) + 1
             en_attente += 1
     return {"envoyees": envoyees, "en_attente": en_attente}
 
@@ -89,7 +114,7 @@ def dans_le_perimetre(satellite, crise=None, commune=None, institution=None) -> 
     """Un satellite n'écrit que chez son institution : une crise ou une commune de son secteur, une
     crise où elle intervient, ou ce qui lui appartient. Rien d'indiqué : rien à refuser. Les crises
     sont mémorisées sur le satellite, un lot en vise peu."""
-    from .models import Commune, Crisis, ImplicationInstitution
+    from .models import Commune, Crisis
     from .zone_scoping import _zones_par_convention
 
     if not (crise or commune or institution):
@@ -127,6 +152,15 @@ def dans_le_perimetre(satellite, crise=None, commune=None, institution=None) -> 
         return True
     if not crise:
         return False
+    if commune:
+        # Un objet situé dans une AUTRE commune (23/12/2026) : que la crise le concerne ne suffit
+        # plus (crise sur plusieurs communes : le satellite d'une commune écrivait sur les
+        # dossiers et les biens des autres). Reste le renfort accepté sur cette crise.
+        objet = Crisis.objects.filter(pk=crise).first()
+        if objet is None:
+            return True  # crise inconnue ici : la clé étrangère refusera d'elle-même
+        return (objet.environment == "DEMO" and (sienne.type.code or "").upper() == "SDIS") \
+            or _implication_validee(objet, sienne)
     memo = satellite.__dict__.setdefault("_crises_du_perimetre", {})
     if str(crise) not in memo:
         from .role_crise import _crise_chez, commune_du_point_de
@@ -139,8 +173,16 @@ def dans_le_perimetre(satellite, crise=None, commune=None, institution=None) -> 
         sdis_en_demo = objet is not None and objet.environment == "DEMO" \
             and (sienne.type.code or "").upper() == "SDIS"
         memo[str(crise)] = objet is None or muette or sdis_en_demo or commune_a_nous(objet.zone_communes or []) or _crise_chez(objet, sienne) \
-            or ImplicationInstitution.objects.filter(crise=objet, institution=sienne, actif=True).exists()
+            or _implication_validee(objet, sienne)
     return memo[str(crise)]
+
+
+def _implication_validee(crise, institution) -> bool:
+    """Une implication ACCEPTÉE (23/12/2026) : une simple proposition, ou un refus resté actif,
+    ouvrait l'écriture sur la crise. Même règle que role_crise (seul VALIDEE donne un rôle)."""
+    from .models import ImplicationInstitution, StatutImplication
+    return ImplicationInstitution.objects.filter(
+        crise=crise, institution=institution, actif=True, statut=StatutImplication.VALIDEE).exists()
 
 
 def recevoir(satellite, donnees, fichier):
@@ -195,14 +237,30 @@ def recevoir(satellite, donnees, fichier):
             return {}
         return valeur if isinstance(valeur, dict) else {}
 
+    from django.core.exceptions import ValidationError
     from django.core.files.base import ContentFile
+
+    from .validators import validate_image_file
+
+    # Une image, de 5 Mo au plus, comme un dépôt direct (23/12/2026) : ce chemin enregistrait
+    # n'importe quels octets sous l'extension annoncée (.html, .svg), servis ensuite en ligne.
+    try:
+        validate_image_file(ContentFile(octets, name="piece"))
+        from PIL import Image
+        import io
+        format_detecte = (Image.open(io.BytesIO(octets)).format or "").upper()
+    except ValidationError as exc:
+        raise PieceRefusee(" ".join(exc.messages))
+    except Exception:  # noqa: BLE001 - image illisible
+        raise PieceRefusee("Fichier image invalide.")
+    extension = {"JPEG": "jpg", "PNG": "png", "WEBP": "webp", "GIF": "gif"}.get(format_detecte, "jpg")
 
     auteur = User.objects.filter(pk=donnees.get("auteur") or None).first() if donnees.get("auteur") else None
     document = Document(id=identifiant, auteur=auteur, commentaire=donnees.get("commentaire") or "", sha256=empreinte,
                         metadata_publiques=_json(donnees.get("metadata_publiques")),
                         metadata_privees=_json(donnees.get("metadata_privees")),
                         habitation=habitation, dossier=dossier, environment=environnement)
-    document.fichier.save(getattr(fichier, "name", None) or f"{identifiant}.jpg", ContentFile(octets), save=False)
+    document.fichier.save(f"{identifiant}.{extension}", ContentFile(octets), save=False)
     document.save()
     date = parse_datetime(donnees.get("date_upload") or "")
     if date is not None:

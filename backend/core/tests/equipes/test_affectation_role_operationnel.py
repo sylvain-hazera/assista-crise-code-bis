@@ -39,7 +39,9 @@ def competence(db):
 @pytest.fixture
 def own_institution_client(create_user, institution):
     user = create_user(username="membre-institution@test.fr", email="membre-institution@test.fr", type="AUT_LOCALE")
-    ContactInstitution.objects.create(institution=institution, utilisateur=user, actif=True)
+    # Contact principal : depuis le 22/12/2026, les rôles d'une institution sont donnés par son
+    # responsable, son bureau ou son contact principal, plus par n'importe quel membre.
+    ContactInstitution.objects.create(institution=institution, utilisateur=user, actif=True, contact_principal=True)
     client = APIClient()
     client.force_authenticate(user=user)
     return client, user
@@ -158,3 +160,21 @@ class TestAffectationRoleOperationnelPermissions:
         )
 
         assert response.status_code == status.HTTP_403_FORBIDDEN
+
+
+@pytest.mark.django_db
+def test_un_simple_membre_ne_se_nomme_pas_responsable(create_user, institution):
+    """22/12/2026 : tout membre se donnait le rôle RESPONSABLE de son institution."""
+    membre = create_user(username="simple-membre-aff@test.fr", email="simple-membre-aff@test.fr", type="AUT_LOCALE")
+    ContactInstitution.objects.create(institution=institution, utilisateur=membre, actif=True)
+    responsable, _ = RoleOperationnel.objects.get_or_create(code="RESPONSABLE", defaults={"libelle": "Responsable"})
+    client = APIClient()
+    client.force_authenticate(user=membre)
+
+    reponse = client.post(
+        reverse('affectationroleoperationnel-list'),
+        {"utilisateur": str(membre.id), "institution": str(institution.id), "role": str(responsable.id)},
+        format='json',
+    )
+
+    assert reponse.status_code == status.HTTP_403_FORBIDDEN

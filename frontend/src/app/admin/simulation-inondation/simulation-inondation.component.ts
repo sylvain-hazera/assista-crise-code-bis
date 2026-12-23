@@ -196,7 +196,21 @@ export class SimulationInondationComponent implements AfterViewInit, OnDestroy {
 
     try { localStorage.setItem(CLE_DERNIERE_COMMUNE, JSON.stringify(commune)); } catch { /* best-effort */ }
 
-    this.pollingSub = pollWhileVisible(() => this.simulationService.simuler(commune.code), INTERVALLE_POLLING_MS)
+    this.pollingSub = pollWhileVisible(() => this.simulationService.simuler(commune.code), INTERVALLE_POLLING_MS, {
+      // Un calcul demandé par un geste : une erreur l'arrête et s'affiche, la personne relance.
+      surErreur: (err) => {
+        this.pollingSub?.unsubscribe();
+        this.enCours = false;
+        // `err.error` EST le corps renvoyé par le serveur ; ces vues y écrivent `error`, pas
+        // `erreur` (ce dernier n'existe que dans la réponse 200 d'une tâche en ÉCHEC). Lire
+        // `err.error.erreur` ne trouvait donc jamais rien : un refus d'accès parfaitement
+        // explicite — « Vous n'avez pas accès à cette commune pour cet outil » — s'affichait
+        // comme une panne invitant à réessayer et à contacter le support (constaté le
+        // 29/10/2026 sur Arès et Andernos-les-Bains, hors secteur du demandeur).
+        this.erreur = messageErreurServeur(
+          err, "Échec de la simulation pour cette commune. Une nouvelle tentative est possible ; contacter le support si le problème persiste.");
+      },
+    })
       .pipe(takeWhile(resultat => resultat.statut === 'EN_COURS', true))
       .subscribe({
         next: (resultat) => {
@@ -211,17 +225,6 @@ export class SimulationInondationComponent implements AfterViewInit, OnDestroy {
           this.niveauCourant = resultat.niveaux?.[0] ?? 0;
           this.afficherSurCarte();
         },
-        error: (err) => {
-          this.enCours = false;
-          // `err.error` EST le corps renvoyé par le serveur ; ces vues y écrivent `error`, pas
-          // `erreur` (ce dernier n'existe que dans la réponse 200 d'une tâche en ÉCHEC). Lire
-          // `err.error.erreur` ne trouvait donc jamais rien : un refus d'accès parfaitement
-          // explicite — « Vous n'avez pas accès à cette commune pour cet outil » — s'affichait
-          // comme une panne invitant à réessayer et à contacter le support (constaté le
-          // 29/10/2026 sur Arès et Andernos-les-Bains, hors secteur du demandeur).
-          this.erreur = messageErreurServeur(
-            err, "Échec de la simulation pour cette commune. Une nouvelle tentative est possible ; contacter le support si le problème persiste.");
-        },
       });
   }
 
@@ -235,7 +238,14 @@ export class SimulationInondationComponent implements AfterViewInit, OnDestroy {
     this.adressesEnCours = true;
     this.adressesPollingSub?.unsubscribe();
 
-    this.adressesPollingSub = pollWhileVisible(() => this.simulationService.chargerAdresses(commune.code), INTERVALLE_POLLING_MS)
+    this.adressesPollingSub = pollWhileVisible(() => this.simulationService.chargerAdresses(commune.code), INTERVALLE_POLLING_MS, {
+      surErreur: (err) => {
+        this.adressesPollingSub?.unsubscribe();
+        this.adressesEnCours = false;
+        this.adressesErreur = messageErreurServeur(
+          err, "Échec du chargement des adresses. Une nouvelle tentative est possible.");
+      },
+    })
       .pipe(takeWhile(resultat => resultat.statut === 'EN_COURS', true))
       .subscribe({
         next: (resultat) => {
@@ -248,11 +258,6 @@ export class SimulationInondationComponent implements AfterViewInit, OnDestroy {
             return;
           }
           this.rafraichirCoucheAdresses();
-        },
-        error: (err) => {
-          this.adressesEnCours = false;
-          this.adressesErreur = messageErreurServeur(
-            err, "Échec du chargement des adresses. Une nouvelle tentative est possible.");
         },
       });
   }
@@ -280,7 +285,14 @@ export class SimulationInondationComponent implements AfterViewInit, OnDestroy {
     this.ruissellementEnCours = true;
     this.ruissellementPollingSub?.unsubscribe();
 
-    this.ruissellementPollingSub = pollWhileVisible(() => this.simulationService.chargerRuissellement(commune.code), INTERVALLE_POLLING_MS)
+    this.ruissellementPollingSub = pollWhileVisible(() => this.simulationService.chargerRuissellement(commune.code), INTERVALLE_POLLING_MS, {
+      surErreur: (err) => {
+        this.ruissellementPollingSub?.unsubscribe();
+        this.ruissellementEnCours = false;
+        this.ruissellementErreur = messageErreurServeur(
+          err, "Échec du calcul de ruissellement. Une nouvelle tentative est possible.");
+      },
+    })
       .pipe(takeWhile(resultat => resultat.statut === 'EN_COURS', true))
       .subscribe({
         next: (resultat) => {
@@ -293,11 +305,6 @@ export class SimulationInondationComponent implements AfterViewInit, OnDestroy {
             return;
           }
           this.afficherRuissellementSurCarte();
-        },
-        error: (err) => {
-          this.ruissellementEnCours = false;
-          this.ruissellementErreur = messageErreurServeur(
-            err, "Échec du calcul de ruissellement. Une nouvelle tentative est possible.");
         },
       });
   }

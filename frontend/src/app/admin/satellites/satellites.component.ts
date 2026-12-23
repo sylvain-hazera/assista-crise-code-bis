@@ -592,6 +592,16 @@ export class SatellitesComponent implements OnInit {
     this.basculerEteint(satellite, this.service.rallumer(satellite.id), 'Impossible de remettre ce satellite en service.');
   }
 
+  /** Validé par son institution seule : il lui manque la confirmation de l'administrateur. */
+  aConfirmer(satellite: Satellite): boolean {
+    return satellite.statut_enrolement === 'APPROUVE' && satellite.valide_par_administrateur === false;
+  }
+
+  confirmer(satellite: Satellite): void {
+    if (!confirm(`Confirmer « ${satellite.nom} » (${satellite.institution_nom}) ? Il recevra les empreintes des mots de passe des comptes de son institution, pour qu'ils s'y connectent sans internet.`)) return;
+    this.basculerEteint(satellite, this.service.confirmer(satellite.id), 'Impossible de confirmer ce satellite.');
+  }
+
   private basculerEteint(satellite: Satellite, appel: Observable<Satellite>, echec: string): void {
     this.actionEnCours = satellite.id;
     this.errorMessage = '';

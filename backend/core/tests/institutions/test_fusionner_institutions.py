@@ -249,7 +249,12 @@ class TestDoublonsEtTravailHumain:
             etat_des_lieux="Deux ponts submersibles, repérés en 2024.")
         RisqueCommunal.objects.create(institution=nouvelle, risque_type=rtype)
 
-        _fusionner(nouvelle, ancienne)
+        # 23/12/2026 : ce qui resterait sur l'absorbée arrête la fusion réelle, sauf à le vouloir.
+        from django.core.management.base import CommandError
+        with pytest.raises(CommandError):
+            _fusionner(nouvelle, ancienne)
+        assert "fusionnée" not in Institution.objects.get(pk=ancienne.pk).nom
+        _fusionner(nouvelle, ancienne, laisser_le_reste=True)
 
         garde.refresh_from_db()
         assert garde.institution_id == ancienne.pk

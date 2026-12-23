@@ -191,7 +191,7 @@
   @if (modalOpen) {
     <app-personne-vulnerable-modal
       [personne]="editingPersonne"
-      (saved)="onSaved()"
+      (saved)="onSaved($event)"
       (closed)="closeModal()">
     </app-personne-vulnerable-modal>
   }

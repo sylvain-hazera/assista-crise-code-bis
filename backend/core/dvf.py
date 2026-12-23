@@ -9,6 +9,7 @@ globale, impossible à répartir entre ses logements.
 """
 import csv
 import io
+import re
 import statistics
 import urllib.request
 from collections import defaultdict
@@ -23,6 +24,12 @@ TYPES_LOGEMENT = ("Maison", "Appartement")
 PRIX_M2_MIN, PRIX_M2_MAX = 200, 25_000
 SURFACE_MIN = 9
 DUREE_CACHE = 7 * 24 * 3600   # publication DVF semestrielle
+#: Un échec (service injoignable, commune non couverte) est gardé dix minutes (23/12/2026) :
+#: chaque appel refaisait jusqu'à six téléchargements dans la requête.
+DUREE_CACHE_ECHEC = 10 * 60
+#: Code INSEE d'une commune (23/12/2026) : le code entrait tel quel dans l'URL et dans la clé
+#: de cache, et « 33063.csv?a=1 », « …?a=2 » remplissaient Redis du fichier complet.
+CODE_COMMUNE = re.compile(r"^(\d{5}|2[AB]\d{3})$")
 SOURCE = "DVF (DGFiP / Etalab)"
 
 
@@ -40,9 +47,16 @@ def _telecharger(code_commune: str, annee: int):
         return None
 
 
+def code_valide(code_commune) -> bool:
+    return bool(CODE_COMMUNE.match(str(code_commune or "")))
+
+
 def _ventes(code_commune: str):
-    """Lignes DVF des NB_ANNEES dernières années publiées (mise en cache), et ces années."""
-    cle = f"dvf:ventes:{code_commune}"
+    """Ventes d'un seul logement des NB_ANNEES dernières années publiées, et ces années (mises
+    en cache : seulement les ventes retenues, plus les lignes brutes -- 23/12/2026)."""
+    if not code_valide(code_commune):
+        return {"ventes": [], "annees": []}
+    cle = f"dvf:ventes-logement:{code_commune}"
     en_cache = cache.get(cle)
     if en_cache is not None:
         return en_cache
@@ -55,9 +69,8 @@ def _ventes(code_commune: str):
             annees.append(annee)
             lignes.extend(csv.DictReader(io.StringIO(texte)))
         annee -= 1
-    resultat = {"lignes": lignes, "annees": sorted(annees)}
-    if annees:
-        cache.set(cle, resultat, DUREE_CACHE)
+    resultat = {"ventes": _ventes_logement_unique(lignes), "annees": sorted(annees)}
+    cache.set(cle, resultat, DUREE_CACHE if annees else DUREE_CACHE_ECHEC)
     return resultat
 
 
@@ -108,11 +121,13 @@ def _mediane(ventes):
 
 def prix_commune(code_commune: str) -> dict:
     """Prix médian au m² de la commune (maisons, appartements, ensemble) sur les dernières années."""
+    if not code_valide(code_commune):
+        return {"erreur": "Code commune INSEE invalide.", "source": SOURCE}
     donnees = _ventes(code_commune)
     if not donnees["annees"]:
         return {"erreur": "Données DVF indisponibles pour cette commune (Alsace-Moselle et Mayotte ne "
                           "sont pas couvertes, ou service injoignable).", "source": SOURCE}
-    ventes = _ventes_logement_unique(donnees["lignes"])
+    ventes = donnees["ventes"]
     return {
         "erreur": None,
         "source": SOURCE,
@@ -127,7 +142,7 @@ def ventes_parcelle(code_commune: str, parcelle: str) -> list:
     """Ventes de logement connues sur cette parcelle (la plus récente d'abord)."""
     if not parcelle:
         return []
-    ventes = [v for v in _ventes_logement_unique(_ventes(code_commune)["lignes"]) if v["parcelle"] == parcelle]
+    ventes = [v for v in _ventes(code_commune)["ventes"] if v["parcelle"] == parcelle]
     return sorted(
         ({k: v[k] for k in ("date", "type", "valeur", "surface")} for v in ventes),
         key=lambda v: v["date"] or "", reverse=True,

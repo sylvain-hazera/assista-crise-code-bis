@@ -176,6 +176,22 @@ class TestDossierAccessScoping:
         assert response.status_code == status.HTTP_201_CREATED
         assert response.data["auteur"] == demandeur.id
 
+    def test_un_commentaire_rejoue_n_est_ecrit_qu_une_fois(self, dossier_with_demandeur):
+        """22/12/2026 : l'application renvoie le même geste quand la réponse s'est perdue."""
+        from core.models import DossierCommentaire
+        dossier, demandeur = dossier_with_demandeur
+        client = APIClient()
+        client.force_authenticate(user=demandeur)
+        corps = {"dossier": str(dossier.id), "commentaire": "Nous sommes sur place",
+                 "identifiant_client": "0b6f1d0a-4f0e-4a43-9f6a-3f5c8f0f9a11"}
+
+        premier = client.post(reverse('dossiercommentaire-list'), corps, format='json')
+        second = client.post(reverse('dossiercommentaire-list'), corps, format='json')
+
+        assert premier.status_code == status.HTTP_201_CREATED and second.status_code == status.HTTP_200_OK
+        assert second.data["id"] == premier.data["id"]
+        assert DossierCommentaire.objects.filter(dossier=dossier).count() == 1
+
     def test_non_participant_cannot_comment_on_dossier(self, dossier_with_demandeur, create_user):
         dossier, _ = dossier_with_demandeur
         outsider = create_user(username="outsider2@test.fr", email="outsider2@test.fr", type="UTIL_SIMPLE")
@@ -473,6 +489,9 @@ class TestDossierRegulateurContact:
         AffectationRoleOperationnel.objects.create(
             utilisateur=regulateur, institution=institution, competence=competence, role=role, actif=True,
         )
+        # Le régulateur ne l'est que pour ce que son institution régule (22/12/2026) : ici, une crise où elle est acceptée.
+        from core.models import ImplicationInstitution
+        ImplicationInstitution.objects.create(crise=crisis, institution=institution, actif=True)
         viewer = create_user(
             username="admin-regul-dossier-test@test.fr", email="admin-regul-dossier-test@test.fr",
             type="ADMIN", demo_role="ADMIN",
@@ -491,6 +510,8 @@ class TestDossierRegulateurContact:
 
         dossier.environment = "DEMO"
         dossier.save(update_fields=['environment'])
+        # Un régulateur l'est dans sa zone : celui de la formation, pour un dossier de formation.
+        AffectationRoleOperationnel.objects.filter(utilisateur=regulateur).update(environment="DEMO")
         client.credentials(HTTP_X_ENVIRONMENT="DEMO")
         response = client.get(reverse('dossier-detail', args=[dossier.id]))
         regulateurs = response.data['regulateurs']

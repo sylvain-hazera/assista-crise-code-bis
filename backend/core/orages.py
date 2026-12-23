@@ -549,6 +549,9 @@ def analyser(grille, precedente=None, minutes_ecoulees=5.0, cellules_precedentes
     trouvees, etiquettes = cellules(grille)
     index = IndexCommunes.pour(grille)
     resultat = []
+    # Appariement exclusif (23/12/2026) : deux cellules filles héritaient du même identifiant,
+    # donc de la même clé d'alerte, et la seconde, sur d'autres communes, était tue.
+    reprises = set()
     for cellule in trouvees:
         masque_cellule = ndimage.binary_dilation(etiquettes == cellule["etiquette"], iterations=1)
         # Le flux optique de pysteps (une vitesse par point) d'abord ; à défaut, la corrélation de
@@ -565,6 +568,8 @@ def analyser(grille, precedente=None, minutes_ecoulees=5.0, cellules_precedentes
         # Suivi : la cellule précédente dont la position estimée est la plus proche.
         precedente_cellule, meilleure = None, DISTANCE_SUIVI_KM
         for ancienne in cellules_precedentes:
+            if ancienne.get("identifiant") in reprises:
+                continue
             v = ancienne.get("vitesse") or (0.0, 0.0)
             estimee = (ancienne["centre"][0] + v[0] * minutes_ecoulees, ancienne["centre"][1] + v[1] * minutes_ecoulees)
             distance = math.hypot(cellule["centre"][0] - estimee[0], cellule["centre"][1] - estimee[1]) * PAS_M / 1000
@@ -583,6 +588,7 @@ def analyser(grille, precedente=None, minutes_ecoulees=5.0, cellules_precedentes
             elif vitesse is None and ancienne_v:
                 vitesse = tuple(ancienne_v)
         identifiant = precedente_cellule["identifiant"] if precedente_cellule else uuid.uuid4().hex[:8]
+        reprises.add(identifiant)
         trace = list(precedente_cellule.get("trace", [])) if precedente_cellule else []
         tendance = (cellule["max_mmh"] - precedente_cellule["max_mmh"]) if precedente_cellule else None
 

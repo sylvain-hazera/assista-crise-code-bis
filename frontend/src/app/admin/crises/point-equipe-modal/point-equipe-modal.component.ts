@@ -9,6 +9,7 @@ import { DisponibilitePointEquipe } from '../../../shared/models/disponibilite-p
 import { Creneau } from '../../../shared/models/disponibilite-offre.model';
 import { AffectationPointBenevole, StatutAffectation } from '../../../shared/models/affectation-point-benevole.model';
 import { RecrutementBenevolesModalComponent } from '../recrutement-benevoles-modal/recrutement-benevoles-modal.component';
+import { jourLocal } from '../../../shared/utils/jour-local';
 
 interface JourDispo {
   date: string;
@@ -82,7 +83,7 @@ export class PointEquipeModalComponent implements OnInit {
     for (let i = 0; i < 8; i++) {
       const d = new Date();
       d.setDate(d.getDate() + i);
-      const dateStr = d.toISOString().slice(0, 10);
+      const dateStr = jourLocal(d);      // même jour que le libellé affiché (heure de l'appareil)
       jours.push({
         date: dateStr,
         label: d.toLocaleDateString('fr-FR', { weekday: 'short', day: '2-digit', month: '2-digit' }),

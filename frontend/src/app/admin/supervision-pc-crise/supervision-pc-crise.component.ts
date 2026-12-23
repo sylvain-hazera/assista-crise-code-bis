@@ -36,27 +36,41 @@ export class SupervisionPcCriseComponent implements OnInit, OnDestroy {
 
   private pollingSub?: Subscription;
   private premierChargement = true;
+  /** Heure de la dernière relève réussie, rappelée quand une relève échoue. */
+  private derniereReleve: Date | null = null;
 
   constructor(private service: SatelliteService) {}
 
   ngOnInit(): void {
     // Cette vue sert justement à repérer un PC Crise qui vient de décrocher — un chargement
     // figé au montage serait contradictoire avec son objet même. Suspendu en arrière-plan,
-    // rattrape immédiatement au retour au premier plan (voir pollWhileVisible). Un poll raté
-    // après le tout premier chargement réussi n'efface pas les données déjà affichées — au pire
-    // prochain poll réussira.
-    this.pollingSub = pollWhileVisible(() => this.service.supervision(), INTERVALLE_POLLING_SUPERVISION_MS).subscribe({
+    // rattrape immédiatement au retour au premier plan (voir pollWhileVisible). Une relève ratée
+    // après le premier chargement réussi n'efface pas les données déjà affichées, et la relève
+    // suivante repart d'elle-même (pollWhileVisible rattrape l'erreur) ; l'écran dit depuis
+    // quand il n'a plus rien reçu.
+    this.pollingSub = pollWhileVisible(() => this.service.supervision(), INTERVALLE_POLLING_SUPERVISION_MS, {
+      // Une lecture ratée ne termine plus la relève : la suivante repart d'elle-même.
+      surErreur: () => {
+        if (!this.premierChargement) {
+          // L'état affiché n'est plus sûr : le dire, puisque cette page sert à voir un
+          // satellite qui décroche.
+          const heure = this.derniereReleve?.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+          this.errorMessage = heure
+            ? `Relève impossible : l'état affiché date de ${heure}. Nouvel essai automatique.`
+            : 'Relève impossible pour le moment. Nouvel essai automatique.';
+          return;
+        }
+        this.errorMessage = 'Impossible de charger la supervision.';
+        this.loading = false;
+        this.premierChargement = false;
+      },
+    }).subscribe({
       next: (lignes) => {
         this.groupes = this.grouperParCrise(lignes);
         this.loading = false;
         this.errorMessage = '';
         this.premierChargement = false;
-      },
-      error: () => {
-        if (!this.premierChargement) return;
-        this.errorMessage = 'Impossible de charger la supervision.';
-        this.loading = false;
-        this.premierChargement = false;
+        this.derniereReleve = new Date();
       },
     });
   }

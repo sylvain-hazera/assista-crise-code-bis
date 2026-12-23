@@ -66,7 +66,8 @@ class FermeturesItineraireView(APIView):
             raise ValidationError({"detail": "Cadre trop grand."})
         from django.utils import timezone
         return Response({"releve_le": timezone.now().isoformat(),
-                         "fermetures": it.fermetures(request.user, get_active_environment(request), (ouest, sud, est, nord))})
+                         "fermetures": it.fermetures(request.user, get_active_environment(request), (ouest, sud, est, nord),
+                                                     request=request)})
 
 
 class SecoursItineraireView(APIView):

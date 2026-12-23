@@ -2,6 +2,12 @@
 # Retour arrière manuel de migrer-vers-compose.sh : arrête la pile compose et redémarre les
 # anciens conteneurs (<nom>-avant-compose), tant qu'ils n'ont pas été supprimés.
 set -uo pipefail
+# Sans objet depuis la migration du 19/10/2026 : les anciens conteneurs à relancer n'existent
+# plus, et la première commande ci-dessous arrêterait toute la production. Le script refuse donc
+# de tourner ; il n'est gardé que le temps de décider sa suppression.
+echo "Refus : la migration vers compose date du 19/10/2026, il n'y a plus rien à annuler." >&2
+echo "Ce script arrêterait la production (docker compose down). Rien n'a été fait." >&2
+exit 1
 cd "$(dirname "$0")/../.."
 ETAT="/home/sylvain/backups/migration-compose/anciens-conteneurs.txt"
 [ -s "$ETAT" ] || { echo "Aucune migration à annuler ($ETAT absent)."; exit 1; }

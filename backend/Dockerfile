@@ -22,8 +22,9 @@ RUN apt-get update \
     netcat-traditional \
     && rm -rf /var/lib/apt/lists/*
 
-# Installation des dépendances Python
-COPY requirements.txt .
+# Installation des dépendances Python. contraintes.txt (22/12/2026) fige la version de chacune,
+# dépendances indirectes comprises : voir son en-tête.
+COPY requirements.txt contraintes.txt ./
 # pip/setuptools à jour d'abord : setuptools embarque wheel et jaraco.context, signalés par Trivy.
 # Puis (20/12/2026) les outils de compilation sont retirés de l'image finale : gcc, en-têtes
 # (python3-dev, libgdal-dev, libproj-dev, musl-dev, linux-libc-dev : 2 CVE critiques sans
@@ -35,7 +36,7 @@ COPY requirements.txt .
 # un conteneur n'a pas l'usage. uuid de Python retombe sur sa version sans libuuid. apt-get check
 # vérifie que l'état des paquets reste cohérent : l'image météo installe encore par-dessus.
 RUN pip install --no-cache-dir -U pip setuptools \
-    && pip install --no-cache-dir -r requirements.txt \
+    && pip install --no-cache-dir -r requirements.txt -c contraintes.txt \
     && apt-mark manual $(dpkg-query -W -f='${Package}\n' 'libgdal[0-9]*') >/dev/null \
     && apt-get purge -y --auto-remove gcc python3-dev libgdal-dev libproj-dev musl-dev linux-libc-dev \
       gdal-bin python3-gdal \

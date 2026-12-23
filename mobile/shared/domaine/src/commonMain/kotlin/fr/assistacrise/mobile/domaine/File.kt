@@ -37,6 +37,13 @@ data class ActionEnAttente(
     /** Le serveur a accusé réception par radio (« ✓ A-ident », 12/12/2026), mais l'action reste
      * en file pour ce que la radio n'a pas porté (la photo d'un signalement d'animaux). */
     val accuseRadio: Boolean = false,
+    /** Le compte qui a fait ce geste (22/12/2026) : une action ne part que sous ce compte-là.
+     * `null` : écrite par une version qui ne le notait pas. */
+    val compte: String? = null,
+    /** Quand l'action est partie par la radio pour la première fois (ms), et combien de fois :
+     * un message prioritaire resté sans accusé est réémis, voir [repetitionRadioDue]. */
+    val radioLe: Long = 0,
+    val emissionsRadio: Int = 0,
 ) {
     /** Le protocole (`MESHCORE`, `MESHTASTIC`) par lequel l'action est déjà partie, s'il y en a un. */
     val parRadio: Boolean get() = radio != null
@@ -119,6 +126,43 @@ fun resteApresAccuseRadio(action: ActionEnAttente): Boolean {
         .getOrNull() ?: return false
     val photo = objet["_photo"] as? kotlinx.serialization.json.JsonPrimitive ?: return false
     return photo.isString && photo.content.isNotBlank()
+}
+
+/**
+ * Rang d'envoi dans une vidange de la file (22/12/2026). Les messages de terrain d'abord : un
+ * « Danger » n'attend pas derrière une photo. Les photos, lourdes, après tout ce qui est léger :
+ * elles viennent toujours après le geste auquel elles se rattachent, déjà parti. Les messages
+ * entendus par la radio en dernier. Dans un même rang, l'ordre de déclaration est gardé.
+ */
+fun rangDEnvoi(action: ActionEnAttente): Int = when (action.genre) {
+    ActionEnAttente.GENRE_MESSAGE_TERRAIN -> 0
+    ActionEnAttente.GENRE_PHOTO, ActionEnAttente.GENRE_PHOTO_CONSTAT, ActionEnAttente.GENRE_PHOTO_SIGNALEMENT_PEI -> 2
+    ActionEnAttente.GENRE_ENTENDU_RADIO -> 3
+    else -> 1
+}
+
+/** Un message de terrain prioritaire (danger, demande de premiers secours) ? */
+fun estPrioritaire(action: ActionEnAttente): Boolean {
+    if (action.genre != ActionEnAttente.GENRE_MESSAGE_TERRAIN) return false
+    val objet = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(action.charge) as? kotlinx.serialization.json.JsonObject }
+        .getOrNull() ?: return false
+    val type = (objet["type"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: return false
+    return TypeMessageTerrain.entries.firstOrNull { it.name == type }?.prioritaire == true
+}
+
+/** Délais, depuis la première émission radio, des réémissions d'un message prioritaire que le
+ * serveur n'a pas accusé : une trame LoRa unique se perd (collision, pas de relais à portée). */
+val REPETITIONS_RADIO_MS = listOf(60_000L, 180_000L, 600_000L)
+
+/**
+ * Faut-il réémettre par radio cette action déjà partie une fois ? Oui pour un message
+ * prioritaire, tant que le serveur ne l'a accusé ni par radio ni par les données (il est encore
+ * en file), à 1, 3 puis 10 minutes de la première émission ; jamais au-delà.
+ */
+fun repetitionRadioDue(action: ActionEnAttente, maintenant: Long): Boolean {
+    if (!action.parRadio || action.accuseRadio || action.radioLe <= 0 || !estPrioritaire(action)) return false
+    val delai = REPETITIONS_RADIO_MS.getOrNull(action.emissionsRadio - 1) ?: return false
+    return maintenant - action.radioLe >= delai
 }
 
 /** Superpose aux missions du serveur les changements de statut encore en file. */

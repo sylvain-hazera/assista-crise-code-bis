@@ -139,7 +139,47 @@ def engagement_secret_signe(user) -> bool:
     )
 
 
-def habilitation_active(user, institution):
+#: Qui tient le registre d'une commune (art. R. 121-7 du CASF) : la commune, son CCAS, son CIAS.
+TYPES_MAIRIE = {"MAIRIE"}
+TYPES_ACTION_SOCIALE = {"CCAS", "CIAS"}
+
+
+def detient_le_registre(institution) -> bool:
+    """`institution` est-elle la collectivité qui tient le registre de sa commune ?
+
+    22/12/2026. Le registre se lisait par `commune_code == institution.commune_code`, champ que
+    toute institution porte : une intercommunalité, une association ou une entreprise dont le
+    siège est dans la commune ouvrait celui de la mairie en se désignant elle-même. Seules le
+    peuvent la mairie, et le CCAS ou le CIAS qui dépend de la mairie de cette même commune."""
+    if institution is None or not institution.commune_code:
+        return False
+    code = (getattr(getattr(institution, "type", None), "code", "") or "").upper()
+    if code in TYPES_MAIRIE:
+        return True
+    if code in TYPES_ACTION_SOCIALE:
+        mere = institution.institution_parente
+        return (mere is not None
+                and (getattr(getattr(mere, "type", None), "code", "") or "").upper() in TYPES_MAIRIE
+                and mere.commune_code == institution.commune_code)
+    return False
+
+
+def _dans_la_zone(queryset, environment):
+    """Une désignation ou une délégation prononcée en démonstration ne vaut pas en réel
+    (22/12/2026) : elle ouvrait le vrai registre, tout en restant invisible dans la liste
+    réelle des désignations. `environment` vide : pas de réduction (appelant sans requête)."""
+    if not environment:
+        return queryset
+    from .revue_droits import zones_valables
+    return queryset.filter(environment__in=zones_valables(environment))
+
+
+def _zone_de(request):
+    from .permissions import get_active_environment
+    return get_active_environment(request) if request is not None else None
+
+
+def habilitation_active(user, institution, environment=None):
     """L'habilitation nominative vivante de `user` sur `institution`, ou None.
 
     Renvoie l'objet et non un booléen : les appelants ont besoin de la ligne elle-même pour
@@ -148,22 +188,43 @@ def habilitation_active(user, institution):
     if user is None or institution is None or not getattr(user, "is_authenticated", False):
         return None
     return (
-        HabilitationRegistreVulnerables.objects.filter(
+        _dans_la_zone(HabilitationRegistreVulnerables.objects.filter(
             utilisateur=user, institution=institution, actif=True,
-        )
+        ), environment)
         .filter(Q(date_fin__isnull=True) | Q(date_fin__gt=timezone.now()))
         .first()
     )
 
 
-def _delegations_actives(institution):
+def gere_par_delegation(association, collectivite) -> bool:
+    """`association` gère-t-elle la plateforme pour `collectivite` (délégation de gestion en
+    vigueur) ? Elle n'en reçoit alors jamais le registre."""
+    from .models import DelegationGestion
+
+    return (DelegationGestion.objects
+            .filter(aasc=association, collectivite=collectivite, statut=DelegationGestion.Statut.ACTIVE)
+            .filter(Q(date_fin__isnull=True) | Q(date_fin__gte=timezone.localdate()))
+            .exists())
+
+
+def _delegations_actives(institution, environment=None):
+    """Les délégations du registre reçues par `institution`. Celles qui viennent d'une
+    collectivité dont elle gère la plateforme ne comptent pas (22/12/2026) : elle pouvait se
+    les accorder elle-même, et la règle est qu'elle ne voit que la présence, sans détail."""
+    from .models import DelegationGestion
+
+    gerees = (DelegationGestion.objects
+              .filter(aasc=institution, statut=DelegationGestion.Statut.ACTIVE)
+              .filter(Q(date_fin__isnull=True) | Q(date_fin__gte=timezone.localdate()))
+              .values("collectivite_id"))
     return (
-        DelegationCompetence.objects.filter(
+        _dans_la_zone(DelegationCompetence.objects.filter(
             institution_cible=institution,
             competence__nom=NOM_COMPETENCE_VULNERABILITES,
             active=True,
-        )
+        ), environment)
         .filter(Q(date_fin__isnull=True) | Q(date_fin__gt=timezone.now()))
+        .exclude(institution_source_id__in=gerees)
     )
 
 
@@ -186,12 +247,13 @@ def designation_en_place(request, commune_code: str) -> bool:
         return False
 
     role = get_effective_role(request)
-    if role == UserRole.LOCAL_AUTHORITY and institution.commune_code == commune_code:
-        return habilitation_active(user, institution) is not None
+    if role == UserRole.LOCAL_AUTHORITY and institution.commune_code == commune_code \
+            and detient_le_registre(institution):
+        return habilitation_active(user, institution, _zone_de(request)) is not None
 
     return any(
         _delegation_couvre_commune(d, commune_code)
-        for d in _delegations_actives(institution)
+        for d in _delegations_actives(institution, _zone_de(request))
     )
 
 
@@ -227,16 +289,20 @@ def communes_accessibles(request) -> list | None:
     institution = getattr(user, "institution", None)
     if institution is None:
         return []
+    from .permissions import get_active_environment
+    if institution.environment == "DEMO" and get_active_environment(request) != "DEMO":
+        # Une mairie de la zone de formation ne tient pas le registre d'une vraie commune.
+        return []
 
     communes = set()
     if (
         role == UserRole.LOCAL_AUTHORITY
-        and institution.commune_code
-        and habilitation_active(user, institution) is not None
+        and detient_le_registre(institution)
+        and habilitation_active(user, institution, _zone_de(request)) is not None
     ):
         communes.add(institution.commune_code)
 
-    for d in _delegations_actives(institution):
+    for d in _delegations_actives(institution, _zone_de(request)):
         communes.update(d.communes or [])
         # Un département délégué ne peut pas être listé exhaustivement en codes commune ici sans
         # requêter le référentiel Commune ; filter_personnes_vulnerables_queryset gère ce cas à
@@ -271,12 +337,12 @@ def filter_personnes_vulnerables_queryset(request, queryset):
 
     if (
         role == UserRole.LOCAL_AUTHORITY
-        and institution.commune_code
-        and habilitation_active(user, institution) is not None
+        and detient_le_registre(institution)
+        and habilitation_active(user, institution, _zone_de(request)) is not None
     ):
         filtre |= Q(commune_code=institution.commune_code)
 
-    for d in _delegations_actives(institution).select_related("crise", "institution_source"):
+    for d in _delegations_actives(institution, _zone_de(request)).select_related("crise", "institution_source"):
         filtre |= _q_lecture_delegation(d)
 
     return queryset.filter(filtre)

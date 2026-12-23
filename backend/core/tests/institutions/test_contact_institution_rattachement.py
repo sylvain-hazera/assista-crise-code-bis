@@ -153,10 +153,11 @@ class TestReactivation:
         agent.refresh_from_db()
         assert agent.institution_id == mairie.pk
 
-    def test_desactiver_ne_retire_rien(self, admin_client, mairie, agent):
-        """Désactiver un contact ne doit surtout pas appeler l'ouverture des droits — mais ne
-        retire rien non plus : retirer `User.institution` d'un compte en service est une
-        décision qui appartient à la collectivité, pas à un effet de bord."""
+    def test_desactiver_retire_le_perimetre(self, admin_client, mairie, agent):
+        """Désactiver un rattachement EST la décision de retirer la personne (23/12/2026). Jusque
+        là rien n'était retiré, et l'agent sorti de la mairie gardait « Ma collectivité » et son
+        habilitation au registre des personnes vulnérables. Réactiver repose le raccourci (essai
+        du dessus) ; l'habilitation et les rôles, eux, se redonnent."""
         _ajouter(admin_client, mairie, agent)
         contact = ContactInstitution.objects.get(institution=mairie, utilisateur=agent)
 
@@ -164,7 +165,7 @@ class TestReactivation:
                            {"actif": False}, format="json")
 
         agent.refresh_from_db()
-        assert agent.institution_id == mairie.pk
+        assert agent.institution_id is None
 
 
 class TestAucunCompteOublie:

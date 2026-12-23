@@ -205,15 +205,18 @@
                   </button>
                 }
 
-                <!-- Activation/Désactivation -->
-                <button
-                  class="action-btn toggle-btn" 
-                  [class.active]="user.enabled"
-                  (click)="toggleUserStatus(user)"
-                  [title]="user.enabled ? 'Désactiver' : 'Activer'"
-                >
-                  <span class="material-icons">{{ user.enabled ? 'toggle_on' : 'toggle_off' }}</span>
-                </button>
+                <!-- Activation/Désactivation : réservée à l'administrateur de la plateforme
+                     (le serveur l'ignore pour tout autre compte). -->
+                @if (estAdminPlateforme) {
+                  <button
+                    class="action-btn toggle-btn"
+                    [class.active]="user.enabled"
+                    (click)="toggleUserStatus(user)"
+                    [title]="user.enabled ? 'Désactiver' : 'Activer'"
+                  >
+                    <span class="material-icons">{{ user.enabled ? 'toggle_on' : 'toggle_off' }}</span>
+                  </button>
+                }
 
                 <!-- Désactivation / Réactivation (voir la politique de désactivation : jamais de suppression réelle d'un compte) -->
                 @if (user.is_active === false) {
@@ -299,6 +302,7 @@
               type="text" 
               id="username"
               formControlName="username"
+              [readonly]="!identifiantsModifiables"
               [class.invalid]="isFieldInvalid('username')"
               placeholder="johndoe"
             >
@@ -315,9 +319,13 @@
               type="email" 
               id="email"
               formControlName="email"
+              [readonly]="!identifiantsModifiables"
               [class.invalid]="isFieldInvalid('email')"
               placeholder="john@example.com"
             >
+            @if (!identifiantsModifiables) {
+              <small>L'adresse et l'identifiant d'un compte ne se modifient que par son titulaire ou par l'administrateur de la plateforme.</small>
+            }
             <div class="error-message" *ngIf="isFieldInvalid('email')">
               <span *ngIf="userForm.get('email')?.errors?.['required']">Email requis</span>
               <span *ngIf="userForm.get('email')?.errors?.['email']">Email invalide</span>
@@ -373,8 +381,8 @@
             </div>
           </div>
 
-          <!-- Rôle -->
-          <div class="form-group">
+          <!-- Rôle : à la création, puis réservé à l'administrateur de la plateforme -->
+          <div class="form-group" *ngIf="!isEditMode || estAdminPlateforme">
             <label for="type">Rôle *</label>
             <select 
               id="type"
@@ -388,7 +396,13 @@
           </div>
         </div>
 
-        <div class="form-row">
+        <div class="form-row" *ngIf="isEditMode && !estAdminPlateforme">
+          <div class="form-group">
+            <small>Le rôle, l'accès à la démonstration et l'activation d'un compte se règlent auprès de l'administrateur de la plateforme.</small>
+          </div>
+        </div>
+
+        <div class="form-row" *ngIf="!isEditMode || estAdminPlateforme">
           <!-- Rôle en zone de démonstration -->
           <div class="form-group">
             <label for="demo_role">Rôle démo</label>

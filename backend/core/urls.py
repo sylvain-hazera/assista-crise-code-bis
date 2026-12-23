@@ -193,6 +193,8 @@ from . import views_itineraire  # noqa: E402
 from . import views_applications  # noqa: E402
 from . import views_radio  # noqa: E402
 from . import views_adhesion  # noqa: E402
+from . import views_acces_limite  # noqa: E402
+from . import views_preuve_noeud  # noqa: E402
 from .views_cellule import (  # noqa: E402
     ActionCelluleViewSet, ChronologieViewSet, DecisionCelluleViewSet, PointSituationViewSet, ReleveCelluleViewSet, RetexViewSet,
 )
@@ -553,6 +555,18 @@ urlpatterns = [
     path('revue-droits/', RevueDroitsView.as_view(), name='revue-droits'),
     path('revue-droits/decision/', RevueDroitsDecisionView.as_view(), name='revue-droits-decision'),
     path('revue-droits/export/', RevueDroitsExportView.as_view(), name='revue-droits-export'),
+    # Accès institutionnel limité (22/12/2026, core/acces_limite.py).
+    path('preuve-noeud/', views_preuve_noeud.PreuvesNoeudView.as_view(), name='preuve-noeud'),
+    path('preuve-noeud/demander/', views_preuve_noeud.DemanderPreuveView.as_view(), name='preuve-noeud-demander'),
+    path('preuve-noeud/<uuid:pk>/confirmer/', views_preuve_noeud.ConfirmerPreuveView.as_view(),
+         name='preuve-noeud-confirmer'),
+    path('preuve-noeud/<uuid:pk>/valider/', views_preuve_noeud.ValiderPreuveView.as_view(),
+         name='preuve-noeud-valider'),
+    path('acces-limite/', views_acces_limite.MatriceAccesView.as_view(), name='acces-limite'),
+    path('acces-limite/ouvertures/', views_acces_limite.OuverturesAccesView.as_view(), name='acces-limite-ouvertures'),
+    path('acces-limite/choix/', views_acces_limite.ChoixOuvertureView.as_view(), name='acces-limite-choix'),
+    path('acces-limite/ouvertures/<uuid:pk>/retirer/', views_acces_limite.OuvertureAccesRetraitView.as_view(),
+         name='acces-limite-retirer'),
     path('tableau-radio-meshcore/', TableauRadioMeshCoreView.as_view(), name='tableau-radio-meshcore'),
     path('tableau-radio-meshcore/noeud/', TableauRadioMeshCoreNoeudView.as_view(), name='tableau-radio-meshcore-noeud'),
     # Plan de canaux phonie, talkies PMR446 et CB (13/12/2026, core/views_phonie.py).

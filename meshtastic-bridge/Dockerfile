@@ -13,6 +13,6 @@ COPY requirements.txt .
 # pip retiré une fois les dépendances installées : inutile à l'exécution, et porteur de failles.
 RUN pip install --no-cache-dir -r requirements.txt && pip uninstall -y -q pip
 
-COPY bridge.py crypto.py proxy.py admin_meshtastic.py .
+COPY bridge.py crypto.py proxy.py admin_meshtastic.py stockage_local.py .
 
 CMD ["python", "-u", "bridge.py"]

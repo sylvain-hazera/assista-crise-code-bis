@@ -231,6 +231,9 @@ def notifier_commune(signalement, request):
     from .models import ContactInstitution, Institution, Notification
 
     institutions = Institution.objects.filter(commune_code=signalement.commune_code) if signalement.commune_code else []
+    if signalement.commune_code and getattr(signalement, "environment", "PROD") != "DEMO":
+        # Un signalement réel ne part pas vers une institution de la zone de formation.
+        institutions = institutions.exclude(environment="DEMO")
     titre = "Point d'eau incendie : un signalement à valider"
     message = f"{signalement.get_genre_display()} — à valider dans « Points d'eau incendie »."
     for contact in ContactInstitution.objects.filter(institution__in=institutions, actif=True).select_related("utilisateur"):
@@ -256,6 +259,14 @@ def notifier_auteur(signalement):
         logger.exception("Notification d'application d'un signalement de point d'eau")
 
 
+def _etat_modifiable_par(signalement) -> bool:
+    """Un signalement validé en zone de formation ne change pas l'état d'une borne réelle : les
+    points OSM et SDIS sont communs aux deux zones, les intervenants les lisent en production."""
+    from .models import Environment
+    zone_du_point = signalement.pei.environment or Environment.PROD
+    return zone_du_point == signalement.environment
+
+
 @transaction.atomic
 def decider(signalement, geste, motif, request, maintenant=None):
     """Valider ou rejeter. Valider un état le pose sur le point visé ; valider un nouveau
@@ -277,7 +288,7 @@ def decider(signalement, geste, motif, request, maintenant=None):
                 volume=signalement.volume_estime, disponible=True, location=signalement.location, releve_le=maintenant,
             )
             signalement.pei = point
-        elif signalement.pei is not None:
+        elif signalement.pei is not None and _etat_modifiable_par(signalement):
             signalement.pei.etat_terrain = ETATS_TERRAIN[signalement.genre]
             signalement.pei.etat_terrain_le = signalement.observe_le
             signalement.pei.save(update_fields=["etat_terrain", "etat_terrain_le"])
@@ -338,6 +349,7 @@ def export_csv(commune_code, environment):
     point OSM n'exporte que ce que l'équipe a constaté elle-même (sa position, l'état)."""
     from .models import PointEauIncendie, SignalementPEI, SourcePEI, StatutSignalementPEI
 
+    from .cellules_csv import sans_formule
     sortie = io.StringIO()
     ecrivain = csv.DictWriter(sortie, fieldnames=COLONNES_SCHEMA, delimiter=";")
     ecrivain.writeheader()
@@ -348,7 +360,8 @@ def export_csv(commune_code, environment):
             "insee": commune_code, "x": x, "y": y, "lon": round(point.x, 8), "lat": round(point.y, 8), "prec": "10"})
 
     for point in PointEauIncendie.objects.filter(source=SourcePEI.TERRAIN, insee=commune_code, environment=environment):
-        ligne(point.location, {"id_gestion": point.ref_source, "type_pei": point.type_pei, "source_pei": point.source_eau,
+        ligne(point.location, {"id_gestion": point.ref_source, "type_pei": point.type_pei,
+                               "source_pei": sans_formule(point.source_eau),
                                "debit": point.debit or "", "volume": point.volume or "",
                                "disponible": "" if etat(point) == "INCONNU" else int(etat(point) == "DISPONIBLE"),
                                "date_maj": point.releve_le.date().isoformat()})

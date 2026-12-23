@@ -148,6 +148,8 @@ def _champs(m, donnees):
         m.fin = _instant(donnees["fin"], "Fin")
     if not m.titre:
         raise ValidationError({"detail": "Donnez un titre à la manifestation."})
+    if m.debut is None or m.fin is None:
+        raise ValidationError({"detail": "Indiquez le début et la fin de la manifestation."})
     if m.fin <= m.debut:
         raise ValidationError({"detail": "La fin doit suivre le début."})
 
@@ -249,9 +251,15 @@ class ManifestationsView(APIView):
         _exiger_bureau(request, institution.id)
         m = Manifestation(institution=institution, environment=environment, cree_par=request.user, titre="")
         _champs(m, request.data)
-        m.save()
-        for p in request.data.get("postes") or []:
-            _poste(m, p)
+        postes = request.data.get("postes") or []
+        if not (isinstance(postes, list) and all(isinstance(p, dict) for p in postes)):
+            raise ValidationError({"detail": "Liste des postes illisible."})
+        from django.db import transaction
+        # La manifestation et ses postes d'un seul tenant : un poste refusé n'en laisse pas une à moitié créée.
+        with transaction.atomic():
+            m.save()
+            for p in postes:
+                _poste(m, p)
         from . import partage_manifestation as pm
         demandes = request.data.get("demandes")
         pm.preparer(m, demandes=demandes if isinstance(demandes, list) else None, request=request)
@@ -311,7 +319,8 @@ class ManifestationGesteView(APIView):
                 _exiger_bureau(request, m.institution_id)
                 # Le matériel radio sorti pour la manifestation doit être rentré (17/12/2026).
                 from . import sorties_materiel as sm
-                dehors = sm.materiel_dehors(m).select_related("appareil")
+                # Un appareil déclaré manquant sur un bon de retour ne retient plus la clôture.
+                dehors = sm.materiel_attendu(m).select_related("appareil")
                 if dehors.exists():
                     noms = ", ".join(l.appareil.designation for l in dehors[:5])
                     raise ValidationError({"detail": f"Du matériel n'est pas rentré ({noms}"
@@ -403,8 +412,13 @@ class PointageView(APIView):
     def post(self, request, iid):
         inscription = get_object_or_404(InscriptionPoste.objects.select_related("poste__manifestation__institution"), id=iid)
         _manifestation(request, inscription.poste.manifestation_id)
+        from django.db import transaction
         try:
-            mf.pointer(inscription, bool(request.data.get("present")), request.user)
+            with transaction.atomic():
+                # Relue sous verrou : un double appui ne crée qu'une ligne d'heures.
+                inscription = InscriptionPoste.objects.select_for_update(of=("self",)).select_related(
+                    "poste__manifestation__institution", "engagement").get(pk=inscription.pk)
+                mf.pointer(inscription, bool(request.data.get("present")), request.user)
         except mf.ErreurManifestation as erreur:
             raise ValidationError({"detail": str(erreur)})
         return Response(_en_dict(inscription.poste.manifestation, request.user, detail=True))
@@ -849,13 +863,19 @@ class PartageCommuneView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, pid):
+        from django.core.exceptions import ValidationError as DjangoValidationError
+
         from . import partage_manifestation as pm
         from .models import Crisis, LignePartage
         partage = _partage(pid)
         geste, element = request.data.get("geste"), request.data.get("element")
         try:
             if geste == "offrir":
-                crise = Crisis.objects.filter(id=request.data.get("crise")).first() if request.data.get("crise") else None
+                try:
+                    crise = (Crisis.objects.filter(id=request.data.get("crise"), environment=partage.environment).first()
+                             if request.data.get("crise") else None)
+                except (TypeError, ValueError, DjangoValidationError):
+                    crise = None
                 pm.offrir(partage, request.user, element, crise)
             else:
                 ligne = LignePartage.objects.filter(partage=partage, element=element).first()

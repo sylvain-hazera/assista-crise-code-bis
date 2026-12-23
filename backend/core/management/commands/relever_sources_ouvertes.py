@@ -13,10 +13,26 @@ rythme : la commande ne relève que celles dont l'intervalle est écoulé.
 import fcntl
 import os
 import tempfile
+import time
 
 from django.core.management.base import BaseCommand
 
 from core import sources_ouvertes
+
+
+#: Au-delà, les sources de confort encore dues attendent le passage suivant (23/12/2026) : le
+#: cron repasse toutes les dix minutes et se retire tant qu'un relevé tient le verrou.
+BUDGET_S = 8 * 60
+
+
+def ordre_de_releve(codes):
+    """Les sources qui portent une alerte automatique d'abord, dans l'ordre de la liste, puis
+    les autres (23/12/2026) : les rafales et la neige prévues passaient en fin de file, après
+    les niveaux de la mer, la circulation et les 80 Mo d'arrêtés."""
+    from core import alertes_naturelles
+
+    alerte = [code for code in codes if alertes_naturelles.phenomenes_de_source(code)]
+    return alerte + [code for code in codes if code not in alerte]
 
 
 class Command(BaseCommand):
@@ -62,8 +78,16 @@ class Command(BaseCommand):
             code for code in sources_ouvertes.SOURCES if code not in sources_ouvertes.SOURCES_EN_CONTINU]
         from core import alertes_naturelles
 
+        codes = ordre_de_releve(codes)
+        debut = time.monotonic()
         resultats, alertes = {}, []
         for code in codes:
+            # Budget de temps (23/12/2026) : une source sans alerte n'est pas commencée passé le
+            # budget ; elle reste due et passe au relevé suivant.
+            if (not options["source"] and time.monotonic() - debut > BUDGET_S
+                    and not alertes_naturelles.phenomenes_de_source(code)):
+                resultats[code] = "reporté"
+                continue
             resultats[code] = sources_ouvertes.relever_source(code, forcer=options["forcer"])
             # Les alertes automatiques des collectivités (24/11/2026) partent AUSSITÔT la source
             # relevée, sans attendre les autres : certaines sont longues (35 bulletins

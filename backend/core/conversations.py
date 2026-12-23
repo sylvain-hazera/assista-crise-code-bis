@@ -33,16 +33,31 @@ GENRES_DE_CRISE = (GenreConversation.CRISE, GenreConversation.CELLULE, GenreConv
 
 # ══ Trouver (ou créer) la conversation ════════════════════════════════════════
 
-def _obtenir(environment, **filtre):
+def _obtenir(zone, /, **filtre):
+    """La conversation qui répond à `filtre`, créée au besoin : une seule, même quand deux
+    premiers accès arrivent ensemble (23/12/2026 : chacun créait la sienne). Le verrou est
+    celui de la base, tenu le temps de la création seulement."""
     conversation = Conversation.objects.filter(**filtre).order_by("cree_le").first()
-    if conversation is None:
-        conversation = Conversation.objects.create(environment=environment, **filtre)
+    if conversation is not None:
+        return conversation
+    from django.db import connection, transaction
+
+    cle = "conversation:" + "|".join(f"{k}={getattr(v, 'pk', v)}" for k, v in sorted(filtre.items()))
+    with transaction.atomic():
+        with connection.cursor() as curseur:
+            curseur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", [cle])
+        conversation = Conversation.objects.filter(**filtre).order_by("cree_le").first()
+        if conversation is None:
+            creation = dict(filtre)
+            creation.setdefault("environment", zone)
+            conversation = Conversation.objects.create(**creation)
     return conversation
 
 
 def conversation_equipe(equipe, crise=None, genre=GenreConversation.EQUIPE, environment=None):
-    """La conversation de l'équipe pour `crise` (None = celle de tous les jours)."""
-    return _obtenir(environment or equipe.environment, genre=genre, equipe=equipe,
+    """La conversation de l'équipe pour `crise` (None = celle de tous les jours). Elle est de la
+    zone de l'équipe, pas de celle de la requête qui la crée (23/12/2026)."""
+    return _obtenir(equipe.environment or environment, genre=genre, equipe=equipe,
                     crise=crise if genre == GenreConversation.EQUIPE else None)
 
 
@@ -55,11 +70,15 @@ def conversation_du_contexte(equipe, crise_id=None, environment=None):
 
 def conversation_crise(crise, genre=GenreConversation.CRISE, environment=None):
     assert genre in GENRES_DE_CRISE
-    return _obtenir(environment or crise.environment, genre=genre, crise=crise, equipe=None)
+    return _obtenir(crise.environment or environment, genre=genre, crise=crise, equipe=None)
 
 
 def conversation_communautaire(nom, environment):
-    return _obtenir(environment, genre=GenreConversation.COMMUNAUTAIRE, canal_nom=nom[:40])
+    """Une par canal ET par zone (23/12/2026) : la première zone qui entendait « Public » créait
+    la conversation, et l'autre y rangeait ensuite ses messages -- des messages d'exercice lus
+    en production comme des vrais, ou de vrais messages jamais montrés."""
+    return _obtenir(environment, genre=GenreConversation.COMMUNAUTAIRE, canal_nom=nom[:40],
+                    environment=environment)
 
 
 def conversation_directe(a, b, environment):

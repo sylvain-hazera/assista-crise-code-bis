@@ -335,11 +335,12 @@ private fun DialogueJustificatif(modele: ModeleApplication, l: LigneReleve, ferm
     var nature by rememberSaveable { mutableStateOf("AUTRE") }
     var montant by rememberSaveable { mutableStateOf("") }
     var photo by remember { mutableStateOf<ByteArray?>(null) }
-    var prise by remember { mutableStateOf<File?>(null) }
+    var prise by rememberSaveable(stateSaver = GardeLaPrise) { mutableStateOf<File?>(null) }
     var envoi by remember { mutableStateOf(false) }
     val appareil = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { reussie ->
         val fichier = prise
         prise = null
+        if (reussie && fichier == null) modele.photoPerdue()
         if (reussie && fichier != null) portee.launch {
             // Réduite, sans position : c'est un justificatif, pas un constat.
             photo = Photographe.preparer(fichier, null, "", BuildConfig.VERSION_NAME)?.first

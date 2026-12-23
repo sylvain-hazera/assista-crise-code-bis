@@ -225,9 +225,9 @@ def enregistrer(environment, emoji, latitude, longitude, note="", *, crise=None,
     ferme = code is not None and _FERME.search(note or "") is not None
     doublon = portee.filter(genre=genre, cree_le__gte=timezone.now() - datetime.timedelta(minutes=DOUBLON_MINUTES),
                             location__distance_lte=(point, D(m=DOUBLON_RAYON_M)))
-    if ferme:
-        doublon = doublon.filter(actif=False)
-    doublon = doublon.first()
+    # Un marqueur remplacé ou clos n'est plus un doublon : la route rouverte par erreur puis
+    # recoupée au même endroit dans les dix minutes doit bien redevenir « coupée ».
+    doublon = doublon.filter(actif=not ferme).order_by("-cree_le").first()
     if doublon is not None:
         return doublon, False
     ancien = None
@@ -512,7 +512,8 @@ def signalement_retire(info):
 def signalement_enregistre(sender, instance, created, raw=False, **kwargs):
     """post_save d'un signalement : posé sur la carte à la création, retiré à la désactivation.
     Après la validation de la transaction, pour lire le type et la crise enregistrés."""
-    if raw:
+    if raw or getattr(instance, "_synchronisation_entrante", False):
+        # Reçu du central par un satellite (23/12/2026) : le central a déjà posé son marqueur.
         return
     from django.db import transaction
 
@@ -593,30 +594,35 @@ def _missions_de(utilisateur):
         crise__isnull=False)
 
 
-def voit_la_crise(utilisateur, crise) -> bool:
-    """Acteur institutionnel, ou membre (chef, régulateur) d'une équipe engagée sur une mission de la crise."""
-    from .permissions import INSTITUTIONAL_TYPES
-    if getattr(utilisateur, "type", None) in INSTITUTIONAL_TYPES:
-        return True
+def voit_la_crise(utilisateur, crise, request=None) -> bool:
+    """Membre de la crise (la collectivité qui la pilote, un acteur accepté : `role_crise`), ou
+    membre (chef, régulateur) d'une équipe engagée sur une mission de la crise. Être un compte
+    d'institution ne suffit pas : il faut que l'institution soit sur cette crise."""
+    if request is not None:
+        from . import role_crise
+        if role_crise.est_membre(request, crise):
+            return True
     return _missions_de(utilisateur).filter(crise=crise).exists()
 
 
-def visibles_par(utilisateur, environment):
-    """Les marqueurs qu'une personne voit : ceux des crises (acteur institutionnel, ou membre
-    d'une équipe engagée sur une mission de la crise) et ceux des manifestations qu'elle voit."""
+def visibles_par(utilisateur, environment, request=None, parmi=None):
+    """Les marqueurs qu'une personne voit : ceux des crises dont elle est membre (`role_crise`,
+    jugé sur `request`) ou sur lesquelles son équipe est engagée, et ceux des manifestations
+    qu'elle voit. `parmi` : les marqueurs parmi lesquels chercher (une crise, un cadre)."""
     from django.db.models import Q
 
     from . import manifestations as mf
-    from .models import MarqueurTerrain
-    from .permissions import INSTITUTIONAL_TYPES
+    from .models import Crisis, MarqueurTerrain
 
-    qs = MarqueurTerrain.objects.filter(environment=environment).select_related("auteur")
-    if getattr(utilisateur, "type", None) in INSTITUTIONAL_TYPES:
-        crises = Q(crise__isnull=False)
-    else:
-        crises = Q(crise_id__in=_missions_de(utilisateur).values("crise_id"))
+    qs = (parmi if parmi is not None else MarqueurTerrain.objects.all()).filter(environment=environment)
+    crises = Q(crise_id__in=_missions_de(utilisateur).values("crise_id"))
+    if request is not None:
+        from . import role_crise
+        candidates = Crisis.objects.filter(environment=environment,
+                                           pk__in=qs.filter(crise__isnull=False).values("crise_id"))
+        crises |= Q(crise_id__in=[c.pk for c in candidates if role_crise.est_membre(request, c)])
     manifs = Q(manifestation_id__in=mf.visibles_par(utilisateur, environment).values("id"))
-    return qs.filter(crises | manifs).distinct()
+    return qs.filter(crises | manifs).select_related("auteur").distinct()
 
 
 def en_dict(m):

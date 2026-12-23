@@ -47,6 +47,9 @@ def scene(db, create_user):
     etranger = create_user(username="autre-centre@test.fr", email="autre-centre@test.fr", type=UserRole.LOCAL_AUTHORITY)
     etranger.institution = autre
     etranger.save()
+    # Le tableau de pilotage se lit depuis une institution de la crise (22/12/2026).
+    from core.tests.outils_droits import impliquer
+    impliquer(mairie, crise, maire)
     return {"crise": crise, "gymnase": gymnase, "maire": maire, "etranger": etranger}
 
 

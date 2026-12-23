@@ -14,10 +14,12 @@ export class RecherchePersonneCommentairePhotoService {
     private http: HttpClient
   ) {}
 
-  getAll(): Observable<any[]> {
+  /** Les photos des commentaires d'une recherche (ou toutes, sans identifiant). */
+  getAll(rechercheId?: string): Observable<any[]> {
 
     return this.http.get<any[]>(
-      this.apiUrl
+      this.apiUrl,
+      rechercheId ? { params: { recherche: rechercheId } } : {}
     );
 
   }

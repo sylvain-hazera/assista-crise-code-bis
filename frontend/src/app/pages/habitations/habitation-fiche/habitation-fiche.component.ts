@@ -17,6 +17,7 @@ import { QuiAConsulteComponent } from '../../../shared/components/qui-a-consulte
 type Onglet = 'details' | 'photos' | 'commentaires' | 'historique' | 'rattachement';
 
 import { TelephonePipe } from '../../../shared/pipes/telephone.pipe';
+import { ouvrirPiece } from '../../../shared/utils/ouvrir-piece';
 
 @Component({
   selector: 'app-habitation-fiche',
@@ -257,11 +258,8 @@ export class HabitationFicheComponent implements OnChanges {
   }
 
   voirJustificatif(r: RattachementHabitation): void {
-    this.rattachementService.previewJustificatif(r.id).subscribe(blob => {
-      const url = URL.createObjectURL(blob);
-      window.open(url, '_blank');
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
-    });
+    // Un PDF ou une image s'affiche ; tout autre fichier se télécharge (voir ouvrirPiece).
+    this.rattachementService.previewJustificatif(r.id).subscribe(blob => ouvrirPiece(blob, 'justificatif'));
   }
 
   onJustificatifChoisi(event: Event): void {

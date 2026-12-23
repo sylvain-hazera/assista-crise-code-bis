@@ -113,7 +113,10 @@ def prevenir_le_reseau(appel) -> dict:
         par_institution.setdefault(contact.institution_id, []).append(contact)
     lignes = appel.besoins.count()
     urgentes = sum(1 for b in appel.besoins.all() if b.quantite_urgente > b.quantite_recue)
-    for institution in Institution.objects.filter(pk__in=[i for i in par_institution if str(i) not in deja]):
+    # Un appel ne sort pas de sa zone : un appel de formation ne prévient que les institutions de
+    # formation, jamais les responsables des institutions réelles (et inversement).
+    for institution in Institution.objects.filter(pk__in=[i for i in par_institution if str(i) not in deja],
+                                                  environment=appel.environment):
         distance = appels_dons.distance_a(appel, institution)
         if appel.portee_km is not None and (distance is None or distance > appel.portee_km):
             continue
@@ -132,6 +135,8 @@ def prevenir_le_reseau(appel) -> dict:
         deja.add(str(institution.id))
         bilan["institutions"] += 1
         bilan["personnes"] += len(personnes)
-    appel.institutions_prevenues = sorted(deja)
-    appel.save(update_fields=["institutions_prevenues"])
+        # Noté au fil de l'eau : une tâche interrompue puis reprise ne réécrit pas aux
+        # institutions déjà servies.
+        appel.institutions_prevenues = sorted(deja)
+        appel.save(update_fields=["institutions_prevenues"])
     return bilan

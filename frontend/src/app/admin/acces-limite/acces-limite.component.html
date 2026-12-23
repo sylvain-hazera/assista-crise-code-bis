@@ -1,0 +1,119 @@
+<section class="page">
+  <header class="entete">
+    <h1><span class="material-icons" aria-hidden="true">lock_open</span> Accès limité</h1>
+    <p class="sous-titre">
+      Une association non agréée, une entreprise ou une autre structure s'inscrit seule. Elle gère ce qui est à elle ;
+      le reste s'ouvre sur accord.
+    </p>
+  </header>
+
+  @if (chargement && !donnees) {
+    <p class="etat">Chargement…</p>
+  } @else if (!donnees) {
+    <p class="etat erreur" role="alert">{{ erreur }}</p>
+  } @else {
+    @if (maStructureEstLimitee) {
+      <p class="bandeau">
+        <span class="material-icons" aria-hidden="true">info</span>
+        Votre structure est à accès limité. Les lignes marquées « fermé pour vous » s'ouvrent quand une commune
+        accepte votre aide sur une crise, ou sur accord de la collectivité pour laquelle vous intervenez.
+      </p>
+    }
+    @if (message) { <p class="message" role="status">{{ message }}</p> }
+    @if (erreur) { <p class="etat erreur" role="alert">{{ erreur }}</p> }
+
+    <h2>Ce qu'une structure à accès limité peut faire</h2>
+    <div class="tableau">
+      <table>
+        <thead><tr><th>Domaine</th><th>Accès</th><th>Comment il s'ouvre</th></tr></thead>
+        <tbody>
+          @for (l of donnees.matrice; track l.domaine) {
+            <tr>
+              <td>{{ l.libelle }}</td>
+              <td>
+                <span class="niveau" [class.oui]="l.niveau === 'OUI'" [class.accord]="l.niveau === 'ACCORD'" [class.non]="l.niveau === 'NON'">
+                  {{ l.niveau_libelle }}
+                </span>
+                @if (estFerme(l)) { <span class="discret">fermé pour vous</span> }
+              </td>
+              <td class="discret">{{ l.comment }}</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+    <p class="discret">
+      Les collectivités, les services publics, les associations agréées de sécurité civile et les réserves communales
+      ne sont pas concernés : ils gardent leurs règles habituelles (territoire, crise, convention).
+    </p>
+
+    @if (peutOuvrir) {
+      <h2>Ouvrir un accès</h2>
+      <form class="formulaire" (ngSubmit)="ouvrir()">
+        <label class="champ">
+          <span>Structure</span>
+          <select name="institution" [(ngModel)]="formulaire.institution" required>
+            <option value="">Choisir…</option>
+            @for (s of choix.structures; track s.id) { <option [value]="s.id">{{ s.nom }} ({{ s.type }})</option> }
+          </select>
+        </label>
+        <label class="champ">
+          <span>Ce qui est ouvert</span>
+          <select name="domaine" [(ngModel)]="formulaire.domaine" required>
+            @for (d of domainesOuvrables; track d.domaine) { <option [value]="d.domaine">{{ d.libelle }}</option> }
+          </select>
+        </label>
+        @if (formulaire.domaine === 'POINT') {
+          <label class="champ">
+            <span>Point</span>
+            <select name="point" [(ngModel)]="formulaire.point" required>
+              <option value="">Choisir…</option>
+              @for (p of choix.points; track p.id) { <option [value]="p.id">{{ p.nom }}@if (p.crise) { — {{ p.crise }} }</option> }
+            </select>
+          </label>
+        }
+        <label class="champ large">
+          <span>Motif (prestation, marché, convention)</span>
+          <input type="text" name="motif" [(ngModel)]="formulaire.motif" maxlength="300" required />
+        </label>
+        <label class="champ">
+          <span>Jusqu'au (facultatif)</span>
+          <input type="date" name="date_fin" [(ngModel)]="formulaire.date_fin" />
+        </label>
+        <button type="submit" class="btn-ok" [disabled]="!formulaireComplet || envoi">Ouvrir l'accès</button>
+      </form>
+      @if (!choix.structures.length) {
+        <p class="discret">Aucune structure à accès limité n'est inscrite pour l'instant.</p>
+      }
+    }
+
+    <h2>Accès ouverts</h2>
+    @if (!ouvertures.length) {
+      <p class="discret">Aucun accès ouvert.</p>
+    } @else {
+      <div class="tableau">
+        <table>
+          <thead><tr><th>Structure</th><th>Ce qui est ouvert</th><th>Motif</th><th>Par</th><th>Jusqu'au</th><th></th></tr></thead>
+          <tbody>
+            @for (o of ouvertures; track o.id) {
+              <tr [class.retiree]="!o.active || o.echue">
+                <td>{{ o.institution_nom }}</td>
+                <td>{{ o.domaine_libelle }}@if (o.point_nom) { <br /><span class="discret">{{ o.point_nom }}</span> }</td>
+                <td>{{ o.motif }}</td>
+                <td>{{ o.accordee_au_nom_de }}<br /><span class="discret">{{ o.accordee_par }}, {{ o.date_creation | date:'dd/MM/yyyy' }}</span></td>
+                <td>{{ o.date_fin ? (o.date_fin | date:'dd/MM/yyyy') : 'sans limite' }}</td>
+                <td>
+                  @if (!o.active) { <span class="discret">retiré</span> }
+                  @else if (o.echue) { <span class="discret">échu</span> }
+                  @else if (peutOuvrir) {
+                    <button type="button" class="btn-secondaire" (click)="retirer(o)" [disabled]="envoi">Retirer</button>
+                  }
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+  }
+</section>

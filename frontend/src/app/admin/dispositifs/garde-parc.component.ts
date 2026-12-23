@@ -132,11 +132,14 @@ export class GardeParcComponent implements OnChanges {
   ngOnChanges(): void {
     if (!this.institution) { return; }
     this.erreur = '';
-    this.service.synthese(this.institution).subscribe({ next: s => this.synthese = s, error: () => this.erreur = 'Prise de garde indisponible.' });
-    this.service.releve(this.institution).subscribe({ next: r => this.releve = r, error: () => this.releve = null });
+    // La réponse d'une institution quittée entre-temps ne s'affiche pas sous celle qui est choisie.
+    const institution = this.institution;
+    const courante = <T>(suite: (valeur: T) => void) => (valeur: T) => { if (institution === this.institution) { suite(valeur); } };
+    this.service.synthese(institution).subscribe({ next: courante(s => this.synthese = s), error: courante(() => this.erreur = 'Prise de garde indisponible.') });
+    this.service.releve(institution).subscribe({ next: courante(r => this.releve = r), error: courante(() => this.releve = null) });
     this.supervision = null;
     if (this.peutGerer) {
-      this.service.supervision(this.institution).subscribe({ next: l => this.supervision = l, error: () => this.supervision = null });
+      this.service.supervision(institution).subscribe({ next: courante(l => this.supervision = l), error: courante(() => this.supervision = null) });
     }
   }
 
@@ -148,10 +151,19 @@ export class GardeParcComponent implements OnChanges {
   }
 
   clore(id: string): void {
-    this.service.clore(id).subscribe({ next: s => this.synthese = s });
+    if (!confirm('Clore cette consigne ? Elle ne sera plus affichée à la prise de garde.')) return;
+    this.erreur = '';
+    this.service.clore(id).subscribe({
+      next: s => this.synthese = s,
+      error: err => this.erreur = err?.error?.error || err?.error?.detail || 'La consigne n\'a pas pu être close.',
+    });
   }
 
   reglerReleve(toujours: boolean): void {
-    this.service.reglerReleve(this.institution, toujours).subscribe({ next: r => this.releve = r });
+    this.erreur = '';
+    this.service.reglerReleve(this.institution, toujours).subscribe({
+      next: r => this.releve = r,
+      error: err => this.erreur = err?.error?.error || err?.error?.detail || 'Le réglage de la relève n\'a pas été enregistré.',
+    });
   }
 }

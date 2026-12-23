@@ -6,6 +6,7 @@ import { NotificationService } from '../../services/notification.service';
 import { AppNotification } from '../../shared/models/notification.model';
 import { pollWhileVisible } from '../../shared/utils/polling.util';
 import { NotificationsPousseesService } from '../../terrain/notifications-poussees.service';
+import { PilotageService } from '../pilotage.service';
 
 import { PreferencesAlertesComponent } from '../../shared/components/common/preferences-alertes/preferences-alertes.component';
 
@@ -43,8 +44,13 @@ import { PreferencesAlertesComponent } from '../../shared/components/common/pref
         <p class="actives"><span class="material-icons" aria-hidden="true">notifications_active</span> Cet appareil est prévenu, même application fermée.</p>
       }
     }
-    @if (erreur()) { <p class="erreur" role="alert">{{ erreur() }}</p> }
-    @if (!notifications().length && !chargement()) { <p class="discret">Aucune alerte.</p> }
+    @if (erreur()) {
+      <p class="erreur" role="alert">{{ erreur() }}
+        @if (misAJourLe(); as le) { Cette liste date de {{ le | date:'HH:mm' }} ; nouvel essai toutes les 30 secondes. }
+        @else { Nouvel essai toutes les 30 secondes. }
+      </p>
+    }
+    @if (!notifications().length && !chargement() && misAJourLe()) { <p class="discret">Aucune alerte.</p> }
     <ul class="alertes">
       @for (n of notifications(); track n.id) {
         <li [class.non-lue]="!n.lu">
@@ -112,14 +118,19 @@ export class PilotageAlertesComponent implements OnInit, OnDestroy {
   readonly ouverte = signal<string | null>(null);
   readonly chargement = signal(true);
   readonly erreur = signal<string | null>(null);
+  /** L'heure de la dernière lecture réussie : la liste affichée date de là. */
+  readonly misAJourLe = signal<Date | null>(null);
+  private pilotage = inject(PilotageService);
   private abonnement?: Subscription;
 
   ngOnInit(): void {
     // `true` : ce poste ne se déclare joignable qu'une fois abonné (voir NotificationsPousseesService).
     this.poussees.actualiser(true).catch(() => {});
-    this.abonnement = pollWhileVisible(() => this.service.getAll(), 30_000).subscribe({
-      next: (liste) => { this.notifications.set(liste); this.chargement.set(false); this.erreur.set(null); },
-      error: () => { this.chargement.set(false); this.erreur.set('Les alertes n\'ont pas pu être chargées. Vérifiez le réseau.'); },
+    // Une lecture en échec n'arrête plus la relève : la liste reste, datée, et la suivante repart.
+    this.abonnement = pollWhileVisible(() => this.service.getAll(), 30_000, {
+      surErreur: (e) => { this.chargement.set(false); this.erreur.set('Les alertes n\'ont pas pu être relues. ' + this.pilotage.motif(e)); },
+    }).subscribe((liste) => {
+      this.notifications.set(liste); this.chargement.set(false); this.erreur.set(null); this.misAJourLe.set(new Date());
     });
   }
 

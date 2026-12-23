@@ -39,11 +39,39 @@ def _diffusion(d):
     return True, deja if deja in ("MESHTASTIC", "MESHCORE") else None
 
 
-def _encadre(request, m) -> bool:
-    """Le régulateur décide : acteur institutionnel pour une crise, bureau pour une manifestation."""
-    if m.manifestation_id and mf.organise(request.user, m.manifestation.institution_id):
+def _encadre_sur(request, crise, manifestation) -> bool:
+    """Qui régule : pour une crise, un acteur institutionnel membre de cette crise ; pour une
+    manifestation, le bureau de l'association (ou un acteur institutionnel qui la voit)."""
+    if manifestation is not None and mf.organise(request.user, manifestation.institution_id):
         return True
-    return get_effective_role(request) in INSTITUTIONAL_TYPES
+    if get_effective_role(request) not in INSTITUTIONAL_TYPES:
+        return False
+    if crise is not None:
+        from . import role_crise
+        return role_crise.est_membre(request, crise)
+    return True
+
+
+def _encadre(request, m) -> bool:
+    """Le régulateur décide (voir `_encadre_sur`)."""
+    return _encadre_sur(request, m.crise if m.crise_id else None, m.manifestation if m.manifestation_id else None)
+
+
+def _source(request, d, crise, manifestation):
+    """D'où vient le marqueur, décidé ici et non par celui qui l'envoie : « posé depuis le
+    site » vaut validation par la régulation (le calcul d'itinéraire ferme la route), ce n'est
+    donc reconnu qu'à qui régule. Tout autre envoi est un marqueur du terrain, à valider."""
+    if d.get("source") != "APPLICATION" and _encadre_sur(request, crise, manifestation):
+        return MarqueurTerrain.Source.SITE
+    return MarqueurTerrain.Source.APPLICATION
+
+
+def _identifiant(valeur, champ):
+    import uuid
+    try:
+        return uuid.UUID(str(valeur))
+    except (TypeError, ValueError, AttributeError):
+        raise ValidationError({"detail": f"{champ} inconnue."})
 
 
 class MarqueursTerrainView(APIView):
@@ -51,13 +79,14 @@ class MarqueursTerrainView(APIView):
 
     def get(self, request):
         env = get_active_environment(request)
-        qs = mt.visibles_par(request.user, env).select_related("manifestation")
+        parmi = MarqueurTerrain.objects.all()
         if request.query_params.get("crise"):
-            qs = qs.filter(crise_id=request.query_params["crise"])
+            parmi = parmi.filter(crise_id=_identifiant(request.query_params["crise"], "Crise"))
         if request.query_params.get("manifestation"):
-            qs = qs.filter(manifestation_id=request.query_params["manifestation"])
+            parmi = parmi.filter(manifestation_id=_identifiant(request.query_params["manifestation"], "Manifestation"))
         if request.query_params.get("tous") != "1":
-            qs = qs.filter(actif=True).exclude(decision=MarqueurTerrain.Decision.CLOS)
+            parmi = parmi.filter(actif=True).exclude(decision=MarqueurTerrain.Decision.CLOS)
+        qs = mt.visibles_par(request.user, env, request=request, parmi=parmi).select_related("manifestation")
         return Response([mt.en_dict(m) for m in qs[:500]])
 
     def post(self, request):
@@ -70,23 +99,24 @@ class MarqueursTerrainView(APIView):
         lon = _coordonnee(d.get("longitude"), "Longitude", 180)
         crise = manifestation = None
         if d.get("crise"):
-            crise = Crisis.objects.filter(id=d["crise"], environment=env).first()
+            crise = Crisis.objects.filter(id=_identifiant(d["crise"], "Crise"), environment=env).first()
             if crise is None:
                 raise ValidationError({"detail": "Crise inconnue."})
-            if not mt.voit_la_crise(request.user, crise):
+            if not mt.voit_la_crise(request.user, crise, request=request):
                 raise PermissionDenied("Réservé aux intervenants de cette crise.")
         if d.get("manifestation"):
-            manifestation = mf.visibles_par(request.user, env).filter(id=d["manifestation"]).first()
+            manifestation = mf.visibles_par(request.user, env).filter(
+                id=_identifiant(d["manifestation"], "Manifestation")).first()
             if manifestation is None:
                 raise PermissionDenied("Manifestation introuvable, ou réservée aux membres de l'association.")
         if crise is None and manifestation is None:
             raise ValidationError({"detail": "Le marqueur doit appartenir à une crise ou à une manifestation."})
-        source = MarqueurTerrain.Source.APPLICATION if d.get("source") == "APPLICATION" else MarqueurTerrain.Source.SITE
-        # Depuis l'application, un marqueur se pose seulement en phase de crise ou de
-        # manifestation (28/11/2026). Le site garde la main pour préparer une manifestation.
+        source = _source(request, d, crise, manifestation)
+        if crise is not None and crise.end_date is not None:
+            raise ValidationError({"detail": "Cette crise est close : on n'y pose plus de marqueur."})
+        # Depuis le terrain, un marqueur se pose seulement en phase de crise ou de manifestation
+        # (28/11/2026). La régulation garde la main sur le site pour préparer une manifestation.
         if source == MarqueurTerrain.Source.APPLICATION:
-            if crise is not None and crise.end_date is not None:
-                raise ValidationError({"detail": "Cette crise est close : on n'y pose plus de marqueur."})
             if crise is None and not mf.en_cours(manifestation):
                 raise ValidationError({"detail": "Cette manifestation n'est pas en cours : le marqueur se pose pendant qu'elle a lieu."})
             # Et dans sa zone (28/11/2026).
@@ -107,7 +137,8 @@ class MarqueurTerrainView(APIView):
 
     def patch(self, request, pk):
         env = get_active_environment(request)
-        m = mt.visibles_par(request.user, env).select_related("manifestation").filter(id=pk).first()
+        m = (mt.visibles_par(request.user, env, request=request, parmi=MarqueurTerrain.objects.filter(id=pk))
+             .select_related("manifestation", "crise").first())
         if m is None:
             raise PermissionDenied("Marqueur introuvable.")
         d = request.data
@@ -122,7 +153,7 @@ class MarqueurTerrainView(APIView):
             nouveau, _cree = mt.enregistrer(
                 env, etat[0], m.location.y, m.location.x, mt.note_de_route(d["etat_route"], libre)[:500], crise=m.crise,
                 manifestation=m.manifestation, auteur=request.user,
-                source=MarqueurTerrain.Source.APPLICATION if d.get("source") == "APPLICATION" else MarqueurTerrain.Source.SITE,
+                source=_source(request, d, m.crise, m.manifestation),
                 diffuser_radio=_diffusion(d)[0], sauf_protocole=_diffusion(d)[1])
             return Response(mt.en_dict(nouveau))
         if "decision" in d:

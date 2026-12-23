@@ -6,6 +6,7 @@ import {
 } from '../../services/alertes-territoire.service';
 import { AuthService } from '../../auth/services/auth.service';
 import { estOutreMer, territoireActif } from '../../shared/utils/territoire';
+import { reponsePerdue } from '../../shared/utils/reponse-perdue';
 
 /** Le territoire suivi : celui de la structure de l'utilisateur s'il est outre-mer, sinon celui
  * affiché, sinon la Nouvelle-Calédonie (administrateur de la plateforme, qui peut en changer). */
@@ -76,8 +77,10 @@ export class AlertesTerritoireComponent implements OnInit {
 
   charger(): void {
     this.chargement = true;
-    this.service.lister(this.territoire).subscribe({
+    const territoire = this.territoire;
+    this.service.lister(territoire).subscribe({
       next: d => {
+        if (territoire !== this.territoire) { return; }   // réponse d'un territoire quitté entre-temps
         this.donnees = d;
         this.communes = d.communes ?? [];
         this.chargement = false;
@@ -86,8 +89,16 @@ export class AlertesTerritoireComponent implements OnInit {
           this.saisie.niveau = this.niveaux(this.saisie.nature)[0]?.code ?? '';
         }
       },
-      error: e => { this.erreur = e?.error?.error ?? 'Alertes du territoire illisibles.'; this.chargement = false; },
+      error: e => {
+        if (territoire !== this.territoire) { return; }
+        this.erreur = e?.error?.error ?? 'Alertes du territoire illisibles.'; this.chargement = false;
+      },
     });
+  }
+
+  /** Le libellé d'une phase d'après son code (« Alerte cyclonique de niveau 2 »), ou le code. */
+  libelleNiveau(nature: NatureAlerteTerritoire, code: string): string {
+    return (this.donnees?.niveaux?.[nature] ?? []).find(n => n.code === code)?.libelle ?? code;
   }
 
   niveaux(nature: NatureAlerteTerritoire): NiveauAlerteTerritoire[] {
@@ -126,6 +137,14 @@ export class AlertesTerritoireComponent implements OnInit {
 
   declarer(): void {
     if (!this.saisie.niveau || this.envoi) { return; }
+    // Une déclaration prévient aussitôt les structures : on redit ce qui part avant d'envoyer
+    // (la touche Entrée dans le champ du nom validait le formulaire tel que prérempli).
+    const communes = [...this.communesCochees];
+    const portee = communes.length ? communes.map(c => this.nomCommune(c)).join(', ')
+      : `tout le territoire${this.nomTerritoire ? ' (' + this.nomTerritoire + ')' : ''}`;
+    const nom = this.saisie.nature === 'CYCLONE' && this.saisie.nom.trim() ? ` « ${this.saisie.nom.trim()} »` : '';
+    if (!confirm(`Déclarer « ${this.libelleNiveau(this.saisie.nature, this.saisie.niveau)} »${nom} ?\n\n`
+      + `Portée : ${portee}.\nLes structures concernées sont prévenues aussitôt.`)) { return; }
     this.envoyer({
       territoire: this.territoire, nature: this.saisie.nature, niveau: this.saisie.niveau,
       nom: this.saisie.nom.trim() || undefined, communes: [...this.communesCochees],
@@ -138,7 +157,10 @@ export class AlertesTerritoireComponent implements OnInit {
 
   passerA(a: AlerteTerritoire, niveau: string): void {
     if (this.envoi) { return; }
-    if (niveau === 'LEVEE' && !confirm(`Lever l'alerte « ${a.libelle}${a.nom ? ' ' + a.nom : ''} » ?`)) { return; }
+    if (niveau === 'LEVEE') {
+      if (!confirm(`Lever l'alerte « ${a.libelle}${a.nom ? ' ' + a.nom : ''} » ?`)) { return; }
+    } else if (!confirm(`Passer de « ${a.libelle} » à « ${this.libelleNiveau(a.nature, niveau)} »${a.nom ? ' (' + a.nom + ')' : ''} ?\n\n`
+      + `Portée : ${this.portee(a)}.\nLes structures concernées sont prévenues aussitôt.`)) { return; }
     this.envoyer({ territoire: this.territoire, nature: a.nature, niveau, alerte: a.id });
   }
 
@@ -153,7 +175,18 @@ export class AlertesTerritoireComponent implements OnInit {
         apres?.();
         this.charger();
       },
-      error: e => { this.envoi = false; this.erreur = e?.error?.error ?? 'Déclaration refusée.'; },
+      error: e => {
+        this.envoi = false;
+        if (reponsePerdue(e)) {
+          // Le serveur a pu enregistrer et diffuser malgré la réponse perdue : on relit l'état
+          // au lieu d'annoncer un refus, pour ne pas provoquer une seconde déclaration.
+          this.erreur = "La réponse du serveur n'est pas arrivée : la déclaration a pu être enregistrée. "
+            + "Vérifiez la liste « En cours » ci-dessous avant de recommencer.";
+          this.charger();
+          return;
+        }
+        this.erreur = e?.error?.error ?? 'Déclaration refusée.';
+      },
     });
   }
 }

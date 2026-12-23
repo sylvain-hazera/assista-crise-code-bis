@@ -20,7 +20,23 @@ const lireJson = (url: string, delaiMs: number) => {
     .finally(() => clearTimeout(minuterie));
 };
 
-Promise.all([lireJson('/config-instance.json', 10000), lireJson(`${environment.apiUrl}/territoire/`, 3000)])
+// Le dernier territoire lu est gardé sur l'appareil : un démarrage lent ou hors ligne (réseau
+// saturé pendant un cyclone, espace terrain ouvert en zone blanche) n'ouvre plus l'application
+// « en France » à Nouméa. Ce sont des réglages publics de l'instance, rien de personnel.
+const CLE_TERRITOIRE = 'assista.territoire';
+const lireTerritoire = () => lireJson(`${environment.apiUrl}/territoire/`, 3000).then((territoire) => {
+  try {
+    if (territoire && Object.keys(territoire).length) {
+      localStorage.setItem(CLE_TERRITOIRE, JSON.stringify(territoire));
+      return territoire;
+    }
+    return JSON.parse(localStorage.getItem(CLE_TERRITOIRE) ?? '{}');
+  } catch {
+    return territoire ?? {};
+  }
+});
+
+Promise.all([lireJson('/config-instance.json', 10000), lireTerritoire()])
   .then(([config, territoire]) => {
     definirConfigInstance(config);
     definirTerritoire(territoire);

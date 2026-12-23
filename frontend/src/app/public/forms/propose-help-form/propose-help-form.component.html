@@ -12,7 +12,7 @@
       L'adresse électronique est facultative : sans elle, la personne ne reçoit pas de lien de suivi.</span>
     </div>
     <div class="form-header">
-      <a class="back-link" (click)="goBack()">
+      <a class="back-link" role="button" tabindex="0" (click)="goBack()" (keydown.enter)="goBack()">
         <span class="material-icons">arrow_back</span> retour
       </a>
 
@@ -52,8 +52,8 @@
                 @if(i > 0){
                     <hr>
                     <div class="remove-service">
-                        <a class="remove-service-link" (click)="removeOffer(i)">
-                        Suppimer cette offre
+                        <a class="remove-service-link" role="button" tabindex="0" (click)="removeOffer(i)" (keydown.enter)="removeOffer(i)">
+                        Supprimer cette offre
                         </a>
                     </div>
                 }
@@ -78,7 +78,7 @@
                     <span class="material-icons select-arrow">arrow_drop_down</span>
                     </div>
                     @if(rg.get('type')?.invalid && rg.get('type')?.touched) {
-                        <div class="error-message">
+                        <div class="error-message" role="alert">
                             Veuillez sélectionner un type d'offre
                         </div>
                     }
@@ -255,7 +255,7 @@
                             <input type="text" formControlName="transportAnimauxPrecision" class="form-input"
                               placeholder="Ex. van 2 chevaux, caisses pour chats...">
                             @if (rg.get('transportAnimauxPrecision')?.invalid && rg.get('transportAnimauxPrecision')?.touched) {
-                                <div class="error-message">Cochez au moins une catégorie d'animaux, ou précisez-les ici.</div>
+                                <div class="error-message" role="alert">Cochez au moins une catégorie d'animaux, ou précisez-les ici.</div>
                             }
                         </div>
                         <!-- Animaux d'élevage (12/12/2026) : combien de têtes par voyage, et si le
@@ -471,7 +471,7 @@
                             <input type="radio" formControlName="presencePhysique" [value]="false"> Non, c'est mis à disposition sans moi
                         </label>
                         @if (rg.get('presencePhysique')?.invalid && rg.get('presencePhysique')?.touched) {
-                            <div class="error-message">Merci de préciser si vous serez présent(e).</div>
+                            <div class="error-message" role="alert">Merci de préciser si vous serez présent(e).</div>
                         }
                     </div>
                 }
@@ -517,7 +517,7 @@
                                 <span class="checkbox-text">Je confirme être en règle, ainsi que le véhicule ou l'engin proposé <span class="required">*</span></span>
                             </label>
                             @if (rg.get('confirmationReglementaire')?.invalid && rg.get('confirmationReglementaire')?.touched) {
-                                <div class="error-message">Cette confirmation est obligatoire pour ce type d'offre</div>
+                                <div class="error-message" role="alert">Cette confirmation est obligatoire pour ce type d'offre</div>
                             }
                         </div>
                     </div>
@@ -566,7 +566,7 @@
                     [class.invalid]="rg.get('description')?.invalid && rg.get('description')?.touched">
                     </textarea>
                     @if(rg.get('description')?.invalid && rg.get('description')?.touched) {
-                        <div class="error-message">
+                        <div class="error-message" role="alert">
                             Veuillez entrer une description (minimum 10 caractères)
                         </div>
                     }
@@ -588,7 +588,7 @@
 
             <!-- Lien pour autre service -->
             <div class="other-service">
-                <a class="other-service-link" (click)="addOffer()">
+                <a class="other-service-link" role="button" tabindex="0" (click)="addOffer()" (keydown.enter)="addOffer()">
                 Proposer un autre service ?
                 </a>
             </div>
@@ -653,7 +653,7 @@
                     placeholder="Votre nom"
                     [class.invalid]="informationForm.get('lastName')?.invalid && informationForm.get('lastName')?.touched">
                     @if(informationForm.get('lastName')?.invalid && informationForm.get('lastName')?.touched) {
-                        <div class="error-message">
+                        <div class="error-message" role="alert">
                             Veuillez entrer un numéro et une voie
                         </div>
                     } 
@@ -672,7 +672,7 @@
                     placeholder="Votre prénom"
                     [class.invalid]="informationForm.get('firstName')?.invalid && informationForm.get('firstName')?.touched">
                     @if(informationForm.get('firstName')?.invalid && informationForm.get('firstName')?.touched) {
-                        <div class="error-message">
+                        <div class="error-message" role="alert">
                             Veuillez entrer un numéro et une voie
                         </div>
                     } 
@@ -690,7 +690,7 @@
                     placeholder="prenom.nom@exemple.fr"
                     [class.invalid]="informationForm.get('email')?.invalid && informationForm.get('email')?.touched">
                     @if(informationForm.get('email')?.invalid && informationForm.get('email')?.touched) {
-                        <div class="error-message">
+                        <div class="error-message" role="alert">
                             Veuillez entrer une adresse email valide
                         </div>
                     } 
@@ -701,14 +701,14 @@
                     Téléphone <span class="required">*</span>
                 </label>
                 <input 
-                    type="text" 
+                    type="tel" inputmode="tel" autocomplete="tel"
                     id="phone" 
                     formControlName="phoneNumber"
                     class="form-input"
                     [placeholder]="exempleTelephone"
                     [class.invalid]="informationForm.get('phoneNumber')?.invalid && informationForm.get('phoneNumber')?.touched">
                     @if(informationForm.get('phoneNumber')?.invalid && informationForm.get('phoneNumber')?.touched) {
-                        <div class="error-message">
+                        <div class="error-message" role="alert">
                             Veuillez entrer un numéro de téléphone valide
                         </div>
                     }
@@ -815,20 +815,24 @@
               </span>
           </label>
           @if (informationForm.get('acceptCgu')?.invalid && informationForm.get('acceptCgu')?.touched) {
-              <div class="error-message">Vous devez accepter les conditions générales d'utilisation.</div>
+              <div class="error-message" role="alert">Vous devez accepter les conditions générales d'utilisation.</div>
           }
       </div>
 
       <app-validation-summary [errors]="formErrorsStep2"></app-validation-summary>
+
+      @if (erreurEnvoi) {
+        <div class="form-group"><div class="error-message" role="alert">{{ erreurEnvoi }}</div></div>
+      }
 
       <!-- Bouton Submit -->
       <div class="form-actions">
           <button
             type="submit"
             class="btn-submit"
-            [disabled]="informationForm.invalid"
+            [disabled]="informationForm.invalid || envoiEnCours"
             (click)="onSubmit()">
-            Soumettre
+            {{ envoiEnCours ? 'Envoi en cours…' : 'Soumettre' }}
           </button>
       </div>
       </form>

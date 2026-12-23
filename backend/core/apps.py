@@ -18,6 +18,9 @@ class CoreConfig(AppConfig):
         from .models import Institution
 
         post_save.connect(notifications_admin.institution_creee, sender=Institution, dispatch_uid="notif_admin_institution_creee")
+        # Messages radio de la zone de formation : toujours marqués « [démo] » (22/12/2026).
+        from . import radio_demo
+        radio_demo.brancher()
         # Animaux d'élevage : un point « Accueil d'animaux » posé sur la carte des plans devient
         # un lieu d'accueil validé (core/elevage.py).
         from . import elevage
@@ -100,6 +103,10 @@ class CoreConfig(AppConfig):
                                 dispatch_uid="salons_matrix_mission_equipes")
             post_save.connect(salons_matrix.rattachement_enregistre, sender=ContactInstitution,
                               dispatch_uid="salons_matrix_rattachement")
+
+        # Une ligne supprimée emporte son fichier (23/12/2026, core/fichiers_orphelins.py).
+        from . import fichiers_orphelins
+        fichiers_orphelins.brancher()
 
         # La sonnette (30/11/2026, core/sonnette.py) : prévenir les téléphones de ce qui les
         # concerne, au lieu d'une relève complète chaque minute.

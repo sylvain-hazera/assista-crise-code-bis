@@ -2,6 +2,7 @@ import { Component } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ImportApercu, ImportResultat, ImportService } from '../../services/import.service';
+import { preselectionnerColonnes } from '../../shared/utils/preselection-colonnes';
 
 const CHAMPS = ['prenom', 'nom', 'email', 'telephone', 'role', 'responsabilite'] as const;
 type Champ = typeof CHAMPS[number];
@@ -83,13 +84,10 @@ export class ImportCorrespondantsPCSComponent {
     });
   }
 
+  /** Propose les colonnes dont l'en-tête ressemble au champ ; l'écran les laisse modifier. */
   private preselectionnerColonnes(): void {
     if (!this.apercu) return;
-    const normalise = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-    for (const champ of CHAMPS) {
-      const trouve = this.apercu.colonnes.find(c => normalise(c).includes(normalise(champ)));
-      if (trouve) this.mapping[champ] = trouve;
-    }
+    Object.assign(this.mapping, preselectionnerColonnes(CHAMPS, this.apercu.colonnes));
   }
 
   get mappingValide(): boolean {

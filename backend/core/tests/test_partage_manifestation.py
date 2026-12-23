@@ -154,3 +154,129 @@ def test_le_bureau_place_un_point_et_la_mairie_le_voit(scene):
     points = scene["agent"].get(reverse("manifestations_commune")).data["partages"][0]["points"]
     assert points == [{"intitule": "Carrefour", "type_point_libelle": "Point de signalisation", "type_point": "SIGNALISATION",
                        "latitude": pytest.approx(44.83), "longitude": pytest.approx(-0.52)}]
+
+
+@pytest.mark.django_db
+class TestInterventionRetiree:
+    """« Intervenir sur une crise » retiré, annulé ou échu : l'association n'est plus acteur de
+    la crise pour la commune (22/12/2026)."""
+
+    def _offrir(self, scene, crise):
+        partage = PartageManifestation.objects.get()
+        r = scene["agent"].post(reverse("partage_commune", args=[partage.id]),
+                                {"geste": "offrir", "element": "INTERVENTION_CRISE", "crise": str(crise.id)}, format="json")
+        assert r.status_code == 200, r.data
+        return partage
+
+    def _crise(self, **kw):
+        return Crisis.objects.create(name="Crue", type="INONDATION", location="POINT (-0.52 44.83)",
+                                     zone_communes=["33167"], **kw)
+
+    def test_retirer_retire_l_association_de_la_crise(self, scene):
+        _publier(scene)
+        crise = self._crise()
+        partage = self._offrir(scene, crise)
+        r = scene["agent"].post(reverse("partage_commune", args=[partage.id]),
+                                {"geste": "retirer", "element": "INTERVENTION_CRISE"}, format="json")
+        assert r.status_code == 200, r.data
+        implication = ImplicationInstitution.objects.get(crise=crise, institution=scene["asso"])
+        assert implication.communes == [] and implication.statut == "EN_ATTENTE"
+
+    def test_l_association_garde_les_communes_obtenues_par_ailleurs(self, scene):
+        _publier(scene)
+        crise = self._crise()
+        ImplicationInstitution.objects.create(crise=crise, institution=scene["asso"], type_implication="ACTEUR",
+                                              statut="VALIDEE", communes=["33119"])
+        partage = self._offrir(scene, crise)
+        implication = ImplicationInstitution.objects.get(crise=crise, institution=scene["asso"])
+        assert sorted(implication.communes) == ["33119", "33167"]
+        scene["agent"].post(reverse("partage_commune", args=[partage.id]),
+                            {"geste": "retirer", "element": "INTERVENTION_CRISE"}, format="json")
+        implication.refresh_from_db()
+        assert implication.communes == ["33119"] and implication.statut == "VALIDEE"
+
+    def test_un_accord_pour_toute_la_crise_n_est_ni_reduit_ni_retire(self, scene):
+        _publier(scene)
+        crise = self._crise()
+        ImplicationInstitution.objects.create(crise=crise, institution=scene["asso"], type_implication="ACTEUR",
+                                              statut="VALIDEE", communes=[])
+        partage = self._offrir(scene, crise)
+        implication = ImplicationInstitution.objects.get(crise=crise, institution=scene["asso"])
+        assert implication.communes == []
+        scene["agent"].post(reverse("partage_commune", args=[partage.id]),
+                            {"geste": "retirer", "element": "INTERVENTION_CRISE"}, format="json")
+        implication.refresh_from_db()
+        assert implication.communes == [] and implication.statut == "VALIDEE"
+
+    def test_l_annulation_de_la_manifestation_retire_aussi(self, scene):
+        m = _publier(scene)
+        crise = self._crise()
+        self._offrir(scene, crise)
+        scene["bureau"].post(reverse("manifestation_geste", args=[m["id"]]), {"geste": "annuler"}, format="json")
+        implication = ImplicationInstitution.objects.get(crise=crise, institution=scene["asso"])
+        assert implication.communes == [] and implication.statut == "EN_ATTENTE"
+
+    def test_la_fin_de_la_fenetre_retire_aussi(self, scene):
+        _publier(scene)
+        crise = self._crise()
+        partage = self._offrir(scene, crise)
+        assert pm.retirer_les_interventions_echues() == 0                    # manifestation en cours
+        apres = timezone.now() + datetime.timedelta(days=3)
+        assert pm.retirer_les_interventions_echues(maintenant=apres) == 1
+        assert partage.lignes.get(element="INTERVENTION_CRISE").statut == "RETIRE"
+        implication = ImplicationInstitution.objects.get(crise=crise, institution=scene["asso"])
+        assert implication.communes == [] and implication.statut == "EN_ATTENTE"
+        assert pm.retirer_les_interventions_echues(maintenant=apres) == 0
+
+    def test_l_intervention_ne_s_ouvre_pas_avant_la_manifestation(self, scene):
+        _publier(scene, debut=timezone.now() + datetime.timedelta(days=5))
+        crise = self._crise()
+        partage = PartageManifestation.objects.get()
+        r = scene["agent"].post(reverse("partage_commune", args=[partage.id]),
+                                {"geste": "offrir", "element": "INTERVENTION_CRISE", "crise": str(crise.id)}, format="json")
+        assert r.status_code == 400
+        assert not ImplicationInstitution.objects.filter(crise=crise, institution=scene["asso"]).exists()
+
+    def test_une_crise_de_la_formation_ne_s_offre_pas(self, scene):
+        _publier(scene)
+        crise = self._crise(environment="DEMO")
+        partage = PartageManifestation.objects.get()
+        for identifiant in (str(crise.id), "pas-un-identifiant"):
+            r = scene["agent"].post(reverse("partage_commune", args=[partage.id]),
+                                    {"geste": "offrir", "element": "INTERVENTION_CRISE", "crise": identifiant}, format="json")
+            assert r.status_code == 400
+        assert not ImplicationInstitution.objects.filter(institution=scene["asso"]).exists()
+
+
+@pytest.mark.django_db
+class TestCriseSurLaCommune:
+    """Le signal « crise sur la commune » ne part ni pour une crise d'essai, ni d'une zone à l'autre."""
+
+    def _accorder(self, scene):
+        m = _publier(scene)
+        partage = PartageManifestation.objects.get()
+        scene["lea"].post(reverse("manifestation_poste", args=[m["postes"][0]["id"]]), {"geste": "inscrire"}, format="json")
+        pm.decider(partage.lignes.get(element="CRISE_COMMUNE"), partage.mairie.contacts.first().utilisateur, "accepter")
+        return partage
+
+    def _prevenus(self, scene, nom):
+        return sum(nom in n.titre for n in Notification.objects.filter(utilisateur=scene["lea_user"]))
+
+    def test_une_crise_de_la_formation_ne_previent_pas_une_vraie_manifestation(self, scene):
+        partage = self._accorder(scene)
+        Crisis.objects.create(name="Exercice de formation", type="AUTRE", location="POINT (-0.52 44.83)",
+                              zone_communes=["33167"], environment="DEMO")
+        assert self._prevenus(scene, "Exercice de formation") == 0
+        partage.refresh_from_db()
+        assert partage.crises_signalees in ([], None)
+
+    def test_une_crise_d_essai_ne_previent_personne(self, scene):
+        self._accorder(scene)
+        Crisis.objects.create(name="Crise d'essai", type="AUTRE", location="POINT (-0.52 44.83)",
+                              zone_communes=["33167"], essai=True)
+        assert self._prevenus(scene, "Crise d'essai") == 0
+
+    def test_une_vraie_crise_previent_toujours(self, scene):
+        self._accorder(scene)
+        Crisis.objects.create(name="Orage réel", type="AUTRE", location="POINT (-0.52 44.83)", zone_communes=["33167"])
+        assert self._prevenus(scene, "Orage réel") == 1

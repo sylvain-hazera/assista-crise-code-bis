@@ -63,8 +63,9 @@ def accepter(demande, *, quantite=None, reponse="", auteur=None, a_defaut=None) 
     return demande
 
 
+@transaction.atomic
 def refuser(demande, *, reponse="", auteur=None, annuler=False) -> DemandeTransfertStock:
-    if demande.statut != StatutDemandeTransfert.DEMANDEE:
+    if stocks.statut_sous_verrou(demande) != StatutDemandeTransfert.DEMANDEE:
         raise ErreurStock("Cette demande a déjà reçu sa réponse.")
     demande.statut = StatutDemandeTransfert.ANNULEE if annuler else StatutDemandeTransfert.REFUSEE
     demande.reponse, demande.decide_par, demande.date_decision = (reponse or "").strip()[:300], auteur, timezone.now()
@@ -92,7 +93,7 @@ def reserver(*, article, depot, quantite, auteur=None, demande=None, equipe=None
 @transaction.atomic
 def servir(reservation, auteur=None) -> ReservationStock:
     """La personne vient chercher : le stock réservé sort, la réservation est close."""
-    if reservation.statut != StatutReservationStock.ACTIVE:
+    if stocks.statut_sous_verrou(reservation) != StatutReservationStock.ACTIVE:
         raise ErreurStock("Cette réservation n'est plus active.")
     stocks.enregistrer(article=reservation.article, depot=reservation.depot, type_mouvement=TypeMouvementStock.SORTIE,
                        quantite=reservation.quantite, auteur=auteur, tiers=reservation.pour, equipe=reservation.equipe,
@@ -102,8 +103,9 @@ def servir(reservation, auteur=None) -> ReservationStock:
     return reservation
 
 
+@transaction.atomic
 def liberer(reservation) -> ReservationStock:
-    if reservation.statut != StatutReservationStock.ACTIVE:
+    if stocks.statut_sous_verrou(reservation) != StatutReservationStock.ACTIVE:
         raise ErreurStock("Cette réservation n'est plus active.")
     reservation.statut, reservation.date_fin = StatutReservationStock.ANNULEE, timezone.now()
     reservation.save(update_fields=["statut", "date_fin"])

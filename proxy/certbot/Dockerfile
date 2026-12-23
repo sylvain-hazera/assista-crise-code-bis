@@ -13,10 +13,14 @@
 # Le nom d'image reste `assista-certbot-ionos` : il est câblé dans ~/scripts/renew-certs.sh et
 # dans la procédure du README. Le renommer demanderait de toucher ces deux-là en même temps.
 #
-# `certbot/certbot:latest` n'est pas épinglé, comme l'image d'origine -- le comportement peut
-# donc changer d'un build à l'autre. À épingler le jour où ça pose problème.
-FROM certbot/certbot:latest
+# Épinglée le 22/12/2026 sur ce que contient l'image en service (certbot 5.10.0, greffons
+# ci-dessous) : avec `latest` et des greffons sans version, une reconstruction pouvait changer
+# de version de certbot la veille d'un renouvellement. Monter de version : changer l'étiquette,
+# reprendre l'empreinte (docker buildx imagetools inspect certbot/certbot:<étiquette>), aligner
+# certbot-dns-ovh sur la même version, reconstruire, puis essayer un renouvellement à blanc
+# (--dry-run) avant la nuit.
+FROM certbot/certbot:v5.10.0@sha256:c5698da859429ccee0fcc299a8000368198222d1f9e789ab6e388b491e8ce06d
 
 RUN pip install --no-cache-dir \
-      certbot-dns-ionos \
-      certbot-dns-ovh
+      certbot-dns-ionos==2024.11.9 \
+      certbot-dns-ovh==5.10.0

@@ -31,6 +31,11 @@ def ligne_ouverte(appareil):
 
 
 def _reference(modele, prefixe, institution, environment):
+    """La référence suivante de l'année. À appeler dans une transaction : la fiche de
+    l'institution est verrouillée le temps de numéroter, deux bons simultanés ne prennent pas
+    le même numéro."""
+    from .models import Institution
+    Institution.objects.select_for_update().filter(pk=institution.pk).values_list("pk", flat=True).first()
     annee = timezone.localdate().year
     n = modele.objects.filter(institution=institution, environment=environment, cree_le__year=annee).count() + 1
     return f"{prefixe}-{annee}-{n:04d}"
@@ -82,12 +87,16 @@ def sortir(institution, environment, appareils, par, *, manifestation=None, even
 def rentrer(institution, environment, lignes, par, *, etats=None, notes=""):
     """`lignes` : lignes ouvertes ; `etats` : {ligne_id: RENDU | HS | MANQUANT} (RENDU par défaut).
     Un appareil rendu HS passe « en panne », avec la note au carnet de contrôle."""
-    lignes = [l for l in lignes if l.rendu_le is None]
+    # Relues sous verrou : un bon de retour envoyé deux fois ne rentre le matériel qu'une fois.
+    lignes = list(LigneSortieMateriel.objects.select_for_update(of=("self",)).filter(
+        pk__in=[l.pk for l in lignes], rendu_le__isnull=True).select_related("sortie", "appareil"))
     if not lignes:
         raise ErreurSortie("Rien à rentrer : ce matériel est déjà au local.")
     if any(l.sortie.institution_id != institution.id for l in lignes):
         raise ErreurSortie("Ce matériel n'appartient pas à cette structure.")
     etats = etats or {}
+    if all(l.etat_retour == "MANQUANT" and etats.get(str(l.id), "RENDU") == "MANQUANT" for l in lignes):
+        raise ErreurSortie("Ce matériel est déjà noté manquant.")
     probleme = any(etats.get(str(l.id), "RENDU") != "RENDU" for l in lignes)
     retour = RetourMateriel.objects.create(
         institution=institution, environment=environment, reference=_reference(RetourMateriel, "R", institution, environment),
@@ -129,3 +138,9 @@ def signer(bon, role, nom, image, par):
 
 def materiel_dehors(manifestation):
     return lignes_ouvertes().filter(sortie__manifestation=manifestation)
+
+
+def materiel_attendu(manifestation):
+    """Ce qui doit encore rentrer avant de terminer la manifestation. Un appareil déclaré
+    manquant sur un bon de retour n'est plus attendu : la perte est notée, le bilan peut se faire."""
+    return materiel_dehors(manifestation).exclude(etat_retour="MANQUANT")

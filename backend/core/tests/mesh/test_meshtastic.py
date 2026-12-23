@@ -224,12 +224,18 @@ class TestCanauxAvecCleFiltragePartBroker:
 @pytest.mark.django_db
 class TestSuppressionCanal:
 
-    def test_institutional_actor_can_delete(self, institutional_client, compagnon):
+    def test_institutional_actor_can_delete(self, institutional_client, compagnon, institution_a):
         client, _ = institutional_client
-        canal = CanalMeshtastic.objects.create(nom='Fr_Balise', compagnon=compagnon)
+        # 23/12/2026 : un canal de sa structure ; un canal général reste à l'administrateur.
+        canal = CanalMeshtastic.objects.create(nom='Fr_Balise', compagnon=compagnon, institution=institution_a)
         response = client.delete(reverse('canalmeshtastic-detail', args=[canal.id]))
         assert response.status_code == status.HTTP_204_NO_CONTENT
         assert not CanalMeshtastic.objects.filter(id=canal.id).exists()
+
+    def test_un_canal_general_reste_a_l_administrateur(self, institutional_client, compagnon):
+        client, _ = institutional_client
+        canal = CanalMeshtastic.objects.create(nom='Fr_Balise', compagnon=compagnon)
+        assert client.delete(reverse('canalmeshtastic-detail', args=[canal.id])).status_code == status.HTTP_403_FORBIDDEN
 
     def test_non_institutional_cannot_delete(self, create_user, compagnon):
         user = create_user(username='simple@test.fr', email='simple@test.fr', type='UTIL_SIMPLE')

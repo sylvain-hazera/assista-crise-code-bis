@@ -32,7 +32,7 @@
           </label>
         }
       </div>
-      <div class="boutons"><button type="button" class="principal" [disabled]="!recueil.quoi.trim()" (click)="enregistrerRecueil()">Enregistrer la fiche</button></div>
+      <div class="boutons"><button type="button" class="principal" [disabled]="!recueil.quoi.trim() || occupe('recueil')" (click)="enregistrerRecueil()">Enregistrer la fiche</button></div>
     </section>
     @for (r of recueils; track r.id) {
       <article class="bloc">
@@ -79,7 +79,7 @@
         <div class="boutons">
           <button type="button" class="secondaire" [disabled]="!fr.message" (click)="telechargerFR()">Télécharger la fiche (PDF)</button>
           @if (fr.prefecture.length) { <a class="secondaire bouton-lien" [href]="mailtoFR">Écrire à la préfecture</a> }
-          <button type="button" class="principal" [disabled]="!fr.message" (click)="frEnvoyee()">J'ai envoyé et appelé</button>
+          <button type="button" class="principal" [disabled]="!fr.message || occupe('fr')" (click)="frEnvoyee()">J'ai envoyé et appelé</button>
         </div>
         @if (!fr.prefecture.length) { <p class="note">Aucune adresse de préfecture dans l'annuaire de crise : ajoutez-la pour écrire d'ici.</p> }
       </section>
@@ -178,7 +178,7 @@
       }
       <textarea rows="3" [(ngModel)]="pointsVigilance" placeholder="Points de vigilance pour l'équipe suivante…" aria-label="Points de vigilance"></textarea>
       <p class="note">La relève d'un poste le passe : celui qui la reprend tient le poste, celui qui part le quitte.</p>
-      <div class="boutons"><button type="button" class="principal" (click)="rediger()">Rédiger la relève</button></div>
+      <div class="boutons"><button type="button" class="principal" [disabled]="occupe('releve')" (click)="rediger()">Rédiger la relève</button></div>
     </section>
     @for (r of releves; track r.id) {
       <article class="bloc releve">
@@ -244,7 +244,7 @@
           }
         </fieldset>
       }
-      <div class="boutons"><button type="button" class="principal" (click)="diffuserPoint()">Diffuser le compte rendu</button></div>
+      <div class="boutons"><button type="button" class="principal" [disabled]="occupe('point')" (click)="diffuserPoint()">Diffuser le compte rendu</button></div>
     </section>
     @for (p of points?.points ?? []; track p.id) {
       <article class="bloc">
@@ -276,7 +276,7 @@
             } @empty { <p class="note">Aucun interlocuteur de l'annuaire de crise n'a d'adresse électronique.</p> }
             <div class="boutons">
               <button type="button" class="secondaire" (click)="envoiPoint = null">Annuler</button>
-              <button type="button" class="principal" [disabled]="!envoiPoint!.choisis.size" (click)="envoyerCompteRendu()">Envoyer le PDF</button>
+              <button type="button" class="principal" [disabled]="!envoiPoint!.choisis.size || occupe('envoi')" (click)="envoyerCompteRendu()">Envoyer le PDF</button>
             </div>
           </div>
         }
@@ -328,7 +328,7 @@
           }
           <div class="boutons">
             <button type="button" class="secondaire" (click)="actionsDe(s).push({ intitule: '', responsable_libre: '', priorite: 'P2', poste: '', moyens: '' })">+ Une action</button>
-            <button type="button" class="principal" (click)="retenir(s)">Retenir : en faire une décision</button>
+            <button type="button" class="principal" [disabled]="occupe('retenir:' + s.id)" (click)="retenir(s)">Retenir : en faire une décision</button>
           </div>
         }
       </article>
@@ -339,7 +339,7 @@
     <section class="bloc nouvelle">
       <div class="ligne-action">
         <input type="text" [(ngModel)]="nouveauJalon" placeholder="Un jalon (ex. pic de crue, évacuation terminée)" aria-label="Nouveau jalon">
-        <button type="button" class="principal" [disabled]="!nouveauJalon.trim()" (click)="ajouterJalon()">Ajouter</button>
+        <button type="button" class="principal" [disabled]="!nouveauJalon.trim() || occupe('jalon')" (click)="ajouterJalon()">Ajouter</button>
       </div>
     </section>
     <ol class="frise bloc">

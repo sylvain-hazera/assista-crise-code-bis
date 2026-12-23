@@ -297,6 +297,7 @@ private fun BlocRadio(modele: ModeleApplication, protocole: Protocole, etat: Lia
                     modifier = Modifier.padding(top = 4.dp),
                 )
             }
+            RattachementDuNoeud(modele, protocole)
             OutlinedButton(onClick = { modele.deconnecterLaRadio(protocole) }, modifier = Modifier.padding(top = 8.dp)) {
                 Text("Déconnecter la radio ${protocole.libelle}")
             }
@@ -316,6 +317,51 @@ private fun BlocRadio(modele: ModeleApplication, protocole: Protocole, etat: Lia
             Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Text("${protocole.libelle} : $it", style = MaterialTheme.typography.bodySmall, color = Refus, modifier = Modifier.weight(1f))
                 TextButton(onClick = { modele.deconnecterLaRadio(protocole) }) { Text("Oublier") }
+            }
+        }
+    }
+}
+
+/**
+ * Rattacher le nœud relié à mon compte (22/12/2026), sans rien saisir : l'application lit son
+ * identité sur la liaison et la fait vérifier par le serveur. Trois états : pas rattaché (le
+ * bouton), déclaré avec preuve en attente (le code arrive par radio, rien n'est bloqué), prouvé.
+ */
+@Composable
+private fun RattachementDuNoeud(modele: ModeleApplication, protocole: Protocole) {
+    val rattachements by modele.rattachementsNoeud.collectAsStateWithLifecycle()
+    // Relu quand la radio se décrit : l'identité n'est connue qu'après les premières trames.
+    val avance by modele.avanceDe(protocole).collectAsStateWithLifecycle()
+    val identite = remember(avance.version) { modele.identiteDuNoeud(protocole) } ?: return
+    val r = rattachements.firstOrNull { it.protocole == protocole.name && it.identite.equals(identite, ignoreCase = true) }
+    val enCours = modele.rattachementEnCours == protocole
+    Column(Modifier.padding(top = 8.dp)) {
+        when {
+            r?.prouve == true -> Text(
+                "✅ Ce nœud est rattaché à votre compte" + when (r.methode) {
+                    "SIGNATURE" -> " (vérifié par sa signature)."
+                    "CODE_RADIO" -> " (vérifié par un code reçu par radio)."
+                    else -> "."
+                }, style = MaterialTheme.typography.bodySmall, color = EnLigne)
+            r != null -> {
+                Text(
+                    when {
+                        r.codeRecu != null -> "Nœud déclaré à votre nom. Le code de vérification est arrivé par radio : il partira au serveur dès que le réseau reviendra."
+                        r.expire(System.currentTimeMillis()) -> "Nœud déclaré à votre nom, mais la vérification n'a pas abouti à temps. Vous pouvez la relancer."
+                        r.codeParRadio -> "Nœud déclaré à votre nom, preuve en attente : un code lui arrive par radio, l'application le renverra toute seule."
+                        else -> "Nœud déclaré à votre nom, preuve en attente : aucune passerelle ne peut le joindre par radio pour l'instant."
+                    }, style = MaterialTheme.typography.bodySmall, color = Attente)
+                r.erreur?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Refus) }
+                TextButton(onClick = { modele.rattacherLeNoeud(protocole) }, enabled = !enCours) {
+                    Text(if (enCours) "Vérification…" else "Relancer la vérification")
+                }
+            }
+            else -> {
+                OutlinedButton(onClick = { modele.rattacherLeNoeud(protocole) }, enabled = !enCours) {
+                    Text(if (enCours) "Vérification…" else "Rattacher ce nœud à mon compte")
+                }
+                Text("Prouve au serveur que cette radio est la vôtre. Rien à saisir : l'application lit son identité sur la liaison.",
+                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

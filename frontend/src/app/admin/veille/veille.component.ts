@@ -14,7 +14,7 @@ import {
   VigilanceCrues, ZonesBrulees, StationCarburant, StationsCarburant, VigilanceDepartement, VigilanceMeteo,
   OragesRadar,
 } from '../../shared/models/veille.model';
-import { Subscription } from 'rxjs';
+import { EMPTY, Subscription } from 'rxjs';
 import { pollWhileVisible } from '../../shared/utils/polling.util';
 import { sourceCouverte } from '../../shared/utils/territoire';
 
@@ -31,6 +31,11 @@ import { sourceCouverte } from '../../shared/utils/territoire';
  *    serait pire que pas de vigilance.
  * 3. **Un bloc vide dit pourquoi.** « Aucun événement » sur le réseau national ne veut pas dire
  *    que la route départementale est ouverte ; la page rappelle ce que chaque source couvre. */
+/** Cadence de relecture de la vigilance et des blocs du territoire, page ouverte. */
+const RELECTURE_MS = 15 * 60_000;
+/** En deçà, un retour sur l'onglet ne relance pas une lecture qui vient d'être faite. */
+const RELECTURE_MINIMALE_MS = 10 * 60_000;
+
 @Component({
   selector: 'app-veille',
   standalone: true,
@@ -51,6 +56,11 @@ export class VeilleComponent implements OnInit, OnDestroy {
   readonly FENETRES_CUMUL = ['1h', '3h', '24h'] as const;
   erreurOrages = false;
   private suiviOrages?: Subscription;
+  /** Relecture périodique de la vigilance et des blocs du territoire (page laissée ouverte). */
+  private relecture?: Subscription;
+  private derniereLecture = 0;
+  /** Le département dont la vigilance est affichée, quand ce n'est pas le sien. */
+  private departementVigilance?: string;
 
   vigilance: VigilanceMeteo | null = null;
   observations: ObservationsMeteo | null = null;
@@ -106,6 +116,16 @@ export class VeilleComponent implements OnInit, OnDestroy {
     this.chargerVigilance();
     this.chargerDepartement();
     this.chargerTerritoire();
+    // La page reste ouverte des heures (écran de veille) : vigilance, crues, routes… sont relues
+    // d'elles-mêmes, onglet visible, et au retour sur l'onglet si la dernière lecture a vieilli.
+    // Sans cela une vigilance passée à l'orange à midi n'apparaissait qu'en rechargeant la page.
+    this.relecture = pollWhileVisible(() => {
+      if (Date.now() - this.derniereLecture >= RELECTURE_MINIMALE_MS) {
+        this.chargerVigilance(this.departementVigilance);
+        this.chargerTerritoire();
+      }
+      return EMPTY;
+    }, RELECTURE_MS).subscribe();
   }
 
   /** Ce qui se lit par département et ne dépend pas du rayon : restrictions d'eau et danger
@@ -128,9 +148,10 @@ export class VeilleComponent implements OnInit, OnDestroy {
       next: (forets) => { this.forets = forets; },
       error: () => { this.forets = null; },
     });
-    this.suiviOrages = pollWhileVisible(() => this.service.orages(), 120_000).subscribe({
+    this.suiviOrages = pollWhileVisible(() => this.service.orages(), 120_000, {
+      surErreur: () => { this.erreurOrages = true; },
+    }).subscribe({
       next: (orages) => { this.orages = orages; this.erreurOrages = false; },
-      error: () => { this.erreurOrages = true; },
     });
     // Rafales prévues sur la commune : lues par le serveur dans ses images, rien ne sort.
     this.service.rafalesPrevues(true).subscribe({
@@ -143,9 +164,10 @@ export class VeilleComponent implements OnInit, OnDestroy {
     });
   }
 
-  ngOnDestroy(): void { this.suiviOrages?.unsubscribe(); }
+  ngOnDestroy(): void { this.suiviOrages?.unsubscribe(); this.relecture?.unsubscribe(); }
 
   chargerVigilance(departement?: string): void {
+    this.departementVigilance = departement;
     this.erreurVigilance = false;
     this.service.vigilance(departement).subscribe({
       next: (vigilance) => { this.vigilance = vigilance; },
@@ -154,6 +176,7 @@ export class VeilleComponent implements OnInit, OnDestroy {
   }
 
   chargerTerritoire(): void {
+    this.derniereLecture = Date.now();
     this.erreurObservations = this.erreurRoutes = this.erreurStations = false;
     this.erreurCrues = this.erreurFeux = false;
     this.service.vigilanceCrues({ rayon_km: this.rayonKm }).subscribe({

@@ -2,7 +2,7 @@
 core/point_situation.py pour le pourquoi."""
 from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -11,6 +11,23 @@ from .audit import audit_log
 from .models import AppelStandard, Crisis, Dossier, NatureAppelStandard, SuiteAppelStandard
 from .permissions import IsInstitutionalActor, get_active_environment
 from .views_stocks import _du_perimetre, _institution_ou_refus
+
+
+def _crise_citee(request, identifiant):
+    """La crise désignée par son identifiant, dans la zone où l'on travaille ; None si elle n'y
+    est pas ou si l'identifiant est illisible."""
+    import uuid
+    try:
+        return Crisis.objects.filter(id=uuid.UUID(str(identifiant)), environment=get_active_environment(request)).first()
+    except (TypeError, ValueError):
+        return None
+
+
+def _exiger_la_crise(request, crise):
+    """Une fiche d'appel ou un point de situation porte sur une crise où l'on intervient."""
+    from . import role_crise
+    if crise.environment != get_active_environment(request) or not role_crise.est_membre(request, crise):
+        raise PermissionDenied("Votre institution n'intervient pas sur cette crise.")
 
 
 class AppelStandardSerializer(serializers.ModelSerializer):
@@ -61,6 +78,8 @@ class AppelStandardViewSet(mixins.CreateModelMixin, mixins.ListModelMixin, mixin
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         donnees = serializer.validated_data
+        if donnees.get("crise") is not None:
+            _exiger_la_crise(request, donnees["crise"])
         appel = standard_crise.enregistrer(
             _institution_ou_refus(request), get_active_environment(request), request.user,
             nature=donnees["nature"], objet=donnees["objet"], crise=donnees.get("crise"),
@@ -96,7 +115,7 @@ class AppelStandardViewSet(mixins.CreateModelMixin, mixins.ListModelMixin, mixin
 
     @action(detail=False, methods=["get"])
     def synthese(self, request):
-        crise = Crisis.objects.filter(id=request.query_params.get("crise")).first() \
+        crise = _crise_citee(request, request.query_params.get("crise")) \
             if request.query_params.get("crise") else None
         return Response({
             "natures": [{"code": c, "libelle": l} for c, l in NatureAppelStandard.choices],
@@ -626,11 +645,11 @@ class PointDeSituationView(APIView):
     permission_classes = [IsInstitutionalActor]
 
     def get(self, request):
-        crise = Crisis.objects.filter(
-            id=request.query_params.get("crise"), environment=get_active_environment(request)).first() \
+        crise = _crise_citee(request, request.query_params.get("crise")) \
             if request.query_params.get("crise") else None
         if crise is None:
             raise ValidationError({"crise": "Indiquez la crise."})
+        _exiger_la_crise(request, crise)
         from .views import _nommer_pour
         return Response(point_situation.construire(
             crise, _institution_ou_refus(request), get_active_environment(request),

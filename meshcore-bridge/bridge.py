@@ -30,6 +30,7 @@ from meshcore import EventType, MeshCore
 
 import admin_meshcore
 import observateur_mqtt
+import stockage_local
 
 logger = logging.getLogger("meshcore-bridge")
 
@@ -68,6 +69,12 @@ POLL_INTERVAL_SECONDS = int(os.environ.get("POLL_INTERVAL_SECONDS", "15"))
 # les messages. Vingt secondes suffisent, et évitent de marteler l'API pour une file vide.
 TACHES_ADMIN_POLL_INTERVAL_SECONDS = int(os.environ.get("TACHES_ADMIN_POLL_INTERVAL_SECONDS", "20"))
 RECONNECT_DELAY_SECONDS = int(os.environ.get("RECONNECT_DELAY_SECONDS", "10"))
+# Battement (22/12/2026) : tant que la radio répond, le pont redit « CONNECTE » au serveur à cet
+# intervalle. `derniere_connexion` devient ainsi l'heure du dernier signe de vie, ce que mesure
+# l'alerte « passerelle muette » ; une radio qui ne répond plus n'est plus dite connectée, et la
+# session est rouverte après BATTEMENT_ECHECS_AVANT_REPRISE vérifications sans réponse.
+BATTEMENT_INTERVALLE_S = int(os.environ.get("BATTEMENT_INTERVALLE_S", "300"))
+BATTEMENT_ECHECS_AVANT_REPRISE = int(os.environ.get("BATTEMENT_ECHECS_AVANT_REPRISE", "3"))
 # Nombre de tentatives d'envoi d'un DM avant abandon (voir boucle_envoi/send_msg_with_retry) —
 # un réseau maillé multi-saut perd couramment un premier essai, d'où plusieurs tentatives par
 # défaut plutôt qu'un aller simple.
@@ -198,6 +205,15 @@ async def resoudre_url_locale():
     return None
 
 
+def jeton_appareil(email, password):
+    """Identifiant d'appareil présenté à l'ouverture de session : le même à chaque fois pour un
+    compte donné, sans rien à garder sur le disque. Le serveur reconnaît ainsi le pont comme un
+    appareil connu du compte et lui tient son propre compteur d'essais, au lieu de celui que se
+    partagent tous les appareils inconnus. Dérivé du mot de passe : on ne peut pas le présenter
+    sans lui."""
+    return hashlib.sha256(f"pont-radio|{email}|{password}".encode("utf-8")).hexdigest()
+
+
 class _CibleAuth:
     """Une cible (central OU local) avec son propre token — deux bases distinctes, deux comptes
     de service distincts, un JWT obtenu sur l'une n'est jamais valide sur l'autre."""
@@ -207,6 +223,7 @@ class _CibleAuth:
         self.email = email
         self.password = password
         self.access_token = None
+        self.appareil = jeton_appareil(email, password)
 
 
 class CentralInjoignable(Exception):
@@ -235,12 +252,20 @@ class DjangoClient:
 
     def __init__(self, central_url, central_email, central_password,
                  local_url=None, local_email=None, local_password=None,
-                 fichier_etat_connectivite=None):
+                 fichier_etat_connectivite=None, fichier_entrants=None):
         self._central = _CibleAuth(central_url, central_email, central_password)
         self._local = _CibleAuth(local_url, local_email, local_password) if local_url else None
         self._fichier_etat_connectivite = fichier_etat_connectivite or FICHIER_ETAT_CONNECTIVITE
         self._cible_precedente = None
         self._client = httpx.AsyncClient(timeout=15)
+        # Messages entendus sur la radio : gardés sur le disque jusqu'à ce que le serveur les
+        # accepte (voir stockage_local.py). `fichier_entrants` absent : file en mémoire seulement.
+        self.entrants = stockage_local.Remise(
+            stockage_local.FileEntrants(fichier_entrants), self._poster_entrant,
+            est_central=lambda: self._cible_actuelle() is self._central)
+
+    async def _poster_entrant(self, chemin, corps):
+        await self._request("POST", chemin, json=corps)
 
     def _cible_actuelle(self):
         """Fichier absent/illisible/corrompu, ou aucune cible locale configurée -> central par
@@ -262,7 +287,8 @@ class DjangoClient:
 
     async def _authenticate(self, cible):
         response = await self._client.post(
-            f"{cible.base_url}/token/", json={"email": cible.email, "password": cible.password}
+            f"{cible.base_url}/token/",
+            json={"email": cible.email, "password": cible.password, "appareil": cible.appareil},
         )
         response.raise_for_status()
         cible.access_token = response.json()["access"]
@@ -321,11 +347,14 @@ class DjangoClient:
             payload["erreur"] = erreur
         await self._request("POST", f"/compagnons-meshcore/{compagnon_id}/rapporter-etat/", json=payload)
 
-    async def logger_message_entrant(self, compagnon_id, contact_pubkey_hex, contenu):
-        await self._request("POST", "/messages-meshcore/", json={
+    def logger_message_entrant(self, compagnon_id, contact_pubkey_hex, contenu, cle=None):
+        """Garde le message reçu puis le remet au serveur ; à attendre (`await`). Un serveur qui
+        ne répond pas ne fait pas lever : le message reste dans la file, rejouée jusqu'à
+        l'acceptation (stockage_local.Remise)."""
+        return self.entrants.confier("/messages-meshcore/", {
             "compagnon": compagnon_id, "direction": "ENTRANT",
             "contact_pubkey_hex": contact_pubkey_hex, "contenu": contenu,
-        })
+        }, cle=cle)
 
     async def messages_a_envoyer(self, compagnon_id):
         response = await self._request("GET", "/messages-meshcore/a-envoyer/", params={"compagnon": compagnon_id})
@@ -370,11 +399,14 @@ class DjangoClient:
         response = await self._request("GET", "/messages-canal-meshcore/a-envoyer/", params={"compagnon": compagnon_id})
         return response.json()
 
-    async def logger_message_canal_entrant(self, canal_id, contenu, cle_radio=None):
+    def logger_message_canal_entrant(self, canal_id, contenu, cle_radio=None):
+        """Comme `logger_message_entrant`. La copie d'un message qui attend déjà sa remise (même
+        canal, même identité radio) n'est pas gardée une seconde fois."""
         corps = {"canal": canal_id, "direction": "ENTRANT", "contenu": contenu}
         if cle_radio:
             corps["cle_radio"] = cle_radio
-        await self._request("POST", "/messages-canal-meshcore/", json=corps)
+        return self.entrants.confier("/messages-canal-meshcore/", corps,
+                                     cle=f"canal:{canal_id}:{cle_radio}" if cle_radio else None)
 
     async def marquer_message_canal(self, message_id, statut, erreur=None):
         payload = {"statut": statut}
@@ -525,9 +557,16 @@ def parametres_connexion(fiche):
     }
 
 
+#: Dernière fiche lue : quand le serveur ne répond pas, la radio est rejointe avec elle. Le pont
+#: doit pouvoir rouvrir sa liaison et continuer d'écouter pendant une panne du serveur (les
+#: messages entendus attendent dans la file locale).
+_DERNIERE_FICHE = {"fiche": None}
+
+
 async def resoudre_compagnon(django):
     """Lit la fiche du compagnon (par identifiant, sinon par nom) et met COMPAGNON_ID à jour.
-    None si elle est introuvable ou l'API injoignable : on se connecte alors avec l'environnement."""
+    API injoignable : la dernière fiche lue, sinon None (connexion avec l'environnement). None
+    aussi si la fiche est introuvable."""
     global COMPAGNON_ID
     try:
         fiche = await django.lire_compagnon(COMPAGNON_ID) if COMPAGNON_ID else None
@@ -536,11 +575,15 @@ async def resoudre_compagnon(django):
             if fiche is not None and fiche.get("id") != COMPAGNON_ID:
                 logger.warning("Fiche « %s » retrouvée par son nom : %s (était %s).", COMPAGNON_NOM, fiche.get("id"), COMPAGNON_ID or "aucune")
                 COMPAGNON_ID = str(fiche.get("id"))
-    except Exception as exc:                # noqa: BLE001 — on se rabat sur l'environnement
+    except Exception as exc:                # noqa: BLE001 — on se rabat sur la dernière fiche, puis l'environnement
+        if _DERNIERE_FICHE["fiche"] is not None:
+            logger.warning("Fiche du compagnon illisible (%s) : connexion avec la dernière fiche lue.", exc)
+            return _DERNIERE_FICHE["fiche"]
         logger.warning("Fiche du compagnon illisible (%s) : connexion avec la configuration de secours.", exc)
         return None
     if fiche is None:
         logger.error("Fiche du compagnon introuvable (id=%s, nom=%s).", COMPAGNON_ID or "-", COMPAGNON_NOM or "-")
+    _DERNIERE_FICHE["fiche"] = fiche
     return fiche
 
 
@@ -647,6 +690,10 @@ class DejaVus:
         self.vus[cle] = maintenant
         return True
 
+    def oublier(self, cle):
+        """Un message qui n'a pu être ni remis ni gardé : sa prochaine copie doit passer."""
+        self.vus.pop(cle, None)
+
 
 def enregistrer_ecouteurs(meshcore, django, compagnon_id, sur_deconnexion, canaux_idx_map, canaux_detectes_compteur, canaux_virtuels_par_hash,
                           observations=None, observateur=None):
@@ -676,8 +723,11 @@ def enregistrer_ecouteurs(meshcore, django, compagnon_id, sur_deconnexion, canau
         pubkey_prefix = payload.get("pubkey_prefix") or payload.get("pubkey") or "inconnu"
         texte = payload.get("text", "")
         logger.info("Message reçu de %s (%d caractères).", pubkey_prefix, len(texte))
+        # Identité du message pour le serveur : la même s'il lui est présenté deux fois.
+        identite = cle_radio(payload.get("sender_timestamp"), texte)
         try:
-            await django.logger_message_entrant(compagnon_id, pubkey_prefix, texte)
+            await django.logger_message_entrant(
+                compagnon_id, pubkey_prefix, texte, cle=f"dm:{pubkey_prefix}:{identite}" if identite else None)
         except Exception:
             logger.exception("Échec de journalisation d'un message entrant côté API.")
 
@@ -697,6 +747,8 @@ def enregistrer_ecouteurs(meshcore, django, compagnon_id, sur_deconnexion, canau
         try:
             await django.logger_message_canal_entrant(canal_id, texte, cle)
         except Exception:
+            # Ni remis ni gardé : ses copies par d'autres relais ne doivent pas être écartées.
+            deja_vus.oublier((canal_id, cle))
             logger.exception("Échec de journalisation d'un message de canal entrant côté API.")
 
     async def _sur_deconnexion(event):
@@ -736,12 +788,14 @@ def enregistrer_ecouteurs(meshcore, django, compagnon_id, sur_deconnexion, canau
             if canal_id:
                 # Une copie par relais entendu : seule la première part au serveur.
                 cle = cle_radio(payload.get("sender_timestamp"), message)
-                if not deja_vus.nouveau((canal_id, cle or payload.get("pkt_hash") or message)):
+                marque = (canal_id, cle or payload.get("pkt_hash") or message)
+                if not deja_vus.nouveau(marque):
                     return
                 logger.info("Message décodé en logiciel sur le canal %s (%d caractères).", canal_id, len(message))
                 try:
                     await django.logger_message_canal_entrant(canal_id, message, cle)
                 except Exception:
+                    deja_vus.oublier(marque)
                     logger.exception("Échec de journalisation d'un message de canal décodé en logiciel.")
                 return
         if not chan_hash or payload.get("chan_name"):
@@ -754,7 +808,11 @@ def enregistrer_ecouteurs(meshcore, django, compagnon_id, sur_deconnexion, canau
     meshcore.subscribe(EventType.RX_LOG_DATA, _sur_log_rx)
 
 
-async def boucle_envoi(meshcore, django, compagnon_id):
+#: Messages déjà émis dont le serveur n'a pas reçu le statut : voir stockage_local.MarquagesDus.
+MARQUAGES_DUS = stockage_local.MarquagesDus()
+
+
+async def boucle_envoi(meshcore, django, compagnon_id, marquages=None):
     """Interroge périodiquement l'API pour les messages sortants en attente plutôt que
     d'exposer un port entrant sur ce conteneur — voir MessageMeshLogViewSet.a_envoyer.
 
@@ -766,31 +824,38 @@ async def boucle_envoi(meshcore, django, compagnon_id):
     quelques échecs directs, et surtout attend un vrai EventType.ACK de bout en bout avant de
     considérer l'envoi réussi (voir meshcore/commands/messaging.py) — un simple accusé local
     ne suffisait pas à garantir que le message était vraiment arrivé, ce qui explique des
-    messages jamais reçus côté destinataire malgré un envoi local qui semblait aboutir."""
+    messages jamais reçus côté destinataire malgré un envoi local qui semblait aboutir.
+
+    L'ordre est « émettre, puis dire au serveur que c'est émis ». Si le serveur ne reçoit pas ce
+    statut, il ressert le message : le pont rend alors le statut dû, sans émettre de nouveau."""
+    marquages = MARQUAGES_DUS if marquages is None else marquages
     while True:
         try:
             en_attente = await django.messages_a_envoyer(compagnon_id)
             for message in en_attente:
+                du = marquages.du("dm", message)
+                if du is not None:
+                    await stockage_local.rendre_marquage(django.marquer_message, marquages, "dm", message, *du)
+                    continue
                 try:
                     resultat = await meshcore.commands.send_msg_with_retry(
                         message["contact_pubkey_hex"], message["contenu"],
                         max_attempts=MESSAGE_SEND_MAX_ATTEMPTS,
                     )
-                    if resultat is None:
-                        await django.marquer_message(
-                            message["id"], "ECHEC",
-                            erreur=f"Aucun accusé de réception après {MESSAGE_SEND_MAX_ATTEMPTS} tentative(s).",
-                        )
-                        logger.warning("Échec d'envoi du message %s : pas d'accusé de réception après relances.", message["id"])
-                    else:
-                        await django.marquer_message(message["id"], "ENVOYE")
-                        logger.info("Message %s envoyé (accusé de réception reçu).", message["id"])
                 except Exception as exc:
                     logger.exception("Échec d'envoi du message %s.", message["id"])
                     try:
                         await django.marquer_message(message["id"], "ECHEC", erreur=str(exc))
                     except Exception:
                         logger.exception("Échec de la mise à jour de statut après échec d'envoi.")
+                    continue
+                if resultat is None:
+                    await stockage_local.rendre_marquage(
+                        django.marquer_message, marquages, "dm", message, "ECHEC",
+                        f"Aucun accusé de réception après {MESSAGE_SEND_MAX_ATTEMPTS} tentative(s).")
+                    logger.warning("Échec d'envoi du message %s : pas d'accusé de réception après relances.", message["id"])
+                elif await stockage_local.rendre_marquage(django.marquer_message, marquages, "dm", message, "ENVOYE"):
+                    logger.info("Message %s envoyé (accusé de réception reçu).", message["id"])
         except Exception:
             logger.exception("Échec de récupération des messages en attente auprès de l'API.")
         await asyncio.sleep(POLL_INTERVAL_SECONDS)
@@ -1092,11 +1157,12 @@ async def boucle_decodage_logiciel_canaux(meshcore, django, compagnon_id, canaux
 ERREUR_COMMANDE_INCONNUE = 1
 
 
-async def envoyer_brut(meshcore, django, compagnon_id, message):
+async def envoyer_brut(meshcore, django, compagnon_id, message, marquages=None):
     """Émet tel quel un paquet de canal construit par le serveur (03/12/2026,
     core/emission_meshcore.py) : la radio n'a pas besoin d'avoir le canal dans un emplacement.
     Firmware sans `CMD_SEND_RAW_PACKET` (avant v1.16) : signalé au serveur, qui installera le
     canal sur la radio ; le message reste en attente et repartira par l'emplacement."""
+    marquages = MARQUAGES_DUS if marquages is None else marquages
     try:
         resultat = await meshcore.commands.send_raw_packet(message["paquet_hex"])
     except Exception as exc:
@@ -1114,11 +1180,14 @@ async def envoyer_brut(meshcore, django, compagnon_id, message):
             except Exception:
                 logger.exception("Échec du signalement de l'émission brute refusée.")
             return
-        await django.marquer_message_canal(message["id"], "ECHEC", erreur=str(resultat.payload))
         logger.warning("Émission brute refusée pour le message %s : %r", message["id"], resultat.payload)
+        try:
+            await django.marquer_message_canal(message["id"], "ECHEC", erreur=str(resultat.payload))
+        except Exception:
+            logger.exception("Échec de la mise à jour de statut après refus d'émission brute.")
         return
-    await django.marquer_message_canal(message["id"], "ENVOYE")
-    logger.info("Message de canal %s émis en brut (empreinte %s).", message["id"], message.get("empreinte"))
+    if await stockage_local.rendre_marquage(django.marquer_message_canal, marquages, "canal", message, "ENVOYE"):
+        logger.info("Message de canal %s émis en brut (empreinte %s).", message["id"], message.get("empreinte"))
 
 
 async def envoyer_dans_sa_region(meshcore, canal_idx, message):
@@ -1141,34 +1210,42 @@ async def envoyer_dans_sa_region(meshcore, canal_idx, message):
             logger.exception("Retour à la région par défaut impossible après #%s.", region)
 
 
-async def boucle_envoi_canaux(meshcore, django, compagnon_id):
+async def boucle_envoi_canaux(meshcore, django, compagnon_id, marquages=None):
     """Même principe que boucle_envoi, pour les messages de canal — nécessite que le canal
     soit déjà provisionné localement (canal_idx connu, voir boucle_provisionnement_canaux) ;
     un message dont le canal n'est pas encore prêt est simplement resservi au cycle suivant."""
+    marquages = MARQUAGES_DUS if marquages is None else marquages
     while True:
         try:
             en_attente = await django.messages_canal_a_envoyer(compagnon_id)
             for message in en_attente:
+                du = marquages.du("canal", message)
+                if du is not None:
+                    await stockage_local.rendre_marquage(django.marquer_message_canal, marquages, "canal", message, *du)
+                    continue
                 if message.get("paquet_hex"):
-                    await envoyer_brut(meshcore, django, compagnon_id, message)
+                    await envoyer_brut(meshcore, django, compagnon_id, message, marquages)
                     continue
                 canal_idx = message.get("canal_idx")
                 if canal_idx is None:
                     continue
                 try:
                     resultat = await envoyer_dans_sa_region(meshcore, canal_idx, message)
-                    if resultat and resultat.type == EventType.ERROR:
-                        await django.marquer_message_canal(message["id"], "ECHEC", erreur=str(resultat.payload))
-                        logger.warning("Échec d'envoi du message de canal %s : %r", message["id"], resultat.payload)
-                    else:
-                        await django.marquer_message_canal(message["id"], "ENVOYE")
-                        logger.info("Message de canal %s envoyé.", message["id"])
                 except Exception as exc:
                     logger.exception("Échec d'envoi du message de canal %s.", message["id"])
                     try:
                         await django.marquer_message_canal(message["id"], "ECHEC", erreur=str(exc))
                     except Exception:
                         logger.exception("Échec de la mise à jour de statut après échec d'envoi de canal.")
+                    continue
+                if resultat and resultat.type == EventType.ERROR:
+                    logger.warning("Échec d'envoi du message de canal %s : %r", message["id"], resultat.payload)
+                    try:
+                        await django.marquer_message_canal(message["id"], "ECHEC", erreur=str(resultat.payload))
+                    except Exception:
+                        logger.exception("Échec de la mise à jour de statut après échec d'envoi de canal.")
+                elif await stockage_local.rendre_marquage(django.marquer_message_canal, marquages, "canal", message, "ENVOYE"):
+                    logger.info("Message de canal %s envoyé.", message["id"])
         except Exception:
             logger.exception("Échec de récupération des messages de canal en attente.")
         await asyncio.sleep(POLL_INTERVAL_SECONDS)
@@ -1495,6 +1572,50 @@ async def boucle_etat_observateur(observateur):
             logger.exception("Publication de l'état de l'observateur.")
 
 
+def radio_a_repondu(resultat):
+    """Vrai si la radio a répondu à une commande locale, fût-ce par un refus : seule l'absence
+    de réponse (rien, ou l'erreur que la bibliothèque fabrique au bout de son délai) dit que la
+    liaison est morte."""
+    if resultat is None:
+        return False
+    if resultat.type != EventType.ERROR:
+        return True
+    return "error_code" in (resultat.payload or {})
+
+
+async def boucle_battement(meshcore, django, compagnon_id, deconnecte, pubkey=None):
+    """Signe de vie du pont (22/12/2026). À chaque intervalle, une commande locale (l'heure de
+    la radio : rien n'est émis sur les ondes) vérifie que la radio répond encore ; si oui, le
+    pont redit « CONNECTE » au serveur. Une liaison à moitié ouverte ne se voit pas autrement :
+    la connexion TCP paraît vivante et plus rien n'arrive. Après plusieurs vérifications sans
+    réponse, la session est fermée et rouverte."""
+    sans_reponse = 0
+    while True:
+        await asyncio.sleep(BATTEMENT_INTERVALLE_S)
+        try:
+            resultat = await meshcore.commands.get_time()
+        except Exception:
+            logger.debug("Vérification de la radio : commande en échec.", exc_info=True)
+            resultat = None
+        if radio_a_repondu(resultat):
+            sans_reponse = 0
+            try:
+                await django.rapporter_etat(compagnon_id, "CONNECTE", pubkey_hex=pubkey)
+            except Exception as exc:
+                logger.warning("Battement non rapporté au serveur (%s).", type(exc).__name__)
+            continue
+        sans_reponse += 1
+        logger.warning("La radio n'a pas répondu à la vérification (%d de suite).", sans_reponse)
+        if sans_reponse >= BATTEMENT_ECHECS_AVANT_REPRISE:
+            logger.error("Radio muette depuis %d vérifications : la session est rouverte.", sans_reponse)
+            try:
+                await django.rapporter_etat(compagnon_id, "ERREUR", erreur="La radio ne répond plus aux commandes.")
+            except Exception:
+                logger.debug("État ERREUR non rapporté.", exc_info=True)
+            deconnecte.set()
+            return
+
+
 async def executer_une_session(django, observateur=None):
     fiche = await resoudre_compagnon(django)
     if not COMPAGNON_ID:
@@ -1503,16 +1624,24 @@ async def executer_une_session(django, observateur=None):
         logger.info("Configuration lue sur la fiche « %s ».", fiche.get("nom"))
     try:
         meshcore = await connecter_meshcore(parametres_connexion(fiche))
+        if meshcore is None:
+            # La bibliothèque rend None quand la liaison s'ouvre mais que la radio ne répond pas.
+            raise ConnectionError("la radio ne répond pas")
     except Exception as exc:
         logger.error("Connexion au companion MeshCore impossible : %s", exc)
         try:
             await django.rapporter_etat(COMPAGNON_ID, "ERREUR", erreur=str(exc))
-        except Exception:
-            logger.exception("Échec du rapport d'état ERREUR.")
+        except Exception as erreur_rapport:
+            logger.warning("État ERREUR non rapporté au serveur (%s).", type(erreur_rapport).__name__)
         return
 
     pubkey = await obtenir_pubkey(meshcore)
-    await django.rapporter_etat(COMPAGNON_ID, "CONNECTE", pubkey_hex=pubkey)
+    try:
+        await django.rapporter_etat(COMPAGNON_ID, "CONNECTE", pubkey_hex=pubkey)
+    except Exception as exc:
+        # Serveur injoignable : la session s'ouvre quand même. La radio est là, ce qu'elle entend
+        # est gardé dans la file locale, et le battement redira l'état au retour du serveur.
+        logger.warning("État CONNECTE non rapporté au serveur (%s) : la session continue.", type(exc).__name__)
     logger.info("Connecté au companion MeshCore (pubkey=%s).", pubkey or "inconnue")
 
     deconnecte = asyncio.Event()
@@ -1569,9 +1698,11 @@ async def executer_une_session(django, observateur=None):
     tache_observations = asyncio.create_task(boucle_rapport_observations(django, COMPAGNON_ID, observations))
     tache_etat_observateur = asyncio.create_task(boucle_etat_observateur(observateur)) if observateur is not None else None
     tache_statistiques = asyncio.create_task(boucle_statistiques(meshcore, django, COMPAGNON_ID, observateur))
+    tache_battement = asyncio.create_task(boucle_battement(meshcore, django, COMPAGNON_ID, deconnecte, pubkey))
     try:
         await deconnecte.wait()
     finally:
+        tache_battement.cancel()
         tache_envoi.cancel()
         tache_commandes.cancel()
         tache_contacts.cancel()
@@ -1589,17 +1720,26 @@ async def executer_une_session(django, observateur=None):
         if tache_etat_observateur is not None:
             tache_etat_observateur.cancel()
         tache_statistiques.cancel()
+        # Ferme la liaison si elle ne l'est pas déjà (session rouverte par le battement) : une
+        # liaison oubliée garderait ses écouteurs, et chaque message serait transmis deux fois.
+        try:
+            await asyncio.wait_for(meshcore.disconnect(), 15)
+        except Exception:
+            logger.debug("Fermeture de la liaison MeshCore.", exc_info=True)
         try:
             await django.rapporter_etat(COMPAGNON_ID, "DECONNECTE")
-        except Exception:
-            logger.exception("Échec du rapport d'état DECONNECTE.")
+        except Exception as exc:
+            logger.warning("État DECONNECTE non rapporté au serveur (%s).", type(exc).__name__)
 
 
 async def main():
     url_locale = await resoudre_url_locale()
+    # Un fichier par compagnon : le superviseur fait tourner un pont par radio dans le même conteneur.
+    repere = stockage_local.nom_de_fichier(COMPAGNON_ID or COMPAGNON_NOM)
     django = DjangoClient(
         DJANGO_API_URL, DJANGO_EMAIL, DJANGO_PASSWORD,
         local_url=url_locale, local_email=LOCAL_BRIDGE_EMAIL, local_password=LOCAL_BRIDGE_PASSWORD,
+        fichier_entrants=stockage_local.chemin_local(f"entrants-meshcore-{repere}.jsonl"),
     )
     logger.info(
         "Démarrage du service-pont MeshCore — companion %s (nom %s) ; connexion lue sur sa fiche.",
@@ -1607,12 +1747,20 @@ async def main():
     )
     config_observateur = observateur_mqtt.config_depuis_env()
     observateur = observateur_mqtt.PublieurObservateur(config_observateur) if config_observateur else None
+    # Pour toute la vie du pont, pas par session : un message entendu juste avant une coupure de
+    # la radio doit encore pouvoir être remis au serveur.
+    taches_de_fond = [
+        asyncio.create_task(django.entrants.boucle()),
+        asyncio.create_task(stockage_local.boucle_signe_de_vie(f"meshcore-{repere}")),
+    ]
     try:
         while True:
             await executer_une_session(django, observateur)
             logger.warning("Nouvelle tentative de connexion dans %ds...", RECONNECT_DELAY_SECONDS)
             await asyncio.sleep(RECONNECT_DELAY_SECONDS)
     finally:
+        for tache in taches_de_fond:
+            tache.cancel()
         if observateur is not None:
             observateur.arreter()
         await django.aclose()

@@ -20,6 +20,17 @@ groups:
           summary: "{{ $labels.job }} is down"
           description: "Prometheus cannot scrape {{ $labels.instance }} for more than 2 minutes."
 
+      # The other domains served by the same WAF, each under its own certificate (white-label
+      # site of the associations, Platexco): job blackbox-domaines of prometheus.114.yml. Kept
+      # apart from SiteDown, which silences every warning as a consequence of the main site.
+      - alert: PartnerSiteDown
+        expr: probe_success{job="blackbox-domaines"} == 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.instance }} is unreachable"
+          description: "The HTTPS probe of {{ $labels.instance }} has failed for 5 minutes: the site is down for its users, or its certificate is no longer accepted."
+
       # up == 1 dit seulement que l'EXPORTER répond : chacun publie aussi l'état de son service.
       - alert: ServiceDown
         expr: (nginx_up == 0) or (pg_up == 0)
@@ -183,20 +194,80 @@ groups:
           summary: "The container probe no longer sees any container"
           description: "cAdvisor answers but names no container: every container alert is blind. Check: docker logs ac_cadvisor (an incompatibility after a Docker upgrade is the usual cause)."
 
-      # « Was there during the last 6 hours, is not there now » : names the container, and
-      # needs no list to maintain. `for: 5m` lets a redeployment recreate it in peace.
-      # Container removed on purpose: the alert fires for up to 6 hours. Silence it right away:
-      # docker exec ac_alertmanager amtool --alertmanager.url=http://127.0.0.1:9093 silence add
-      #   name=<container> alertname=ContainerDown --duration=7h --comment="<reason>"
+      # Two ways to see a missing container. `for: 5m` lets a redeployment recreate it in peace.
+      #
+      # 1. The named list (22/12/2026): every container of docker-compose.114.yml. The alert
+      #    lasts as long as the container is missing. Until then only rule 2 existed: after six
+      #    hours it resolved by itself and the last e-mail read "resolved" while the container
+      #    was still stopped. Skipped when cAdvisor names nothing at all: ContainerMetricsBlind
+      #    says so once, instead of one alert per container.
+      #    KEEP THE LIST IN STEP WITH THE COMPOSE FILE (scripts/114/verifier-supervision.sh
+      #    compares them): add a service here when it is added there, remove it when it is
+      #    retired, otherwise this alert never stops.
+      # 2. « Was there during the last 6 hours, is not there now », for anything not in the list.
+      #    Container removed on purpose: the alert fires for up to 6 hours. Silence it right away:
+      #    docker exec ac_alertmanager amtool --alertmanager.url=http://127.0.0.1:9093 silence add
+      #      name=<container> alertname=ContainerDown --duration=7h --comment="<reason>"
       - alert: ContainerDown
         expr: |
-          group by (name) (last_over_time(container_last_seen{name=~"ac_.+", name!="ac_mig_db", name!~"ac_test_.+"}[6h]))
-            unless group by (name) (container_last_seen{name=~"ac_.+"})
+          (
+            (
+                 absent(container_last_seen{name="ac_waf"})
+              or absent(container_last_seen{name="ac_proxy"})
+              or absent(container_last_seen{name="ac_fail2ban"})
+              or absent(container_last_seen{name="ac_frontend"})
+              or absent(container_last_seen{name="ac_platexco"})
+              or absent(container_last_seen{name="ac_backend"})
+              or absent(container_last_seen{name="ac_coffre_fort"})
+              or absent(container_last_seen{name="ac_sonnette"})
+              or absent(container_last_seen{name="ac_celery_worker"})
+              or absent(container_last_seen{name="ac_celery_worker_lourd"})
+              or absent(container_last_seen{name="ac_observateurs_meshcore"})
+              or absent(container_last_seen{name="ac_orages"})
+              or absent(container_last_seen{name="ac_blitzortung"})
+              or absent(container_last_seen{name="ac_redis"})
+              or absent(container_last_seen{name="ac_db"})
+              or absent(container_last_seen{name="ac_meshcore_ponts"})
+              or absent(container_last_seen{name="ac_meshcore_proxy"})
+              or absent(container_last_seen{name="ac_meshtastic_bridge"})
+              or absent(container_last_seen{name="ac_meshtastic_proxy"})
+              or absent(container_last_seen{name="ac_rotation_journaux"})
+              or absent(container_last_seen{name="ac_mqtt"})
+              or absent(container_last_seen{name="ac_prometheus"})
+              or absent(container_last_seen{name="ac_alertmanager"})
+              or absent(container_last_seen{name="ac_grafana"})
+              or absent(container_last_seen{name="ac_loki"})
+              or absent(container_last_seen{name="ac_alloy"})
+              or absent(container_last_seen{name="ac_postgres_exporter"})
+              or absent(container_last_seen{name="ac_nginx_exporter"})
+              or absent(container_last_seen{name="ac_mosquitto_exporter"})
+              or absent(container_last_seen{name="ac_cadvisor"})
+              or absent(container_last_seen{name="ac_node_exporter"})
+              or absent(container_last_seen{name="ac_blackbox_exporter"})
+            )
+            and on() (count(container_last_seen{name=~"ac_.+"}) > 0)
+          )
+          or
+          (
+            group by (name) (last_over_time(container_last_seen{name=~"ac_.+", name!="ac_mig_db", name!~"ac_test_.+"}[6h]))
+              unless group by (name) (container_last_seen{name=~"ac_.+"})
+          )
         for: 5m
         labels: { severity: critical }
         annotations:
           summary: "Container {{ $labels.name }} is no longer running"
-          description: "It was running in the last 6 hours and has been gone for 5 minutes. Check: docker ps -a --filter name={{ $labels.name }} then docker logs {{ $labels.name }}."
+          description: "It belongs to the production stack (or was running in the last 6 hours) and has been gone for 5 minutes. Check: docker ps -a --filter name={{ $labels.name }} then docker logs {{ $labels.name }}."
+
+      # What the container's own health probe answers (healthcheck of the compose file or of the
+      # image), published by scripts/114/sonde-securite.sh. Docker computes it but tells nobody:
+      # a Celery worker cut off from Redis or a frozen server stayed "Up".
+      - alert: ContainerUnhealthy
+        expr: assista_conteneur_sain{name=~"ac_.+"} == 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "Container {{ $labels.name }} fails its health check"
+          description: "It is running but has not answered its own health probe for 5 minutes (a worker cut off from Redis, a frozen server...). Check: docker ps --filter name={{ $labels.name }}, docker logs --tail 50 {{ $labels.name }}; restarting it is usually enough."
 
       - alert: ContainerOutOfMemoryKill
         expr: increase(container_oom_events_total{name=~"ac_.+"}[15m]) > 0
@@ -316,12 +387,33 @@ groups:
       - alert: MeshPlusAucunCompagnon
         # Plus aucune passerelle active : la plateforme est coupée du réseau radio. Critique --
         # c'est le moyen de communication de repli quand le reste tombe.
-        expr: sum(assista_mesh_compagnons_actifs) == 0
+        # `or vector(0)` (22/12/2026) : sans fiche active la métrique n'a aucune série, et la
+        # somme d'un vecteur vide ne vaut pas 0 -- la règle ne pouvait jamais sonner. Seulement
+        # quand le backend répond : sinon c'est InstanceDown qui parle.
+        expr: |
+          ((sum(assista_mesh_compagnons_actifs) or vector(0)) == 0)
+          and on() (up{job="django"} == 1)
         for: 15m
         labels: { severity: critical }
         annotations:
           summary: "No active mesh companion left"
           description: "The platform is cut off from the radio network: no companion is active."
+
+      - alert: MeshAucunCompagnonEntendu
+        # Des fiches sont actives mais aucun pont ne parle : la règle du dessus compte des
+        # fiches cochées, pas des passerelles vivantes, et tous les ponts pouvaient être à terre
+        # sans qu'elle bouge. S'appuie sur assista_mesh_compagnons_entendus (passerelles
+        # MeshCore et Meshtastic dont le pont a donné signe de vie récemment, 0 publié
+        # explicitement) : tant que core/metrics.py ne publie pas cette métrique, la règle ne
+        # rend rien.
+        expr: |
+          (sum(assista_mesh_compagnons_entendus{environment="PROD"}) == 0)
+          and on() (sum(assista_mesh_compagnons_actifs{environment="PROD"}) > 0)
+        for: 15m
+        labels: { severity: critical }
+        annotations:
+          summary: "No mesh gateway has reported for 15 minutes"
+          description: "Companions are marked active but no bridge is talking: radio messages no longer reach the platform and alerts are no longer sent on the channels. Check: docker logs --tail 50 ac_meshcore_ponts, ac_meshtastic_bridge, then /admin/meshcore-companions."
 
       - alert: MeshInfrastructureBatterieFaible
         # Un répéteur sous 20 % est souvent sur un point haut difficile d'accès : prévenir tôt
@@ -364,13 +456,16 @@ groups:
   # découvre.
   - name: backups
     rules:
+      # type="base" (22/12/2026): the measure now follows the last dump the backup script
+      # declared successful; with no such line in its log nothing is published for the
+      # database, and the other types being fine must not hide it.
       - alert: BackupMetricsMissing
-        expr: absent(assista_sauvegarde_age_secondes)
+        expr: absent(assista_sauvegarde_age_secondes{type="base"})
         for: 30m
         labels: { severity: warning }
         annotations:
           summary: "Backups are not being measured"
-          description: "scripts/114/mesurer-sauvegardes.sh is not running (cron), or node-exporter does not read its file: nobody would notice a backup that stops."
+          description: "scripts/114/mesurer-sauvegardes.sh is not running (cron), node-exporter does not read its file, or ~/backups/assista-db/backup.log holds no successful dump: nobody would notice a backup that stops."
 
       - alert: BackupDatabaseTooOld
         expr: assista_sauvegarde_age_secondes{type="base"} > 26 * 3600
@@ -388,13 +483,38 @@ groups:
           summary: "The last database backup is only {{ $value | humanize1024 }}B"
           description: "A dump this small is empty or truncated: it would not restore anything."
 
+      # A dump that ran to the end but lost a fifth of its size against the largest of the
+      # week: tables emptied, wrong database, a table left out. A dump cut short is not counted
+      # at all (see BackupDatabaseTooOld): the script only logs "OK" when every step succeeded.
+      - alert: BackupDatabaseShrunk
+        expr: |
+          assista_sauvegarde_octets{type="base"}
+            < 0.8 * max_over_time(assista_sauvegarde_octets{type="base"}[7d:1h])
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "The last database backup is only {{ $value | humanize1024 }}B, over 20% less than the largest of the week"
+          description: "Compare the dumps in ~/backups/assista-db. Normal after a large purge; otherwise the dump is incomplete."
+
+      # config: secrets and configuration, including the vault's private key (its loss makes
+      # the register unreadable), copied to the NAS every 15 minutes like media and WAL.
       - alert: BackupContinuousTooOld
-        expr: assista_sauvegarde_age_secondes{type=~"media|wal"} > 3 * 3600
+        expr: assista_sauvegarde_age_secondes{type=~"media|wal|config"} > 3 * 3600
         for: 10m
         labels: { severity: warning }
         annotations:
           summary: "The {{ $labels.type }} backup has not succeeded for {{ $value | humanizeDuration }}"
           description: "It runs every 15 minutes. Check ~/scripts/backup-snapshot.log."
+
+      # The full copy of the database sent to the NAS every Sunday at 02:00: with the WAL it is
+      # the only copy of the database that leaves the machine.
+      - alert: BackupFullCopyTooOld
+        expr: assista_sauvegarde_age_secondes{type="basebackup"} > 8 * 86400
+        for: 1h
+        labels: { severity: warning }
+        annotations:
+          summary: "The weekly full copy of the database to the NAS is {{ $value | humanizeDuration }} old"
+          description: "backup-assista-basebackup.sh (Sunday 02:00) did not log a success. Check ~/scripts/backup-snapshot.log, lines [basebackup]."
 
       - alert: DockerBuildCacheHuge
         expr: assista_docker_cache_construction_octets > 40e9
@@ -403,6 +523,62 @@ groups:
         annotations:
           summary: "Docker build cache uses {{ $value | humanize1024 }}B"
           description: "It filled the disk to 95% on 17/11/2026. Free it: docker builder prune -f --filter until=72h"
+
+  # ------------------------------------------------------------------ tâches planifiées (cron)
+  # Chaque script de scripts/114 lancé par cron écrit l'heure de sa dernière réussite et sa
+  # période (temoin-tache.sh, lu par node-exporter). Sans témoin, cron arrêté ou conteneur
+  # absent ne se voyait pas : la purge RGPD pouvait cesser des semaines.
+  - name: scheduled-tasks
+    rules:
+      - alert: ScheduledTaskStale
+        # Deux périodes manquées, plus un quart d'heure de marge.
+        expr: |
+          time() - assista_tache_planifiee_derniere_reussite_secondes
+            > 2 * assista_tache_planifiee_periode_secondes + 900
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Scheduled task {{ $labels.tache }} has not succeeded for {{ $value | humanizeDuration }}"
+          description: "It missed two runs in a row: cron stopped, ac_backend absent when it ran, or the command fails. Check crontab -l and the task's log (~/scripts/{{ $labels.tache }}.log or ~/logs/{{ $labels.tache }}.log)."
+
+      - alert: DataPurgeNeverRan
+        # La purge RGPD des crises closes est la seule tâche dont l'absence de témoin est une
+        # alerte à elle seule : les autres se rattrapent, elle engage un délai légal. 26 h : le
+        # temps de son premier passage après l'installation du témoin.
+        expr: absent(assista_tache_planifiee_derniere_reussite_secondes{tache="purger-crises-closes"})
+        for: 26h
+        labels: { severity: warning }
+        annotations:
+          summary: "The nightly purge of closed crises has left no trace of success"
+          description: "scripts/114/purger-crises-closes.sh (cron, 03:41) never reported a success: the copy in ~/scripts is older than 22/12/2026 (no temoin-tache.sh call), or the purge fails. Check ~/scripts/purger-crises-closes.log."
+
+  # ------------------------------------------------------------------ tâches de fond (Celery)
+  # Longueur des files lue dans Redis (assista_celery_file_longueur, étiquette `file` : celery
+  # ou lourd). Un worker vivant mais occupé ou figé ne se voyait pas : le site répond 200 pendant
+  # que notifications et diffusions attendent. Tant que core/metrics.py ne publie pas cette
+  # métrique, ces deux règles ne rendent rien ; la santé des workers et de Redis, elle, passe
+  # par ContainerUnhealthy.
+  - name: celery
+    rules:
+      - alert: CeleryQueueNotDraining
+        # File par défaut : alertes, notifications, courriels. Pas une seule fois vide en un
+        # quart d'heure = des tâches attendent depuis tout ce temps.
+        expr: min_over_time(assista_celery_file_longueur{file="celery"}[15m]) > 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "Background tasks have been waiting for more than 15 minutes (at least {{ $value }} queued)"
+          description: "Notifications, alert broadcasts and e-mails are waiting: the worker is stopped, held by long tasks, or cut off from Redis. Check: docker logs --tail 50 ac_celery_worker."
+
+      - alert: CeleryHeavyQueueStuck
+        # File « lourd » : un seul processus, des travaux de plusieurs minutes mis en file par
+        # dizaines (amorçage d'un département). Six heures sans jamais se vider, c'est un blocage.
+        expr: min_over_time(assista_celery_file_longueur{file="lourd"}[6h]) > 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Heavy background jobs have been queued for more than 6 hours (at least {{ $value }} waiting)"
+          description: "Imports, department bootstraps and simulations are not progressing. Check: docker logs --tail 50 ac_celery_worker_lourd."
 
   # ------------------------------------------------------------------ satellites
   # Counted, never named: a label ends up in an unencrypted metrics file.

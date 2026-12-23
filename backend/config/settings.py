@@ -156,6 +156,8 @@ MIDDLEWARE = [
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     'core.middleware.NoCacheApiMiddleware',
+    # Un fichier déposé ne repart jamais sous un type que le navigateur exécute.
+    'core.middleware.FichiersInertesMiddleware',
     'core.middleware.AuditTraceMiddleware',
     # Annonce les brouillons retenus pour relecture (voir core/brouillons_envoi.py). Après
     # l'authentification, puisque la décision de relire dépend de request.user.
@@ -335,6 +337,10 @@ EMAIL_USE_SSL = os.environ.get('EMAIL_USE_SSL', 'False') == 'True'
 
 EMAIL_HOST_USER = os.environ.get('EMAIL_HOST_USER', '')
 EMAIL_HOST_PASSWORD = env_secret('EMAIL_HOST_PASSWORD', '')
+# Délai sur la connexion et chaque réponse du relais (22/12/2026). Sans lui, un relais qui
+# accepte la connexion puis se tait fige le processus web jusqu'à ce que gunicorn le tue : le
+# site entier ne répond plus alors que seul le courriel est en panne.
+EMAIL_TIMEOUT = int(os.environ.get('EMAIL_TIMEOUT', 15))
 
 DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', 'no-reply@assista-crise.fr')
 
@@ -460,6 +466,10 @@ CELERY_RESULT_BACKEND = url_redis(os.environ.get('CELERY_RESULT_BACKEND', 'redis
 CELERY_TASK_TIME_LIMIT = 600
 CELERY_TASK_SOFT_TIME_LIMIT = 540
 CELERY_TASK_ACKS_LATE = True  # une tâche interrompue (redéploiement) est relancée
+# Le worker garde les journaux déclarés dans LOGGING (22/12/2026). Par défaut Celery vide les
+# gestionnaires du journal racine à son démarrage : une erreur dans une tâche n'allait alors que
+# sur la sortie du conteneur, ni courriel ni notification aux administrateurs.
+CELERY_WORKER_HIJACK_ROOT_LOGGER = False
 
 
 

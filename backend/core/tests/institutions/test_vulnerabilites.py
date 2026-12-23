@@ -40,7 +40,7 @@ COMMUNE_CODE = "38185"
 
 @pytest.fixture
 def mairie(db):
-    itype = InstitutionType.objects.create(code="MAIRIE_VULN_TEST", libelle="Mairie")
+    itype, _ = InstitutionType.objects.get_or_create(code="MAIRIE", defaults={"libelle": "Mairie"})
     return Institution.objects.create(nom="Mairie vulnerables test", type=itype, commune_code=COMMUNE_CODE)
 
 
@@ -930,3 +930,53 @@ class TestRattachementAuxAdresses:
         assert reponse["seuils"] == {str(fiche.id): 1.5} and reponse["non_situees"] == 0
         assert reponse["degats"] == {str(fiche.id): "Dégâts forts"}
         assert client.get(URL_SECTEURS).data["situees"] == 1
+
+
+# --------------------------------------------------------------------------- relecture du 22/12, reprise du 23/12
+
+@pytest.mark.django_db
+class TestReprisesRegistre2312:
+    def _client(self, user):
+        client = APIClient()
+        client.force_authenticate(user=user)
+        return client
+
+    def test_un_delegue_de_gestion_bascule_sur_la_mairie_n_est_pas_designable(self, create_user, mairie, maire):
+        from unittest import mock
+        cadre = _agent(create_user, mairie, "cadre-aasc-bascule@test.fr")   # contexte basculé sur la mairie
+        with mock.patch("core.delegation_gestion.est_delegue", return_value=True):
+            response = self._client(maire).post("/api/habilitations-registre-vulnerables/", {
+                "utilisateur": str(cadre.id), "qualite_accordant": "MAIRE", "attestation_accordant": True,
+            }, format="json")
+            candidats = self._client(maire).get("/api/habilitations-registre-vulnerables/candidats/")
+        assert response.status_code == 400, response.data
+        assert not HabilitationRegistreVulnerables.objects.filter(utilisateur=cadre).exists()
+        if candidats.status_code == 200:
+            assert str(cadre.id) not in {l["id"] for l in candidats.data}
+
+    def test_la_commune_d_une_fiche_ne_change_pas(self, create_user, mairie, maire):
+        user = _agent(create_user, mairie, "deplaceur@test.fr")
+        _designer(mairie, user, maire)
+        _signer(user)
+        client = self._client(user)
+        cree = client.post("/api/personnes-vulnerables/", {
+            "nom": "Martin", "prenom": "Paul", "adresse": "2 rue du Test", "commune_code": COMMUNE_CODE,
+            "mode_consentement": "VOLONTAIRE"}, format="json")
+        assert cree.status_code == 201, cree.data
+        r = client.patch(f"/api/personnes-vulnerables/{cree.data['id']}/", {"commune_code": "33229"}, format="json")
+        assert r.status_code == 400
+        assert PersonneVulnerable.objects.get(pk=cree.data["id"]).commune_code == COMMUNE_CODE
+
+    def test_une_delegation_vers_une_institution_de_formation_ne_vaut_pas_en_reel(
+            self, create_user, mairie, association, competence_vulnerables):
+        from core.serializers import DelegationCompetenceSerializer
+        Institution.objects.filter(pk=association.pk).update(environment="DEMO")
+        association.refresh_from_db()
+        request = RequestFactory().post("/")
+        request.user = create_user(username="deleg-zone@test.fr", email="deleg-zone@test.fr", type="ADMIN")
+        s = DelegationCompetenceSerializer(data={
+            "institution_source": str(mairie.id), "institution_cible": str(association.id),
+            "competence": str(competence_vulnerables.id), "communes": [COMMUNE_CODE]},
+            context={"request": request})
+        assert not s.is_valid()
+        assert "institution_cible" in s.errors

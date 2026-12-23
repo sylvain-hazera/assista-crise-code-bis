@@ -257,9 +257,12 @@ export class InstitutionsComponent implements OnInit {
 
   ouvrirOngletModeles(): void {
     this.detailTab = 'modeles';
-    if (this.catalogue.length || !this.selectedInstitution?.id) return;
+    if (!this.selectedInstitution?.id) return;
     this.modelesChargement = true;
     this.modelesErreur = '';
+    // Le catalogue est le même pour tous et se garde ; les textes réécrits sont ceux de
+    // l'institution OUVERTE et se relisent à chaque ouverture de l'onglet.
+    if (this.catalogue.length) { this.chargerModelesPropres(); return; }
     this.brouillonsService.catalogue().subscribe({
       next: (catalogue) => {
         this.catalogue = catalogue;
@@ -273,10 +276,18 @@ export class InstitutionsComponent implements OnInit {
   }
 
   private chargerModelesPropres(): void {
-    if (!this.selectedInstitution?.id) return;
-    this.brouillonsService.modelesDe(this.selectedInstitution.id).subscribe({
-      next: (modeles) => { this.modelesPropres = modeles; this.modelesChargement = false; },
+    const institution = this.selectedInstitution?.id;
+    if (!institution) return;
+    this.brouillonsService.modelesDe(institution).subscribe({
+      next: (modeles) => {
+        // Une réponse arrivée après un changement de fiche n'est pas celle de l'institution ouverte.
+        if (this.selectedInstitution?.id !== institution) return;
+        // Jamais le texte d'une autre institution : enregistrer écrirait dans le sien.
+        this.modelesPropres = modeles.filter(m => !m.institution || m.institution === institution);
+        this.modelesChargement = false;
+      },
       error: (err) => {
+        if (this.selectedInstitution?.id !== institution) return;
         this.modelesChargement = false;
         this.modelesErreur = err?.status === 403
           ? "Seul le bureau de cette institution peut réécrire ses messages."
@@ -860,10 +871,25 @@ export class InstitutionsComponent implements OnInit {
     this.institutionForm.patchValue({ commune_code: null, commune_nom: null, commune_code_postal: null });
   }
 
+  /** Type, commune et état d'une institution existante : réservés à l'administrateur de la
+   * plateforme (le serveur refuse tout l'enregistrement si l'un d'eux change). L'écran ne les
+   * propose donc pas aux autres, et ne les renvoie pas. */
+  get champsReserves(): boolean {
+    return this.modal === 'edit' && !this.authService.isAdminPlateforme();
+  }
+
+  get typeLibelleSaisi(): string {
+    return this.types.find(t => t.id === this.institutionForm?.value?.type)?.libelle ?? '—';
+  }
+
   submitEdit(): void {
     if (!this.selectedInstitution?.id || this.institutionForm.invalid) { this.institutionForm.markAllAsTouched(); return; }
     this.isSaving = true;
-    this.institutionService.patch(this.selectedInstitution.id, this.corpsInstitution()).subscribe({
+    const corps: Record<string, unknown> = { ...this.corpsInstitution() };
+    if (this.champsReserves) {
+      for (const champ of ['type', 'commune_code', 'commune_nom', 'commune_code_postal', 'actif']) { delete corps[champ]; }
+    }
+    this.institutionService.patch(this.selectedInstitution.id, corps as Partial<Institution>).subscribe({
       next: () => { this.reloadInstitutions(); this.showSuccess('Institution modifiée.'); this.closeModal(); this.isSaving = false; },
       error: (err) => {
         const rayon = err?.error?.rayon_intervention_km;
@@ -897,6 +923,12 @@ export class InstitutionsComponent implements OnInit {
 
   openDetail(institution: Institution): void {
     this.selectedInstitution = institution;
+    // Les textes réécrits sont ceux d'UNE institution : ceux de la fiche précédente ne
+    // s'affichent pas, et ne se modifient pas, depuis celle-ci.
+    this.modelesPropres = [];
+    this.modeleOuvert = null;
+    this.modelesErreur = '';
+    this.modelesSucces = '';
     // Remise à zéro de l'onglet « Envois » : garder la configuration de l'institution
     // précédente ferait saisir une clé dans la mauvaise fiche.
     this.configEnvoi = null;
@@ -1327,6 +1359,8 @@ export class InstitutionsComponent implements OnInit {
 
   deleteContact(contact: ContactInstitution): void {
     if (!contact.id) return;
+    const nom = contact.utilisateur_nom || 'ce contact';
+    if (!confirm(`Supprimer le rattachement de ${nom} à cette institution ? Il perd les accès qu'il lui donnait.`)) return;
     this.contactService.delete(contact.id).subscribe({
       next: () => { this.reloadContacts(); this.showSuccess('Contact supprimé.'); },
       error: (err) => this.showError('Erreur lors de la suppression du contact.', err),
@@ -1367,6 +1401,7 @@ export class InstitutionsComponent implements OnInit {
 
   deleteDomaine(domaine: InstitutionDomaine): void {
     if (domaine.id === undefined) return;
+    if (!confirm(`Supprimer le domaine « ${domaine.domaine} » ?`)) return;
     this.domaineService.delete(domaine.id).subscribe({
       next: () => { this.reloadDomaines(); this.showSuccess('Domaine supprimé.'); },
       error: (err) => this.showError('Erreur lors de la suppression du domaine.', err),
@@ -1395,6 +1430,7 @@ export class InstitutionsComponent implements OnInit {
 
   deleteAffectationRole(affectation: AffectationRoleOperationnel): void {
     if (!affectation.id) return;
+    if (!confirm('Supprimer cette affectation de rôle ?')) return;
     this.affectationRoleService.delete(affectation.id).subscribe({
       next: () => { this.reloadAffectationsRoles(); this.showSuccess('Affectation supprimée.'); },
       error: (err) => this.showError("Erreur lors de la suppression de l'affectation.", err),

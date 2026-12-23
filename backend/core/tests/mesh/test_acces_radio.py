@@ -14,6 +14,7 @@ Trois décisions sont verrouillées ici, parce qu'elles ne se devinent pas à la
    démonstration ne donne pas la main sur du matériel qui émet, et un nœud de la zone DEMO
    n'ouvre aucun droit — il n'existe pas physiquement.
 """
+import datetime
 import pytest
 from rest_framework.test import APIClient
 
@@ -25,6 +26,9 @@ from core.models import (
     MeshtasticConnexionType, NiveauAccesRadio, NoeudUtilisateurMeshtastic,
     StatutDemandeAccesRadio, TacheAdminMeshtastic,
 )
+
+#: Les nœuds de ces essais sont tenus pour détenus (preuve du 22/12/2026, core/preuve_noeud.py).
+DETENTION_PROUVEE = datetime.datetime(2026, 12, 1, tzinfo=datetime.timezone.utc)
 
 URL_DEMANDES = "/api/demandes-acces-radio/"
 URL_MON_ACCES = "/api/demandes-acces-radio/mon-acces/"
@@ -72,19 +76,19 @@ class TestNiveauDAcces:
     def test_porter_un_noeud_personnel_ouvre_le_niveau_operateur(self, create_user):
         """Sans demande, sans institution, sans rôle : le droit vient de l'appareil."""
         porteur = _utilisateur(create_user, "porteur-radio@x.fr")
-        NoeudUtilisateurMeshtastic.objects.create(utilisateur=porteur, node_num=0xAA01)
+        NoeudUtilisateurMeshtastic.objects.create(prouve_le=DETENTION_PROUVEE, utilisateur=porteur, node_num=0xAA01)
         assert niveau_acces_radio(porteur) == NiveauAccesRadio.OPERATEUR
 
     def test_un_noeud_desactive_n_ouvre_rien(self, create_user):
         porteur = _utilisateur(create_user, "porteur-inactif@x.fr")
-        NoeudUtilisateurMeshtastic.objects.create(utilisateur=porteur, node_num=0xAA02, actif=False)
+        NoeudUtilisateurMeshtastic.objects.create(prouve_le=DETENTION_PROUVEE, utilisateur=porteur, node_num=0xAA02, actif=False)
         assert niveau_acces_radio(porteur) == NiveauAccesRadio.AUCUN
 
     def test_un_noeud_de_la_zone_demo_n_ouvre_rien(self, create_user):
         """La démonstration ne contient aucun matériel réel. Un nœud de démonstration qui
         ouvrirait le droit donnerait la main sur les vrais appareils de la zone PROD."""
         porteur = _utilisateur(create_user, "porteur-demo@x.fr")
-        NoeudUtilisateurMeshtastic.objects.create(
+        NoeudUtilisateurMeshtastic.objects.create(prouve_le=DETENTION_PROUVEE, 
             utilisateur=porteur, node_num=0xAA03, environment=Environment.DEMO,
         )
         assert niveau_acces_radio(porteur) == NiveauAccesRadio.AUCUN
@@ -96,7 +100,7 @@ class TestNiveauDAcces:
         assert niveau_acces_radio(agent) == NiveauAccesRadio.AUCUN
 
         porteur = _utilisateur(create_user, "porteur-de-l-equipe@x.fr", "SECOURS", institution)
-        NoeudUtilisateurMeshtastic.objects.create(utilisateur=porteur, node_num=0xB020)
+        NoeudUtilisateurMeshtastic.objects.create(prouve_le=DETENTION_PROUVEE, utilisateur=porteur, node_num=0xB020)
         assert niveau_acces_radio(agent) == NiveauAccesRadio.OPERATEUR
 
     def test_une_passerelle_de_l_institution_ouvre_le_niveau_operateur(self, create_user, institution):
@@ -177,14 +181,14 @@ class TestDroitSurUnNoeud:
 
     def test_un_operateur_ecrit_sur_SON_noeud(self, create_user):
         porteur = _utilisateur(create_user, "porteur-ecriture@x.fr")
-        NoeudUtilisateurMeshtastic.objects.create(utilisateur=porteur, node_num=0xC001)
+        NoeudUtilisateurMeshtastic.objects.create(prouve_le=DETENTION_PROUVEE, utilisateur=porteur, node_num=0xC001)
         assert peut_administrer_noeud(porteur, 0xC001) is True
 
     def test_un_operateur_n_ecrit_pas_sur_le_noeud_d_un_autre(self, create_user):
         porteur = _utilisateur(create_user, "porteur-indiscret@x.fr")
         voisin = _utilisateur(create_user, "voisin-noeud@x.fr")
-        NoeudUtilisateurMeshtastic.objects.create(utilisateur=porteur, node_num=0xC002)
-        NoeudUtilisateurMeshtastic.objects.create(utilisateur=voisin, node_num=0xC003)
+        NoeudUtilisateurMeshtastic.objects.create(prouve_le=DETENTION_PROUVEE, utilisateur=porteur, node_num=0xC002)
+        NoeudUtilisateurMeshtastic.objects.create(prouve_le=DETENTION_PROUVEE, utilisateur=voisin, node_num=0xC003)
         assert peut_administrer_noeud(porteur, 0xC003) is False
 
     def test_une_institution_regle_la_passerelle_qu_elle_a_deployee(self, create_user, institution):
@@ -207,7 +211,7 @@ class TestDroitSurUnNoeud:
                                                                     autre_institution):
         """Le voisin ne répond pas de ce matériel, et il ne saura pas qu'il l'a cassé."""
         agent = _utilisateur(create_user, "agent-voisin-passerelle@x.fr", "SECOURS", autre_institution)
-        NoeudUtilisateurMeshtastic.objects.create(utilisateur=agent, node_num=0xB010)
+        NoeudUtilisateurMeshtastic.objects.create(prouve_le=DETENTION_PROUVEE, utilisateur=agent, node_num=0xB010)
         passerelle = CompagnonMeshtastic.objects.create(
             nom="Passerelle d'a cote", node_num=0xB005, institution=institution,
             connexion_type=MeshtasticConnexionType.SERIE, serie_device="/dev/ttyACM6",
@@ -219,7 +223,7 @@ class TestDroitSurUnNoeud:
     def test_une_passerelle_sans_institution_reste_a_l_administrateur(self, create_user):
         """Personne n'en répond : c'est précisément le cas où le recours sert."""
         porteur = _utilisateur(create_user, "porteur-sans-inst@x.fr")
-        NoeudUtilisateurMeshtastic.objects.create(utilisateur=porteur, node_num=0xB011)
+        NoeudUtilisateurMeshtastic.objects.create(prouve_le=DETENTION_PROUVEE, utilisateur=porteur, node_num=0xB011)
         passerelle = CompagnonMeshtastic.objects.create(
             nom="Passerelle centrale", node_num=0xB006, institution=None,
             connexion_type=MeshtasticConnexionType.SERIE, serie_device="/dev/ttyACM7",
@@ -241,7 +245,7 @@ class TestDroitSurUnNoeud:
         par une collectivité à un agent n'est pas sa propriété privée, et l'agent parti en
         congés ne doit pas emporter avec lui la possibilité de le reconfigurer."""
         porteur = _utilisateur(create_user, "porteur-de-la-mairie@x.fr", "SECOURS", institution)
-        NoeudUtilisateurMeshtastic.objects.create(utilisateur=porteur, node_num=0xB008)
+        NoeudUtilisateurMeshtastic.objects.create(prouve_le=DETENTION_PROUVEE, utilisateur=porteur, node_num=0xB008)
         collegue = _utilisateur(create_user, "collegue-mairie@x.fr", "SECOURS", institution)
 
         assert niveau_acces_radio(collegue) == NiveauAccesRadio.OPERATEUR
@@ -250,7 +254,7 @@ class TestDroitSurUnNoeud:
     def test_un_noeud_sans_rapport_reste_hors_de_portee(self, create_user, institution,
                                                         autre_institution):
         porteur = _utilisateur(create_user, "porteur-ailleurs@x.fr", "SECOURS", autre_institution)
-        NoeudUtilisateurMeshtastic.objects.create(utilisateur=porteur, node_num=0xB009)
+        NoeudUtilisateurMeshtastic.objects.create(prouve_le=DETENTION_PROUVEE, utilisateur=porteur, node_num=0xB009)
         agent = _utilisateur(create_user, "agent-curieux@x.fr", "SECOURS", institution)
         CompagnonMeshtastic.objects.create(
             nom="Passerelle", node_num=0xB00A, institution=institution,
@@ -281,8 +285,9 @@ class TestEcritureParLAPI:
         )
 
     def test_un_porteur_reconfigure_son_propre_noeud(self, create_user, passerelle):
+        # Sans institution, par la passerelle de son choix (Sylvain, 22/12/2026).
         porteur = _utilisateur(create_user, "porteur-api@x.fr")
-        NoeudUtilisateurMeshtastic.objects.create(utilisateur=porteur, node_num=0xD010)
+        NoeudUtilisateurMeshtastic.objects.create(prouve_le=DETENTION_PROUVEE, utilisateur=porteur, node_num=0xD010)
 
         reponse = _client(porteur).post(URL_TACHES, {
             "compagnon": str(passerelle.id), "node_num_cible": 0xD010,
@@ -291,9 +296,25 @@ class TestEcritureParLAPI:
         assert reponse.status_code == 201, reponse.data
         assert TacheAdminMeshtastic.objects.get().node_num_cible == 0xD010
 
+    def test_le_choix_de_la_passerelle_ne_vaut_que_pour_son_noeud(self, create_user, passerelle,
+                                                                  autre_institution):
+        """Membre d'une autre institution, avec un nœud de son institution à régler : il ne
+        l'envoie pas par la passerelle du voisin, dont la clé ouvre le matériel du voisin."""
+        agent = _utilisateur(create_user, "agent-api-3@x.fr", "SECOURS", autre_institution)
+        collegue = _utilisateur(create_user, "collegue-api-3@x.fr", "SECOURS", autre_institution)
+        NoeudUtilisateurMeshtastic.objects.create(prouve_le=DETENTION_PROUVEE, utilisateur=agent, node_num=0xD013)
+        NoeudUtilisateurMeshtastic.objects.create(prouve_le=DETENTION_PROUVEE, utilisateur=collegue, node_num=0xD014)
+
+        reponse = _client(agent).post(URL_TACHES, {
+            "compagnon": str(passerelle.id), "node_num_cible": 0xD014,
+            "type_tache": "DEFINIR_PUISSANCE", "parametres": {"puissance_dbm": 20},
+        }, format="json")
+        assert reponse.status_code == 403
+        assert "clé d'administration" in str(reponse.data)
+
     def test_un_porteur_ne_reconfigure_pas_le_noeud_d_un_autre(self, create_user, passerelle):
         porteur = _utilisateur(create_user, "porteur-api-2@x.fr")
-        NoeudUtilisateurMeshtastic.objects.create(utilisateur=porteur, node_num=0xD011)
+        NoeudUtilisateurMeshtastic.objects.create(prouve_le=DETENTION_PROUVEE, utilisateur=porteur, node_num=0xD011)
 
         reponse = _client(porteur).post(URL_TACHES, {
             "compagnon": str(passerelle.id), "node_num_cible": 0xD012,
@@ -310,7 +331,7 @@ class TestEcritureParLAPI:
         """Le porteur n'appartient pas à l'institution qui a déployé cette passerelle : il n'en
         répond pas, et il ne saura pas qu'il l'a rendue muette."""
         porteur = _utilisateur(create_user, "porteur-api-3@x.fr")
-        NoeudUtilisateurMeshtastic.objects.create(utilisateur=porteur, node_num=0xD013)
+        NoeudUtilisateurMeshtastic.objects.create(prouve_le=DETENTION_PROUVEE, utilisateur=porteur, node_num=0xD013)
 
         reponse = _client(porteur).post(URL_TACHES, {
             "compagnon": str(passerelle.id), "type_tache": "DEFINIR_PUISSANCE",
@@ -338,7 +359,7 @@ class TestEcritureParLAPI:
         """Une lecture reste une lecture : relever une puissance n'est pas un acte matériel.
         C'est aussi la seule façon pour l'opérateur de savoir ce que son nœud fait."""
         porteur = _utilisateur(create_user, "porteur-api-4@x.fr")
-        NoeudUtilisateurMeshtastic.objects.create(utilisateur=porteur, node_num=0xD014)
+        NoeudUtilisateurMeshtastic.objects.create(prouve_le=DETENTION_PROUVEE, utilisateur=porteur, node_num=0xD014)
 
         reponse = _client(porteur).post(URL_TACHES, {
             "compagnon": str(passerelle.id), "node_num_cible": 0xD014,
@@ -556,7 +577,7 @@ class TestMonAcces:
         """Un compte qui a l'accès doit savoir à quel titre, donc ce qu'il perdrait en
         désactivant son nœud."""
         porteur = _utilisateur(create_user, "mon-acces-2@x.fr")
-        NoeudUtilisateurMeshtastic.objects.create(utilisateur=porteur, node_num=0xE001)
+        NoeudUtilisateurMeshtastic.objects.create(prouve_le=DETENTION_PROUVEE, utilisateur=porteur, node_num=0xE001)
 
         reponse = _client(porteur).get(URL_MON_ACCES)
         assert reponse.data["niveau"] == NiveauAccesRadio.OPERATEUR
@@ -568,7 +589,7 @@ class TestMonAcces:
         endroit, et une interface qui promet une écriture que le serveur refuse se découvre par
         un 403."""
         agent = _utilisateur(create_user, "mon-acces-perimetre@x.fr", "SECOURS", institution)
-        NoeudUtilisateurMeshtastic.objects.create(utilisateur=agent, node_num=0xE010)
+        NoeudUtilisateurMeshtastic.objects.create(prouve_le=DETENTION_PROUVEE, utilisateur=agent, node_num=0xE010)
         CompagnonMeshtastic.objects.create(
             nom="Passerelle", node_num=0xE011, institution=institution,
             connexion_type=MeshtasticConnexionType.SERIE, serie_device="/dev/ttyACMA",
@@ -613,8 +634,8 @@ class TestMonAcces:
         from core.models import NoeudMeshUtilisateur
 
         porteur = _utilisateur(create_user, "mon-acces-4@x.fr", "SECOURS", institution)
-        NoeudUtilisateurMeshtastic.objects.create(utilisateur=porteur, node_num=0xE002)
-        NoeudMeshUtilisateur.objects.create(utilisateur=porteur, pubkey_hex="ab" * 32)
+        NoeudUtilisateurMeshtastic.objects.create(prouve_le=DETENTION_PROUVEE, utilisateur=porteur, node_num=0xE002)
+        NoeudMeshUtilisateur.objects.create(prouve_le=DETENTION_PROUVEE, utilisateur=porteur, pubkey_hex="ab" * 32)
 
         etat = etat_acces_radio(porteur)
         assert etat["nombre_noeuds_personnels"] == 2
@@ -656,7 +677,7 @@ class TestChampServiAuMenu:
         """Quatre requêtes par ligne sur la liste de /admin/utilisateurs serait un N+1 pour une
         information dont cette page ne fait rien. Les autres comptes rendent donc `null`."""
         porteur = _utilisateur(create_user, "profil-radio@x.fr")
-        NoeudUtilisateurMeshtastic.objects.create(utilisateur=porteur, node_num=0xF001)
+        NoeudUtilisateurMeshtastic.objects.create(prouve_le=DETENTION_PROUVEE, utilisateur=porteur, node_num=0xF001)
         admin = _utilisateur(create_user, "admin-profil-radio@x.fr", "ADMIN")
 
         mien = _client(porteur).get("/api/me/")
@@ -687,7 +708,7 @@ class TestRattachementDesRepeteurs:
         from core.models import RattachementNoeudRadio
 
         agent = _utilisateur(create_user, "agent-repeteur@x.fr", "SECOURS", institution)
-        NoeudUtilisateurMeshtastic.objects.create(utilisateur=agent, node_num=0xF100)
+        NoeudUtilisateurMeshtastic.objects.create(prouve_le=DETENTION_PROUVEE, utilisateur=agent, node_num=0xF100)
         assert peut_administrer_noeud(agent, 0xF200) is False
 
         RattachementNoeudRadio.objects.create(
@@ -713,7 +734,7 @@ class TestRattachementDesRepeteurs:
         from core.models import RattachementNoeudRadio
 
         agent = _utilisateur(create_user, "agent-voisin-repeteur@x.fr", "SECOURS", autre_institution)
-        NoeudUtilisateurMeshtastic.objects.create(utilisateur=agent, node_num=0xF101)
+        NoeudUtilisateurMeshtastic.objects.create(prouve_le=DETENTION_PROUVEE, utilisateur=agent, node_num=0xF101)
         RattachementNoeudRadio.objects.create(node_num=0xF202, institution=institution)
         assert peut_administrer_noeud(agent, 0xF202) is False
 
@@ -741,7 +762,7 @@ class TestRattachementDesRepeteurs:
 
         RattachementNoeudRadio.objects.create(node_num=0xF204, institution=institution)
         agent = _utilisateur(create_user, "agent-voleur@x.fr", "SECOURS", autre_institution)
-        NoeudUtilisateurMeshtastic.objects.create(utilisateur=agent, node_num=0xF102)
+        NoeudUtilisateurMeshtastic.objects.create(prouve_le=DETENTION_PROUVEE, utilisateur=agent, node_num=0xF102)
 
         reponse = _client(agent).post(self.URL, {
             "node_num": 0xF204, "institution": str(autre_institution.id),
@@ -757,7 +778,7 @@ class TestRattachementDesRepeteurs:
             node_num=0xF205, institution=institution,
         )
         agent = _utilisateur(create_user, "agent-detacheur@x.fr", "SECOURS", autre_institution)
-        NoeudUtilisateurMeshtastic.objects.create(utilisateur=agent, node_num=0xF103)
+        NoeudUtilisateurMeshtastic.objects.create(prouve_le=DETENTION_PROUVEE, utilisateur=agent, node_num=0xF103)
 
         reponse = _client(agent).delete(f"{self.URL}{rattachement.id}/")
         assert reponse.status_code == 403
@@ -902,7 +923,7 @@ class TestReclamationRepeteurMeshCore:
     @pytest.fixture
     def agent(self, create_user, institution, compagnon_meshcore):
         utilisateur = _utilisateur(create_user, "agent-meshcore@x.fr", "SECOURS", institution)
-        NoeudUtilisateurMeshtastic.objects.create(utilisateur=utilisateur, node_num=0x7001)
+        NoeudUtilisateurMeshtastic.objects.create(prouve_le=DETENTION_PROUVEE, utilisateur=utilisateur, node_num=0x7001)
         return utilisateur
 
     def test_reclamer_par_mot_de_passe(self, agent, institution, compagnon_meshcore):
@@ -1086,7 +1107,7 @@ class TestFileAdminMeshCore:
     @pytest.fixture
     def agent(self, create_user, institution, compagnon):
         utilisateur = _utilisateur(create_user, "agent-file-mc@x.fr", "SECOURS", institution)
-        NoeudUtilisateurMeshtastic.objects.create(utilisateur=utilisateur, node_num=0x8001)
+        NoeudUtilisateurMeshtastic.objects.create(prouve_le=DETENTION_PROUVEE, utilisateur=utilisateur, node_num=0x8001)
         return utilisateur
 
     @pytest.fixture
@@ -1116,7 +1137,7 @@ class TestFileAdminMeshCore:
                                                                   autre_institution,
                                                                   rattachement):
         voisin = _utilisateur(create_user, "voisin-file-mc@x.fr", "SECOURS", autre_institution)
-        NoeudUtilisateurMeshtastic.objects.create(utilisateur=voisin, node_num=0x8002)
+        NoeudUtilisateurMeshtastic.objects.create(prouve_le=DETENTION_PROUVEE, utilisateur=voisin, node_num=0x8002)
 
         reponse = _client(voisin).post(f"{self.URL_RATTACHEMENTS}{rattachement.id}/verifier/")
         assert reponse.status_code == 403
@@ -1294,7 +1315,7 @@ class TestVoisinageMeshCore:
     @pytest.fixture
     def agent(self, create_user, institution, compagnon):
         utilisateur = _utilisateur(create_user, "agent-voisinage@x.fr", "SECOURS", institution)
-        NoeudUtilisateurMeshtastic.objects.create(utilisateur=utilisateur, node_num=0x9001)
+        NoeudUtilisateurMeshtastic.objects.create(prouve_le=DETENTION_PROUVEE, utilisateur=utilisateur, node_num=0x9001)
         return utilisateur
 
     def _tache_terminee(self, agent, compagnon, reponse):

@@ -327,6 +327,21 @@ def test_la_mission_et_la_demande_d_une_autre_structure(monde):
 
 
 @pytest.mark.django_db
+def test_le_membre_en_renfort_change_le_statut_de_la_mission_et_rien_d_autre(monde):
+    """« Je commence » / « Terminé » depuis le terrain, pour un compte d'une autre structure
+    venu en renfort dans une équipe de la mission."""
+    mission = Mission.objects.create(titre="Pompage", crise=monde["crise"], institution=monde["mairie_inst"])
+    equipe = Team.objects.create(name="Renfort pompage", institution=monde["mairie_inst"], environment="PROD")
+    equipe.members.add(monde["benevole"])
+    mission.equipes.add(equipe)
+    c = _client(monde["benevole"])
+    assert c.patch(f"/api/missions/{mission.pk}/", {"statut": "EN_COURS"}, format="json").status_code == 200
+    assert c.patch(f"/api/missions/{mission.pk}/", {"titre": "x"}, format="json").status_code == 403
+    assert c.patch(f"/api/missions/{mission.pk}/", {"statut": "TERMINEE", "titre": "x"}, format="json").status_code == 403
+    assert _client(monde["voisin"]).patch(f"/api/missions/{mission.pk}/", {"statut": "TERMINEE"}, format="json").status_code == 403
+
+
+@pytest.mark.django_db
 def test_une_attestation_ne_se_reecrit_pas(monde):
     d = DemandeMobilisation.objects.create(crise=monde["crise"], institution_emettrice=monde["mairie_inst"],
                                            emetteur=monde["maire"], cible_institution=monde["voisine_inst"],
@@ -387,8 +402,10 @@ def test_un_lien_ne_sert_qu_a_son_usage_et_une_fois(monde, rf):
     assert c.post(f"/api/reset-password/{uid}/{jeton}/", nouveau, format="json").status_code == 400
     assert c.post(f"/api/reset-password/{uid}/{MAGIC_LINK_SIGNER.sign(uid)}/", nouveau, format="json").status_code == 400
     # Un lien d'avant le 22/12, encore dans une boîte : il ouvre toujours une session.
-    assert c.get(f"/api/magic-login/{uid}/{MAGIC_LINK_SIGNER.sign(uid)}/").status_code == 200
     assert c.get(f"/api/magic-login/{uid}/{jeton}/").status_code == 200
+    # 23/12/2026 : un lien de connexion ne sert qu'une fois ; toute connexion éteint ceux déjà envoyés.
+    assert c.get(f"/api/magic-login/{uid}/{jeton}/").status_code == 400
+    assert c.get(f"/api/magic-login/{uid}/{MAGIC_LINK_SIGNER.sign(uid)}/").status_code == 200
     uid, jeton = lien("reset-password")
     assert c.get(f"/api/magic-login/{uid}/{jeton}/").status_code == 400
     assert c.post(f"/api/reset-password/{uid}/{jeton}/", nouveau, format="json").status_code == 204

@@ -133,9 +133,11 @@ class TestCompagnonMeshCore:
 @pytest.mark.django_db
 class TestNoeudMeshUtilisateur:
 
-    def test_institutional_actor_can_associate_node(self, mairie_client, create_user):
+    def test_institutional_actor_can_associate_node(self, mairie_client, create_user, institution_a):
         client, _ = mairie_client
         terrain_user = create_user(username='terrain-mesh@test.fr', email='terrain-mesh@test.fr', type='UTIL_SIMPLE')
+        # 23/12/2026 : un nœud ne s'attribue qu'à un membre de sa structure.
+        ContactInstitution.objects.create(institution=institution_a, utilisateur=terrain_user, actif=True)
 
         response = client.post(reverse('noeudmeshutilisateur-list'), {
             'utilisateur': str(terrain_user.id), 'pubkey_hex': 'ffeeddccbbaa', 'nom_noeud': 'Companion Alice',
@@ -1071,6 +1073,9 @@ class TestDemoZonePositionsEnMissionRedaction:
             first_name='Eve', last_name='Terrain',
         )
         equipe, mission = self._equipe_en_mission(terrain, institution_a, statut='EN_COURS')
+        # 23/12/2026 : la zone de formation ne montre que les missions de formation.
+        from core.models import Mission
+        Mission.objects.filter(pk=mission.pk).update(environment='DEMO')
         NoeudMeshUtilisateur.objects.create(utilisateur=terrain, pubkey_hex='position-demo', nom_noeud='Radio Eve')
         ContactMeshCore.objects.create(
             compagnon=compagnon, pubkey_hex='position-demo', type_contact='COMPANION',

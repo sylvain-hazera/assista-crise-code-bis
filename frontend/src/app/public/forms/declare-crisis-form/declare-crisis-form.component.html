@@ -1,7 +1,7 @@
 <div class="declare-crisis-container">
     <div class="form-wrapper">
         <div class="form-header">
-        <a class="back-link" (click)="goBack()">
+        <a class="back-link" role="button" tabindex="0" (click)="goBack()" (keydown.enter)="goBack()">
             <span class="material-icons">arrow_back</span> retour
         </a>
 
@@ -44,7 +44,7 @@
                 <span class="material-icons select-arrow">arrow_drop_down</span>
                 </div>
                 @if(crisisForm.get('eventType')?.invalid && crisisForm.get('eventType')?.touched) {
-                    <div class="error-message">
+                    <div class="error-message" role="alert">
                         Veuillez sélectionner un type d'événement
                     </div>
                 }
@@ -62,7 +62,7 @@
                     placeholder="Titre de la crise"
                     [class.invalid]="crisisForm.get('title')?.invalid && crisisForm.get('title')?.touched">
                     @if(crisisForm.get('title')?.invalid && crisisForm.get('title')?.touched) {
-                        <div class="error-message">
+                        <div class="error-message" role="alert">
                             Veuillez entrer un titre
                         </div>
                     }
@@ -80,7 +80,7 @@
                     [class.invalid]="crisisForm.get('description')?.invalid && crisisForm.get('description')?.touched">
                 </textarea>
                 @if(crisisForm.get('description')?.invalid && crisisForm.get('description')?.touched) {
-                    <div class="error-message">
+                    <div class="error-message" role="alert">
                         Veuillez entrer une description
                     </div>
                 }
@@ -96,7 +96,7 @@
                     (addressSelected)="onAddressSelected($event)">
                   </app-address-picker>
                   @if (crisisForm.touched && !selectedAddress) {
-                    <div class="error-message">
+                    <div class="error-message" role="alert">
                       Veuillez sélectionner une adresse dans la liste proposée
                     </div>
                   }
@@ -273,8 +273,9 @@
           <button
             type="button"
             class="btn-submit"
+            [disabled]="envoiEnCours"
             (click)="onSubmit()">
-            Suivant >
+            {{ envoiEnCours ? 'Envoi en cours…' : 'Suivant >' }}
           </button>
       </div>
         </form>

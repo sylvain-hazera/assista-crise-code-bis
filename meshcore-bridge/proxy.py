@@ -32,6 +32,7 @@ directe que le companion n'accepte pas, et rien n'est résolu.
 
 import asyncio
 import hashlib
+import ipaddress
 import logging
 import os
 import socket
@@ -155,6 +156,48 @@ def imposer_region(payload: bytes, region: str | None = None) -> bytes:
     return payload
 
 
+# Clients admis (22/12/2026). Qui se connecte au proxy parle à la radio comme s'il la tenait :
+# il émet sur ses canaux avec son identité, lit leurs clés, la reconfigure. PROXY_CLIENTS_AUTORISES
+# liste les adresses ou réseaux admis (« 172.16.1.124, 172.18.0.0/16 ») ; la machine du proxy
+# elle-même (127.0.0.1) l'est toujours. Variable vide : tout le réseau local, comme avant — le
+# proxy le rappelle à son démarrage.
+def lire_clients_autorises(texte):
+    """None si rien n'est demandé (pas de filtre) ; sinon la liste des réseaux admis, vide si
+    aucune entrée n'est lisible (seule la machine du proxy est alors admise)."""
+    if not (texte or "").strip():
+        return None
+    reseaux = []
+    for morceau in texte.split(","):
+        morceau = morceau.strip()
+        if not morceau:
+            continue
+        try:
+            reseaux.append(ipaddress.ip_network(morceau, strict=False))
+        except ValueError:
+            logger.error("PROXY_CLIENTS_AUTORISES : « %s » n'est ni une adresse ni un réseau, ignoré.", morceau)
+    return reseaux
+
+
+CLIENTS_AUTORISES = lire_clients_autorises(os.environ.get("PROXY_CLIENTS_AUTORISES", ""))
+
+
+def client_autorise(ip, reseaux=CLIENTS_AUTORISES) -> bool:
+    if reseaux is None:
+        return True
+    try:
+        adresse = ipaddress.ip_address(ip or "")
+    except ValueError:
+        return False
+    adresse = getattr(adresse, "ipv4_mapped", None) or adresse
+    return adresse.is_loopback or any(adresse in reseau for reseau in reseaux)
+
+
+# Un client dont la connexion reste ouverte mais qui ne lit plus (téléphone en veille) remplit
+# son tampon : sans limite, l'écriture vers lui ne rend plus la main et la lecture de la radio
+# s'arrête pour tous les autres. Au-delà de ce délai il est déconnecté ; il se reconnectera.
+DELAI_ECRITURE_CLIENT_S = float(os.environ.get("PROXY_DELAI_ECRITURE_CLIENT_S", "2"))
+
+
 PUSH_THRESHOLD = 0x80
 # CONTACT_MSG_RECV, CHANNEL_MSG_RECV (meshcore/packets.py) : un message reçu par le companion
 # n'est délivré qu'UNE fois, au premier client qui appelle get_msg() après le push
@@ -257,6 +300,11 @@ class ProxyMeshCore:
     async def demarrer(self):
         asyncio.create_task(self._boucle_upstream())
         await self._annoncer_mdns()
+        if CLIENTS_AUTORISES is None:
+            logger.warning("PROXY_CLIENTS_AUTORISES est vide : toute machine du réseau qui joint %s:%s "
+                           "peut piloter la radio.", LISTEN_HOST, LISTEN_PORT)
+        else:
+            logger.info("Clients admis : cette machine et %s.", ", ".join(str(r) for r in CLIENTS_AUTORISES) or "aucun autre")
         serveur = await asyncio.start_server(self._gerer_client, LISTEN_HOST, LISTEN_PORT)
         libelle_upstream = SERIE_DEVICE if CONNEXION_TYPE == "SERIE" else f"{UPSTREAM_HOST}:{UPSTREAM_PORT}"
         logger.info("Proxy en écoute sur %s:%s (companion réel, %s : %s)", LISTEN_HOST, LISTEN_PORT, CONNEXION_TYPE, libelle_upstream)
@@ -362,6 +410,10 @@ class ProxyMeshCore:
 
     async def _gerer_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
         pair = writer.get_extra_info("peername")
+        if not client_autorise((pair or (None,))[0], CLIENTS_AUTORISES):
+            logger.warning("Client REFUSÉ : %s (adresse absente de PROXY_CLIENTS_AUTORISES).", pair)
+            writer.close()
+            return
         logger.info("Client connecté : %s", pair)
         self.clients.add(writer)
         tampon = bytearray()
@@ -468,10 +520,22 @@ class ProxyMeshCore:
     async def _envoyer(self, writer: asyncio.StreamWriter, trame: bytes):
         try:
             writer.write(trame)
-            await writer.drain()
+            await asyncio.wait_for(writer.drain(), DELAI_ECRITURE_CLIENT_S)
+        except asyncio.TimeoutError:
+            logger.warning("Client %s : ne lit plus depuis %s s, déconnecté pour ne pas retenir les autres.",
+                           writer.get_extra_info("peername"), DELAI_ECRITURE_CLIENT_S)
+            self._couper_client(writer)
         except Exception:
             logger.exception("Échec d'envoi vers un client, retiré.")
             self.clients.discard(writer)
+
+    def _couper_client(self, writer: asyncio.StreamWriter):
+        """Retire un client et coupe sa connexion sans attendre que son tampon se vide."""
+        self.clients.discard(writer)
+        try:
+            writer.transport.abort()
+        except Exception:
+            logger.debug("Coupure d'un client.", exc_info=True)
 
 
 async def main():

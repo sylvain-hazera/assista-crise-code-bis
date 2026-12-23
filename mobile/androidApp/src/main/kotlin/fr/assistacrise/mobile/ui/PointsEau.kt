@@ -26,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -90,11 +91,12 @@ fun SignalerPointEau(modele: ModeleApplication, genre: GenreSignalementPei, poin
     var debit by remember { mutableStateOf("") }
     var volume by remember { mutableStateOf("") }
     var commentaire by remember { mutableStateOf("") }
-    val photos = remember { mutableStateListOf<File>() }
-    var prise by remember { mutableStateOf<File?>(null) }
+    val photos = rememberSaveable(saver = GardeLesPrises) { mutableStateListOf<File>() }
+    var prise by rememberSaveable(stateSaver = GardeLaPrise) { mutableStateOf<File?>(null) }
     val appareil = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { reussie ->
         val fichier = prise
         prise = null
+        if (reussie && fichier == null) modele.photoPerdue()
         if (reussie && fichier != null) photos += fichier else fichier?.delete()
     }
     val nouveau = genre == GenreSignalementPei.NOUVEAU

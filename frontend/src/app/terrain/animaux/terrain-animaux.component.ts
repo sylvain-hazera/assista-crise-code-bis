@@ -16,7 +16,7 @@ import {
 } from '../../services/elevage.service';
 import { HorsLigneService } from '../hors-ligne.service';
 import { Releve } from '../position/regles-suivi';
-import { suivrePosition } from '../position/position-du-moment';
+import { recente, suivrePosition } from '../position/position-du-moment';
 import { preparerPhoto } from '../photo/photo-scellee';
 
 type Volet = 'signaler' | 'transferts';
@@ -145,6 +145,11 @@ export class TerrainAnimauxComponent implements OnInit, OnDestroy {
       this.erreur.set('Choisissez quoi, quelle espèce, combien ; la position est nécessaire.');
       return;
     }
+    if (!this.lieu && !recente(this.position())) {
+      // Sans point placé à la main, le signalement partirait de là où le téléphone était.
+      this.erreur.set('Votre position date de plus de deux minutes : attendez qu\'elle se mette à jour, ou placez le point sur la carte.');
+      return;
+    }
     this.erreur.set(null);
     this.envoi.set(true);
     const signalement: SaisieSignalement = {
@@ -164,11 +169,19 @@ export class TerrainAnimauxComponent implements OnInit, OnDestroy {
       }
     }
     const libelle = `${this.types.find(t => t.code === this.type)?.libelle ?? 'Animaux'} : ${this.nombre}`;
-    await this.horsLigne.differer({ genre: 'signalement_animaux', signalement, photo, libelle, faite_le: new Date().toISOString() });
-    await this.horsLigne.envoyer();
-    const enAttente = (await this.horsLigne.enFile()).some(a => a.valeur.genre === 'signalement_animaux'
-      && a.valeur.signalement.identifiant_client === signalement.identifiant_client);
-    this.envoi.set(false);
+    let enAttente = false;
+    try {
+      await this.horsLigne.differer({ genre: 'signalement_animaux', signalement, photo, libelle, faite_le: new Date().toISOString() });
+      await this.horsLigne.envoyer();
+      enAttente = (await this.horsLigne.enFile()).some(a => a.valeur.genre === 'signalement_animaux'
+        && a.valeur.signalement.identifiant_client === signalement.identifiant_client);
+    } catch {
+      // Le téléphone a refusé de garder le signalement (stockage plein, navigation privée).
+      this.erreur.set('Ce signalement n\'a pas pu être gardé sur ce téléphone (stockage plein ou navigation privée) : il n\'est pas enregistré.');
+      return;
+    } finally {
+      this.envoi.set(false);
+    }
     this.message.set([
       enAttente ? 'Signalement gardé sur ce téléphone : il partira dès que le réseau reviendra.' : 'Signalement envoyé à la cellule de crise.',
       photoIllisible ? 'La photo était illisible : elle n\'est pas jointe.' : '',

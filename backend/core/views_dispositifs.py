@@ -106,8 +106,16 @@ class _ParInstitution(viewsets.ModelViewSet):
         self._controler(serializer.validated_data["institution"])
         serializer.save(environment=get_active_environment(self.request))
 
-    def perform_update(self, serializer):
+    def _controler_la_modification(self, serializer):
+        """Modifier demande de piloter l'institution de l'objet ; le déplacer vers une autre
+        demande de piloter aussi celle qui le reçoit."""
         self._controler(serializer.instance.institution)
+        cible = serializer.validated_data.get("institution")
+        if cible is not None and cible.pk != serializer.instance.institution_id:
+            self._controler(cible)
+
+    def perform_update(self, serializer):
+        self._controler_la_modification(serializer)
         serializer.save()
 
     def perform_destroy(self, instance):
@@ -1254,7 +1262,7 @@ class ModeleDispositifViewSet(_ParInstitution):
             serializer.save(environment=get_active_environment(self.request))
 
     def perform_update(self, serializer):
-        self._controler(serializer.instance.institution)
+        self._controler_la_modification(serializer)
         with transaction.atomic():
             serializer.save()
 

@@ -50,6 +50,25 @@ class HorsSaison(Exception):
     """Aucune carte publiée : c'est l'état normal d'octobre à mai."""
 
 
+#: Mois de publication (juin à septembre). Un 404 dans ces mois-là n'est pas la fin de saison
+#: mais une panne (produit déplacé, abonnement coupé) : la source passe en échec au lieu de
+#: vider la table en silence tout l'été (23/12/2026).
+MOIS_DE_SAISON = (6, 7, 8, 9)
+#: Heure de parution (heure de Paris) : la carte de 17 h vaut pour le lendemain.
+HEURE_PARUTION = 17
+
+
+def jour_de_validite(releve_le):
+    """Le jour (date, heure de Paris) que décrit `niveau_demain` d'une carte relevée à
+    `releve_le` (23/12/2026) : relevée avant 17 h, c'est la carte de la veille, qui vaut pour le
+    jour même ; après 17 h, celle du jour, qui vaut pour le lendemain."""
+    import datetime
+    from zoneinfo import ZoneInfo
+
+    local = releve_le.astimezone(ZoneInfo("Europe/Paris"))
+    return local.date() + datetime.timedelta(days=1 if local.hour >= HEURE_PARUTION else 0)
+
+
 def telecharger():
     """(type de contenu, octets). Lève `HorsSaison` quand Météo-France ne publie rien."""
     cle = meteo_france.lire_cle()
@@ -145,6 +164,8 @@ def relever(maintenant=None):
     try:
         type_contenu, contenu = telecharger()
     except HorsSaison:
+        if timezone.localtime(maintenant).month in MOIS_DE_SAISON:
+            raise RuntimeError("météo des forêts : 404 en pleine saison (produit déplacé ou abonnement coupé ?)")
         with transaction.atomic():
             DangerFeuForet.objects.all().delete()
             ReleveMeteoForets.objects.update_or_create(pk=1, defaults={

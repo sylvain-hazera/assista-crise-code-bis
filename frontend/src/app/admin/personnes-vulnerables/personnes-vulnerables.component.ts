@@ -1,4 +1,4 @@
-import { Component, OnInit } from '@angular/core';
+import { Component, OnDestroy, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 
@@ -49,7 +49,7 @@ export function messageCoffre(err: { status?: number; error?: unknown }): string
   templateUrl: './personnes-vulnerables.component.html',
   styleUrl: './personnes-vulnerables.component.scss',
 })
-export class PersonnesVulnerablesComponent implements OnInit {
+export class PersonnesVulnerablesComponent implements OnInit, OnDestroy {
   personnes: PersonneVulnerable[] = [];
   searchQuery = '';
   isLoading = true;
@@ -71,6 +71,10 @@ export class PersonnesVulnerablesComponent implements OnInit {
 
   ngOnInit(): void {
     this.chargerEtat();
+  }
+
+  ngOnDestroy(): void {
+    clearTimeout(this.relectureApresReleve);
   }
 
   /** Une habilitation non contresignée n'ouvre aucune fiche : on ne demande donc même pas la
@@ -122,42 +126,131 @@ export class PersonnesVulnerablesComponent implements OnInit {
   rattachementOuvert = false;
   rattachementEnCours = '';
 
-  private chargerRattachement(): void {
-    const commune = this.communes.length === 1 ? this.communes[0] : (this.communeAImprimer || undefined);
+  /** La commune sur laquelle portent le rattachement et l'exposition. */
+  private communeCourante(): string | undefined {
+    return this.communes.length === 1 ? this.communes[0] : (this.communeAImprimer || undefined);
+  }
+
+  /**
+   * Relit l'état du rattachement, et l'exposition si demandé.
+   *
+   * Chacune de ces deux lectures fait rouvrir par le serveur, dans le coffre, toutes les fiches
+   * non rattachées ; la liste du registre, elle, les rouvre toutes. Ces ouvertures sont comptées
+   * par heure, par compte et pour toutes les collectivités ensemble : les refaire après chaque
+   * geste épuisait le plafond en quelques clics et fermait le registre à tout le monde. Les
+   * gestes d'une fiche (rattacher, enregistrer, radier) mettent donc l'écran à jour avec la
+   * réponse du serveur, sans relire.
+   */
+  private chargerRattachement(avecExposition = true): void {
+    const commune = this.communeCourante();
     if (this.communes.length > 1 && !commune) return;      // plusieurs communes : attendre le choix
-    this.personneVulnerableService.rattachement(commune).subscribe({ next: (etat) => this.rattachement = etat, error: () => {} });
-    this.personneVulnerableService.exposition(commune).subscribe({ next: (e) => this.exposition = e, error: () => {} });
+    this.personneVulnerableService.rattachement(commune).subscribe({
+      next: (etat) => this.rattachement = etat,
+      error: (err) => this.signalerPlafond(err),
+    });
+    if (avecExposition) this.chargerExposition();
+  }
+
+  private chargerExposition(): void {
+    const commune = this.communeCourante();
+    if (this.communes.length > 1 && !commune) return;
+    this.personneVulnerableService.exposition(commune).subscribe({
+      next: (e) => this.exposition = e,
+      error: (err) => this.signalerPlafond(err),
+    });
+  }
+
+  /** Une lecture secondaire qui échoue reste discrète, sauf si c'est le coffre qui refuse
+   * (plafond de lecture atteint) : cela, la personne doit le savoir. */
+  private signalerPlafond(err: { status?: number; error?: unknown }): void {
+    const message = messageCoffre(err);
+    if (message) this.errorMessage = message;
   }
 
   /** Relevé des adresses demandé d'ici (sans simulation) : on relit le rattachement ensuite. */
   releveDemande = false;
+  private relectureApresReleve?: ReturnType<typeof setTimeout>;
 
   releverAdresses(): void {
-    const commune = this.communes.length === 1 ? this.communes[0] : (this.communeAImprimer || undefined);
+    const commune = this.communeCourante();
     this.personneVulnerableService.releverAdresses(commune).subscribe({
-      next: () => { this.releveDemande = true; setTimeout(() => this.chargerRattachement(), 180_000); },
+      next: () => {
+        this.releveDemande = true;
+        clearTimeout(this.relectureApresReleve);
+        this.relectureApresReleve = setTimeout(() => this.chargerRattachement(), 180_000);
+      },
       error: () => { this.errorMessage = "Le relevé des adresses n'a pas pu être demandé."; },
     });
   }
 
-  private apresRattachement(): void {
-    this.personneVulnerableService.getAll().subscribe({ next: (personnes) => { this.personnes = personnes; this.chargerRattachement(); } });
+  /** Pose dans la liste la fiche telle que le serveur vient de la rendre. */
+  private poserFiche(fiche: PersonneVulnerable): void {
+    this.personnes = this.personnes.some(p => p.id === fiche.id)
+      ? this.personnes.map(p => (p.id === fiche.id ? fiche : p))
+      : [...this.personnes, fiche];
+  }
+
+  /** L'exposition connue d'une fiche ne vaut plus quand son adresse ou son rattachement change. */
+  private oublierExposition(ficheId: string): void {
+    if (!this.exposition) return;
+    const seuils = { ...this.exposition.seuils };
+    const degats = { ...this.exposition.degats };
+    delete seuils[ficheId];
+    delete degats[ficheId];
+    this.exposition = { ...this.exposition, seuils, degats };
   }
 
   rattacher(ficheId: string, banId: string): void {
+    if (this.rattachementEnCours) return;
     this.rattachementEnCours = ficheId;
     this.personneVulnerableService.rattacher(ficheId, banId).subscribe({
-      next: () => { this.rattachementEnCours = ''; this.apresRattachement(); },
-      error: () => { this.rattachementEnCours = ''; this.errorMessage = "Cette fiche n'a pas pu être rattachée."; },
+      next: (fiche) => {
+        this.rattachementEnCours = '';
+        this.poserFiche(fiche);
+        this.oublierExposition(ficheId);
+        const etat = this.rattachement;
+        if (!etat) return;
+        const traitee = etat.a_rattacher.find(f => f.id === ficheId);
+        const reste = etat.a_rattacher.filter(f => f.id !== ficheId);
+        const etaitExacte = !!traitee?.propositions?.[0]?.exacte;
+        this.rattachement = {
+          ...etat,
+          a_rattacher: reste,
+          rattachees: etat.rattachees + (traitee ? 1 : 0),
+          exactes: Math.max(0, etat.exactes - (etaitExacte ? 1 : 0)),
+        };
+        // Plus rien à rattacher : la relecture ne rouvre alors aucune fiche, et donne
+        // l'exposition de toutes les adresses.
+        if (!reste.length) this.chargerRattachement();
+      },
+      error: (err) => {
+        this.rattachementEnCours = '';
+        this.errorMessage = messageCoffre(err) ?? "Cette fiche n'a pas pu être rattachée.";
+      },
     });
   }
 
   rattacherExactes(): void {
+    if (this.rattachementEnCours) return;
     this.rattachementEnCours = 'toutes';
-    const commune = this.communes.length === 1 ? this.communes[0] : (this.communeAImprimer || undefined);
+    const commune = this.communeCourante();
     this.personneVulnerableService.rattacherExactes(commune).subscribe({
-      next: (etat) => { this.rattachementEnCours = ''; this.rattachement = etat; this.apresRattachement(); },
-      error: () => { this.rattachementEnCours = ''; this.errorMessage = 'Le rattachement n’a pas abouti.'; },
+      next: (etat) => {
+        this.rattachementEnCours = '';
+        // La réponse EST le nouvel état du rattachement : on ne le redemande pas. Seules la
+        // liste (plusieurs fiches ont changé) et l'exposition sont relues, une fois.
+        this.rattachement = etat;
+        this.personneVulnerableService.getAll().subscribe({
+          next: (personnes) => { this.personnes = personnes; this.chargerExposition(); },
+          error: (err) => {
+            this.errorMessage = messageCoffre(err) ?? "Le rattachement est fait, mais la liste n'a pas pu être relue.";
+          },
+        });
+      },
+      error: (err) => {
+        this.rattachementEnCours = '';
+        this.errorMessage = messageCoffre(err) ?? 'Le rattachement n’a pas abouti.';
+      },
     });
   }
 
@@ -212,9 +305,14 @@ export class PersonnesVulnerablesComponent implements OnInit {
     this.editingPersonne = null;
   }
 
-  onSaved(): void {
+  /** La fenêtre rend la fiche enregistrée : elle est posée dans la liste telle quelle. Seul
+   * l'état du rattachement est relu (la fiche peut être nouvelle, ou son adresse avoir changé). */
+  onSaved(fiche?: PersonneVulnerable): void {
     this.closeModal();
-    this.load();
+    if (!fiche?.id) { this.load(); return; }
+    this.poserFiche(fiche);
+    this.oublierExposition(fiche.id);
+    if (this.peutEcrire) this.chargerRattachement(false);
   }
 
   /** Les communes présentes dans les fiches affichées. Une mairie n'en a qu'une ; une
@@ -265,7 +363,21 @@ export class PersonnesVulnerablesComponent implements OnInit {
     event.stopPropagation();
     if (!confirm(`Radier la fiche de « ${personne.prenom} ${personne.nom} » du registre ?`)) return;
     this.personneVulnerableService.radier(personne.id).subscribe({
-      next: () => this.load(),
+      next: () => {
+        // La fiche quitte la liste et le rattachement, sans relire le registre entier.
+        this.personnes = this.personnes.filter(p => p.id !== personne.id);
+        this.oublierExposition(personne.id);
+        const etat = this.rattachement;
+        if (etat) {
+          const attendait = etat.a_rattacher.some(f => f.id === personne.id);
+          this.rattachement = {
+            ...etat,
+            fiches: Math.max(0, etat.fiches - 1),
+            rattachees: Math.max(0, etat.rattachees - (attendait ? 0 : 1)),
+            a_rattacher: etat.a_rattacher.filter(f => f.id !== personne.id),
+          };
+        }
+      },
       error: () => this.errorMessage = 'Impossible de radier cette fiche.',
     });
   }

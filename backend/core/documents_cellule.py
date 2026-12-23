@@ -37,8 +37,16 @@ def _formulaire(paires):
     return _fiche([(libelle, valeur if valeur not in (None, "") else " ") for libelle, valeur in paires])
 
 
-def _local(dt, format_="%d/%m/%Y %H:%M") -> str:
-    return timezone.localtime(dt).strftime(format_) if dt else ""
+def _local(dt, format_="%d/%m/%Y %H:%M", institution=None) -> str:
+    """L'heure de la collectivité qui écrit. Son fuseau est dit quand ce n'est pas celui de
+    l'instance : le destinataire (préfecture, SDIS) peut lire depuis un autre territoire."""
+    if not dt:
+        return ""
+    from .heure_locale import fuseau_pour, heure_pour
+
+    fuseau = fuseau_pour(institution=institution)
+    ailleurs = getattr(fuseau, "key", str(fuseau)) != getattr(timezone.get_default_timezone(), "key", "")
+    return heure_pour(dt, format_, fuseau=fuseau, mention=ailleurs)
 
 
 def _construire(blocs, titre, pied, paysage=False) -> bytes:
@@ -72,7 +80,7 @@ def titre_compte_rendu(point) -> str:
 def message_compte_rendu(point, institution) -> str:
     """Le compte rendu au format des sapeurs-pompiers (guide de commandement, § 5.8) : ce que
     le maire dit au commandant des opérations de secours, au CODIS ou à la préfecture."""
-    lignes = [f"{institution.nom} — {titre_compte_rendu(point)} — {_local(point.diffuse_le)}"]
+    lignes = [f"{institution.nom} — {titre_compte_rendu(point)} — {_local(point.diffuse_le, institution=institution)}"]
     for etiquette, valeur in (
         ("Je suis", f"{institution.nom}, poste de commandement communal" + (f" ({point.crise.name})" if point.crise_id else "")),
         ("Je vois", " ".join(v for v in (point.bilan, point.situation) if v)),
@@ -89,7 +97,7 @@ def pdf_compte_rendu(point, institution, decisions, actions_precedentes, edite_p
     `actions_precedentes` : [(intitule, responsable, statut, en_retard)]."""
     blocs = [
         _p(titre_compte_rendu(point), _TITRE),
-        _p(f"{institution.nom} — {point.crise.name} — diffusé le {_local(point.diffuse_le)}", _SOUS_TITRE),
+        _p(f"{institution.nom} — {point.crise.name} — diffusé le {_local(point.diffuse_le, institution=institution)}", _SOUS_TITRE),
         Spacer(1, 4 * mm),
         _fiche([("Participants", point.participants), ("Contexte de la réunion", point.contexte),
                 ("Rédigé par", edite_par)]),

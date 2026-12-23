@@ -15,6 +15,7 @@ import { SuiviVehiculeComponent } from '../../shared/components/vehicules/suivi-
 import { DotationsComponent } from './dotations.component';
 import { GardeParcComponent } from './garde-parc.component';
 import { ChecklistEditeurComponent } from '../../shared/components/vehicules/checklist-editeur.component';
+import { ouvrirPiece } from '../../shared/utils/ouvrir-piece';
 
 type Onglet = 'prevision' | 'dispositifs' | 'vehicules' | 'garde' | 'dotations';
 
@@ -121,7 +122,7 @@ export class DispositifsComponent implements OnInit {
   /** Le QR du local, à imprimer et coller à la porte (ouvre /terrain/local/…). */
   etiquetteLocal(): void {
     this.service.etiquetteLocal(this.filtreLocal).subscribe({
-      next: b => { const url = URL.createObjectURL(b); window.open(url, '_blank'); setTimeout(() => URL.revokeObjectURL(url), 60_000); },
+      next: b => { ouvrirPiece(b, 'etiquette-local'); },
       error: () => this.erreur = 'Étiquette indisponible.',
     });
   }
@@ -184,21 +185,23 @@ export class DispositifsComponent implements OnInit {
   charger(): void {
     const id = this.institution?.id;
     if (!id) { return; }
+    // La réponse d'une institution quittée entre-temps ne s'affiche pas sous celle qui est choisie.
+    const courante = <T>(suite: (valeur: T) => void) => (valeur: T) => { if (this.institution?.id === id) { suite(valeur); } };
     this.service.dispositifs(id).subscribe({
-      next: d => {
+      next: courante(d => {
         this.dispositifs = d;
         if (!d.find(x => x.id === this.dispositifPrevu)) { this.dispositifPrevu = d.find(x => x.actif)?.id ?? ''; }
-      },
-      error: () => this.dispositifs = [],
+      }),
+      error: courante(() => this.dispositifs = []),
     });
-    this.service.modelesVehicule(id).subscribe({ next: m => this.modelesVehicule = m, error: () => this.modelesVehicule = [] });
-    this.service.vehicules(id).subscribe({ next: v => this.parc = v, error: () => this.parc = [] });
-    this.service.locaux(id).subscribe({ next: l => this.locaux = l, error: () => this.locaux = [] });
+    this.service.modelesVehicule(id).subscribe({ next: courante(m => this.modelesVehicule = m), error: courante(() => this.modelesVehicule = []) });
+    this.service.vehicules(id).subscribe({ next: courante(v => this.parc = v), error: courante(() => this.parc = []) });
+    this.service.locaux(id).subscribe({ next: courante(l => this.locaux = l), error: courante(() => this.locaux = []) });
     this.http.get<{ manifestations: { id: string; institution: string; titre: string; debut: string; fin: string; statut: string }[] }>(
       `${environment.apiUrl}/manifestations/`).subscribe({
-      next: r => this.manifestations = (r.manifestations ?? [])
-        .filter(m => m.institution === id && m.statut !== 'ANNULEE' && new Date(m.fin) > new Date()),
-      error: () => this.manifestations = [],
+      next: courante(r => this.manifestations = (r.manifestations ?? [])
+        .filter(m => m.institution === id && m.statut !== 'ANNULEE' && new Date(m.fin) > new Date())),
+      error: courante(() => this.manifestations = []),
     });
   }
 
@@ -539,6 +542,7 @@ export class DispositifsComponent implements OnInit {
   }
 
   retirerIndispo(v: Vehicule, id: string): void {
+    if (!confirm(`Retirer cette indisponibilité de ${v.indicatif} ? Il redevient engageable sur cette période.`)) return;
     this.service.retirerIndisponibilite(v.id, id).subscribe({
       next: maj => { this.parc = this.parc.map(x => x.id === maj.id ? maj : x); this.ok(`${v.indicatif} : indisponibilité retirée.`); },
       error: err => this.echec(err, 'Retrait impossible.'),

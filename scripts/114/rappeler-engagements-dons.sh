@@ -12,3 +12,7 @@ set -euo pipefail
 BACKEND=$(docker ps --format '{{.Names}}' | grep -xE 'ac_backend|backend' | head -1)
 
 docker exec "$BACKEND" python manage.py rappeler_engagements_dons
+
+# Témoin de réussite pour la supervision (voir temoin-tache.sh) : atteint seulement si la
+# commande ci-dessus a réussi.
+"$(dirname "$(readlink -f "$0")")/temoin-tache.sh" rappeler-engagements-dons 3600 || true

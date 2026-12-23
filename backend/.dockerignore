@@ -6,3 +6,11 @@ __pycache__/
 .dive-ci
 .dive.yml
 venv/
+# Jamais dans l image (23/12/2026) : les fichiers deposes par les habitants (media/ est monte
+# par l hote), les rapports d essais et les statiques, que le Dockerfile rassemble lui-meme.
+media/
+htmlcov/
+coverage.xml
+.coverage
+.pytest_cache/
+staticfiles/

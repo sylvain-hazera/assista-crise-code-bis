@@ -20,6 +20,14 @@ from core.sync_outbox import construire_payload
 UTC = datetime.timezone.utc
 
 
+def _jpeg(couleur=(200, 30, 30)):
+    """Une vraie image : le central vérifie le type depuis le 23/12/2026."""
+    from PIL import Image
+    tampon = io.BytesIO()
+    Image.new("RGB", (4, 4), couleur).save(tampon, format="JPEG")
+    return tampon.getvalue()
+
+
 @pytest.fixture
 def satellite(db, create_user):
     itype, _ = InstitutionType.objects.get_or_create(code="MAIRIE", defaults={"libelle": "Mairie"})
@@ -117,7 +125,8 @@ class TestDescente:
 
 @pytest.mark.django_db
 class TestPhotos:
-    def _photo(self, feu, contenu=b"\xff\xd8photo"):
+    def _photo(self, feu, contenu=None):
+        contenu = contenu or _jpeg()
         bien = Habitation.objects.create(crise=feu, adresse="1 Rue des Pins", commune_code="33333",
                                          location=Point(-1.2, 44.87, srid=4326))
         document = Document(habitation=bien, sha256=hashlib.sha256(contenu).hexdigest(), commentaire="Façade")
@@ -136,7 +145,7 @@ class TestPhotos:
         assert recu.habitation_id == bien.id and recu.sha256 == corps["sha256"]
         encore = _client(satellite).post(url, {**corps, "fichier": io.BytesIO(contenu)}, format="multipart")
         assert encore.status_code == 200 and encore.data["deja_recue"] is True
-        abime = _client(satellite).post(url, {**corps, "id": str(uuid.uuid4()), "fichier": io.BytesIO(b"autre chose")},
+        abime = _client(satellite).post(url, {**corps, "id": str(uuid.uuid4()), "fichier": io.BytesIO(_jpeg((1, 2, 3)))},
                                         format="multipart")
         assert abime.status_code == 400
 

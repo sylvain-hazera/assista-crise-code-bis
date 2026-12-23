@@ -1,5 +1,6 @@
 from unittest.mock import patch
 
+from core.tests.outils_droits import connue
 import pytest
 from django.core import mail
 from django.urls import reverse
@@ -60,7 +61,7 @@ def simple_membre_client(create_user, institution_a):
 @pytest.fixture
 def demande(responsable_client, crisis, institution_a, create_user):
     client, _ = responsable_client
-    cible = create_user(username='cible-attest@test.fr', email='cible-attest@test.fr', first_name='Jean', last_name='Cible')
+    cible = connue(institution_a, create_user(username='cible-attest@test.fr', email='cible-attest@test.fr', first_name='Jean', last_name='Cible'))
     response = client.post(reverse('demandemobilisation-list'), {
         'crise': str(crisis.id),
         'institution_emettrice': str(institution_a.id),
@@ -254,7 +255,7 @@ class TestZone4ContactFallback:
             first_name='Resp', last_name='Point', phone_number='0611111111',
         )
         point = PointOperationnel.objects.create(nom='Point Test', type=point_type, responsable=responsable_point)
-        cible = create_user(username='cible-point-attest@test.fr', email='cible-point-attest@test.fr')
+        cible = connue(institution_a, create_user(username='cible-point-attest@test.fr', email='cible-point-attest@test.fr'))
 
         response = client.post(reverse('demandemobilisation-list'), {
             'crise': str(crisis.id), 'institution_emettrice': str(institution_a.id),
@@ -274,7 +275,7 @@ class TestZone4ContactFallback:
         leader = create_user(username='leader-equipe-attest@test.fr', email='leader-equipe-attest@test.fr')
         equipe = Team.objects.create(name='Équipe Test Attestation', institution=institution_a, leader=leader)
         point = PointOperationnel.objects.create(nom='Point Sans Resp', type=point_type, equipe=equipe)
-        cible = create_user(username='cible-point-attest2@test.fr', email='cible-point-attest2@test.fr')
+        cible = connue(institution_a, create_user(username='cible-point-attest2@test.fr', email='cible-point-attest2@test.fr'))
 
         response = client.post(reverse('demandemobilisation-list'), {
             'crise': str(crisis.id), 'institution_emettrice': str(institution_a.id),

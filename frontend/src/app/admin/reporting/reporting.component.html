@@ -634,7 +634,7 @@
                   <option [ngValue]="team.id">{{ teamDisplayName(team) }}</option>
                 }
               </select>
-              <button class="btn-secondary sm" [disabled]="!assignTeamId" (click)="submitAssignTeam()">
+              <button class="btn-secondary sm" [disabled]="!assignTeamId || gesteEnCours" (click)="submitAssignTeam()">
                 Affecter à cette équipe
               </button>
             </div>
@@ -670,7 +670,7 @@
                   <option [ngValue]="team.id">{{ teamDisplayName(team) }}</option>
                 }
               </select>
-              <button class="btn-secondary sm" [disabled]="!assignTeamId" (click)="submitAssignTeamRequest()">
+              <button class="btn-secondary sm" [disabled]="!assignTeamId || gesteEnCours" (click)="submitAssignTeamRequest()">
                 Affecter à cette équipe
               </button>
             </div>
@@ -779,7 +779,7 @@
       </div>
       <div class="modal-footer">
         <button class="btn-ghost" (click)="closeAll()">Annuler</button>
-        <button class="btn-danger" (click)="confirmDelete()">
+        <button class="btn-danger" [disabled]="gesteEnCours" (click)="confirmDelete()">
           <span class="material-icons">{{ selectedRow.kind === 'Crisis' ? 'delete_forever' : 'block' }}</span>
           {{ selectedRow.kind === 'Crisis' ? 'Supprimer' : 'Désactiver' }}
         </button>
@@ -824,7 +824,7 @@
       </div>
       <div class="modal-footer">
         <button class="btn-ghost" (click)="showBulkInformationModal = false">Annuler</button>
-        <button class="btn-primary" [disabled]="!bulkInformationTeamId" (click)="submitBulkInformationTeam()">
+        <button class="btn-primary" [disabled]="!bulkInformationTeamId || gesteEnCours" (click)="submitBulkInformationTeam()">
           <span class="material-icons">check</span> Affecter
         </button>
       </div>
@@ -934,7 +934,7 @@
       </div>
       <div class="modal-footer">
         <button class="btn-ghost" (click)="showBulkOfferModal = false">Annuler</button>
-        <button class="btn-primary" [disabled]="!bulkOfferSubmittable" (click)="submitBulkOffer()">
+        <button class="btn-primary" [disabled]="!bulkOfferSubmittable || gesteEnCours" (click)="submitBulkOffer()">
           <span class="material-icons">check</span> {{ bulkOfferMode === 'new' ? "Créer l'équipe" : 'Affecter' }}
         </button>
       </div>
@@ -1015,7 +1015,7 @@
         <button class="btn-ghost" (click)="showBulkRequestModal = false">Annuler</button>
         <button
           class="btn-primary"
-          [disabled]="!bulkRequestsShareCrisis || !bulkTeamIdForRequests || (bulkMissionMode === 'existing' ? !bulkMissionId : !bulkNewMissionTitre.trim())"
+          [disabled]="gesteEnCours || !bulkRequestsShareCrisis || !bulkTeamIdForRequests || (bulkMissionMode === 'existing' ? !bulkMissionId : !bulkNewMissionTitre.trim())"
           (click)="submitBulkRequestMission()"
         >
           <span class="material-icons">check</span> Affecter

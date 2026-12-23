@@ -252,6 +252,16 @@ services:
       - ${ITINERAIRE_HOTE:-/home/sylvain/itineraire}:/srv/itineraire:ro
       # APK « Pilotage » : version.json lu par core/views_applications.py.
       - ${APK_PILOTAGE_HOTE:-/home/sylvain/apk-pilotage}:/srv/apk-pilotage:ro
+    # Sonde de santé (22/12/2026) : une page publique de l'API, servie par gunicorn avec une
+    # lecture en base. Docker ne relance rien de lui-même : l'état est publié par
+    # scripts/114/sonde-securite.sh (alerte ContainerUnhealthy). Sans shell, que cette sonde-là
+    # prendrait pour une intrusion. Trois minutes de grâce : les migrations passent au démarrage.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/branding/', timeout=8)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 180s
     networks: [back, db, front, coffre]
     depends_on:
       db: { condition: service_healthy }
@@ -335,6 +345,9 @@ services:
     <<: [*service, *backend-durci]
     image: assista-crise-backend:prod
     container_name: ac_celery_worker
+    # Deux minutes pour finir la tâche en cours avant l'arrêt (22/12/2026) : dix secondes
+    # coupaient une diffusion en plein envoi, reprise une heure plus tard.
+    stop_grace_period: 120s
     entrypoint: ["celery"]
     # Recyclage (26/11/2026) : un processus qui a traité 200 tâches, ou dépassé 350 Mo, est
     # remplacé ; la mémoire ne dérive plus au fil des semaines.
@@ -363,6 +376,16 @@ services:
     volumes:
       - media_volume:/app/media
       - matrix_bridge_data:/data
+    # Sonde de santé (22/12/2026) : ce worker-ci répond-il à un « ping » passé par Redis ? Un
+    # worker vivant mais coupé de Redis (redémarrage du broker sans reconnexion) ne prend plus
+    # aucune tâche et restait « Up ». État publié par scripts/114/sonde-securite.sh (alerte
+    # ContainerUnhealthy). Une seconde de processeur par minute ; sans shell (voir backend).
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket, sys; from config.celery import app; sys.exit(0 if app.control.inspect(destination=['celery@' + socket.gethostname()], timeout=10).ping() else 1)"]
+      interval: 60s
+      timeout: 25s
+      retries: 3
+      start_period: 60s
     networks: [back, db, front]
     depends_on:
       db: { condition: service_healthy }
@@ -376,6 +399,9 @@ services:
     <<: [*service, *backend-durci]
     image: assista-crise-backend:prod
     container_name: ac_celery_worker_lourd
+    # Deux minutes pour finir la tâche en cours avant l'arrêt (22/12/2026) : dix secondes
+    # coupaient une diffusion en plein envoi, reprise une heure plus tard.
+    stop_grace_period: 120s
     entrypoint: ["celery"]
     command: ["-A", "config", "worker", "--loglevel=INFO", "--concurrency=1", "-Q", "lourd",
               "-n", "lourd@%h", "--prefetch-multiplier=1", "--max-tasks-per-child=50",
@@ -401,6 +427,13 @@ services:
     secrets: [django_secret_key, db_pass, field_encryption_key, field_blind_index_key, file_encryption_key, oidc_rsa_private_key, grafana_jwt_private_key, redis_password, email_password, coffre_cle_publique]
     volumes:
       - media_volume:/app/media
+    # Sonde de santé : la même que celery-worker, pour le nœud « lourd@<hôte> » (option -n).
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket, sys; from config.celery import app; sys.exit(0 if app.control.inspect(destination=['lourd@' + socket.gethostname()], timeout=10).ping() else 1)"]
+      interval: 60s
+      timeout: 25s
+      retries: 3
+      start_period: 60s
     networks: [back, db, front]
     depends_on:
       db: { condition: service_healthy }
@@ -515,6 +548,14 @@ services:
     secrets: [redis_password]
     volumes:
       - redis_data:/data
+    # Sonde de santé (22/12/2026), sans mot de passe : redis-cli reçoit « NOAUTH » et sort à 0,
+    # ce qui suffit à prouver que le serveur répond ; il sort à 1 si la connexion est refusée et
+    # la sonde expire s'il est figé.
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     networks: [back]
 
   db:
@@ -620,6 +661,40 @@ services:
     network_mode: host
     env_file:
       - { path: "${SECRETS_DIR:-/home/sylvain/.config/assista-crise/secrets}/meshtastic-proxy.env", format: raw }
+
+  # ------------------------------------------------------------------ rotation des journaux en fichiers
+  # Les journaux du WAF (accès, erreurs, audit ModSecurity), du proxy et de fail2ban sont des
+  # fichiers dans des volumes : le plafond de x-logging ne vaut que pour la sortie des
+  # conteneurs. Rien ne les faisait tourner (22/12/2026) : ils grossissaient depuis septembre,
+  # sans durée de conservation ni taille bornée, sur le disque de l'unique machine. Ce conteneur
+  # les archive chaque jour ou dès qu'ils dépassent une taille, par copie puis troncature (nginx,
+  # ModSecurity et fail2ban écrivent en ajout : aucun signal à leur envoyer, aucun accès à leurs
+  # conteneurs), et supprime les archives passé un délai court. Réglages et détail : le script
+  # monté (scripts/114/tourner-journaux.sh).
+  # Aucun réseau ; trois capacités seulement, pour lire et tronquer des fichiers d'autres comptes.
+  rotation-journaux:
+    <<: *service
+    image: assista-crise-rotation-journaux:prod
+    build: { context: ./security/images-tierces/maj-alpine, args: { BASE: "alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf" } }
+    container_name: ac_rotation_journaux
+    entrypoint: ["/bin/sh", "/usr/local/bin/tourner-journaux.sh"]
+    environment:
+      - JOURS_ACCES=14          # journaux d'accès et d'erreurs, journal de fail2ban
+      - JOURS_AUDIT=7           # audit ModSecurity : le plus sensible, le plus court
+      - TAILLE_MAX_MO=300       # au-delà, archivage sans attendre le lendemain
+      - ARCHIVES_MAX_MO=1500    # plafond des archives de chaque journal, les plus vieilles partent
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE, CHOWN, FOWNER]
+    mem_limit: 128m
+    cpu_shares: 128
+    volumes:
+      - ./scripts/114/tourner-journaux.sh:/usr/local/bin/tourner-journaux.sh:ro
+      - waf_nginx_logs:/journaux/waf
+      - waf_modsec_logs:/journaux/waf-modsec
+      - proxy_nginx_logs:/journaux/proxy
+      - fail2ban_logs:/journaux/fail2ban
 
   # ------------------------------------------------------------------ broker MQTT (voir mosquitto/README.md)
   # Broker local des passerelles Meshtastic. Absent de .114 jusqu'au 06/11/2026 : les companions

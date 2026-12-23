@@ -51,6 +51,7 @@ nœud réel — sinon rien n'est mutualisé.
 """
 
 import asyncio
+import ipaddress
 import logging
 import os
 import socket
@@ -100,6 +101,48 @@ HEARTBEAT_INTERVAL_SECONDS = float(os.environ.get("HEARTBEAT_INTERVAL_SECONDS", 
 # il demande au nœud réel la configuration sans nœuds (69420) puis ajoute les siens.
 NONCE_NOEUDS_SEULS = 69421
 MAX_NOEUDS = int(os.environ.get("PROXY_MAX_NOEUDS", "300"))
+
+
+# Clients admis (22/12/2026). Qui se connecte au proxy parle à la radio comme s'il la tenait :
+# il émet sur ses canaux avec son identité, lit leurs clés, la reconfigure. PROXY_CLIENTS_AUTORISES
+# liste les adresses ou réseaux admis (« 172.16.1.124, 172.18.0.0/16 ») ; la machine du proxy
+# elle-même (127.0.0.1) l'est toujours. Variable vide : tout le réseau local, comme avant — le
+# proxy le rappelle à son démarrage.
+def lire_clients_autorises(texte):
+    """None si rien n'est demandé (pas de filtre) ; sinon la liste des réseaux admis, vide si
+    aucune entrée n'est lisible (seule la machine du proxy est alors admise)."""
+    if not (texte or "").strip():
+        return None
+    reseaux = []
+    for morceau in texte.split(","):
+        morceau = morceau.strip()
+        if not morceau:
+            continue
+        try:
+            reseaux.append(ipaddress.ip_network(morceau, strict=False))
+        except ValueError:
+            logger.error("PROXY_CLIENTS_AUTORISES : « %s » n'est ni une adresse ni un réseau, ignoré.", morceau)
+    return reseaux
+
+
+CLIENTS_AUTORISES = lire_clients_autorises(os.environ.get("PROXY_CLIENTS_AUTORISES", ""))
+
+
+def client_autorise(ip, reseaux=CLIENTS_AUTORISES) -> bool:
+    if reseaux is None:
+        return True
+    try:
+        adresse = ipaddress.ip_address(ip or "")
+    except ValueError:
+        return False
+    adresse = getattr(adresse, "ipv4_mapped", None) or adresse
+    return adresse.is_loopback or any(adresse in reseau for reseau in reseaux)
+
+
+# Un client dont la connexion reste ouverte mais qui ne lit plus (téléphone en veille) remplit
+# son tampon : sans limite, l'écriture vers lui ne rend plus la main et la lecture de la radio
+# s'arrête pour tous les autres. Au-delà de ce délai il est déconnecté ; il se reconnectera.
+DELAI_ECRITURE_CLIENT_S = float(os.environ.get("PROXY_DELAI_ECRITURE_CLIENT_S", "2"))
 
 
 class BaseNoeuds:
@@ -262,10 +305,17 @@ class ProxyMeshtastic:
         self._tache_heartbeat: asyncio.Task | None = None
         self.base = BaseNoeuds()
         self.mon_num: int | None = None
+        # Connexions refusées depuis que le nœud réel est absent (une seule ligne de journal).
+        self._refus_sans_radio = 0
 
     async def demarrer(self):
         asyncio.create_task(self._boucle_upstream())
         await self._annoncer_mdns()
+        if CLIENTS_AUTORISES is None:
+            logger.warning("PROXY_CLIENTS_AUTORISES est vide : toute machine du réseau qui joint %s:%s "
+                           "peut piloter la radio.", LISTEN_HOST, LISTEN_PORT)
+        else:
+            logger.info("Clients admis : cette machine et %s.", ", ".join(str(r) for r in CLIENTS_AUTORISES) or "aucun autre")
         serveur = await asyncio.start_server(self._gerer_client, LISTEN_HOST, LISTEN_PORT)
         logger.info("Proxy en écoute sur %s:%s (nœud réel : %s:%s).", LISTEN_HOST, LISTEN_PORT, UPSTREAM_HOST, UPSTREAM_PORT)
         try:
@@ -345,10 +395,19 @@ class ProxyMeshtastic:
                 tache_lecture = asyncio.create_task(self._boucle_lecture_upstream(reader))
                 await self._demarrer_handshake_propre()
                 self._tache_heartbeat = asyncio.create_task(self._boucle_heartbeat())
+                if self._refus_sans_radio:
+                    logger.info("Nœud réel rejoint : %d connexion(s) refusée(s) pendant son absence.",
+                                self._refus_sans_radio)
+                    self._refus_sans_radio = 0
                 await tache_lecture
             except Exception:
                 logger.exception("Connexion au nœud réel perdue, nouvelle tentative dans %ds.", RECONNECT_DELAY_SECONDS)
                 self.upstream_writer = None
+                # Sans la radio, ce qu'un client envoie ne part nulle part. Lui laisser croire
+                # que la liaison tient lui ferait dire « envoyé » à des messages perdus : sa
+                # connexion est coupée (et les nouvelles refusées, voir _gerer_client), il voit
+                # la panne et réessaie.
+                self._couper_tous("nœud réel perdu")
                 if self.evenement_config_terminee is not None and not self.evenement_config_terminee.is_set():
                     self.evenement_config_terminee.set()
                 if self._tache_heartbeat is not None:
@@ -464,6 +523,18 @@ class ProxyMeshtastic:
 
     async def _gerer_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
         pair = writer.get_extra_info("peername")
+        if not client_autorise((pair or (None,))[0], CLIENTS_AUTORISES):
+            logger.warning("Client REFUSÉ : %s (adresse absente de PROXY_CLIENTS_AUTORISES).", pair)
+            writer.close()
+            return
+        if self.upstream_writer is None:
+            # Une ligne par panne, pas par essai : un client se représente chaque seconde.
+            if not self._refus_sans_radio:
+                logger.warning("Client %s refusé : nœud réel non connecté (les suivants le seront "
+                               "aussi, sans autre ligne, jusqu'à son retour).", pair)
+            self._refus_sans_radio += 1
+            writer.close()
+            return
         logger.info("Client connecté : %s", pair)
         self.clients.add(writer)
         tampon = bytearray()
@@ -489,7 +560,8 @@ class ProxyMeshtastic:
 
     async def _traiter_trame_client(self, writer: asyncio.StreamWriter, payload: bytes):
         if self.upstream_writer is None:
-            logger.warning("Trame cliente reçue mais nœud réel non connecté, ignorée.")
+            logger.warning("Trame cliente reçue mais nœud réel non connecté : client déconnecté.")
+            self._couper_client(writer)
             return
         try:
             to_radio = mesh_pb2.ToRadio()
@@ -552,10 +624,29 @@ class ProxyMeshtastic:
     async def _envoyer(self, writer: asyncio.StreamWriter, trame: bytes):
         try:
             writer.write(trame)
-            await writer.drain()
+            await asyncio.wait_for(writer.drain(), DELAI_ECRITURE_CLIENT_S)
+        except asyncio.TimeoutError:
+            logger.warning("Client %s : ne lit plus depuis %s s, déconnecté pour ne pas retenir les autres.",
+                           writer.get_extra_info("peername"), DELAI_ECRITURE_CLIENT_S)
+            self._couper_client(writer)
         except Exception:
             logger.exception("Échec d'envoi vers un client, retiré.")
             self.clients.discard(writer)
+
+    def _couper_tous(self, motif: str):
+        clients = list(self.clients)
+        if clients:
+            logger.warning("%d client(s) déconnecté(s) : %s.", len(clients), motif)
+        for client in clients:
+            self._couper_client(client)
+
+    def _couper_client(self, writer: asyncio.StreamWriter):
+        """Retire un client et coupe sa connexion sans attendre que son tampon se vide."""
+        self.clients.discard(writer)
+        try:
+            writer.transport.abort()
+        except Exception:
+            logger.debug("Coupure d'un client.", exc_info=True)
 
 
 async def main():

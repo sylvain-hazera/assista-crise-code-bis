@@ -98,6 +98,9 @@ class Ponts:
             "DJANGO_BRIDGE_PASSWORD": mot_de_passe,
             # Fichier propre aux satellites « full » ; absent ici, le pont parle au central.
             "FICHIER_ETAT_CONNECTIVITE": str(dossier_donnees() / "etat_connectivite.json"),
+            # Les messages entendus par les radios attendent ici quand le central ne répond pas :
+            # dans les données de l'application, pas dans le dossier temporaire que Windows nettoie.
+            "PONT_DOSSIER_LOCAL": str(dossier_donnees() / "file-radio"),
             "PYTHONUNBUFFERED": "1",
             "PYTHONIOENCODING": "utf-8",
         }

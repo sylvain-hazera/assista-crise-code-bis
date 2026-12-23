@@ -7,7 +7,7 @@ from rest_framework import status
 from rest_framework.response import Response
 
 from .models import UserRole
-from .permissions import effective_role_or_none
+from .permissions import effective_role_or_none, get_active_environment
 
 # colonnes dénormalisées sur Offer et Request ; "national" n'a pas de filtre
 SECTEUR_CHAMP_PAR_NIVEAU = {
@@ -303,21 +303,23 @@ def _calculer_communes_accordees(request) -> list:
         zones.update(("commune", c) for c in communes_ouvertes_a(institution, viewer_zone_code(request), environment))
 
     # 2. Les conventions actives, indépendantes de toute crise.
-    zones.update(_zones_par_convention(institution))
+    zones.update(_zones_par_convention(institution, environment))
 
     return sorted(zones)
 
 
-def _zones_par_convention(institution) -> set:
-    """Zones tenues d'une convention active (DelegationCompetence), hors de toute crise."""
+def _zones_par_convention(institution, environment=None) -> set:
+    """Zones tenues d'une convention active (DelegationCompetence), hors de toute crise. Une
+    convention passée en zone de formation ne vaut pas en production (22/12/2026)."""
     from django.utils import timezone
 
     from .models import DelegationCompetence
+    from .revue_droits import zones_valables
 
     zones = set()
     delegations = (
         DelegationCompetence.objects
-        .filter(institution_cible=institution, active=True)
+        .filter(institution_cible=institution, active=True, environment__in=zones_valables(environment))
         .filter(Q(date_fin__isnull=True) | Q(date_fin__gt=timezone.now()))
         .values_list("communes", "departements")
     )
@@ -540,7 +542,8 @@ def communes_delegables(request, crise) -> list:
         perimetre.append(propre)
     institution = _institution_regardee(request)
     if institution is not None and propre != ("national", None):
-        perimetre.extend(z for z in sorted(_zones_par_convention(institution)) if z not in perimetre)
+        perimetre.extend(z for z in sorted(_zones_par_convention(institution, get_active_environment(request)))
+                         if z not in perimetre)
     if not perimetre:
         return []
 

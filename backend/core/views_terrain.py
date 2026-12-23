@@ -1,5 +1,6 @@
 """API des messages de terrain (22/11/2026) : voir core/messages_terrain.py."""
 from django.db.models import Q
+from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from rest_framework import permissions, serializers, status, viewsets
 from rest_framework.decorators import action
@@ -8,7 +9,7 @@ from rest_framework.response import Response
 
 from . import messages_terrain as mt, role_crise
 from .models import MessageTerrain, Mission, UserRole
-from .permissions import INSTITUTIONAL_TYPES, get_active_environment, get_effective_role
+from .permissions import INSTITUTIONAL_TYPES, administre, get_active_environment, get_effective_role
 
 
 class MessageTerrainSerializer(serializers.ModelSerializer):
@@ -49,12 +50,22 @@ def _voit_la_mission(request, mission) -> bool:
         return False
     # Les messages « Danger » et les positions des intervenants : la structure de la mission, ou
     # une institution membre de la crise (22/12/2026 : tout compte institutionnel les lisait).
-    if get_effective_role(request) == UserRole.ADMINISTRATOR:
+    if administre(request, mission):
         return True
     miennes = role_crise.institutions_de(request)
     return mission.institution_id in miennes or mission.equipes.filter(
         Q(institution_id__in=miennes) | Q(institution_delegataire_id__in=miennes)).exists() or (
         mission.crise_id is not None and role_crise.est_membre(request, mission.crise))
+
+
+def _identifiant(valeur):
+    """L'identifiant reçu, ou None s'il n'en est pas un : la recherche rend alors « introuvable »
+    au lieu d'une erreur du serveur (que le téléphone rejouerait sans fin)."""
+    import uuid
+    try:
+        return uuid.UUID(str(valeur)) if valeur else None
+    except (TypeError, ValueError, AttributeError):
+        return None
 
 
 class MessageTerrainViewSet(viewsets.GenericViewSet):
@@ -65,6 +76,7 @@ class MessageTerrainViewSet(viewsets.GenericViewSet):
     queryset = MessageTerrain.objects.select_related("auteur", "equipe")
 
     def _mission(self, request, ident):
+        ident = _identifiant(ident)
         mission = Mission.objects.filter(pk=ident, environment=get_active_environment(request)).first() if ident else None
         if mission is None:
             raise ValidationError({"error": "Mission introuvable."})
@@ -83,9 +95,13 @@ class MessageTerrainViewSet(viewsets.GenericViewSet):
         if d.get("dossier"):
             from .models import Dossier
             dossier = Dossier.objects.select_related("mission", "equipe").filter(
-                pk=d.get("dossier"), environment=get_active_environment(request)).first()
+                pk=_identifiant(d.get("dossier")), environment=get_active_environment(request)).first()
             if dossier is None:
                 raise ValidationError({"error": "Dossier introuvable."})
+            # Une mission désignée en plus du dossier doit être la sienne, ou une mission où
+            # l'on écrit : le message (et l'alerte « Danger ») part vers l'institution de la mission.
+            if mission is not None and mission.id != dossier.mission_id and not mt.peut_ecrire(request.user, mission):
+                raise PermissionDenied("Réservé aux membres des équipes de la mission.")
             mission = mission or dossier.mission
             mon_equipe = dossier.equipe_id and request.user.teams.filter(pk=dossier.equipe_id).exists()
             if not mon_equipe and not (mission is not None and mt.peut_ecrire(request.user, mission)):
@@ -95,7 +111,12 @@ class MessageTerrainViewSet(viewsets.GenericViewSet):
         if mission is None and not request.user.teams.exists():
             raise PermissionDenied("Réservé aux membres d'une équipe.")
         canal = d.get("canal") if d.get("canal") in MessageTerrain.Canal.values else "DONNEES"
-        emis = parse_datetime(d.get("emis_le") or "") if d.get("emis_le") else None
+        try:
+            emis = parse_datetime(str(d.get("emis_le"))) if d.get("emis_le") else None
+        except (TypeError, ValueError):
+            emis = None      # date impossible : l'heure de réception fait foi, le message n'est pas perdu
+        if emis is not None and timezone.is_naive(emis):
+            emis = timezone.make_aware(emis)
         nombre = d.get("nombre")
         try:
             message, cree = mt.enregistrer(
@@ -123,7 +144,7 @@ class MessageTerrainViewSet(viewsets.GenericViewSet):
 
         if get_effective_role(request) not in INSTITUTIONAL_TYPES:
             raise PermissionDenied("Réservé au poste de commandement.")
-        crise = Crisis.objects.filter(pk=request.query_params.get("crise") or None).first()
+        crise = Crisis.objects.filter(pk=_identifiant(request.query_params.get("crise"))).first()
         if crise is None:
             raise ValidationError({"error": "Crise introuvable."})
         if not role_crise.est_membre(request, crise):

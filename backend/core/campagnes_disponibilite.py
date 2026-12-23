@@ -281,7 +281,27 @@ def envoyer_campagne(campagne, request):
         campagne=campagne, etat=EtatCible.A_CONTACTER,
     ).select_related("utilisateur")
 
+    # Zone de démonstration ou crise d'essai (22/12/2026) : le message ne part qu'à celui qui
+    # lance la campagne, comme l'alerte aux habitants. Les membres réels de l'association
+    # recevaient de vrais courriels et de vrais SMS pour un exercice.
+    from .alerte_population import est_exercice
+    from .models import Environment
+    retenue = campagne.environment == Environment.DEMO or est_exercice(campagne.crise)
+    auteur_id = getattr(getattr(request, "user", None), "id", None)
+
     for cible in a_contacter:
+        # Chaque cible est prise avant l'envoi : deux demandes simultanées (double clic, deux
+        # membres du bureau) n'écrivent pas deux fois à la même personne.
+        if not CibleCampagne.objects.filter(pk=cible.pk, etat=EtatCible.A_CONTACTER).update(
+                etat=EtatCible.CONTACTE, date_envoi=timezone.now()):
+            continue
+        if retenue and cible.utilisateur_id != auteur_id:
+            cible.etat = EtatCible.CONTACTE
+            cible.date_envoi = timezone.now()
+            cible.erreur = "Exercice : message non envoyé (démonstration ou crise d'essai)."
+            cible.save(update_fields=["etat", "date_envoi", "erreur"])
+            envoyes += 1
+            continue
         try:
             # Le lien emmène sur la grille POSITIONNÉE sur la période demandée : c'est la
             # réponse à « et pas seulement un texte libre dans le mail ». Sans le paramètre de
@@ -365,7 +385,10 @@ def envoyer_campagne(campagne, request):
         campagne.date_envoi = timezone.now()
         campagne.save(update_fields=["statut", "date_envoi"])
 
-    return {"envoyes": envoyes, "echecs": echecs, "par_canal": par_canal}
+    bilan = {"envoyes": envoyes, "echecs": echecs, "par_canal": par_canal}
+    if retenue:
+        bilan["exercice"] = True
+    return bilan
 
 
 def _titre_application(campagne, periode):

@@ -2,7 +2,7 @@ import { Component, OnInit, OnDestroy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule, ReactiveFormsModule, FormBuilder, FormGroup, Validators } from '@angular/forms';
 import { RouterLink } from '@angular/router';
-import { Subject, takeUntil, debounceTime, distinctUntilChanged } from 'rxjs';
+import { Subject, takeUntil, debounceTime, distinctUntilChanged, finalize } from 'rxjs';
 import { UserService } from '../../services/user.service';
 import { User, UserRole } from '../../shared/models/user.model';
 import { AuthService } from '../../auth/services/auth.service';
@@ -69,6 +69,20 @@ export class UsersComponent implements OnInit, OnDestroy {
    * page la plus sensible, on ne dépend pas d'une seule couche. */
   get isDemo(): boolean {
     return this.authService.getEnvironment() === 'DEMO';
+  }
+
+  /** Rôle, accès démonstration et activation d'un compte : le serveur ne les accepte que de
+   * l'administrateur de la plateforme. Les autres comptes ne voient donc pas ces réglages :
+   * l'écran annonçait « modifié avec succès » pour un changement que le serveur écartait. */
+  get estAdminPlateforme(): boolean {
+    return this.authService.isAdminPlateforme();
+  }
+
+  /** L'adresse et l'identifiant d'un compte ne se changent que par son titulaire ou par
+   * l'administrateur de la plateforme (l'adresse ouvre le compte). */
+  get identifiantsModifiables(): boolean {
+    return !this.isEditMode || this.estAdminPlateforme
+      || this.selectedUser?.id === this.authService.getCurrentUser()?.id;
   }
 
   displayEmail(user: User): string {
@@ -304,14 +318,29 @@ export class UsersComponent implements OnInit, OnDestroy {
     const formValue = this.userForm.value;
 
     // Ajouter les champs au FormData
-    if (formValue.username) formData.append('username', formValue.username);
-    if (formValue.email) formData.append('email', formValue.email);
+    // Identifiant et adresse d'un autre compte : le serveur ne les accepte que de
+    // l'administrateur de la plateforme, ils ne partent donc pas pour les autres.
+    if (formValue.username && this.identifiantsModifiables) formData.append('username', formValue.username);
+    if (formValue.email && this.identifiantsModifiables) formData.append('email', formValue.email);
     if (formValue.first_name) formData.append('first_name', formValue.first_name);
     if (formValue.last_name) formData.append('last_name', formValue.last_name);
-    if (formValue.phone_number) formData.append('phone_number', formValue.phone_number);
-    if (formValue.type) formData.append('type', formValue.type);
-    // Toujours envoyé : une chaîne vide retire l'accès démo.
-    formData.append('demo_role', formValue.demo_role || '');
+    // Le champ du formulaire s'appelle `telephone_utilisateur` ; le serveur attend
+    // `phone_number`. En modification il part même vide, pour pouvoir effacer un numéro.
+    const telephone = (formValue.telephone_utilisateur ?? '').trim();
+    if (telephone || this.isEditMode) formData.append('phone_number', telephone);
+    // Rôle et accès démonstration : à la création, ou quand l'administrateur de la plateforme
+    // les a réellement changés. Les renvoyer à chaque modification d'un nom ou d'un téléphone
+    // n'avait pas de sens, et le serveur les écarte pour tout autre compte.
+    const enCreation = !(this.isEditMode && this.selectedUser);
+    const roleDemo = formValue.demo_role || '';
+    if (enCreation) {
+      if (formValue.type) formData.append('type', formValue.type);
+      formData.append('demo_role', roleDemo);
+    } else if (this.estAdminPlateforme) {
+      if (formValue.type && formValue.type !== this.selectedUser!.type) formData.append('type', formValue.type);
+      // Une chaîne vide retire l'accès démo.
+      if (roleDemo !== (this.selectedUser!.demo_role || '')) formData.append('demo_role', roleDemo);
+    }
 
     // Ajouter le mot de passe seulement en création ou si modifié
     if (formValue.password && !this.isEditMode) {
@@ -327,7 +356,9 @@ export class UsersComponent implements OnInit, OnDestroy {
       ? this.userService.update(this.selectedUser.id, formData)
       : this.userService.create(formData);
 
-    request.pipe(takeUntil(this.destroy$))
+    // `finalize` et non `complete` : après une erreur, `complete` n'est jamais appelé, le bouton
+    // restait grisé et le tableau remplacé par l'indicateur de chargement.
+    request.pipe(takeUntil(this.destroy$), finalize(() => { this.isLoading = false; }))
       .subscribe({
         next: (savedUser) => {
           this.successMessage = this.isEditMode 
@@ -350,13 +381,11 @@ export class UsersComponent implements OnInit, OnDestroy {
             Object.keys(backendErrors).forEach(key => {
               const control = this.userForm.get(key);
               if (control) {
-                control.setErrors({ backend: backendErrors[key].join(', ') });
+                const message = backendErrors[key];
+                control.setErrors({ backend: Array.isArray(message) ? message.join(', ') : String(message) });
               }
             });
           }
-        },
-        complete: () => {
-          this.isLoading = false;
         }
       });
   }
@@ -541,17 +570,31 @@ export class UsersComponent implements OnInit, OnDestroy {
   /**
    * Active/désactive un utilisateur
    */
-  toggleUserStatus(user: User): void {    
-    user.enabled = !user.enabled;
-    user.validator?.push(this.authService.getCurrentUser()!.id.toString());
-    console.log(user);
-    
+  toggleUserStatus(user: User): void {
+    // Réservé à l'administrateur de la plateforme : pour tout autre compte le serveur répond
+    // sans rien changer, et l'écran annonçait un succès.
+    if (!this.estAdminPlateforme) {
+      this.errorMessage = "Seul l'administrateur de la plateforme peut activer ou désactiver un compte.";
+      return;
+    }
+    const voulu = !user.enabled;
+    const moi = this.authService.getCurrentUser()?.id;
+    const validateurs = [...(user.validator ?? [])];
+    if (moi) validateurs.push(String(moi));
+
     this.isLoading = true;
-    this.userService.update(user.id, user)
+    // Seuls les deux champs concernés partent, et la ligne n'est changée qu'à la réponse.
+    this.userService.update(user.id, { enabled: voulu, validator: validateurs })
       .pipe(takeUntil(this.destroy$))
       .subscribe({
-        next: () => {
-          this.successMessage = `Utilisateur ${user.enabled ? 'activé' : 'desactivé'} avec succès`;
+        next: (maj) => {
+          // Le serveur a le dernier mot : on annonce l'état qu'il a réellement enregistré.
+          if (maj?.enabled !== undefined && maj.enabled !== voulu) {
+            this.errorMessage = "Le serveur n'a pas modifié l'état de ce compte.";
+            this.isLoading = false;
+            return;
+          }
+          this.successMessage = `Utilisateur ${voulu ? 'activé' : 'désactivé'} avec succès`;
           this.loadUsers();
           setTimeout(() => this.successMessage = '', 3000);
         },

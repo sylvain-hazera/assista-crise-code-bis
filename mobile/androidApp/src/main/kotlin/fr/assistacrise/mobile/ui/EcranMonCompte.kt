@@ -197,7 +197,7 @@ private fun Documents(modele: ModeleApplication) {
     val portee = rememberCoroutineScope()
     var choisi by rememberSaveable { mutableStateOf<String?>(null) }
     var dateObtention by rememberSaveable { mutableStateOf("") }
-    var prise by remember { mutableStateOf<File?>(null) }
+    var prise by rememberSaveable(stateSaver = GardeLaPrise) { mutableStateOf<File?>(null) }
     val etat = modele.depotDocument
     val envoyer = { octets: ByteArray, nom: String, type: String ->
         choisi?.let { id -> modele.deposerDocument(id, octets, nom, type, dateObtention.takeIf { it.isNotBlank() }) { choisi = null; dateObtention = "" } }
@@ -205,6 +205,7 @@ private fun Documents(modele: ModeleApplication) {
     val appareil = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { reussie ->
         val fichier = prise
         prise = null
+        if (reussie && fichier == null) modele.photoPerdue()
         if (reussie && fichier != null) portee.launch {
             // Réduite et sans position : c'est un document, pas un constat. Le fichier du cache est effacé aussitôt.
             Photographe.preparer(fichier, null, "", BuildConfig.VERSION_NAME)?.let { envoyer(it.first, "document.jpg", "image/jpeg") }

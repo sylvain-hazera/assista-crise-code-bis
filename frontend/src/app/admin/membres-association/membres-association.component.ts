@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { forkJoin } from 'rxjs';
+import { switchMap } from 'rxjs/operators';
 
 import { AssociationService } from '../../services/association.service';
 import { AuthService } from '../../auth/services/auth.service';
@@ -101,6 +102,9 @@ import { ConservationPiecesService } from '../../services/conservation-pieces.se
 import {
   PieceConservation, TableConservation,
 } from '../../shared/models/conservation-piece.model';
+import { ouvrirPiece } from '../../shared/utils/ouvrir-piece';
+import { jourLocal } from '../../shared/utils/jour-local';
+import { messageErreurServeur } from '../../shared/utils/message-erreur';
 
 @Component({
   selector: 'app-membres-association',
@@ -338,6 +342,12 @@ export class MembresAssociationComponent implements OnInit {
     this.campagneChoisie = null;
     this.equipeCible = null;
     this.annuaire.clear();
+    // Rien de l'association quittée ne reste affiché sous le nom de la nouvelle.
+    this.membres = [];
+    this.candidatures = [];
+    this.invitations = [];
+    this.equipes = [];
+    this.construireArborescence();
     if (this.institutionChoisie) { this.chargerInstitution(); }
   }
 
@@ -345,16 +355,20 @@ export class MembresAssociationComponent implements OnInit {
   chargerInstitution(): void {
     const id = this.institutionChoisie;
     if (!id) { return; }
+    // Une réponse qui arrive après un changement d'association est ignorée : sans ce test,
+    // l'annuaire de l'association quittée s'affichait sous le nom de la nouvelle, et les
+    // modifications visaient ses membres.
+    const quittee = () => id !== this.institutionChoisie;
     this.contactService.getForInstitution(id).subscribe({
-      next: (membres) => this.membres = membres,
-      error: () => this.erreur = "Impossible de charger l'annuaire des membres.",
+      next: (membres) => { if (!quittee()) { this.membres = membres; } },
+      error: () => { if (!quittee()) { this.erreur = "Impossible de charger l'annuaire des membres."; } },
     });
     this.associationService.getCandidatures(id).subscribe({
-      next: (c) => this.candidatures = c,
+      next: (c) => { if (!quittee()) { this.candidatures = c; } },
       error: () => undefined,
     });
     this.associationService.getInvitations().subscribe({
-      next: (liens) => this.invitations = liens.filter(l => l.institution === id),
+      next: (liens) => { if (!quittee()) { this.invitations = liens.filter(l => l.institution === id); } },
       error: () => undefined,
     });
     this.associationService.getQualificationsMembres().subscribe({
@@ -363,6 +377,7 @@ export class MembresAssociationComponent implements OnInit {
     });
     this.teamService.getAll().subscribe({
       next: (equipes) => {
+        if (quittee()) { return; }
         // Les équipes de mission (mobilisations) ne sont pas l'organigramme de l'association.
         this.equipes = equipes.filter(e => e.institution === id && e.actif !== false && !e.mobilisation);
         this.construireArborescence();
@@ -370,13 +385,16 @@ export class MembresAssociationComponent implements OnInit {
       error: () => undefined,
     });
     this.associationService.getAnnuaire(id).subscribe({
-      next: (a) => this.appliquerAnnuaire(a),
+      next: (a) => { if (!quittee()) { this.appliquerAnnuaire(a); } },
       // Silencieux : l'arbre reste lisible sans l'annuaire (noms et justificatifs viennent
       // d'ailleurs). Afficher une erreur ferait croire la page cassée alors que l'essentiel
       // est là — mais les fiches, elles, diront qu'elles n'ont rien à montrer.
-      error: () => this.appliquerAnnuaire(
-        { institution: id, institution_nom: '', membres: [], coordonnees_visibles: false,
-          roles_par_equipe: {} }),
+      error: () => {
+        if (quittee()) { return; }
+        this.appliquerAnnuaire(
+          { institution: id, institution_nom: '', membres: [], coordonnees_visibles: false,
+            roles_par_equipe: {} });
+      },
     });
     this.chargerAVerifier();
   }
@@ -1088,11 +1106,7 @@ export class MembresAssociationComponent implements OnInit {
    * fait partie de la protection. */
   voirPiece(q: QualificationMembre): void {
     this.associationService.telechargerJustificatif(q.id).subscribe({
-      next: (blob) => {
-        const url = URL.createObjectURL(blob);
-        window.open(url, '_blank');
-        setTimeout(() => URL.revokeObjectURL(url), 60000);
-      },
+      next: (blob) => { ouvrirPiece(blob, 'justificatif'); },
       error: (err) => this.erreur = err?.error?.error
         || "Impossible d'ouvrir cette pièce.",
     });
@@ -1277,25 +1291,59 @@ export class MembresAssociationComponent implements OnInit {
     return jours <= this.JOURS_ALERTE ? 'bientot' : '';
   }
 
-  changerStatut(membre: ContactInstitution, statut: StatutMembre): void {
+  /** `champ` est la liste déroulante, quand le geste vient de l'écran : elle est remise sur le
+   * statut enregistré si la personne renonce ou si le serveur refuse. */
+  changerStatut(membre: ContactInstitution, statut: StatutMembre, champ?: HTMLSelectElement): void {
     if (!membre.id || membre.statut === statut) { return; }
-    this.enregistrerMembre(membre, { statut });
+    const remettre = () => { if (champ) { champ.value = membre.statut ?? 'ACTIF'; } };
+    // « Sorti » retire les accès aussitôt : un coup de molette sur la liste ne doit pas suffire.
+    if (statut === 'SORTI' && !confirm(
+        `Sortir ${membre.utilisateur_nom || 'ce membre'} de l'association ?\n`
+        + 'Son rattachement est désactivé et ses accès sont retirés tout de suite.')) {
+      remettre();
+      return;
+    }
+    this.enregistrerMembre(membre, { statut }, remettre);
   }
 
   basculerBureau(membre: ContactInstitution): void {
+    const nom = membre.utilisateur_nom || 'ce membre';
+    // Le bureau écrit sur toute l'association et voit les coordonnées : jamais d'un seul clic.
+    const question = membre.membre_bureau
+      ? `Retirer ${nom} du bureau ?\nIl ou elle ne pourra plus gérer les membres ni voir leurs coordonnées.`
+      : `Faire entrer ${nom} au bureau ?\nIl ou elle pourra gérer les membres, instruire les candidatures et voir les coordonnées.`;
+    if (!confirm(question)) { return; }
     this.enregistrerMembre(membre, { membre_bureau: !membre.membre_bureau });
   }
 
+  /** Appelé quand on quitte le champ (et non à chaque frappe : chaque caractère partait au
+   * serveur, et les réponses, revenues dans le désordre, réécrivaient la saisie en cours). */
   enregistrerChamp(membre: ContactInstitution, champ: keyof ContactInstitution,
                    valeur: unknown): void {
-    if (membre[champ] === valeur) { return; }
+    if ((membre[champ] ?? '') === (valeur ?? '')) { return; }
     this.enregistrerMembre(membre, { [champ]: valeur } as Partial<ContactInstitution>);
   }
 
   private enregistrerMembre(membre: ContactInstitution,
-                            modif: Partial<ContactInstitution>): void {
+                            modif: Partial<ContactInstitution>,
+                            surEchec?: () => void): void {
     if (!membre.id) { return; }
-    this.contactService.update(membre.id, { ...membre, ...modif }).subscribe({
+    const id = membre.id;
+    // Le serveur attend la ligne entière. On la relit juste avant d'y poser le seul champ
+    // modifié : renvoyer la ligne telle que cette page l'avait lue à son ouverture remettait
+    // au bureau quelqu'un qu'un collègue venait d'en retirer.
+    this.contactService.getForInstitution(membre.institution).pipe(
+      switchMap((lignes) => {
+        const fraiche = lignes.find(m => m.id === id) ?? membre;
+        const corps: Partial<ContactInstitution> = { ...fraiche, ...modif };
+        // Revenir de « Sorti » rend le rattachement : sinon la ligne affichait « Actif » pour
+        // quelqu'un qui n'avait toujours plus accès à son association.
+        if (modif.statut && modif.statut !== 'SORTI' && fraiche.statut === 'SORTI') {
+          corps.actif = true;
+        }
+        return this.contactService.update(id, corps);
+      }),
+    ).subscribe({
       next: (maj) => {
         this.membres = this.membres.map(m => (m.id === maj.id ? maj : m));
         // Un membre sorti perd ses accès (règle tenue au modèle) : le dire, sinon le bureau
@@ -1305,7 +1353,10 @@ export class MembresAssociationComponent implements OnInit {
           : 'Enregistré.';
         this.erreur = '';
       },
-      error: () => this.erreur = "Impossible d'enregistrer cette modification.",
+      error: (err) => {
+        surEchec?.();
+        this.erreur = messageErreurServeur(err, "Impossible d'enregistrer cette modification.");
+      },
     });
   }
 
@@ -1359,7 +1410,8 @@ export class MembresAssociationComponent implements OnInit {
     if (!titre?.validite_mois || !base) { return; }
     const echeance = new Date(base + 'T00:00:00');
     echeance.setMonth(echeance.getMonth() + titre.validite_mois);
-    this.nouvelleQualification.date_expiration = echeance.toISOString().slice(0, 10);
+    // Jour lu sur l'horloge de l'appareil : `toISOString()` rendait la veille en métropole.
+    this.nouvelleQualification.date_expiration = jourLocal(echeance);
   }
 
   enregistrerQualification(): void {
@@ -1402,6 +1454,9 @@ export class MembresAssociationComponent implements OnInit {
   }
 
   supprimerQualification(q: QualificationMembre): void {
+    // Le titre part avec sa pièce justificative et sa vérification : pas d'un clic sur la croix.
+    if (!confirm(`Retirer le titre « ${q.qualification_nom || 'sans nom'} » ?\n`
+        + 'Sa pièce justificative et sa vérification sont supprimées avec lui.')) { return; }
     this.associationService.supprimerQualification(q.id).subscribe({
       next: () => this.qualifications = this.qualifications.filter(x => x.id !== q.id),
       error: () => this.erreur = 'Impossible de supprimer cette qualification.',

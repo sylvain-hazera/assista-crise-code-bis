@@ -128,6 +128,9 @@ class TestAutomaticPathParticipants:
         team = Team.objects.create(name="Equipe unif 3", description="", color="#3b82f6")
         AffectationCompetence.objects.create(crise=crisis, competence=competence, equipe=team, active=True)
         regulateur = _regulateur(create_user, competence, email="regul-unif3@test.fr")
+        # Le régulateur ne l'est que pour ce que son institution régule (22/12/2026) : ici, une crise où elle est acceptée.
+        ImplicationInstitution.objects.create(
+            crise=crisis, institution=regulateur.affectations_roles.get().institution, actif=True)
 
         client = APIClient()
         response = client.post(

@@ -21,11 +21,14 @@ FROM prom/prometheus:${VERSION} AS officielle
 COPY --from=construction /sortie/prometheus /sortie/promtool /bin/
 
 # Le 1er étage valide la config et exécute les tests de règles : le build échoue si une règle
-# est invalide ou non testée.
+# est invalide ou non testée. prometheus.114.yml aussi (22/12/2026) : c'est le seul fichier
+# chargé en production, où il est monté depuis le dépôt ; une faute y arrêtait le service sans
+# que la construction la voie.
 FROM officielle AS test
-COPY prometheus.yml alerts.yml alerts_test.yml /etc/prometheus/
+COPY prometheus.yml prometheus.114.yml alerts.yml alerts_test.yml /etc/prometheus/
 WORKDIR /etc/prometheus
 RUN promtool check config prometheus.yml \
+ && promtool check config prometheus.114.yml \
  && promtool test rules alerts_test.yml
 
 FROM officielle

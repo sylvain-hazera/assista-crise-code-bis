@@ -1,5 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { of } from 'rxjs';
+import { Subject, of } from 'rxjs';
 
 import { CelluleCriseComponent } from './cellule-crise.component';
 import { fournisseursDeTest } from '../../testing/test-providers';
@@ -200,5 +200,54 @@ describe('CelluleCriseComponent', () => {
     expect(rattacher).toHaveBeenCalledWith('eq-1', 'eq-9');
     expect(component.selectionBenevoles.has('b1')).toBeTrue();
     expect(component.equipeBenevoles).toBeNull();
+  });
+
+  // ── 22/12/2026 : sélection et réponses d'une autre crise ──
+  it("au rafraîchissement, une demande prise ailleurs sort de la sélection et n'est pas réaffectée", () => {
+    const dossiers = TestBed.inject(DossierService);
+    spyOn(dossiers, 'parCrise').and.returnValue(of([dossier('a')]));
+    const masse = spyOn(dossiers, 'affecterEquipeBulk').and.returnValue(of({ affectes: 1, dossiers: [], apprentissages: [] }));
+    spyOn(component as any, 'chargerCellule');
+    spyOn(component as any, 'chargerCoordination');
+    spyOn(component, 'chargerRenforts');
+    component.criseId = 'c1';
+    component.dossiersEnAttente = [dossier('a'), dossier('b')];
+    component.selection = new Set(['a', 'b']);
+    component.rafraichir();
+    expect(component.dossiersEnAttente.map(d => d.id)).toEqual(['a']);
+    expect([...component.selection]).toEqual(['a']);
+    // Même cochée par un autre chemin, une demande absente de l'écran ne part pas.
+    component.selection.add('b');
+    component.equipeLot = 'eq-1';
+    component.affecterSelection();
+    expect(masse).toHaveBeenCalledWith(['a'], 'eq-1', true);
+  });
+
+  it("ignore la réponse d'une crise quittée entre-temps", () => {
+    const dossiers = TestBed.inject(DossierService);
+    const reponse = new Subject<any[]>();
+    spyOn(dossiers, 'parCrise').and.returnValue(reponse.asObservable());
+    spyOn(component as any, 'chargerCellule');
+    spyOn(component as any, 'chargerCoordination');
+    spyOn(component, 'chargerRenforts');
+    component.criseId = 'crise-a';
+    component.dossiersEnAttente = [dossier('a')];
+    component.rafraichir();
+    component.criseId = 'crise-b';
+    component.dossiersEnAttente = [dossier('b')];
+    reponse.next([dossier('a'), dossier('a2')]);
+    expect(component.dossiersEnAttente.map(d => d.id)).toEqual(['b']);
+    expect(component.nouveauxEnAttente).toEqual([]);
+  });
+
+  it('le rafraîchissement relit aussi la coordination et les renforts', () => {
+    spyOn(TestBed.inject(DossierService), 'parCrise').and.returnValue(of([]));
+    spyOn(component as any, 'chargerCellule');
+    const coordination = spyOn(component as any, 'chargerCoordination');
+    const renforts = spyOn(component, 'chargerRenforts');
+    component.criseId = 'c1';
+    component.rafraichir();
+    expect(coordination).toHaveBeenCalled();
+    expect(renforts).toHaveBeenCalled();
   });
 });

@@ -291,6 +291,15 @@ describe('SatellitesComponent — mises à jour', () => {
     });
   });
 
+  it('validé par son institution seule : à confirmer par l\'administrateur', () => {
+    const seul: Satellite = { ...SATELLITE, statut_enrolement: 'APPROUVE', valide_par_administrateur: false };
+    expect(composant.aConfirmer(seul)).toBeTrue();
+    expect(composant.aConfirmer({ ...seul, valide_par_administrateur: true })).toBeFalse();
+    spyOn(window, 'confirm').and.returnValue(true);
+    composant.confirmer(seul);
+    http.expectOne(`${api}/satellites/s1/confirmer/`).flush({ ...seul, valide_par_administrateur: true });
+  });
+
   it('éteint volontairement : confirmé, envoyé, puis remis en service sans question', () => {
     spyOn(window, 'confirm').and.returnValue(true);
     composant.eteindre(SATELLITE);

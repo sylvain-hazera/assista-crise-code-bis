@@ -48,7 +48,7 @@
               <summary>Historique</summary>
               <ol class="historique">
                 @for (h of a.historique; track $index) {
-                  <li><time>{{ h.le | date:'dd/MM HH:mm' }}</time> {{ h.niveau }} — {{ h.par }}{{ h.message ? ' : ' + h.message : '' }}</li>
+                  <li><time>{{ h.le | date:'dd/MM HH:mm' }}</time> {{ libelleNiveau(a.nature, h.niveau) }} — {{ h.par }}{{ h.message ? ' : ' + h.message : '' }}</li>
                 }
               </ol>
             </details>

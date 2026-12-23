@@ -25,6 +25,9 @@ export interface DelegationGestion {
   motif_retrait: string;
   /** Convention départementale : suivie depuis « Suivi du département ». */
   departementale?: boolean;
+  /** Qui a engagé la délégation : la collectivité, l'association seule, ou l'administrateur. */
+  engagee_par_cote?: '' | 'ADMINISTRATEUR' | 'COLLECTIVITE' | 'ASSOCIATION';
+  engagee_par_nom?: string;
 }
 
 /** Un connecteur d'envoi proposé : Brevo, SMTP d'une institution, SMTP de la plateforme. */

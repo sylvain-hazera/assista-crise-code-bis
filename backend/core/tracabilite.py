@@ -33,9 +33,21 @@ SUFFIXES_COMPTES_SYSTEME = ('@assista-crise.local', '.assista-crise.local')
 
 
 def est_compte_systeme(utilisateur):
+    """Un compte de service : l'adresse de service ET un drapeau posé par le serveur (pont radio,
+    compte machine) ou le compte de service d'un satellite (23/12/2026). L'adresse seule se
+    choisissait à l'inscription : on sortait ainsi de la main courante."""
     if utilisateur is None or not getattr(utilisateur, 'is_authenticated', False):
         return False
-    return (utilisateur.username or '').lower().endswith(SUFFIXES_COMPTES_SYSTEME)
+    if not (utilisateur.username or '').lower().endswith(SUFFIXES_COMPTES_SYSTEME):
+        return False
+    if getattr(utilisateur, 'compte_service_pont', False) or getattr(utilisateur, 'compte_machine', False):
+        return True
+    memo = utilisateur.__dict__.get('_compte_de_satellite')
+    if memo is None:
+        from .models import Satellite
+        memo = Satellite.objects.filter(compte_service_id=utilisateur.pk).exists()
+        utilisateur.__dict__['_compte_de_satellite'] = memo
+    return memo
 
 
 # ── Coordonnées retirées des listes d'annonces ────────────────────────────────────────────

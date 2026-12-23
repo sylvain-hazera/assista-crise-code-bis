@@ -1,8 +1,10 @@
-import { Injectable, NgZone, computed, signal } from '@angular/core';
+import { Injectable, NgZone, computed, inject, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { environment } from '../../../environments/environment';
+import { AuthService } from '../../auth/services/auth.service';
 import { CoffreChiffre } from '../../services/coffre-chiffre';
+import { nomCoffreHerite, nomCoffreTerrain } from '../../services/coffres-terrain';
 import { HorsLigneService } from '../hors-ligne.service';
 import {
   ETAT_INITIAL, EtatSuivi, MotifArret, Releve, doitDemarrer, doitEnvoyer, engagementCourant, estActif, motifArret,
@@ -25,7 +27,9 @@ const MOTIFS: Record<MotifArret, string> = {
  *
  * Les règles sont celles de l'application Android (`regles-suivi.ts`) : jamais sans accord,
  * seulement pendant un engagement de l'équipe, douze heures au plus, une position toutes les
- * 30 s au plus vite et toutes les 5 min à l'arrêt. Le serveur ne garde que la dernière.
+ * 5 min au plus vite et toutes les 30 min à l'arrêt. Le serveur ne garde que la dernière.
+ * L'accord appartient au compte qui l'a donné : le compte suivant sur le même appareil n'en
+ * hérite pas.
  *
  * **La limite d'iPhone, acceptée le 20/11/2026 :** rien ne part application fermée ou écran
  * éteint. Pendant le suivi, l'écran est donc maintenu allumé (Wake Lock), et l'écran le dit.
@@ -45,26 +49,67 @@ export class SuiviTerrainService {
   /** La dernière position connue, pour les photos et la tournée. */
   readonly dernierePosition = signal<Releve | null>(null);
 
-  private coffre = new CoffreChiffre('assista-crise-terrain-suivi');
+  private auth = inject(AuthService);
   private readonly engagement = signal<string | null>(null);
   private surveillance: number | null = null;
   private verrou: VerrouEcran | null = null;
   private minuterie: number | null = null;
   private demarre = false;
+  /** Le coffre du compte pour lequel le suivi a été démarré (son nom porte le compte et la zone). */
+  private nomDuCoffre: string | null = null;
+  private ecouteurPose = false;
 
   constructor(private http: HttpClient, private horsLigne: HorsLigneService, private zone: NgZone) {}
 
+  private nomCourant(): string {
+    return nomCoffreTerrain('suivi', this.auth.getCurrentUser()?.id, this.auth.getEnvironment() === 'DEMO' ? 'DEMO' : 'PROD');
+  }
+
+  private get coffre(): CoffreChiffre { return new CoffreChiffre(this.nomDuCoffre ?? this.nomCourant()); }
+
   /** À l'ouverture de l'espace terrain : reprend l'état, puis regarde s'il faut suivre. */
   async demarrer(): Promise<void> {
-    if (this.demarre || typeof window === 'undefined') return;
+    if (typeof window === 'undefined') return;
+    const nom = this.nomCourant();
+    if (this.demarre && this.nomDuCoffre === nom) return;
+    if (this.demarre) {
+      // Un autre compte que celui pour lequel le suivi tournait : on coupe, rien ne se transmet.
+      this.couper();
+      this.dernierePosition.set(null);
+      this.message.set(null);
+      this.engagement.set(null);
+      this.engagementEnCours.set(null);
+    }
     this.demarre = true;
+    this.nomDuCoffre = nom;
     this.etat.set((await this.coffre.lire<EtatSuivi>('etat')) ?? ETAT_INITIAL);
-    document.addEventListener('visibilitychange', () => {
-      // Safari relâche l'écran allumé dès que l'application passe derrière : on le reprend.
-      if (document.visibilityState === 'visible') this.zone.run(() => { this.maintenirEcran(); this.verifier(); });
-    });
-    this.minuterie = window.setInterval(() => this.verifier(), 5 * 60_000);
+    await this.oublierLAncienAccord();
+    if (!this.ecouteurPose) {
+      this.ecouteurPose = true;
+      document.addEventListener('visibilitychange', () => {
+        // Safari relâche l'écran allumé dès que l'application passe derrière : on le reprend.
+        if (this.demarre && document.visibilityState === 'visible') this.zone.run(() => { this.maintenirEcran(); this.verifier(); });
+      });
+    }
+    if (this.minuterie === null) this.minuterie = window.setInterval(() => this.verifier(), 5 * 60_000);
     await this.verifier();
+  }
+
+  /**
+   * Avant le 22/12/2026 l'accord était gardé sans dire de qui il venait : on ne peut pas
+   * l'attribuer au compte connecté. Il est effacé, et la personne est invitée à le redonner.
+   */
+  private async oublierLAncienAccord(): Promise<void> {
+    try {
+      const ancien = new CoffreChiffre(nomCoffreHerite('suivi'));
+      const etat = await ancien.lire<EtatSuivi>('etat');
+      if (!etat) return;
+      await ancien.vider();
+      if (etat.consentement && !this.etat().consentement) {
+        this.message.set('Le partage de position doit être accepté de nouveau sur ce téléphone '
+          + '(onglet « Moi ») : l\'accord est désormais gardé pour votre compte seulement.');
+      }
+    } catch { /* stockage indisponible */ }
   }
 
   /** Relit les équipes, puis démarre, poursuit ou arrête le suivi. */
@@ -122,15 +167,19 @@ export class SuiviTerrainService {
     this.couper();
     if (this.minuterie !== null) window.clearInterval(this.minuterie);
     this.minuterie = null;
-    this.demarre = false;
     this.etat.set(ETAT_INITIAL);
     this.dernierePosition.set(null);
     await this.coffre.vider();
+    this.demarre = false;
+    this.nomDuCoffre = null;
   }
 
   private async arreter(motif: MotifArret): Promise<void> {
     const etaitActif = this.actif();
     this.couper();
+    // Une position restée en file ne doit pas partir après l'arrêt du partage (fin d'engagement,
+    // plafond, accord retiré) : elle montrerait la personne là où elle n'est plus.
+    await this.horsLigne.retirerLeGenre('position').catch(() => {});
     if (etaitActif) {
       await this.garder({ ...this.etat(), depuis: null });
       this.message.set(MOTIFS[motif]);
@@ -186,7 +235,8 @@ export class SuiviTerrainService {
     } catch (erreur) {
       if (HorsLigneService.estHorsLigne(erreur)) {
         await this.horsLigne.remplacer({ genre: 'position', latitude: releve.latitude, longitude: releve.longitude,
-                                         faite_le: new Date(releve.instant).toISOString() });
+                                         faite_le: new Date(releve.instant).toISOString(),
+                                         precision_m: releve.precision_m });
       }
     }
   }

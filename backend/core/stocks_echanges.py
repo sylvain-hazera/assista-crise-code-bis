@@ -70,7 +70,7 @@ def total_de(commande):
 def recevoir(commande, receptions, depot, auteur=None) -> list:
     """Réception, totale ou partielle : `receptions` = [{ligne, quantite[, lot, date_peremption]}].
     Chaque quantité reçue entre en stock au prix de la ligne."""
-    if commande.statut not in (StatutCommandeStock.COMMANDEE, StatutCommandeStock.RECUE_EN_PARTIE):
+    if stocks.statut_sous_verrou(commande) not in (StatutCommandeStock.COMMANDEE, StatutCommandeStock.RECUE_EN_PARTIE):
         raise ErreurStock("Seule une commande passée (et pas encore entièrement reçue) se réceptionne.")
     if depot is None:
         raise ErreurStock("Indiquez le dépôt où ranger ce qui est reçu.")
@@ -194,7 +194,7 @@ def ouvrir(pret, auteur=None):
 def rendre(pret, *, etat_retour, constat_retour="", quantite_rendue=None, date_retour=None, auteur=None, km_retour=None):
     """Clôt un prêt par sa fiche de retour. Rendu en moins bon état qu'au départ, ou en moindre
     quantité : le prêt est « rendu avec réserve », et la fiche dit pourquoi."""
-    if pret.statut != StatutPret.EN_COURS:
+    if stocks.statut_sous_verrou(pret) != StatutPret.EN_COURS:
         raise ErreurStock("Ce prêt est déjà rendu.")
     if etat_retour not in EtatMaterielPrete.values:
         raise ErreurStock("Indiquez l'état du matériel au retour.")

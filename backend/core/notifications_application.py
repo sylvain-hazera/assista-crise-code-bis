@@ -163,6 +163,46 @@ def prevenir_administrateurs(titre, corps="", *, urgent=False, lien="", environm
 TITRE_POUSSE_MAX = 120
 
 
+def _confier(tache, identifiant):
+    """Confie la poussée à la file. File injoignable (Redis redémarre) : la notification est
+    enregistrée, le geste de celui qui l'a déclenchée ne doit pas tomber pour autant."""
+    try:
+        tache.delay(identifiant)
+    except Exception:
+        logger.exception("Notification %s : poussée non programmée, file de tâches injoignable.", identifiant)
+
+
+def _pousser_aux_appareils(utilisateur_id, message, envoyer, seulement=None, **options):
+    """Pousse `message` à chaque application web abonnée. Rend (acceptés, à réessayer) : un
+    appareil est à réessayer quand le service de poussée n'a pas répondu ou répond 429 / 5xx --
+    sur iPhone, c'est le seul moyen de réveiller l'application (22/12/2026)."""
+    from . import web_push
+    from .models import AppareilMobile, PlateformeMobile
+
+    acceptes, a_reessayer = 0, []
+    appareils = AppareilMobile.objects.filter(utilisateur_id=utilisateur_id, plateforme=PlateformeMobile.WEB,
+                                              notifications_autorisees=True)
+    if seulement is not None:
+        appareils = appareils.filter(pk__in=seulement)
+    # Le filtre sur l'abonnement se fait ici, en Python : la colonne est chiffrée.
+    for appareil in appareils:
+        if not appareil.abonnement_push:
+            continue
+        try:
+            statut = envoyer(json.loads(appareil.abonnement_push), message, **options)
+            if statut < 400:
+                acceptes += 1
+            elif statut == 429 or statut >= 500:
+                a_reessayer.append(str(appareil.pk))
+        except web_push.AbonnementExpire:
+            appareil.abonnement_push = ""
+            appareil.save(update_fields=["abonnement_push"])
+        except Exception:
+            logger.exception("Notification poussée non envoyée (appareil %s).", appareil.id)
+            a_reessayer.append(str(appareil.pk))
+    return acceptes, a_reessayer
+
+
 def programmer_la_poussee(notification):
     """Après l'enregistrement : pousse vers les applications web de la personne, s'il y en a."""
     from .models import AppareilMobile, PlateformeMobile
@@ -173,37 +213,24 @@ def programmer_la_poussee(notification):
     from .tasks import pousser_notification_task
 
     identifiant = str(notification.id)
-    transaction.on_commit(lambda: pousser_notification_task.delay(identifiant))
+    transaction.on_commit(lambda: _confier(pousser_notification_task, identifiant))
 
 
-def pousser(notification_id, envoyer=None):
+def pousser(notification_id, envoyer=None, seulement=None, detail=False):
     """Envoie une notification à chaque application web abonnée de son destinataire. Rend le
-    nombre d'envois acceptés. Un abonnement que le service dit expiré est oublié."""
+    nombre d'envois acceptés (avec `detail`, le couple (acceptés, appareils à réessayer)). Un
+    abonnement que le service dit expiré est oublié."""
     from . import web_push
-    from .models import AppareilMobile, NotificationApplication, PlateformeMobile
+    from .models import NotificationApplication
 
     notification = NotificationApplication.objects.filter(id=notification_id).first()
     if notification is None:
-        return 0
-    envoyer = envoyer or web_push.envoyer
+        return (0, []) if detail else 0
     message = {"titre": (notification.titre or "Nouvelle notification")[:TITRE_POUSSE_MAX],
                "lien": "/terrain/alertes", "id": str(notification.id), "urgent": notification.urgent}
-    acceptes = 0
-    # Le filtre sur l'abonnement se fait ici, en Python : la colonne est chiffrée.
-    for appareil in AppareilMobile.objects.filter(utilisateur_id=notification.utilisateur_id,
-                                                  plateforme=PlateformeMobile.WEB,
-                                                  notifications_autorisees=True):
-        if not appareil.abonnement_push:
-            continue
-        try:
-            statut = envoyer(json.loads(appareil.abonnement_push), message, urgent=notification.urgent)
-            acceptes += 1 if statut < 400 else 0
-        except web_push.AbonnementExpire:
-            appareil.abonnement_push = ""
-            appareil.save(update_fields=["abonnement_push"])
-        except Exception:
-            logger.exception("Notification poussée non envoyée (appareil %s).", appareil.id)
-    return acceptes
+    acceptes, a_reessayer = _pousser_aux_appareils(notification.utilisateur_id, message, envoyer or web_push.envoyer,
+                                                   seulement, urgent=notification.urgent)
+    return (acceptes, a_reessayer) if detail else acceptes
 
 
 def accuser(utilisateur, identifiants, etape):
@@ -316,34 +343,22 @@ def notification_site_creee(sender, instance, created, **kwargs):
     from .tasks import pousser_notification_site_task
 
     identifiant = str(instance.id)
-    transaction.on_commit(lambda: pousser_notification_site_task.delay(identifiant))
+    transaction.on_commit(lambda: _confier(pousser_notification_site_task, identifiant))
 
 
-def pousser_notification_site(notification_id, envoyer=None):
+def pousser_notification_site(notification_id, envoyer=None, seulement=None, detail=False):
     """Comme `pousser`, pour une notification de l'administration : son titre et sa page. En
     zone de démonstration, le titre le dit (« Formation — »), pour ne jamais être pris pour du réel."""
     from . import web_push
-    from .models import AppareilMobile, Notification, PlateformeMobile
+    from .models import Notification
 
     notification = Notification.objects.filter(id=notification_id).first()
     if notification is None:
-        return 0
-    envoyer = envoyer or web_push.envoyer
+        return (0, []) if detail else 0
     titre = notification.titre or "Nouvelle notification"
     if notification.environment == "DEMO":
         titre = f"Formation — {titre}"
     message = {"titre": titre[:TITRE_POUSSE_MAX], "lien": lien_relatif(notification.lien), "id": str(notification.id)}
-    acceptes = 0
-    for appareil in AppareilMobile.objects.filter(utilisateur_id=notification.utilisateur_id,
-                                                  plateforme=PlateformeMobile.WEB, notifications_autorisees=True):
-        if not appareil.abonnement_push:
-            continue
-        try:
-            acceptes += 1 if envoyer(json.loads(appareil.abonnement_push), message) < 400 else 0
-        except web_push.AbonnementExpire:
-            appareil.abonnement_push = ""
-            appareil.save(update_fields=["abonnement_push"])
-        except Exception:
-            logger.exception("Notification poussée non envoyée (appareil %s).", appareil.id)
-    return acceptes
-
+    acceptes, a_reessayer = _pousser_aux_appareils(notification.utilisateur_id, message, envoyer or web_push.envoyer,
+                                                   seulement)
+    return (acceptes, a_reessayer) if detail else acceptes

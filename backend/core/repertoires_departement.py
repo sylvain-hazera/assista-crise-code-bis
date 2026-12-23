@@ -122,12 +122,15 @@ class Territoire:
         dep = cg.departement_code
         self.epci_par_commune = dict(Commune.objects.filter(departement_code=dep).values_list("code", "epci_code"))
         self.mairies = {}
+        # Les collectivités de la zone du conseil départemental, et d'elle seule (23/12/2026) :
+        # un amorçage de démonstration rattachait ses fiches à des mairies réelles, et l'inverse.
         for m in (Institution.objects.filter(type__code__iexact="mairie", commune_code__in=list(self.epci_par_commune),
-                                             actif=True).order_by("date_creation")):
+                                             actif=True, environment=cg.environment).order_by("date_creation")):
             self.mairies.setdefault(m.commune_code, m)
         codes_epci = {e for e in self.epci_par_commune.values() if e}
         self.epcis = {}
-        for e in Institution.objects.filter(type__code__iexact="epci", epci_code__in=codes_epci, actif=True).order_by("date_creation"):
+        for e in Institution.objects.filter(type__code__iexact="epci", epci_code__in=codes_epci, actif=True,
+                                            environment=cg.environment).order_by("date_creation"):
             self.epcis.setdefault(e.epci_code, e)
         self._arrondissements = None
 

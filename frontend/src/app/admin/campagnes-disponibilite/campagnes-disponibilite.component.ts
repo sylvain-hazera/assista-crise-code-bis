@@ -18,6 +18,8 @@ import { Crisis } from '../../shared/models/crisis.model';
 import { Qualification } from '../../shared/models/association.model';
 import { Team } from '../../shared/models/team.model';
 import { CRENEAUX } from '../../shared/models/fiche-benevole.model';
+import { jourLocal } from '../../shared/utils/jour-local';
+import { reponsePerdue } from '../../shared/utils/reponse-perdue';
 
 type Onglet = 'liste' | 'composer' | 'suivi';
 
@@ -111,7 +113,7 @@ export class CampagnesDisponibiliteComponent implements OnInit {
     const dans = (jours: number) => {
       const d = new Date();
       d.setDate(d.getDate() + jours);
-      return d.toISOString().slice(0, 10);
+      return jourLocal(d);       // le jour de l'appareil, pas celui de Greenwich
     };
     return {
       intitule: '', motif: 'CRISE_A_VENIR', texte: '', crise: null,
@@ -214,8 +216,10 @@ export class CampagnesDisponibiliteComponent implements OnInit {
       error: () => this.erreur = 'Impossible de charger les campagnes.',
     });
     this.teamService.getAll().subscribe({
-      next: (equipes) => this.equipes = equipes.filter(
-        e => e.institution === id && e.actif !== false),
+      next: (equipes) => {
+        if (this.institutionChoisie !== id) { return; }
+        this.equipes = equipes.filter(e => e.institution === id && e.actif !== false);
+      },
       error: () => undefined,
     });
     // Les crises servent au ciblage par rayon : sans crise localisée, ce critère est refusé
@@ -340,6 +344,11 @@ export class CampagnesDisponibiliteComponent implements OnInit {
     if (!this.peutEnregistrer || !this.institutionChoisie) { return; }
     this.enCours = true;
     this.erreur = '';
+    // Le décompte affiché vaut pour les critères d'avant : à l'envoi le serveur recalcule la
+    // cible sur ceux qu'on enregistre ici. Le bouton « Envoyer à N personne(s) » disparaît
+    // donc jusqu'au prochain comptage.
+    this.apercu = null;
+    this.canaux = [];
     const corps = { ...this.saisie, institution: this.institutionChoisie };
     const appel = this.campagne
       ? this.service.modifier(this.campagne.id, corps)
@@ -496,32 +505,70 @@ export class CampagnesDisponibiliteComponent implements OnInit {
       },
       error: (err) => {
         this.enCours = false;
+        if (reponsePerdue(err)) { this.apresReponsePerdue(); return; }
         this.erreur = this.premierMessage(err) || "L'envoi a échoué.";
       },
     });
   }
 
-  // ══ Suivi ═════════════════════════════════════════════════════════════════
-
-  chargerSuivi(): void {
+  /** L'envoi est fait pendant la requête : sans réponse, il a pu partir quand même. On ne dit
+   * pas « échec », on retire le bouton d'envoi et on relit l'état de la campagne ; si elle est
+   * partie, son suivi s'ouvre. */
+  private apresReponsePerdue(): void {
     const campagne = this.campagne;
-    if (!campagne) { return; }
-    this.service.cibles(campagne.id).subscribe({
-      next: (cibles) => this.cibles = cibles,
-      error: () => undefined,
-    });
-    this.service.couverture(campagne.id).subscribe({
-      next: (c) => this.couverture = c,
-      error: () => undefined,
-    });
-    this.service.rotations(campagne.id).subscribe({
-      next: (res) => { this.rotations = res.rotations; this.bilanRotations = res.bilan; },
+    this.apercu = null;
+    this.canaux = [];
+    this.erreur = "La réponse du serveur n'est pas arrivée : l'envoi a pu partir quand même. "
+      + 'Vérifiez le suivi de la campagne avant de renvoyer.';
+    if (!campagne || !this.institutionChoisie) { return; }
+    this.service.getAll(this.institutionChoisie).subscribe({
+      next: (liste) => {
+        const relue = liste.find(c => c.id === campagne.id);
+        if (!relue || this.campagne?.id !== campagne.id) { return; }
+        this.campagnes = this.campagnes.map(c => (c.id === relue.id ? relue : c));
+        if (relue.statut !== 'BROUILLON') { this.reprendre(relue); }
+      },
       error: () => undefined,
     });
   }
 
+  // ══ Suivi ═════════════════════════════════════════════════════════════════
+
+  /** La campagne dont le suivi est affiché : celui de la précédente ne reste pas sous le titre
+   * de la nouvelle. */
+  private suiviDe: string | null = null;
+
+  chargerSuivi(): void {
+    const campagne = this.campagne;
+    if (!campagne) { return; }
+    if (this.suiviDe !== campagne.id) {
+      this.suiviDe = campagne.id;
+      this.cibles = [];
+      this.couverture = null;
+      this.rotations = [];
+      this.bilanRotations = null;
+    }
+    const courante = () => this.campagne?.id === campagne.id;
+    const illisible = () => { if (courante()) { this.erreur = 'Le suivi de cette campagne n\'a pas pu être lu en entier.'; } };
+    this.service.cibles(campagne.id).subscribe({
+      next: (cibles) => { if (courante()) { this.cibles = cibles; } },
+      error: illisible,
+    });
+    this.service.couverture(campagne.id).subscribe({
+      next: (c) => { if (courante()) { this.couverture = c; } },
+      error: illisible,
+    });
+    this.service.rotations(campagne.id).subscribe({
+      next: (res) => { if (courante()) { this.rotations = res.rotations; this.bilanRotations = res.bilan; } },
+      error: illisible,
+    });
+  }
+
   relancer(): void {
-    if (!this.campagne) { return; }
+    if (!this.campagne || this.enCours) { return; }
+    const silencieux = this.campagne.suivi?.sans_reponse;
+    if (!confirm(`Relancer ${silencieux ? 'les ' + silencieux + ' personne(s)' : 'les personnes'} sans réponse ? `
+      + 'Chacune reçoit un nouveau message par les canaux de la campagne.')) { return; }
     this.enCours = true;
     this.service.relancer(this.campagne.id).subscribe({
       next: (res) => {
@@ -531,6 +578,12 @@ export class CampagnesDisponibiliteComponent implements OnInit {
       },
       error: (err) => {
         this.enCours = false;
+        if (reponsePerdue(err)) {
+          this.erreur = "La réponse du serveur n'est pas arrivée : la relance a pu partir quand même. "
+            + 'Vérifiez le suivi avant de relancer de nouveau.';
+          this.chargerSuivi();
+          return;
+        }
         this.erreur = this.premierMessage(err) || 'La relance a échoué.';
       },
     });
@@ -569,14 +622,17 @@ export class CampagnesDisponibiliteComponent implements OnInit {
   }
 
   cloturer(): void {
-    if (!this.campagne) { return; }
+    if (!this.campagne || this.enCours) { return; }
+    if (!confirm(`Clôturer la campagne « ${this.campagne.intitule} » ? Les réponses ne seront plus attendues ni relancées.`)) { return; }
+    this.enCours = true;
     this.service.cloturer(this.campagne.id).subscribe({
       next: (maj) => {
+        this.enCours = false;
         this.campagne = maj;
         this.campagnes = this.campagnes.map(c => (c.id === maj.id ? maj : c));
         this.message = 'Campagne clôturée.';
       },
-      error: () => this.erreur = 'Clôture impossible.',
+      error: () => { this.enCours = false; this.erreur = 'Clôture impossible.'; },
     });
   }
 

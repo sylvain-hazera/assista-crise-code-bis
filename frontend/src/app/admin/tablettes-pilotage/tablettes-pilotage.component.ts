@@ -95,6 +95,8 @@ export class TablettesPilotageComponent implements OnInit {
   }
 
   retirer(t: TabletteCollectivite): void {
+    const qui = t.moi ? 'votre tablette' : `la tablette de ${t.titulaire}`;
+    if (!confirm(`Retirer ${qui} de la liste ?\n\nUn appareil encore utilisé reviendra de lui-même à sa prochaine connexion.`)) return;
     this.agir(t, this.http.delete(`${this.api}/${t.id}/`));
   }
 

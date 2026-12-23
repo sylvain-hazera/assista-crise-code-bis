@@ -59,6 +59,15 @@ def decimal(valeur, champ="quantite") -> Decimal:
     return nombre
 
 
+def statut_sous_verrou(objet) -> str:
+    """Relit le statut d'un prêt, d'une commande, d'une réservation ou d'une demande sous verrou,
+    dans la transaction en cours : de deux validations simultanées (double appui, deux
+    bénévoles), la seconde attend la première et voit que c'est fait. Le verrou de l'article ne
+    protège que les quantités."""
+    objet.statut = type(objet).objects.select_for_update().values_list("statut", flat=True).get(pk=objet.pk)
+    return objet.statut
+
+
 def quantite_reservee(article, depot=None, sauf=None) -> Decimal:
     """Ce qui est mis de côté (réservations actives), que personne d'autre ne doit sortir."""
     from .models import ReservationStock, StatutReservationStock
@@ -189,6 +198,8 @@ def inventorier(depot, comptes: list[dict], articles: dict, auteur=None, motif="
     une ligne par quantité COMPTÉE. Tout passe ou rien. Rend le nombre de lignes comptées et
     celles qui ont donné lieu à une correction."""
     corrections = []
+    if comptes is not None and not (isinstance(comptes, list) and all(isinstance(c, dict) for c in comptes)):
+        raise ErreurStock("Inventaire illisible : une liste de lignes {article, quantite} est attendue.")
     for compte in comptes or []:
         if compte.get("quantite") in (None, ""):
             continue                         # ligne laissée vide : pas comptée, pas corrigée
@@ -412,13 +423,14 @@ def exporter(lignes: list[dict], depots: dict) -> str:
     """L'état du stock en CSV (point-virgule, pour un tableur français), une ligne par article et dépôt."""
     tampon = io.StringIO()
     sortie = csv.writer(tampon, delimiter=";")
+    from .cellules_csv import ligne_sans_formule   # 23/12/2026 : pas de formule déguisée
     sortie.writerow(["Référence", "Libellé", "Entrepôt", "Stock", "Unité", "Seuil d'alerte", "Prix unitaire", "Catégorie", "Code-barres"])
     for ligne in lignes:
         article = ligne["article"]
         for depot_id, quantite in (ligne["par_depot"] or {"": ZERO}).items():
-            sortie.writerow([
+            sortie.writerow(ligne_sans_formule([
                 article.reference, article.designation, depots.get(depot_id, ""), _nombre(quantite), article.unite,
                 _nombre(article.seuil_alerte) if article.seuil_alerte is not None else "",
                 _nombre(article.prix_unitaire) if article.prix_unitaire is not None else "",
-                article.get_categorie_display() if article.categorie else "", article.code_barres])
+                article.get_categorie_display() if article.categorie else "", article.code_barres]))
     return "﻿" + tampon.getvalue()

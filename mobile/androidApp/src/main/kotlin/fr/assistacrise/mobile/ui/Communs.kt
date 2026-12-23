@@ -268,3 +268,19 @@ fun BarreRetourPilotage(retour: () -> Unit) {
         }
     }
 }
+
+/**
+ * Le fichier que l'appareil photo doit remplir, gardé quand l'écran est recréé pendant la prise
+ * (téléphone tourné, activité reconstruite) : sans cela la photo revenait sans fichier où la lire.
+ */
+val GardeLaPrise: androidx.compose.runtime.saveable.Saver<java.io.File?, String> = androidx.compose.runtime.saveable.Saver(
+    save = { it?.path ?: "" },
+    restore = { it.takeIf { chemin -> chemin.isNotEmpty() }?.let { chemin -> java.io.File(chemin) } },
+)
+
+/** Les prises déjà faites d'un écran à plusieurs photos : elles survivent aussi à la recréation. */
+val GardeLesPrises: androidx.compose.runtime.saveable.Saver<androidx.compose.runtime.snapshots.SnapshotStateList<java.io.File>, Any> =
+    androidx.compose.runtime.saveable.listSaver(
+        save = { liste -> liste.map { it.path } },
+        restore = { chemins -> androidx.compose.runtime.mutableStateListOf<java.io.File>().apply { addAll(chemins.map { java.io.File(it) }.filter { it.exists() }) } },
+    )

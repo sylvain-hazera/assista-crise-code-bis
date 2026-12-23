@@ -189,7 +189,12 @@
               } @else { {{ satellite.institution_nom }} }
             </td>
             <td>{{ satellite.profil_libelle }}</td>
-            <td>{{ satellite.statut_enrolement_libelle }}</td>
+            <td>
+              {{ satellite.statut_enrolement_libelle }}
+              @if (aConfirmer(satellite)) {
+                <div class="page-hint">À confirmer par l'administrateur : pas encore de connexion hors ligne.</div>
+              }
+            </td>
             <td><span class="statut" [ngClass]="etatClass(satellite)">{{ etatLabel(satellite) }}</span></td>
             <td>{{ satellite.dernier_contact ? (satellite.dernier_contact | date:'dd/MM/yyyy HH:mm') : '—' }}</td>
             <td>
@@ -244,6 +249,12 @@
               @if (!isDemo && satellite.statut_enrolement === 'EN_ATTENTE') {
                 <button type="button" class="btn-secondary-sm" [disabled]="actionEnCours === satellite.id" (click)="valider(satellite)">
                   Valider
+                </button>
+              }
+              @if (!isDemo && estAdministrateur && aConfirmer(satellite)) {
+                <button type="button" class="btn-secondary-sm" [disabled]="actionEnCours === satellite.id" (click)="confirmer(satellite)"
+                        title="Validé par son institution seule : votre confirmation ouvre la connexion hors ligne">
+                  Confirmer
                 </button>
               }
               @if (!isDemo && satellite.statut_enrolement === 'APPROUVE') {

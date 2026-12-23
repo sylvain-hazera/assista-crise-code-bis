@@ -30,7 +30,6 @@ import datetime
 from collections import deque
 
 from django.db.models import Q
-from django.utils import timezone
 
 #: Les heures conventionnelles des créneaux de la grille (début, fin), fin le lendemain pour
 #: la nuit. Les mêmes repères que l'écran de recrutement (8 h, 12 h, 18 h, 22 h), élargis pour
@@ -54,8 +53,12 @@ class ErreurPrevision(Exception):
 def ouvertures(modele, *, debut=None, fin=None, manifestation=None, heure_ouverture=None,
                heure_fermeture=None, h24=None):
     """[(début, fin)] en heure locale ; `tronquee` si la période dépassait le plafond."""
+    # Les créneaux (matin, nuit…) se lisent à l'heure de la structure qui tient le dispositif.
+    from .heure_locale import fuseau_pour
+
+    tz = fuseau_pour(institution=getattr(modele, "institution", None))
     if manifestation is not None:
-        return [(timezone.localtime(manifestation.debut), timezone.localtime(manifestation.fin))], False
+        return [(manifestation.debut.astimezone(tz), manifestation.fin.astimezone(tz))], False
     if debut is None or fin is None or fin < debut:
         raise ErreurPrevision("Indiquez une période : du … au …")
     h24 = modele.h24 if h24 is None else h24
@@ -63,7 +66,6 @@ def ouvertures(modele, *, debut=None, fin=None, manifestation=None, heure_ouvert
     fermeture = heure_fermeture or modele.heure_fermeture
     if not h24 and (ouverture is None or fermeture is None):
         raise ErreurPrevision("Le dispositif n'est pas H24 : indiquez ses heures d'ouverture.")
-    tz = timezone.get_current_timezone()
     jours = (fin - debut).days + 1
     resultat = []
     for i in range(min(jours, PLAFOND_OUVERTURES)):

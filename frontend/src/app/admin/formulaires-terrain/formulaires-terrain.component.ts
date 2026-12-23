@@ -3,6 +3,7 @@ import { Component, OnDestroy, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 
 import { FormulaireTerrainService, reduirePhoto } from '../../services/formulaire-terrain.service';
+import { identifiantUnique } from '../../shared/utils/identifiant';
 import {
   FormulaireTerrain, QuestionTerrain, ReponseTerrain, TypeQuestion, ValeurReponse,
 } from '../../shared/models/formulaire-terrain.model';
@@ -83,6 +84,13 @@ export class FormulairesTerrainComponent implements OnInit, OnDestroy {
     if (parties) {
       this.message = `${parties} réponse${parties > 1 ? 's' : ''} en attente ${parties > 1 ? 'ont' : 'a'} été envoyée${parties > 1 ? 's' : ''}.`;
       this.charger();
+    }
+    // Ce que le serveur a refusé pour de bon n'attend plus : l'agent doit le savoir, il ne le
+    // retrouvera pas dans les réponses.
+    const refusees = this.service.dernierPassage.refusees;
+    if (refusees) {
+      this.erreur = `${refusees} envoi${refusees > 1 ? 's' : ''} en attente ${refusees > 1 ? 'ont été refusés' : 'a été refusé'} `
+        + 'par le serveur (questionnaire fermé ou réponse incomplète) et ne partira plus.';
     }
   }
 
@@ -249,7 +257,7 @@ export class FormulairesTerrainComponent implements OnInit, OnDestroy {
     this.envoi = true;
     this.erreur = '';
     try {
-      const identifiant = crypto.randomUUID();
+      const identifiant = identifiantUnique();
       const issue = await this.service.repondre({
         formulaire: this.courant.id,
         identifiant_client: identifiant,
@@ -264,14 +272,14 @@ export class FormulairesTerrainComponent implements OnInit, OnDestroy {
         for (const image of images) {
           const sort = await this.service.joindrePhoto(
             { formulaire: this.courant.id, identifiant_client: identifiant,
-              identifiant_photo: crypto.randomUUID(), cle, image },
+              identifiant_photo: identifiantUnique(), cle, image },
             issue === 'en_attente');
           if (sort === 'refusee') refusees++;
         }
       }
       this.message = issue === 'envoyee'
         ? 'Réponse enregistrée. Vous pouvez saisir la suivante.'
-        : "Pas de réseau : la réponse est gardée sur cet appareil et partira dès qu'il reviendra.";
+        : "La réponse n'a pas pu partir (pas de réseau ?) : elle est gardée sur cet appareil et repartira dès que possible.";
       if (refusees) this.message += ` ${refusees} photo${refusees > 1 ? 's' : ''} n'${refusees > 1 ? 'ont' : 'a'} pas été acceptée${refusees > 1 ? 's' : ''}.`;
       this.saisie = {};
       this.photos = {};

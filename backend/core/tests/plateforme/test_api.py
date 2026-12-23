@@ -358,7 +358,7 @@ class TestDeletionViews:
         
         # Supprimer via token
         url_delete = reverse('delete_request', kwargs={'token': token})
-        response = api_client.get(url_delete)
+        response = api_client.post(url_delete)
         
         assert response.status_code == 200
         assert not Request.objects.filter(id=request_id).exists()

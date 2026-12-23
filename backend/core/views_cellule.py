@@ -10,6 +10,7 @@ cellule, et ne l'ouvre que sur une crise où elle est impliquée et validée. To
 saisi est chiffré ; chaque geste est inscrit à la main courante de la plateforme.
 """
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -218,6 +219,10 @@ class ActionCelluleViewSet(viewsets.GenericViewSet):
         ancien = action_.statut
         s = ActionCelluleSerializer(action_, data=request.data, partial=True)
         s.is_valid(raise_exception=True)
+        # Comme à la création : une action ne se rattache qu'à une décision de sa propre cellule.
+        decision = s.validated_data.get("decision")
+        if decision and (decision.crise_id != action_.crise_id or decision.institution_id != institution.id):
+            raise ValidationError({"error": "Cette décision n'est pas de votre cellule."})
         _valider_responsable(institution, s.validated_data)
         action_ = s.save()
         if action_.statut == ActionCellule.Statut.FAIT and ancien != ActionCellule.Statut.FAIT:
@@ -534,13 +539,26 @@ class PointSituationViewSet(viewsets.GenericViewSet):
         champs = {c: (request.data.get(c) or "").strip()[:8000] for c in CHAMPS_POINT}
         if not any(champs.values()):
             raise ValidationError({"error": "Le compte rendu est vide : renseignez au moins la situation."})
-        numero = (PointSituation.objects.filter(crise=crise, institution=institution).aggregate(m=Max("numero"))["m"] or 0) + 1
-        point = PointSituation.objects.create(crise=crise, institution=institution, redige_par=request.user, environment=env,
-                                              numero=numero, instantane=_chiffres_du_point(crise, institution, env), **champs)
-        # Les décisions prises pendant la réunion y sont rattachées (relevé de décision).
-        ids = [i for i in (request.data.get("decisions") or []) if i]
-        if ids:
-            DecisionCellule.objects.filter(pk__in=ids, crise=crise, institution=institution, point__isnull=True).update(point=point)
+        # Tout est contrôlé avant d'écrire : un identifiant de décision illisible ne doit pas
+        # laisser un point enregistré mais jamais annoncé.
+        import uuid
+
+        recues = request.data.get("decisions") or []
+        try:
+            ids = [uuid.UUID(str(i)) for i in (recues if isinstance(recues, list) else [recues]) if i]
+        except (TypeError, ValueError, AttributeError):
+            raise ValidationError({"decisions": "Décision inconnue."})
+        instantane = _chiffres_du_point(crise, institution, env)
+        with transaction.atomic():
+            # La crise est verrouillée le temps de numéroter : deux points saisis en même temps
+            # ne prennent pas le même numéro.
+            Crisis.objects.select_for_update().filter(pk=crise.pk).first()
+            numero = (PointSituation.objects.filter(crise=crise, institution=institution).aggregate(m=Max("numero"))["m"] or 0) + 1
+            point = PointSituation.objects.create(crise=crise, institution=institution, redige_par=request.user, environment=env,
+                                                  numero=numero, instantane=instantane, **champs)
+            # Les décisions prises pendant la réunion y sont rattachées (relevé de décision).
+            if ids:
+                DecisionCellule.objects.filter(pk__in=ids, crise=crise, institution=institution, point__isnull=True).update(point=point)
         audit_log(request=request, action_code="CREATION", objet_type="PointSituation", objet_id=point.id, crise=crise,
                   commentaire=f"Compte rendu d'actions communales n° {numero} diffusé ({institution.nom})")
         # Les partenaires abonnés reçoivent le point (05/12/2026, core/diffusion_pcs.py).

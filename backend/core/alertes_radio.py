@@ -32,6 +32,10 @@ from django.utils import timezone
 logger = logging.getLogger(__name__)
 
 DELAI_CONFIRMATION_S = 60
+#: Sans autre passerelle, le message reste en file et la diffusion est revue à ce rythme, pendant
+#: au plus ATTENTE_MAX (23/12/2026) : une alerte doit plutôt partir tard que pas du tout.
+REVERIFICATION_S = 300
+ATTENTE_MAX = __import__("datetime").timedelta(hours=12)
 LONGUEUR_CANAL = 150
 
 #: Clé d'un canal Meshtastic inconnu des déclarations : la clé publique par défaut (AQ==).
@@ -399,12 +403,12 @@ def _emettre(diffusion, compagnon):
     return message
 
 
-def _programmer(diffusion):
+def _programmer(diffusion, delai=DELAI_CONFIRMATION_S):
     from .tasks import verifier_diffusion_alerte_radio_task
 
     try:
         transaction.on_commit(lambda: verifier_diffusion_alerte_radio_task.apply_async(
-            args=[str(diffusion.pk)], countdown=DELAI_CONFIRMATION_S))
+            args=[str(diffusion.pk)], countdown=delai))
     except Exception:
         logger.exception("Alerte radio : vérification non programmée (diffusion %s).", diffusion.pk)
 
@@ -539,10 +543,8 @@ def verifier(diffusion_id):
     if diffusion.entendue_le is None and _entendue(diffusion):
         diffusion.entendue_le = timezone.now()
         champs.append("entendue_le")
-    # Le message précédent, s'il n'est pas parti en une minute, ne part plus.
     modele = MessageCanalMeshCore if diffusion.protocole == "MESHCORE" else MessageCanalMeshtastic
-    modele.objects.filter(pk__in=diffusion.messages, statut=StatutMessageMesh.EN_ATTENTE).update(
-        statut=StatutMessageMesh.ECHEC, erreur="Pas parti en une minute : la passerelle suivante prend le relais.")
+    en_attente = modele.objects.filter(pk__in=diffusion.messages, statut=StatutMessageMesh.EN_ATTENTE)
     deja = {p["id"] for p in diffusion.passerelles}
     institution = diffusion.institution or (diffusion.alerte.institution if diffusion.alerte_id else None)
     for suivante in passerelles(diffusion.region_code, diffusion.protocole, diffusion.environment, institution,
@@ -556,9 +558,25 @@ def verifier(diffusion_id):
             continue
         if champs:
             diffusion.save(update_fields=sorted(set(champs)))
+        # Le message précédent, s'il n'est pas parti en une minute, ne part plus : une autre
+        # passerelle prend le relais.
+        en_attente.update(statut=StatutMessageMesh.ECHEC,
+                          erreur="Pas parti en une minute : la passerelle suivante prend le relais.")
         _emettre(diffusion, suivante)
         _programmer(diffusion)
         return "REEMISE"
+    if en_attente.exists():
+        # Plus d'autre passerelle (23/12/2026) : l'alerte était abandonnée au bout d'une minute,
+        # même si la seule passerelle revenait 70 secondes après. Elle reste en file, sauf si
+        # elle a déjà été entendue.
+        if diffusion.entendue_le is None and timezone.now() - diffusion.date_creation < ATTENTE_MAX:
+            if champs:
+                diffusion.save(update_fields=sorted(set(champs)))
+            _programmer(diffusion, REVERIFICATION_S)
+            return "EN_ATTENTE"
+        en_attente.update(statut=StatutMessageMesh.ECHEC,
+                          erreur="Déjà entendu sur le réseau." if diffusion.entendue_le
+                          else "Aucune passerelle n'a relevé ce message en 12 heures.")
     diffusion.statut = DiffusionAlerteRadio.ENTENDUE if diffusion.entendue_le else DiffusionAlerteRadio.NON_CONFIRMEE
     diffusion.save(update_fields=sorted({"statut", *champs}))
     return diffusion.statut

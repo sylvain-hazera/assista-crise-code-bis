@@ -1,4 +1,4 @@
-import { Component, OnInit, inject } from '@angular/core';
+import { Component, NgZone, OnInit, inject } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { BrandingService } from '../services/branding.service';
@@ -8,6 +8,8 @@ import { NotificationsPousseesService } from './notifications-poussees.service';
 import { HorsLigneService } from './hors-ligne.service';
 import { SuiviTerrainService } from './position/suivi-terrain.service';
 import { SonnetteService } from '../services/sonnette.service';
+import { prechargerLesPages } from './prechargement';
+import { TERRAIN_ROUTES } from './terrain.routes';
 
 /**
  * L'espace terrain, pensé pour le téléphone (DOSSIER-PWA-INTERVENANTS.md, lot 2) : un en-tête
@@ -24,7 +26,7 @@ import { SonnetteService } from '../services/sonnette.service';
         <span class="marque">{{ nom() }}</span>
         @if (!horsLigne.enLigne() || horsLigne.enAttente()) {
           <span class="etat-reseau" [class.hors]="!horsLigne.enLigne()" role="status">
-            {{ horsLigne.enLigne() ? 'Envoi en cours' : 'Hors ligne' }}@if (horsLigne.enAttente()) { · {{ horsLigne.enAttente() }} en attente }
+            {{ etatDeLaFile() }}@if (horsLigne.enAttente()) { · {{ horsLigne.enAttente() }} en attente }
           </span>
         }
         <span class="espace">Terrain</span>
@@ -48,6 +50,25 @@ import { SonnetteService } from '../services/sonnette.service';
         <div class="bandeau-info" role="status">
           <span>{{ m }}</span>
           <button type="button" aria-label="Fermer" (click)="suivi.message.set(null)"><span class="material-icons" aria-hidden="true">close</span></button>
+        </div>
+      }
+      @if (!horsLigne.gardeDurable) {
+        <div class="bandeau-info" role="status">
+          <span>Connexion non sécurisée (http) : ce que vous saisissez sans réseau n'est gardé que tant que cette page reste ouverte.</span>
+        </div>
+      }
+      @if (horsLigne.enAttenteAutreZone(); as n) {
+        <div class="bandeau-info" role="status">
+          <span>{{ n }} {{ n > 1 ? 'envois saisis' : 'envoi saisi' }} {{ enFormation() ? 'hors formation' : 'en formation' }}
+                {{ n > 1 ? 'attendent' : 'attend' }} sur ce téléphone :
+                {{ enFormation() ? 'quittez la formation pour les faire partir.' : 'ils partiront à votre retour en formation.' }}</span>
+        </div>
+      }
+      @if (horsLigne.bloques(); as n) {
+        <div class="bandeau-refus" role="alert">
+          <span>{{ n }} {{ n > 1 ? 'envois ne passent pas' : 'envoi ne passe pas' }} : le serveur répond par une erreur.
+                Rien n'est perdu, {{ n > 1 ? 'ils restent sur ce téléphone et seront réessayés' : 'il reste sur ce téléphone et sera réessayé' }} ;
+                prévenez votre encadrement si cela dure.</span>
         </div>
       }
       @if (horsLigne.refus().length) {
@@ -104,7 +125,7 @@ import { SonnetteService } from '../services/sonnette.service';
     .bandeau-partage { background: var(--ac-green-bg, #dcfce7); color: var(--ac-green-text, #166534); }
     .bandeau-info { background: var(--ac-blue-bg, #dbeafe); color: var(--ac-blue-text, #1e40af); }
     .bandeau-refus { background: var(--ac-red-bg, #fee2e2); color: var(--ac-red-text, #b91c1c); }
-    .bandeau-partage span:nth-child(2), .bandeau-info span:first-child, .bandeau-refus ul { flex: 1; }
+    .bandeau-partage span:nth-child(2), .bandeau-info span:first-child, .bandeau-refus ul, .bandeau-refus span { flex: 1; }
     .bandeau-refus ul { margin: 0; padding-left: 16px; }
     .bandeau-partage button, .bandeau-info button, .bandeau-refus button {
       min-height: 36px; border: 0; border-radius: 8px; padding: 0 10px; font: inherit; font-weight: 600; cursor: pointer;
@@ -132,8 +153,16 @@ export class TerrainLayoutComponent implements OnInit {
   readonly suivi = inject(SuiviTerrainService);
   private sonnette = inject(SonnetteService);
   private auth = inject(AuthService);
+  private zone = inject(NgZone);
 
   enFormation(): boolean { return this.auth.getEnvironment() === 'DEMO'; }
+
+  /** « Envoi en cours » seulement quand un envoi est réellement en cours : entre deux essais,
+   * l'en-tête dit que la file attend le prochain. */
+  etatDeLaFile(): string {
+    if (!this.horsLigne.enLigne()) return 'Hors ligne';
+    return this.horsLigne.envoiActif() ? 'Envoi en cours' : 'Nouvel essai sous peu';
+  }
 
   readonly onglets = [
     { lien: 'missions', libelle: 'Missions', icone: 'assignment' },
@@ -158,5 +187,11 @@ export class TerrainLayoutComponent implements OnInit {
     this.suivi.demarrer().catch(() => {});
     // La sonnette (30/11/2026) : messages, missions, dossiers arrivent sans relève constante.
     this.sonnette.demarrer();
+    // Les autres pages de l'espace viennent sur le téléphone tant qu'il y a du réseau : elles
+    // s'ouvriront en zone blanche même si elles n'ont pas été rouvertes depuis la mise à jour.
+    // Après un moment, pour ne pas disputer le réseau à l'écran qui s'ouvre.
+    if (typeof window !== 'undefined') {
+      this.zone.runOutsideAngular(() => setTimeout(() => { prechargerLesPages(TERRAIN_ROUTES).catch(() => {}); }, 8_000));
+    }
   }
 }

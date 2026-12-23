@@ -756,9 +756,9 @@
           @for (a of selectedTeam.phonie?.avertissements ?? []; track a) { <p class="page-hint">⚠ {{ a }}</p> }
         </div>
 
-        <!-- ── MESSAGERIE D'ÉQUIPE (Matrix + MeshCore + Meshtastic) ──
-             Envoi sur Matrix et sur MeshCore/Meshtastic pour les membres équipés ; les réponses de
-             tous les canaux arrivent ici (TeamViewSet.messagerie_unifiee). -->
+        <!-- ── MESSAGERIE D'ÉQUIPE (fil de l'équipe + MeshCore + Meshtastic) ──
+             Les réponses de tous les canaux arrivent ici (TeamViewSet.messagerie_unifiee). Les
+             salons Matrix ne sont plus proposés : Matrix est arrêté depuis le 23/11/2026. -->
         <div class="detail-section">
           <div class="section-header">
             <h3>
@@ -772,43 +772,6 @@
             [chargerMessages]="chargerMessagesSalonEquipe"
             [envoyerMessage]="envoyerMessageSalonEquipe"
           ></app-matrix-salon-chat>
-          @if (selectedTeam.salon_matrix_room_id) {
-            <a class="lien-element-externe" [href]="lienSalonMatrix(selectedTeam.salon_matrix_room_id)" target="_blank" rel="noopener">
-              <span class="material-icons">open_in_new</span> Ouvrir dans Element (fonctions avancées : chiffrement, pièces jointes...)
-            </a>
-          }
-
-          <!-- Les DEUX salons de l'équipe. Les nommer évite d'écrire à l'encadrement en croyant
-               parler à l'équipe : dans Element, deux salons de la même équipe se ressemblent. -->
-          <div class="salons-equipe">
-            @for (salon of salonsMatrixEquipe; track salon.id) {
-              <div class="salon-ligne">
-                <span class="material-icons" [class.statut-ok]="salon.room_id">
-                  {{ salon.type === 'ENCADREMENT' ? 'shield' : 'groups' }}
-                </span>
-                <span class="salon-nom">{{ salon.type_libelle }}</span>
-                @if (salon.room_id) {
-                  <a [href]="lienSalonMatrix(salon.room_id)" target="_blank" rel="noopener">
-                    Ouvrir dans Element
-                  </a>
-                } @else {
-                  <span class="salon-attente">en cours de création côté serveur…</span>
-                }
-              </div>
-            }
-            @if (!salonsMatrixEquipe.length) {
-              <p class="no-missions">
-                Aucun salon Matrix activé. Chaque équipe en a deux : <strong>Intervenants</strong>
-                (toute l'équipe) et <strong>Encadrement</strong> (l'encadrement de cette équipe
-                et celui de ses équipes rattachées <em>directes</em>, un seul niveau). Les
-                membres y sont invités automatiquement.
-              </p>
-              <button class="btn-secondary sm" [disabled]="provisionnantSalonMatrix"
-                      (click)="provisionnerSalonMatrix()">
-                <span class="material-icons">add</span> Activer les deux salons
-              </button>
-            }
-          </div>
         </div>
 
         <!-- ── DEMANDES ASSIGNÉES ────────────────────────────── -->

@@ -148,6 +148,48 @@ class TestLeMoteur:
         RegleAlerte.objects.filter(institution=mairie).update(silence_nuit=False)
         assert len(_evaluer([_seisme("nuit", 3.8, lat=46.0)], maintenant=MINUIT)) == 1
 
+    def test_l_alerte_de_la_nuit_est_notee_puis_dite_au_matin(self, mairie, agent):
+        """22/12/2026 : sautée sans trace, elle n'était jamais dite si l'événement avait disparu à 7 h."""
+        from core.models import AlerteNaturelle
+        matin = MINUIT + datetime.timedelta(hours=8)
+        _regle(mairie)
+
+        assert _evaluer([_seisme("nuit", 3.8, lat=46.0)], maintenant=MINUIT) == []
+        notee = AlerteNaturelle.objects.get()
+        assert notee.bilan == {"retenue": "nuit"} and mail.outbox == []
+        # Toujours la nuit, une heure plus tard : rien de plus.
+        assert _evaluer([], maintenant=MINUIT + datetime.timedelta(hours=1)) == []
+        assert mail.outbox == []
+
+        (dite,) = _evaluer([], maintenant=matin)   # le séisme n'est plus dans le relevé
+
+        assert dite.pk == notee.pk and dite.titre.startswith("Cette nuit : ")
+        assert len(mail.outbox) == 1 and "Cette nuit" in mail.outbox[0].subject
+        notee.refresh_from_db()
+        assert "retenue" not in notee.bilan
+        # Et une seule fois.
+        assert _evaluer([], maintenant=matin + datetime.timedelta(minutes=10)) == []
+        assert len(mail.outbox) == 1 and AlerteNaturelle.objects.count() == 1
+
+    def test_une_prevenance_restee_en_plan_est_reprise(self, mairie, agent, monkeypatch):
+        """La tâche qui portait l'alerte a été tuée : l'alerte est enregistrée, personne n'est prévenu."""
+        from core import tasks
+        from core.models import AlerteNaturelle
+        _regle(mairie)
+        perdues = []
+        with monkeypatch.context() as m:
+            m.setattr(tasks.prevenir_alerte_naturelle_task, "delay", lambda *a, **k: perdues.append(a))
+            (alerte,) = _evaluer([_seisme("perdue", 3.8, lat=46.0)])
+        assert perdues and mail.outbox == [] and AlerteNaturelle.objects.get().bilan == {}
+
+        _evaluer([], maintenant=MIDI + datetime.timedelta(minutes=5))    # trop tôt pour conclure
+        assert mail.outbox == []
+        _evaluer([], maintenant=MIDI + datetime.timedelta(minutes=15))
+
+        assert len(mail.outbox) == 1 and AlerteNaturelle.objects.get().bilan
+        _evaluer([], maintenant=MIDI + datetime.timedelta(minutes=30))
+        assert len(mail.outbox) == 1
+
     def test_une_source_perimee_n_alerte_pas(self, mairie, agent):
         _regle(mairie, phenomene="MONTEE_EAU")
         StationHydrometrique.objects.create(code="V1", nom="Saint-Étienne", cours_eau="Furan",
@@ -240,6 +282,10 @@ class TestLesGestes:
         assert prerempli["type"] == "CATASTROPHE_NATURELLE" and prerempli["titre"].startswith("Séisme")
         assert prerempli["latitude"] == pytest.approx(45.5)
         crise = Crisis.objects.create(name=prerempli["titre"], type=prerempli["type"], location=Point(4.4, 45.5, srid=4326))
+        # On ne relie une alerte qu'à une crise où l'on intervient (22/12/2026).
+        assert client_agent.post(f"{URL}{alerte.id}/crise/", {"crise": str(crise.id)}, format="json").status_code == 404
+        from core.tests.outils_droits import impliquer
+        impliquer(mairie, crise, agent)
         relie = client_agent.post(f"{URL}{alerte.id}/crise/", {"crise": str(crise.id)}, format="json").data
         assert relie["crise"] == str(crise.id)
 

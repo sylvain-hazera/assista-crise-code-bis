@@ -1,5 +1,6 @@
 """API de la logistique du stock (voir core/stocks_logistique.py) : demandes de transfert entre
 points, réservations, « où en a-t-on ? », dotations types, appareils suivis à l'unité."""
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Q
 from django.utils import timezone
 from rest_framework import serializers, status, viewsets
@@ -17,7 +18,7 @@ from .models import (
 )
 from .views_stocks import institution_regardee, institutions_visibles   # bureau d'association compris (16/12/2026)
 from .permissions import INSTITUTIONAL_TYPES, IsInstitutionalActor, IsInstitutionalActorOrBureau, _peut_gerer_stock_point, get_active_environment, get_effective_role
-from .views_stocks import _StockViewSet, _du_perimetre, _institution_ou_refus
+from .views_stocks import _StockViewSet, _du_perimetre, _institution_ou_refus, objet_de_la_zone, tient_le_stock_du_point
 
 
 def _erreur(erreur):
@@ -25,13 +26,10 @@ def _erreur(erreur):
 
 
 def _tient(request, point) -> bool:
-    """Peut répondre pour ce point : son équipe, ou une institution qui y a du stock."""
-    if _peut_gerer_stock_point(request, point):
-        return True
-    visibles = institutions_visibles(request)
-    return get_effective_role(request) in INSTITUTIONAL_TYPES and (
-        visibles is None or DepotStock.objects.filter(point=point, institution_id__in=visibles).exists()
-        or (point.lieu_de_stock_id and point.lieu_de_stock.institution_id in visibles))
+    """Peut répondre pour ce point : la même règle que pour compter et distribuer son stock
+    (views_stocks.tient_le_stock_du_point). Y avoir déposé un article ne suffit pas : un
+    transfert accepté puise dans le stock de toutes les institutions présentes au point."""
+    return tient_le_stock_du_point(request, point)
 
 
 # ── Demandes de transfert ────────────────────────────────────────────────────────────────────
@@ -75,7 +73,11 @@ class DemandeTransfertViewSet(viewsets.GenericViewSet):
         return super().get_queryset().filter(environment=get_active_environment(self.request))
 
     def _point(self, identifiant, cle):
-        point = PointOperationnel.objects.select_related("crise", "equipe", "responsable").filter(pk=identifiant).first()
+        try:
+            point = PointOperationnel.objects.select_related("crise", "equipe", "responsable").filter(
+                pk=identifiant, environment=get_active_environment(self.request)).first()
+        except (TypeError, ValueError, DjangoValidationError):
+            point = None
         if point is None:
             raise ValidationError({cle: "Point introuvable."})
         return point
@@ -228,8 +230,8 @@ class ReservationStockViewSet(viewsets.GenericViewSet):
         depot = _du_perimetre(request, DepotStock.objects.all()).filter(pk=request.data.get("depot")).first()
         if article is None or depot is None:
             raise ValidationError({"detail": "Article ou dépôt introuvable dans votre stock."})
-        demande = Request.objects.filter(pk=request.data.get("demande")).first() if request.data.get("demande") else None
-        equipe = Team.objects.filter(pk=request.data.get("equipe")).first() if request.data.get("equipe") else None
+        demande = objet_de_la_zone(request, Request, request.data.get("demande"))
+        equipe = objet_de_la_zone(request, Team, request.data.get("equipe"))
         try:
             reservation = stocks_logistique.reserver(article=article, depot=depot, quantite=request.data.get("quantite"), auteur=request.user,
                                                      demande=demande, equipe=equipe, pour=request.data.get("pour") or "")

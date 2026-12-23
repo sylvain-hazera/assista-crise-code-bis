@@ -260,7 +260,7 @@ export class SitesSensiblesComponent implements OnInit, OnDestroy {
    * (pollWhileVisible). */
   private surveillerImport(): void {
     if (this.suiviImport) return;
-    this.suiviImport = pollWhileVisible(() => this.siteService.synthese(), 10000).subscribe({
+    this.suiviImport = pollWhileVisible(() => this.siteService.synthese(), 10000, { surErreur: () => this.arreterSuivi() }).subscribe({
       next: (synthese) => {
         this.synthese = synthese;
         if (!this.recensementEnCours) {
@@ -268,7 +268,6 @@ export class SitesSensiblesComponent implements OnInit, OnDestroy {
           this.rechargerSites();
         }
       },
-      error: () => this.arreterSuivi(),
     });
   }
 

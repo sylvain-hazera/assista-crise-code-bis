@@ -461,7 +461,8 @@ class TestRisqueAvalanche:
             avalanche.relever(MAINTENANT)
 
         panne = requests.ReadTimeout("délai dépassé")
-        with mock.patch("core.avalanche.requests.get", side_effect=_service({code: panne for code in range(1, 7)})) as appel:
+        with mock.patch("core.avalanche.requests.get", side_effect=_service({code: panne for code in range(1, 7)})) as appel, \
+                pytest.raises(RuntimeError):      # aucun bulletin lu : relevé en échec (23/12/2026)
             avalanche.relever(MAINTENANT + datetime.timedelta(hours=6))
 
         # La liste des massifs, puis deux bulletins en panne : les quatre autres ne sont pas demandés.

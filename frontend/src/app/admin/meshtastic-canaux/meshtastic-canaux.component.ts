@@ -51,6 +51,12 @@ export class MeshtasticCanauxComponent implements OnInit, OnDestroy, AfterViewCh
   nouveauMessage = '';
   envoiEnCours = false;
 
+  /** Relèves du fil ratées de suite, et heure de la première : au bout de deux, l'écran le dit
+   * au lieu de laisser un fil figé passer pour un canal silencieux. */
+  private echecsReleve = 0;
+  private releveEnPanneDepuis: Date | null = null;
+  alerteReleve = '';
+
   private intervalRafraichissement: ReturnType<typeof setInterval> | null = null;
 
   constructor(
@@ -121,11 +127,16 @@ export class MeshtasticCanauxComponent implements OnInit, OnDestroy, AfterViewCh
 
   selectionnerCanal(canal: CanalMeshtastic): void {
     this.conversationSelectionnee = { type: 'canal', canal };
+    // Le fil de la conversation quittée ne reste pas sous le titre de la nouvelle.
+    this.messagesCanal = [];
+    this.messagesDm = [];
     this.chargerMessages(this.conversationSelectionnee, true);
   }
 
   selectionnerDm(noeud: NoeudUtilisateurMeshtastic): void {
     this.conversationSelectionnee = { type: 'dm', noeud };
+    this.messagesCanal = [];
+    this.messagesDm = [];
     this.chargerMessages(this.conversationSelectionnee, true);
   }
 
@@ -148,21 +159,50 @@ export class MeshtasticCanauxComponent implements OnInit, OnDestroy, AfterViewCh
     if (conv.type === 'canal') {
       this.canalService.getMessages(conv.canal.id).subscribe({
         next: (data) => {
+          // Réponse d'une conversation quittée entre-temps (la relève périodique et un clic se
+          // croisent) : l'afficher mettrait le fil d'un canal sous le titre d'un autre.
+          if (!this.estConversationActive(conv)) return;
           this.messagesCanal = data;
           if (avecSpinner) this.loadingMessages = false;
           if (procheDuBas) this.doitDefilerEnBas = true;
+          this.releveReussie();
         },
-        error: () => { if (avecSpinner) this.loadingMessages = false; },
+        error: () => {
+          if (!this.estConversationActive(conv)) return;
+          if (avecSpinner) this.loadingMessages = false;
+          this.releveRatee();
+        },
       });
     } else {
       this.dmService.getPourContact(conv.noeud.node_num).subscribe({
         next: (data) => {
+          if (!this.estConversationActive(conv)) return;
           this.messagesDm = data;
           if (avecSpinner) this.loadingMessages = false;
           if (procheDuBas) this.doitDefilerEnBas = true;
+          this.releveReussie();
         },
-        error: () => { if (avecSpinner) this.loadingMessages = false; },
+        error: () => {
+          if (!this.estConversationActive(conv)) return;
+          if (avecSpinner) this.loadingMessages = false;
+          this.releveRatee();
+        },
       });
+    }
+  }
+
+  private releveReussie(): void {
+    this.echecsReleve = 0;
+    this.releveEnPanneDepuis = null;
+    this.alerteReleve = '';
+  }
+
+  private releveRatee(): void {
+    this.echecsReleve += 1;
+    this.releveEnPanneDepuis ??= new Date();
+    if (this.echecsReleve >= 2) {
+      const heure = this.releveEnPanneDepuis.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+      this.alerteReleve = `Relève des messages impossible depuis ${heure} : le fil affiché n'est peut-être plus à jour.`;
     }
   }
 
@@ -173,16 +213,20 @@ export class MeshtasticCanauxComponent implements OnInit, OnDestroy, AfterViewCh
 
   envoyer(): void {
     const conv = this.conversationSelectionnee;
-    if (!conv || !this.nouveauMessage.trim()) return;
+    // `envoiEnCours` : la touche Entrée ne passe pas par le bouton, et deux appuis émettaient
+    // deux fois le même texte sur les ondes.
+    if (!conv || !this.nouveauMessage.trim() || this.envoiEnCours) return;
     const contenu = this.nouveauMessage.trim();
     this.envoiEnCours = true;
 
     if (conv.type === 'canal') {
       this.canalService.envoyerMessage(conv.canal.id, contenu).subscribe({
         next: (message) => {
-          this.messagesCanal = [...this.messagesCanal, message];
-          this.nouveauMessage = '';
           this.envoiEnCours = false;
+          if (this.nouveauMessage.trim() === contenu) this.nouveauMessage = '';
+          // Le message n'entre que dans le fil où il a été écrit.
+          if (!this.estConversationActive(conv)) return;
+          this.messagesCanal = [...this.messagesCanal, message];
           this.doitDefilerEnBas = true;
         },
         error: () => { this.errorMessage = "Échec de l'envoi."; this.envoiEnCours = false; },
@@ -198,9 +242,10 @@ export class MeshtasticCanauxComponent implements OnInit, OnDestroy, AfterViewCh
       }
       this.dmService.envoyer(this.compagnonPrincipalId, this.canalPourEnvoiId || null, conv.noeud.node_num, contenu).subscribe({
         next: (message) => {
-          this.messagesDm = [...this.messagesDm, message];
-          this.nouveauMessage = '';
           this.envoiEnCours = false;
+          if (this.nouveauMessage.trim() === contenu) this.nouveauMessage = '';
+          if (!this.estConversationActive(conv)) return;
+          this.messagesDm = [...this.messagesDm, message];
           this.doitDefilerEnBas = true;
         },
         error: () => { this.errorMessage = "Échec de l'envoi."; this.envoiEnCours = false; },

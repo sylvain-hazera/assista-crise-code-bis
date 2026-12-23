@@ -9,11 +9,13 @@
 # Cron (toutes les 5 minutes) :
 #   */5 * * * * /home/sylvain/scripts/mesurer-sauvegardes.sh
 #
-# Variables : SAUVEGARDES_BASE (dossier des dumps), JOURNAL_CONTINU (journal media + WAL),
+# Variables : SAUVEGARDES_BASE (dossier des dumps), JOURNAL_BASE (journal du dump de la nuit),
+# JOURNAL_CONTINU (journal des copies vers le NAS : media, WAL, configuration, copie complete),
 # SUPERVISION_TEXTFILE_DIR (dossier lu par node-exporter, le meme que dans docker-compose.114.yml).
 set -u
 
 SAUVEGARDES_BASE="${SAUVEGARDES_BASE:-$HOME/backups/assista-db}"
+JOURNAL_BASE="${JOURNAL_BASE:-$SAUVEGARDES_BASE/backup.log}"
 JOURNAL_CONTINU="${JOURNAL_CONTINU:-$HOME/scripts/backup-snapshot.log}"
 SORTIE_DIR="${SUPERVISION_TEXTFILE_DIR:-$HOME/supervision-textfile}"
 SORTIE="$SORTIE_DIR/sauvegardes.prom"
@@ -28,16 +30,30 @@ tmp="$(mktemp "$SORTIE_DIR/.sauvegardes.XXXXXX")"
     echo "# HELP assista_sauvegarde_octets Taille de la derniere sauvegarde de la base."
     echo "# TYPE assista_sauvegarde_octets gauge"
 
-    # La base : le dump le plus recent. Aucun dump = on ne publie rien pour ce type, et c'est
-    # l'age des autres ou BackupMetricsMissing qui parlera.
-    dernier="$(ls -t "$SAUVEGARDES_BASE"/assista-db-*.age 2>/dev/null | head -1)"
-    if [ -n "$dernier" ]; then
-        echo "assista_sauvegarde_age_secondes{type=\"base\"} $(( maintenant - $(stat -c %Y "$dernier") ))"
-        echo "assista_sauvegarde_octets{type=\"base\"} $(stat -c %s "$dernier")"
+    # La base : le dernier dump que le script de sauvegarde a declare reussi, c'est-a-dire la
+    # derniere ligne "<date> OK <fichier>" de son journal, qu'il n'ecrit que si pg_dump, gzip et
+    # age ont tous abouti. Jusqu'au 22/12/2026 c'etait le fichier le plus recent du dossier : un
+    # dump coupe a mi-course (disque plein) comptait pour bon. Un dump lance a la main sans ce
+    # journal n'est pas compte. Aucune ligne OK = rien n'est publie pour ce type, et
+    # BackupMetricsMissing le dit.
+    ligne="$(grep -E '^[^ ]+ OK [^ ]*assista-db-[^ ]*\.age( |$)' "$JOURNAL_BASE" 2>/dev/null | tail -1)"
+    if [ -n "$ligne" ]; then
+        dernier="$(printf '%s\n' "$ligne" | awk '{print $3}')"
+        if [ -f "$dernier" ]; then
+            echo "assista_sauvegarde_age_secondes{type=\"base\"} $(( maintenant - $(stat -c %Y "$dernier") ))"
+            echo "assista_sauvegarde_octets{type=\"base\"} $(stat -c %s "$dernier")"
+        else
+            # Le fichier a ete purge depuis (14 jours) : il n'y a plus de dump reussi sur le
+            # disque. L'age reste publie, d'apres la date du journal, pour que l'alerte dure.
+            quand="$(date -d "${ligne%% *}" +%s 2>/dev/null || true)"
+            [ -n "$quand" ] && echo "assista_sauvegarde_age_secondes{type=\"base\"} $(( maintenant - quand ))"
+        fi
     fi
 
-    # Medias et WAL : la derniere ligne "[type] OK" du journal, horodatee en debut de ligne.
-    for type in media wal; do
+    # Copies vers le NAS : la derniere ligne "[type] OK" du journal, horodatee en debut de ligne.
+    # media, wal et config (secrets et configuration, dont la cle privee du coffre) partent
+    # toutes les 15 minutes ; basebackup est la copie complete de la base, chaque dimanche.
+    for type in media wal config basebackup; do
         ligne="$(grep -F "[$type] OK" "$JOURNAL_CONTINU" 2>/dev/null | tail -1)"
         quand="$(date -d "${ligne%% *}" +%s 2>/dev/null || true)"
         [ -n "$ligne" ] && [ -n "$quand" ] && \

@@ -23,60 +23,75 @@ from .coffre import ScelleTextField, get_coffre_file_storage
 # Nom de fichier stocké = UUID : pas de collision, pas de fuite via le nom d'origine, pas de
 # dépassement de max_length (100). Une fonction par champ : upload_to doit être une fonction nommée
 # pour les migrations.
+#: Extensions gardées au rangement d'un fichier déposé (22/12/2026). Le nom venait tel quel du
+#: déposant : un fichier rangé en « .html » ou « .svg » repart sous un type que le navigateur
+#: exécute. Toute autre extension devient « .bin » ; le contenu, lui, est contrôlé à part.
+EXTENSIONS_RANGEES = frozenset({
+    ".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".pdf", ".txt", ".csv", ".json", ".zip",
+    ".doc", ".docx", ".odt", ".xls", ".xlsx", ".ods", ".ppt", ".pptx", ".odp", ".gpx", ".kml", ".geojson",
+    ".mp3", ".m4a", ".ogg", ".wav", ".mp4", ".mov",
+})
+
+
+def extension_sure(filename):
+    extension = os.path.splitext(filename or "")[1].lower()
+    return extension if extension in EXTENSIONS_RANGEES else ".bin"
+
+
 def secure_user_photo_path(instance, filename):
-    extension = os.path.splitext(filename)[1].lower()
+    extension = extension_sure(filename)
     return f"photos/{uuid.uuid4()}{extension}"
 
 
 # Logo public (en-tête du site) : préfixe non bloqué par proxy/nginx.conf. Ne jamais y ranger un
 # fichier sensible.
 def institution_branding_path(instance, filename):
-    extension = os.path.splitext(filename)[1].lower()
+    extension = extension_sure(filename)
     return f"branding/{uuid.uuid4()}{extension}"
 
 
 def secure_crisis_photo_path(instance, filename):
-    extension = os.path.splitext(filename)[1].lower()
+    extension = extension_sure(filename)
     return f"photos/crises/{uuid.uuid4()}{extension}"
 
 
 def secure_demande_photo_path(instance, filename):
-    extension = os.path.splitext(filename)[1].lower()
+    extension = extension_sure(filename)
     return f"photos/demandes/{uuid.uuid4()}{extension}"
 
 
 def secure_demande_galerie_photo_path(instance, filename):
-    extension = os.path.splitext(filename)[1].lower()
+    extension = extension_sure(filename)
     return f"photos/demandes/galerie/{uuid.uuid4()}{extension}"
 
 
 def secure_information_photo_path(instance, filename):
-    extension = os.path.splitext(filename)[1].lower()
+    extension = extension_sure(filename)
     return f"photos/informations/{uuid.uuid4()}{extension}"
 
 
 def secure_animaux_photo_path(instance, filename):
-    extension = os.path.splitext(filename)[1].lower()
+    extension = extension_sure(filename)
     return f"photos/animaux/{uuid.uuid4()}{extension}"
 
 
 def secure_offre_photo_path(instance, filename):
-    extension = os.path.splitext(filename)[1].lower()
+    extension = extension_sure(filename)
     return f"photos/offres/{uuid.uuid4()}{extension}"
 
 
 def secure_controle_vehicule_photo_path(instance, filename):
-    extension = os.path.splitext(filename)[1].lower()
+    extension = extension_sure(filename)
     return f"photos/controles_vehicules/{uuid.uuid4()}{extension}"
 
 
 def secure_offre_galerie_photo_path(instance, filename):
-    extension = os.path.splitext(filename)[1].lower()
+    extension = extension_sure(filename)
     return f"photos/offres/galerie/{uuid.uuid4()}{extension}"
 
 
 def secure_recherche_personne_photo_path(instance, filename):
-    extension = os.path.splitext(filename)[1].lower()
+    extension = extension_sure(filename)
     return f"recherches/{uuid.uuid4()}{extension}"
 
 
@@ -2725,9 +2740,7 @@ class DossierHistorique(EnvironmentScopedModel):
 
 def secure_document_path(instance, filename):
 
-    extension = os.path.splitext(
-        filename
-    )[1].lower()
+    extension = extension_sure(filename)
 
     return (
         f"documents/"
@@ -2878,10 +2891,14 @@ class SeismeDiffuse(EnvironmentScopedModel):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["institution", "event_id"], name="uq_seisme_diffuse_institution_event"),
+            # PostgreSQL tient deux NULL pour distincts : la diffusion nationale (sans institution)
+            # n'était protégée par rien, deux cycles qui se chevauchent émettaient deux fois (23/12/2026).
+            models.UniqueConstraint(fields=["event_id"], condition=models.Q(institution__isnull=True),
+                                    name="uq_seisme_diffuse_national_event"),
         ]
 
     def __str__(self):
-        return f"M{self.magnitude} {self.lieu} -> {self.institution.nom}"
+        return f"M{self.magnitude} {self.lieu} -> {self.institution.nom if self.institution_id else 'Fr_EMCOM'}"
 
 
 class ReleveSourceOuverte(models.Model):
@@ -6233,9 +6250,7 @@ def secure_recherche_photo_path(
     filename
 ):
 
-    extension = os.path.splitext(
-        filename
-    )[1].lower()
+    extension = extension_sure(filename)
 
     return (
         f"recherches/"
@@ -6913,7 +6928,16 @@ class DelegationGestion(EnvironmentScopedModel):
         null=True, blank=True, validators=[validate_identity_document_file],
     )
 
+    class Cote(models.TextChoices):
+        ASSOCIATION = "ASSOCIATION", "L'association"
+        COLLECTIVITE = "COLLECTIVITE", "La collectivité"
+        ADMINISTRATEUR = "ADMINISTRATEUR", "L'administrateur de la plateforme"
+
     creee_par = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    # De quel côté la délégation a été enregistrée (22/12/2026) : une association agréée engage
+    # seule, sans accord préalable de la collectivité. La trace reste ici, le journal d'audit
+    # étant purgé au bout de quelques semaines.
+    engagee_par_cote = models.CharField(max_length=15, choices=Cote.choices, blank=True, default="")
     date_creation = models.DateTimeField(auto_now_add=True)
     retiree_par = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
     date_retrait = models.DateTimeField(null=True, blank=True)
@@ -7825,6 +7849,11 @@ class AbonnementAlerte(EnvironmentScopedModel):
         return f"Abonnement de {self.utilisateur_id} aux alertes de {self.institution.nom}"
 
 
+class StatutAlertePopulation(models.TextChoices):
+    EN_COURS = "EN_COURS", "Envoi en cours"
+    TERMINEE = "TERMINEE", "Envoi terminé"
+
+
 class AlertePopulation(EnvironmentScopedModel):
     """Une alerte envoyée aux habitants par une collectivité, et ce qu'elle est devenue.
 
@@ -7850,12 +7879,39 @@ class AlertePopulation(EnvironmentScopedModel):
     destinataires = models.PositiveIntegerField(default=0)
     auteur = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="alertes_population")
     date_creation = models.DateTimeField(auto_now_add=True)
+    #: L'envoi se fait en tâche de fond, personne par personne (22/12/2026) : parti dans la
+    #: requête web, il était coupé au bout d'une minute sans laisser de trace. `jeton` désigne la
+    #: tâche qui envoie (une reprise en change, l'ancienne s'arrête) ; `battement` dit qu'elle
+    #: avance encore.
+    statut = models.CharField(max_length=10, choices=StatutAlertePopulation.choices,
+                              default=StatutAlertePopulation.TERMINEE)
+    jeton = models.CharField(max_length=32, blank=True, default="")
+    battement = models.DateTimeField(null=True, blank=True)
+    termine_le = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["-date_creation"]
 
     def __str__(self) -> str:
         return f"{timezone.localtime(self.date_creation):%d/%m/%Y %H:%M} — {self.titre}"
+
+
+class EnvoiAlertePopulation(models.Model):
+    """Un message d'une alerte aux habitants, pour une personne et un canal. Une seule ligne par
+    (alerte, personne, canal) : une reprise ne renvoie pas ce qui est déjà parti, et l'écran
+    montre où en est l'envoi. `parti` vide = envoi commencé, pas encore conclu."""
+
+    id = models.BigAutoField(primary_key=True)
+    alerte = models.ForeignKey(AlertePopulation, on_delete=models.CASCADE, related_name="envois")
+    utilisateur = models.ForeignKey(User, on_delete=models.CASCADE, related_name="+")
+    canal = models.CharField(max_length=12)
+    parti = models.BooleanField(null=True, blank=True)
+    echec = models.BooleanField(default=False)
+    date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["alerte", "utilisateur", "canal"],
+                                               name="uq_envoi_alerte_population")]
 
 
 class StatutMateriel(models.TextChoices):
@@ -8958,6 +9014,35 @@ class QualiteDesignataire(models.TextChoices):
 VERSION_ENGAGEMENT_SECRET_REGISTRE = "2026-10"
 
 
+class OuvertureAcces(EnvironmentScopedModel):
+    """Un droit ouvert à une structure à accès limité (22/12/2026, core/acces_limite.py) : un
+    domaine entier, par l'administrateur ; ou un point précis dont elle est le prestataire, par
+    le responsable de la collectivité qui tient le point."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    institution = models.ForeignKey("Institution", on_delete=models.CASCADE, related_name="ouvertures_acces")
+    domaine = models.CharField(max_length=20)
+    point = models.ForeignKey("PointOperationnel", on_delete=models.CASCADE, null=True, blank=True,
+                              related_name="ouvertures_acces")
+    motif = models.CharField(max_length=300)
+    date_fin = models.DateField(null=True, blank=True)
+    active = models.BooleanField(default=True)
+    accordee_par = models.ForeignKey("User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    #: La collectivité au nom de laquelle le droit est ouvert ; vide = l'administrateur.
+    institution_accordante = models.ForeignKey("Institution", on_delete=models.SET_NULL, null=True, blank=True,
+                                               related_name="ouvertures_accordees")
+    date_creation = models.DateTimeField(auto_now_add=True)
+    retiree_par = models.ForeignKey("User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    date_retrait = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-date_creation"]
+        indexes = [models.Index(fields=["institution", "domaine", "active"])]
+
+    def __str__(self):
+        return f"{self.institution} : {self.domaine}"
+
+
 class HabilitationRegistreVulnerables(EnvironmentScopedModel):
     """Habilitation nominative à tenir le registre communal des personnes vulnérables.
 
@@ -9503,13 +9588,53 @@ class ContactInstitution(EnvironmentScopedModel):
                 kwargs["update_fields"] = list(set(kwargs["update_fields"]) | {"actif"})
 
         super().save(*args, **kwargs)
-        if not self.actif or not self.utilisateur_id or not self.institution_id:
+        if not self.utilisateur_id or not self.institution_id:
+            return
+        if not self.actif:
+            self.retirer_les_droits()
             return
         # Relu en base plutôt que depuis `self.utilisateur` : l'instance en mémoire peut être
         # périmée (rattachement posé entre-temps par un autre chemin), et on ne veut surtout
         # pas écraser un contexte déjà choisi.
         User.objects.filter(pk=self.utilisateur_id, institution__isnull=True).update(
             institution_id=self.institution_id)
+
+    def retirer_les_droits(self):
+        """Le rattachement ne vaut plus (désactivé, sorti, supprimé) : ce qu'il ouvrait se ferme
+        avec lui (23/12/2026). Rien ne le faisait : l'agent retiré de la mairie gardait
+        `User.institution`, donc « Ma collectivité », et son habilitation au registre des
+        personnes vulnérables restait vivante.
+
+        Sans effet tant qu'un autre rattachement actif à la MÊME institution existe (l'autre
+        zone, réel ou démonstration). Le raccourci passe sur un autre rattachement actif s'il y
+        en a un, sinon il est vidé. Le type du compte n'est pas rétrogradé : il peut tenir à une
+        autre institution, et sans rattachement il n'ouvre plus aucun périmètre."""
+        if not self.utilisateur_id or not self.institution_id:
+            return
+        autres = ContactInstitution.objects.filter(utilisateur_id=self.utilisateur_id, actif=True).exclude(pk=self.pk)
+        if autres.filter(institution_id=self.institution_id).exists():
+            return
+        maintenant = timezone.now()
+        suivant = autres.order_by("date_creation").values_list("institution_id", flat=True).first()
+        User.objects.filter(pk=self.utilisateur_id, institution_id=self.institution_id).update(
+            institution_id=suivant)
+        for habilitation in HabilitationRegistreVulnerables.objects.filter(
+                utilisateur_id=self.utilisateur_id, institution_id=self.institution_id, actif=True):
+            habilitation.actif = False
+            habilitation.date_retrait = maintenant
+            habilitation.motif_retrait = "Rattachement à l'institution retiré."   # champ chiffré : par save()
+            habilitation.save(update_fields=["actif", "date_retrait", "motif_retrait"])
+        AffectationRoleOperationnel.objects.filter(
+            utilisateur_id=self.utilisateur_id, institution_id=self.institution_id, actif=True,
+        ).update(actif=False, date_fin=maintenant)
+
+
+def _rattachement_supprime(sender, instance, **kwargs):
+    instance.retirer_les_droits()
+
+
+models.signals.post_delete.connect(_rattachement_supprime, sender=ContactInstitution,
+                                   dispatch_uid="rattachement-supprime-droits-retires")
 
 class Qualification(models.Model):
     """Catalogue partagé des qualifications d'un intervenant : PSC1, PSE1/2, radio, permis,
@@ -10143,6 +10268,11 @@ class NoeudMeshUtilisateur(EnvironmentScopedModel):
     nom_noeud = EncryptedTextField(max_length=100, blank=True)
 
     actif = models.BooleanField(default=True)
+
+    #: Preuve de détention (22/12/2026, core/preuve_noeud.py) : tant qu'elle manque, la
+    #: déclaration identifie l'expéditeur mais n'ouvre aucun droit sur le domaine radio.
+    prouve_le = models.DateTimeField(null=True, blank=True)
+    methode_preuve = models.CharField(max_length=12, blank=True, default="")
 
     date_association = models.DateTimeField(auto_now_add=True)
 
@@ -11272,6 +11402,11 @@ class NoeudUtilisateurMeshtastic(EnvironmentScopedModel):
     nom_noeud = EncryptedTextField(max_length=100, blank=True)
 
     actif = models.BooleanField(default=True)
+
+    #: Preuve de détention (22/12/2026, core/preuve_noeud.py) : tant qu'elle manque, la
+    #: déclaration identifie l'expéditeur mais n'ouvre aucun droit sur le domaine radio.
+    prouve_le = models.DateTimeField(null=True, blank=True)
+    methode_preuve = models.CharField(max_length=12, blank=True, default="")
 
     date_association = models.DateTimeField(auto_now_add=True)
 
@@ -12609,6 +12744,13 @@ class Satellite(EnvironmentScopedModel):
     eteint_le = models.DateTimeField(null=True, blank=True)
     eteint_par = models.ForeignKey("User", on_delete=models.SET_NULL, null=True, blank=True,
                                    related_name="+")
+
+    #: Qui a validé l'enrôlement (22/12/2026). Une institution valide seule son satellite ; ce
+    #: qui dépasse son périmètre (empreinte du mot de passe d'un administrateur de la plateforme
+    #: rattaché à elle) ne part que vers un satellite validé par un administrateur.
+    valide_par = models.ForeignKey("User", on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name="+")
+    valide_par_administrateur = models.BooleanField(default=False)
 
     def __str__(self):
         return f"{self.nom} ({self.institution.nom}) — {self.statut_enrolement}"
@@ -15169,9 +15311,25 @@ def _poser_empreintes(sender, instance, **kwargs):
         setattr(instance, f"{champ}_empreinte", empreinte_jeton(valeur) if valeur else None)
 
 
+def _ecrire_empreintes_oubliees(sender, instance, update_fields=None, **kwargs):
+    """`save(update_fields=['reponse_token'])` n'écrivait pas l'empreinte (23/12/2026) : elle est
+    posée en mémoire avant l'enregistrement, mais `update_fields` l'écartait de l'UPDATE. Le
+    lien « répondre » envoyé à l'offreur menait alors à une page introuvable. Ici, tout jeton
+    enregistré seul emporte son empreinte, quel que soit l'appelant."""
+    if not update_fields:
+        return
+    oubliees = {f"{champ}_empreinte": getattr(instance, f"{champ}_empreinte")
+                for champ in JETONS_CHIFFRES.get(sender.__name__, ())
+                if champ in update_fields and f"{champ}_empreinte" not in update_fields}
+    if oubliees:
+        sender._base_manager.filter(pk=instance.pk).update(**oubliees)
+
+
 for _nom in JETONS_CHIFFRES:
     models.signals.pre_save.connect(_poser_empreintes, sender=globals()[_nom],
                                     dispatch_uid=f"empreinte-jeton-{_nom}")
+    models.signals.post_save.connect(_ecrire_empreintes_oubliees, sender=globals()[_nom],
+                                     dispatch_uid=f"empreinte-jeton-ecrite-{_nom}")
 
 
 class EvenementPCS(models.TextChoices):
@@ -16514,3 +16672,46 @@ class SignatureBon(models.Model):
     image = EncryptedTextField()
     utilisateur = models.ForeignKey("User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
     signe_le = models.DateTimeField(auto_now_add=True)
+
+
+class DepotClient(models.Model):
+    """Un dépôt déjà reçu, reconnu à l'identifiant que le client lui a donné (22/12/2026).
+
+    Le site et les applications joignent à chaque création un identifiant tiré une fois par
+    fiche. Réseau coupé avant la réponse, double appui : le second envoi retrouve la fiche du
+    premier au lieu d'en créer une autre et de prévenir tout le monde une seconde fois.
+    `objet_id` vide : le premier envoi est encore en cours de traitement."""
+
+    id = models.BigAutoField(primary_key=True)
+    modele = models.CharField(max_length=60)
+    identifiant = models.UUIDField()
+    environment = models.CharField(max_length=10, default="PROD")
+    utilisateur = models.ForeignKey("User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    objet_id = models.CharField(max_length=64, blank=True, default="")
+    cree_le = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["modele", "identifiant", "environment"],
+                                               name="uq_depot_client")]
+
+
+class PreuveNoeud(EnvironmentScopedModel):
+    """Une preuve de détention demandée pour un nœud radio (22/12/2026, core/preuve_noeud.py) :
+    un nombre à faire signer par le nœud, ou un code que le nœud reçoit par radio."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    utilisateur = models.ForeignKey("User", on_delete=models.CASCADE, related_name="preuves_noeud")
+    protocole = models.CharField(max_length=10)
+    pubkey_hex = models.CharField(max_length=64, blank=True, default="")
+    node_num = models.PositiveBigIntegerField(null=True, blank=True)
+    nonce_hex = models.CharField(max_length=64)
+    code = models.CharField(max_length=6)
+    code_par_radio = models.BooleanField(default=False)
+    essais = models.PositiveSmallIntegerField(default=0)
+    expire_le = models.DateTimeField()
+    prouve_le = models.DateTimeField(null=True, blank=True)
+    methode = models.CharField(max_length=12, blank=True, default="")
+    cree_le = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["utilisateur", "cree_le"], name="ix_preuve_noeud_compte")]

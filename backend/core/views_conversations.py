@@ -9,6 +9,7 @@ radios des téléphones ont entendu (core/routage_canaux.py).
 - `GET  /api/radio/plan/?crise=` : le plan de canaux de la crise (clés publiques seulement).
 """
 import hashlib
+import uuid
 
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -19,6 +20,7 @@ from rest_framework.views import APIView
 
 from . import conversations as conv, role_crise
 from .audit import audit_log
+from .heure_locale import heure_pour
 from .models import Conversation, GenreConversation, MessageConversation, SourceMessage
 from .permissions import get_active_environment
 from .routage_canaux import CANAUX_COMMUNAUTAIRES_RECOPIES
@@ -59,6 +61,16 @@ def _conversation(c, request):
         "dernier_message_le": c.dernier_message_le.isoformat() if c.dernier_message_le else None,
         "peut_ecrire": conv.peut_ecrire(request.user, c),
     }
+
+
+def _crise_demandee(valeur):
+    """La crise désignée par un paramètre libre ; un identifiant mal formé ne désigne rien."""
+    from .models import Crisis
+
+    try:
+        return Crisis.objects.filter(pk=uuid.UUID(str(valeur))).first()
+    except (TypeError, ValueError, AttributeError):
+        return None
 
 
 def _obtenir(request, ident):
@@ -128,14 +140,13 @@ class ATrierView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
-        from .models import Crisis
-
-        crise = Crisis.objects.filter(pk=request.query_params.get("crise") or None).first()
+        crise = _crise_demandee(request.query_params.get("crise"))
         if crise is None:
             raise ValidationError({"error": "Crise introuvable."})
         if not conv.peut_trier(request.user, crise):
             raise PermissionDenied("Le tri revient à l'équipe transmissions, à défaut à la régulation.")
-        c = conv.conversation_crise(crise, GenreConversation.A_TRIER, environment=get_active_environment(request))
+        # Le pot commun vit dans la zone de sa crise, quelle que soit celle de l'écran.
+        c = conv.conversation_crise(crise, GenreConversation.A_TRIER, environment=crise.environment)
         messages = list(c.messages.filter(range_le__isnull=True).select_related("auteur").order_by("emis_le")[:300])
         mode, _ = conv.trieurs_de(crise)
         return Response({
@@ -173,12 +184,20 @@ class RangerMessageView(APIView):
                         recu_par=m.recu_par, emis_le=m.emis_le, origine=f"tri:{m.id}")
             vers = f"Équipe {equipe.name}"
         elif request.data.get("dossier"):
-            dossier = Dossier.objects.filter(pk=request.data["dossier"], environment=m.environment).first()
+            # Un message du pot commun se range dans un dossier de SA crise.
+            try:
+                dossier = Dossier.objects.filter(pk=uuid.UUID(str(request.data["dossier"])), crise=crise,
+                                                 environment=m.environment).first()
+            except (TypeError, ValueError, AttributeError):
+                dossier = None
             if dossier is None:
-                raise ValidationError({"error": "Dossier introuvable."})
+                raise ValidationError({"error": "Dossier introuvable dans cette crise."})
+            # L'heure telle que la lit celui qui range, dans le fuseau de sa structure.
+            heure_reception = heure_pour(m.emis_le, "%d/%m %H:%M", utilisateur=request.user,
+                                         institution=getattr(request.user, "institution", None), mention=False)
             DossierCommentaire.objects.create(
                 dossier=dossier, auteur=request.user, environment=m.environment,
-                commentaire=f"Reçu par radio ({conv.nom_auteur(m, request)}, {timezone.localtime(m.emis_le):%d/%m %H:%M}) : {m.texte}")
+                commentaire=f"Reçu par radio ({conv.nom_auteur(m, request)}, {heure_reception}) : {m.texte}")
             vers = f"Dossier {getattr(dossier, 'numero', '') or str(dossier.id)[:8]}"
         elif request.data.get("classer"):
             vers = "Classé sans suite"
@@ -225,7 +244,7 @@ class RadioEntendusView(APIView):
             entendu = min(entendu, timezone.now())
             modele_canal, modele_msg = ((CanalMeshtastic, MessageCanalMeshtastic) if protocole == "MESHTASTIC"
                                         else (CanalMeshCore, MessageCanalMeshCore))
-            canal = _canal_par_nom(modele_canal, nom)
+            canal = _canal_par_nom(modele_canal, nom, get_active_environment(request))
             # Rapporter ce que sa radio a entendu suppose d'être de la crise ou de l'équipe : sinon
             # n'importe quel compte fabriquait un message « reçu par radio » (22/12/2026).
             if canal is not None and not (
@@ -245,17 +264,21 @@ class RadioEntendusView(APIView):
         return Response({"acceptes": acceptes})
 
 
-def _canal_par_nom(modele, nom):
+def _canal_par_nom(modele, nom, environment=None):
     """Le canal Assista-Crise de ce nom (canal de crise ou ancien canal d'équipe, actif) ; les noms
     MeshCore se comparent sans le « # ». Comparaison sur `nom` (en clair : un nom de canal radio
-    est public), jamais sur une clé chiffrée."""
+    est public), jamais sur une clé chiffrée.
+
+    Deux canaux peuvent porter le même nom, l'un réel, l'autre de formation : celui de la zone
+    de l'appelant passe d'abord, pour que ses droits soient jugés sur le bon."""
     if not nom:
         return None
     cle = nom.lstrip("#").lower()
-    for canal in modele.objects.filter(actif=True).filter(nom__iendswith=cle).select_related("crise", "equipe"):
-        if canal.nom.lstrip("#").lower() == cle:
-            return canal
-    return None
+    trouves = [canal for canal in modele.objects.filter(actif=True).filter(nom__iendswith=cle).select_related("crise", "equipe")
+               if canal.nom.lstrip("#").lower() == cle]
+    if environment:
+        trouves.sort(key=lambda canal: canal.environment != environment)
+    return trouves[0] if trouves else None
 
 
 class PlanRadioView(APIView):
@@ -265,9 +288,8 @@ class PlanRadioView(APIView):
 
     def get(self, request):
         from .canaux_locaux import CANAUX_COMMUNAUTAIRES, canal_communautaire, canaux_de_crise
-        from .models import Crisis
 
-        crise = Crisis.objects.filter(pk=request.query_params.get("crise") or None).first()
+        crise = _crise_demandee(request.query_params.get("crise"))
         if crise is None:
             raise ValidationError({"error": "Crise introuvable."})
         if not conv.dans_la_crise(request.user, crise):
@@ -298,11 +320,10 @@ class LienCriseView(APIView):
 
     def get(self, request):
         from .canaux_locaux import canal_commune, canaux_de_crise
-        from .models import Crisis
         from .radio_equipe import cle, lien_meshtastic
         from .second_facteur import qr_svg
 
-        crise = Crisis.objects.filter(pk=request.query_params.get("crise") or None).first()
+        crise = _crise_demandee(request.query_params.get("crise"))
         if crise is None:
             raise ValidationError({"error": "Crise introuvable."})
         if not conv.dans_la_crise(request.user, crise):

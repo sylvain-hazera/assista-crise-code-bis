@@ -131,10 +131,11 @@ private fun Signaler(modele: ModeleApplication) {
     var nombre by remember(identifiant) { mutableStateOf("1") }
     var commentaire by remember(identifiant) { mutableStateOf("") }
     var photo by remember(identifiant) { mutableStateOf<File?>(null) }
-    var prise by remember { mutableStateOf<File?>(null) }
+    var prise by rememberSaveable(stateSaver = GardeLaPrise) { mutableStateOf<File?>(null) }
     val appareil = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { reussie ->
         val fichier = prise
         prise = null
+        if (reussie && fichier == null) modele.photoPerdue()
         if (reussie && fichier != null) photo = fichier else fichier?.delete()
     }
     val tetes = nombre.toIntOrNull()?.takeIf { it > 0 }

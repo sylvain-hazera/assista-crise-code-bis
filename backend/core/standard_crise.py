@@ -146,7 +146,10 @@ def clore(appel, agent, suite, suite_donnee="") -> AppelStandard:
 @transaction.atomic
 def ouvrir_un_dossier(appel, agent, priorite=None) -> Dossier:
     """Ouvre le dossier que les équipes traiteront. Une fiche n'en ouvre qu'un."""
-    if appel.dossier_id:
+    # Relu sous verrou : un double appui n'ouvre pas deux dossiers, dont un orphelin.
+    deja = AppelStandard.objects.select_for_update().values_list("dossier_id", flat=True).get(pk=appel.pk)
+    if deja:
+        appel.dossier = Dossier.objects.get(pk=deja)
         return appel.dossier
     if appel.crise_id is None:
         raise ValueError("Rattachez d'abord cet appel à une crise : un dossier appartient à une crise.")

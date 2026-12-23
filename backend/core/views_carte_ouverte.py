@@ -1,5 +1,6 @@
 """Points d'accès sans connexion de la partie « pour les copains » (28/11/2026) — voir
 core/carte_ouverte.py pour ce qui est montré, et surtout ce qui ne l'est pas."""
+import math
 from django.core.cache import cache
 from django.http import HttpResponse, HttpResponseNotFound
 from django.shortcuts import get_object_or_404
@@ -120,20 +121,27 @@ class ImageTropoView(_Public):
         return reponse
 
 
-class LiaisonMinuteThrottle(AnonRateThrottle):
+class _ParAdresseConstatee(AnonRateThrottle):
+    """Le visiteur est compté sur l'adresse que le relais a constatée (`audit.get_client_ip`),
+    pas sur l'en-tête X-Forwarded-For, dont il écrit lui-même le début."""
+
+    def get_rate(self):
+        return self.rate
+
+    def get_cache_key(self, request, view):
+        from .audit import get_client_ip
+
+        return self.cache_format % {"scope": self.scope, "ident": get_client_ip(request) or "inconnu"}
+
+
+class LiaisonMinuteThrottle(_ParAdresseConstatee):
     scope = "liaison_ouverte_minute"
     rate = "10/min"
 
-    def get_rate(self):
-        return self.rate
 
-
-class LiaisonJourThrottle(AnonRateThrottle):
+class LiaisonJourThrottle(_ParAdresseConstatee):
     scope = "liaison_ouverte_jour"
     rate = "100/day"
-
-    def get_rate(self):
-        return self.rate
 
 
 class LiaisonOuverteView(_Public):
@@ -158,8 +166,13 @@ class LiaisonOuverteView(_Public):
         except (KeyError, TypeError, ValueError):
             return Response({"detail": "Deux points (lat_a, lon_a, lat_b, lon_b) et des nombres sont attendus."},
                             status=status.HTTP_400_BAD_REQUEST)
+        # « nan » et « inf » sont des nombres pour float() et passent toutes les bornes.
+        if not all(math.isfinite(v) for v in (*a, *b, hauteur_a, hauteur_b, puissance)) \
+                or not (-90 <= a[0] <= 90 and -90 <= b[0] <= 90 and -180 <= a[1] <= 180 and -180 <= b[1] <= 180):
+            return Response({"detail": "Deux points (lat_a, lon_a, lat_b, lon_b) et des nombres sont attendus."},
+                            status=status.HTTP_400_BAD_REQUEST)
         preset = request.data.get("preset") or "LONG_FAST"
-        if preset not in PRESETS_LORA:
+        if not isinstance(preset, str) or preset not in PRESETS_LORA:
             return Response({"detail": "Preset inconnu."}, status=status.HTTP_400_BAD_REQUEST)
         if not (0 <= hauteur_a <= 200 and 0 <= hauteur_b <= 200 and 1 <= puissance <= 30):
             return Response({"detail": "Hauteurs de 0 à 200 m, puissance de 1 à 30 dBm."}, status=status.HTTP_400_BAD_REQUEST)

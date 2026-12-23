@@ -12,8 +12,23 @@ function withFreshProfile(authService: AuthService, router: Router, check: () =>
   }
   return authService.fetchMe().pipe(
     map(() => check() ? true : router.parseUrl('/accueil')),
-    catchError(() => of(router.parseUrl('/accueil'))),
+    catchError((erreur) => of(profilConnuSuffit(erreur, authService) && check() ? true : router.parseUrl('/accueil'))),
   );
+}
+
+/**
+ * Le profil n'a pas pu être relu : est-ce un refus, ou seulement une lecture qui n'a pas abouti ?
+ *
+ * Seule une réponse du serveur qui dit non (401, 403) vaut refus. Pendant une coupure réseau, un
+ * redémarrage du serveur ou une limite de débit, changer de page renvoyait à « Accès refusé » ou
+ * à l'accueil public une personne qui avait le droit d'entrer : elle en concluait que ses droits
+ * avaient été retirés. Dans ces cas on statue d'après le profil déjà connu du navigateur ; le
+ * serveur revérifie de toute façon chaque appel de la page.
+ */
+export function profilConnuSuffit(erreur: unknown, authService: AuthService): boolean {
+  const statut = (erreur as { status?: number } | null)?.status;
+  if (statut === 401 || statut === 403) return false;
+  return !!authService.getToken() && !!authService.getCurrentUser();
 }
 
 export const adminGuard: CanActivateFn = (route, state) => {
@@ -40,7 +55,8 @@ export const adminPlateformeGuard: CanActivateFn = (route, state) => {
   }
   return authService.fetchMe().pipe(
     map(() => authService.isAdminPlateforme() ? true : router.parseUrl('/admin/acces-refuse')),
-    catchError(() => of(router.parseUrl('/accueil'))),
+    catchError((erreur) => of(profilConnuSuffit(erreur, authService) && (authService.isAdminPlateforme())
+      ? true : router.parseUrl('/accueil'))),
   );
 };
 
@@ -55,7 +71,8 @@ export const institutionalEffectiveGuard: CanActivateFn = (route, state) => {
   }
   return authService.fetchMe().pipe(
     map(() => authService.isInstitutionalEffective() ? true : router.parseUrl('/admin/acces-refuse')),
-    catchError(() => of(router.parseUrl('/admin/acces-refuse'))),
+    catchError((erreur) => of(profilConnuSuffit(erreur, authService) && (authService.isInstitutionalEffective())
+      ? true : router.parseUrl('/admin/acces-refuse'))),
   );
 };
 
@@ -74,7 +91,11 @@ export const accountValidationGuard: CanActivateFn = (route, state) => {
         ? true
         : router.parseUrl('/admin/acces-refuse');
     }),
-    catchError(() => of(router.parseUrl('/admin/acces-refuse'))),
+    catchError((erreur) => {
+      const role = authService.getEffectiveRole();
+      return of(profilConnuSuffit(erreur, authService) && (role === UserRole.ADMIN || role === UserRole.LOCAL_AUTH)
+        ? true : router.parseUrl('/admin/acces-refuse'));
+    }),
   );
 };
 
@@ -94,7 +115,8 @@ export const autoriteLocaleGuard: CanActivateFn = (route, state) => {
   }
   return authService.fetchMe().pipe(
     map(() => authService.isAutoriteLocaleCommunale() ? true : router.parseUrl('/admin/acces-refuse')),
-    catchError(() => of(router.parseUrl('/admin/acces-refuse'))),
+    catchError((erreur) => of(profilConnuSuffit(erreur, authService) && (authService.isAutoriteLocaleCommunale())
+      ? true : router.parseUrl('/admin/acces-refuse'))),
   );
 };
 
@@ -110,7 +132,8 @@ export const institutionnelOuBureauGuard: CanActivateFn = (route, state) => {
   return authService.fetchMe().pipe(
     map(() => authService.isInstitutionalEffective() || authService.getCurrentUser()?.bureau_association
       ? true : router.parseUrl('/admin/acces-refuse')),
-    catchError(() => of(router.parseUrl('/admin/acces-refuse'))),
+    catchError((erreur) => of(profilConnuSuffit(erreur, authService) && (authService.isInstitutionalEffective() || authService.getCurrentUser()?.bureau_association)
+      ? true : router.parseUrl('/admin/acces-refuse'))),
   );
 };
 
@@ -132,7 +155,8 @@ export const revueDroitsGuard: CanActivateFn = () => {
   }
   return authService.fetchMe().pipe(
     map(() => authService.getCurrentUser()?.acces_revue_droits ? true : router.parseUrl('/admin/acces-refuse')),
-    catchError(() => of(router.parseUrl('/admin/acces-refuse'))),
+    catchError((erreur) => of(profilConnuSuffit(erreur, authService) && (authService.getCurrentUser()?.acces_revue_droits)
+      ? true : router.parseUrl('/admin/acces-refuse'))),
   );
 };
 
@@ -145,7 +169,8 @@ export const membresAssociationGuard: CanActivateFn = (route, state) => {
   }
   return authService.fetchMe().pipe(
     map(() => authService.getCurrentUser()?.acces_membres_association ? true : router.parseUrl('/admin/acces-refuse')),
-    catchError(() => of(router.parseUrl('/admin/acces-refuse'))),
+    catchError((erreur) => of(profilConnuSuffit(erreur, authService) && (authService.getCurrentUser()?.acces_membres_association)
+      ? true : router.parseUrl('/admin/acces-refuse'))),
   );
 };
 
@@ -162,7 +187,8 @@ export const campagnesGuard: CanActivateFn = (route, state) => {
   }
   return authService.fetchMe().pipe(
     map(() => authService.getCurrentUser()?.acces_campagnes ? true : router.parseUrl('/admin/acces-refuse')),
-    catchError(() => of(router.parseUrl('/admin/acces-refuse'))),
+    catchError((erreur) => of(profilConnuSuffit(erreur, authService) && (authService.getCurrentUser()?.acces_campagnes)
+      ? true : router.parseUrl('/admin/acces-refuse'))),
   );
 };
 
@@ -180,7 +206,8 @@ export const vulnerabilitesGuard: CanActivateFn = (route, state) => {
   }
   return authService.fetchMe().pipe(
     map(() => authService.getCurrentUser()?.acces_registre_vulnerables ? true : router.parseUrl('/admin/acces-refuse')),
-    catchError(() => of(router.parseUrl('/admin/acces-refuse'))),
+    catchError((erreur) => of(profilConnuSuffit(erreur, authService) && (authService.getCurrentUser()?.acces_registre_vulnerables)
+      ? true : router.parseUrl('/admin/acces-refuse'))),
   );
 };
 
@@ -201,7 +228,8 @@ export const radioGuard: CanActivateFn = (route, state) => {
   }
   return authService.fetchMe().pipe(
     map(() => authService.getCurrentUser()?.acces_radio ? true : router.parseUrl('/admin/radio')),
-    catchError(() => of(router.parseUrl('/admin/radio'))),
+    catchError((erreur) => of(profilConnuSuffit(erreur, authService) && (authService.getCurrentUser()?.acces_radio)
+      ? true : router.parseUrl('/admin/radio'))),
   );
 };
 
@@ -213,7 +241,8 @@ export const manifestationsGuard: CanActivateFn = () => {
   if (!authService.getToken()) return router.parseUrl('/accueil');
   return authService.fetchMe().pipe(
     map(() => authService.getCurrentUser()?.acces_manifestations ? true : router.parseUrl('/admin/acces-refuse')),
-    catchError(() => of(router.parseUrl('/admin/acces-refuse'))),
+    catchError((erreur) => of(profilConnuSuffit(erreur, authService) && (authService.getCurrentUser()?.acces_manifestations)
+      ? true : router.parseUrl('/admin/acces-refuse'))),
   );
 };
 
@@ -225,7 +254,8 @@ export const benevolatGuard: CanActivateFn = () => {
   if (!authService.getToken()) return router.parseUrl('/accueil');
   return authService.fetchMe().pipe(
     map(() => authService.getCurrentUser()?.acces_benevolat ? true : router.parseUrl('/admin/acces-refuse')),
-    catchError(() => of(router.parseUrl('/admin/acces-refuse'))),
+    catchError((erreur) => of(profilConnuSuffit(erreur, authService) && (authService.getCurrentUser()?.acces_benevolat)
+      ? true : router.parseUrl('/admin/acces-refuse'))),
   );
 };
 
@@ -238,6 +268,7 @@ export const parcRadioGuard: CanActivateFn = () => {
   }
   return authService.fetchMe().pipe(
     map(() => authService.getCurrentUser()?.acces_parc_radio ? true : router.parseUrl('/admin/acces-refuse')),
-    catchError(() => of(router.parseUrl('/admin/acces-refuse'))),
+    catchError((erreur) => of(profilConnuSuffit(erreur, authService) && (authService.getCurrentUser()?.acces_parc_radio)
+      ? true : router.parseUrl('/admin/acces-refuse'))),
   );
 };

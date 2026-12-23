@@ -264,7 +264,11 @@ def annonces_entendues(environnement, heures=6):
 # ou rejeter). #ac-crises est un canal ouvert : tant qu'elle n'est pas confirmée, la crise est
 # cachée du public et n'est pas relayée ; au plus DECLARATIONS_PAR_HEURE par heure.
 
+#: Par département (22/12/2026). Le plafond était commun à toute la plateforme : cinq fausses
+#: annonces quelque part faisaient ignorer les vraies déclarations partout ailleurs.
 DECLARATIONS_PAR_HEURE = 5
+#: Garde-fou d'ensemble, tous départements confondus.
+DECLARATIONS_PAR_HEURE_EN_TOUT = 40
 #: Rayon de recherche de la commune de la déclaration (centre de commune le plus proche).
 RAYON_COMMUNE_KM = 15
 #: Libellé annoncé → code de type de crise (core.models.TypeCrise).
@@ -339,6 +343,14 @@ def declaration_entendue(message, institution_passerelle=None):
         return None
 
 
+def _departement_de_la_zone(zone_communes):
+    """Le département d'une crise déclarée par radio, par sa commune ; None si elle n'en a pas."""
+    from .habitations import _departement_code
+
+    codes = [c for c in (zone_communes or []) if c]
+    return _departement_code(codes[0]) if codes else None
+
+
 def _declaration_entendue(message, institution_passerelle):
     import json
     import logging
@@ -356,10 +368,16 @@ def _declaration_entendue(message, institution_passerelle):
         return None
     env = message.environment
     depuis = timezone.now() - timezone.timedelta(hours=1)
-    if Crisis.objects.filter(environment=env, start_date__gte=depuis).exclude(declaration_radio="").count() >= DECLARATIONS_PAR_HEURE:
-        logging.getLogger(__name__).warning("Déclaration radio %s ignorée : plus de %s en une heure.", a["code"], DECLARATIONS_PAR_HEURE)
-        return None
     commune = commune_proche(a["lat"], a["lon"])
+    recentes = list(Crisis.objects.filter(environment=env, start_date__gte=depuis).exclude(declaration_radio="")
+                    .values_list("zone_communes", flat=True))
+    departement = commune.departement_code if commune is not None else None
+    du_departement = [z for z in recentes if _departement_de_la_zone(z) == departement]
+    if len(du_departement) >= DECLARATIONS_PAR_HEURE or len(recentes) >= DECLARATIONS_PAR_HEURE_EN_TOUT:
+        logging.getLogger(__name__).warning(
+            "Déclaration radio %s ignorée : plus de %s en une heure dans le département %s (ou %s en tout).",
+            a["code"], DECLARATIONS_PAR_HEURE, departement or "inconnu", DECLARATIONS_PAR_HEURE_EN_TOUT)
+        return None
     with transaction.atomic():
         crise = Crisis.objects.create(
             name=a["nom"][:100], type=TYPES_ANNONCES.get(a["type"].strip().lower(), "AUTRE"),

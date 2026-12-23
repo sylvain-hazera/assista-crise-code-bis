@@ -34,6 +34,15 @@ def mairie(create_user):
     return _mairie(create_user, "Mairie du standard", "42186")
 
 
+@pytest.fixture(autouse=True)
+def _la_mairie_intervient_sur_la_crise(request):
+    """Depuis le 22/12/2026, une fiche d'appel et le point de situation portent sur une crise où
+    l'institution intervient : la mairie du standard est impliquée sur la crise de ces essais."""
+    if {"mairie", "crise"} <= set(request.fixturenames):
+        from core.tests.outils_droits import impliquer
+        impliquer(request.getfixturevalue("mairie")[0], request.getfixturevalue("crise"))
+
+
 def _appel(client, crise=None, **corps):
     donnees = {"nature": "DEMANDE_AIDE", "objet": "Cave inondée, personne âgée seule",
                "appelant_nom": "Madame Durand", "appelant_telephone": "0600000000", "lieu": "3 rue Haute", **corps}
@@ -192,7 +201,7 @@ class TestJeParsJeRentreDuPersonnel:
     def agent(self, create_user, mairie, crise):
         from core.models import ImplicationInstitution, Team
         institution, _ = mairie
-        ImplicationInstitution.objects.create(crise=crise, institution=institution, type_implication="IMPLIQUE", actif=True)
+        ImplicationInstitution.objects.get_or_create(crise=crise, institution=institution, type_implication="IMPLIQUE", defaults={"actif": True})
         equipe = Team.objects.create(name="Services techniques", institution=institution)
         # Un compte ordinaire : c'est l'appartenance à l'équipe qui compte, pas le rôle.
         user = create_user(username="agent@std.fr", email="agent@std.fr", type="UTIL_SIMPLE",
@@ -270,7 +279,7 @@ class TestReleveComplete:
     def agent(self, create_user, mairie, crise):
         from core.models import ImplicationInstitution, Team
         institution, _ = mairie
-        ImplicationInstitution.objects.create(crise=crise, institution=institution, type_implication="IMPLIQUE", actif=True)
+        ImplicationInstitution.objects.get_or_create(crise=crise, institution=institution, type_implication="IMPLIQUE", defaults={"actif": True})
         equipe = Team.objects.create(name="Renfort", institution=institution)
         user = create_user(username="renfort@std.fr", email="renfort@std.fr", type="UTIL_SIMPLE")
         equipe.members.add(user)
@@ -390,7 +399,7 @@ class TestLeChefRelitEtValide:
     def equipe(self, create_user, mairie, crise):
         from core.models import ImplicationInstitution, Team
         institution, _ = mairie
-        ImplicationInstitution.objects.create(crise=crise, institution=institution, type_implication="IMPLIQUE", actif=True)
+        ImplicationInstitution.objects.get_or_create(crise=crise, institution=institution, type_implication="IMPLIQUE", defaults={"actif": True})
         chef = create_user(username="chef@std.fr", email="chef@std.fr", type="UTIL_SIMPLE")
         membre = create_user(username="membre@std.fr", email="membre@std.fr", type="UTIL_SIMPLE",
                              first_name="Léa", last_name="Petit")
@@ -497,7 +506,7 @@ class TestLeBureauOuLaMairieValide:
     def scene(self, create_user, mairie, crise):
         from core.models import ImplicationInstitution, Team
         institution, client_mairie = mairie
-        ImplicationInstitution.objects.create(crise=crise, institution=institution, type_implication="IMPLIQUE", actif=True)
+        ImplicationInstitution.objects.get_or_create(crise=crise, institution=institution, type_implication="IMPLIQUE", defaults={"actif": True})
         chef = create_user(username="seulchef@std.fr", email="seulchef@std.fr", type="UTIL_SIMPLE")
         equipe = Team.objects.create(name="Espaces verts", institution=institution, leader=chef)
         equipe.members.add(chef)

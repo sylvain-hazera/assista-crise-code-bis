@@ -139,7 +139,7 @@
                 <span class="etat-radio" [attr.data-etat]="g.etat">{{ g.etat === 'CONNECTE' ? 'connectée' : (g.etat ? 'hors ligne' : '—') }}</span>
                 @if (g.secours) { <span class="pastille">secours</span> }
                 @if (g.a_nous) {
-                  <button type="button" class="lien" [disabled]="enCours === 'retrait'" (click)="retirerPasserelle(g.id)">Retirer</button>
+                  <button type="button" class="lien" [disabled]="enCours === 'retrait'" (click)="retirerPasserelle(g.id, g.nom)">Retirer</button>
                 }
               </li>
             } @empty {

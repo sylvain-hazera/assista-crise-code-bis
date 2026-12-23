@@ -66,6 +66,22 @@ fun DialogueSatellite(modele: ModeleApplication) {
             },
             confirmButton = {},
         )
+        BasculeServeur.Etat.A_CONFIRMER -> {
+            val propose by modele.satellitePropose.collectAsStateWithLifecycle()
+            AlertDialog(
+                onDismissRequest = {},
+                title = { Text("Est-ce le satellite de votre site ?") },
+                text = {
+                    Text("Le central ne répond pas. Un serveur s'annonce comme satellite sur ce réseau :\n\n" +
+                         "« ${propose?.nom ?: "Satellite"} » — ${propose?.url?.removePrefix("http://")?.trimEnd('/') ?: ""}\n\n" +
+                         "Il n'est pas connu du central. Ne l'acceptez que si vous êtes sur le Wi-Fi de votre site et que " +
+                         "cette adresse est bien celle affichée sur l'écran du satellite : vos identifiants lui seront envoyés.",
+                         style = MaterialTheme.typography.bodyMedium)
+                },
+                confirmButton = { Button(onClick = modele::accepterLeSatellite) { Text("C'est bien lui") } },
+                dismissButton = { TextButton(onClick = modele::continuerSansReseau) { Text("Continuer sans réseau") } },
+            )
+        }
         BasculeServeur.Etat.ADRESSE_DEMANDEE -> AlertDialog(
             onDismissRequest = modele::continuerSansReseau,
             title = { Text("Aucun satellite trouvé") },

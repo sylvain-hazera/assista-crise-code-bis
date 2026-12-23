@@ -1,7 +1,8 @@
-import { Component, OnInit, effect, inject } from '@angular/core';
+import { Component, OnInit, effect, inject, untracked } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
+import { Observable, finalize } from 'rxjs';
 
 import { PilotageService } from '../pilotage.service';
 import { AuthService } from '../../auth/services/auth.service';
@@ -138,13 +139,58 @@ export class PilotageDecisionsComponent implements OnInit {
     POSTE: 'Poste', ANTICIPATION: 'Anticipation',
   };
 
+  /** La crise pour laquelle cet écran est chargé ; `undefined` tant que rien n'a été lu. */
+  private criseChargee: string | null | undefined = undefined;
+  /** Les envois en vol, par bouton : un second toucher n'envoie pas deux fois. */
+  private readonly envois = new Set<string>();
+
   constructor() {
-    effect(() => { if (this.pilotage.criseId()) this.charger(); });
+    // À l'ouverture, puis à chaque autre crise choisie dans l'en-tête. Tout ce qui a été lu ou
+    // prérempli pour la crise quittée est remis à zéro avant de relire : un compte rendu ou une
+    // demande FR-Alert ne part jamais sous une crise avec les chiffres d'une autre.
+    effect(() => {
+      const crise = this.pilotage.criseId();
+      untracked(() => {
+        if (crise === this.criseChargee) return;
+        const changement = this.criseChargee !== undefined;
+        this.criseChargee = crise;
+        if (changement) this.remettreAZero();
+        if (!crise) return;
+        this.charger();
+        this.changerOnglet(this.onglet);
+      });
+    });
+  }
+
+  /** Vide ce qui vient du serveur ou en a été prérempli. Les textes en cours de frappe (une
+   * décision, un jalon, une fiche de recueil) restent : la personne les a sous les yeux. */
+  private remettreAZero(): void {
+    this.erreur = ''; this.message = '';
+    this.decisions = []; this.actions = []; this.releves = []; this.apercu = null;
+    this.chronologie = [];
+    this.points = null; this.apercuPoint = null; this.sections = SECTIONS_VIDES(); this.decisionsDuPoint.clear();
+    this.cadence = null; this.messageCompteRendu = null; this.destinataires = []; this.envoiPoint = null;
+    this.retex = null; Object.keys(this.retexSaisie).forEach(k => this.retexSaisie[k] = ''); this.mesures = [];
+    this.recueils = []; this.fr = null;
+    this.situations = []; this.moyens = null; this.actionsRetenues = {};
+    this.injects = [];
+  }
+
+  /** Vrai pendant l'envoi de ce bouton (voir `envoyer`). */
+  occupe(geste: string): boolean { return this.envois.has(geste); }
+
+  /** Lance un envoi une seule fois : tant qu'il est en vol, un nouveau toucher ne fait rien. */
+  private envoyer<T>(geste: string, appel: Observable<T>, suite: (reponse: T) => void): void {
+    if (this.envois.has(geste)) return;
+    this.envois.add(geste);
+    appel.pipe(finalize(() => this.envois.delete(geste)))
+      .subscribe({ next: suite, error: e => this.erreur = this.texteErreur(e) });
   }
 
   ngOnInit(): void {
     const demande = this.route.snapshot?.queryParamMap?.get('onglet') as Onglet | null;
-    if (demande) this.changerOnglet(demande);
+    // Si la crise n'est pas encore lue, l'effet chargera l'onglet demandé avec elle.
+    if (demande) { if (this.criseChargee) this.changerOnglet(demande); else this.onglet = demande; }
     const institution = this.auth.getCurrentUser()?.institution_id;
     if (institution) {
       this.contacts.getForInstitution(institution).subscribe({
@@ -163,9 +209,15 @@ export class PilotageDecisionsComponent implements OnInit {
     const crise = this.crise;
     if (!crise) return;
     this.erreur = '';
-    this.service.decisions(crise).subscribe({ next: d => this.decisions = d, error: e => this.erreur = this.texteErreur(e) });
-    this.service.actions(crise, this.seulementMiennes).subscribe({ next: a => this.actions = a, error: () => {} });
-    this.service.releves(crise).subscribe({ next: r => this.releves = r, error: () => {} });
+    const pour = this.pourLaCrise(crise);
+    this.service.decisions(crise).subscribe({ next: pour(d => this.decisions = d), error: pour(e => this.erreur = this.texteErreur(e)) });
+    this.service.actions(crise, this.seulementMiennes).subscribe({ next: pour(a => this.actions = a), error: () => {} });
+    this.service.releves(crise).subscribe({ next: pour(r => this.releves = r), error: () => {} });
+  }
+
+  /** Enveloppe le traitement d'une réponse : arrivée après un changement de crise, elle est ignorée. */
+  private pourLaCrise(crise: string): <T>(traiter: (valeur: T) => void) => (valeur: T) => void {
+    return traiter => valeur => { if (this.crise === crise) traiter(valeur); };
   }
 
   changerOnglet(o: Onglet): void {
@@ -173,35 +225,36 @@ export class PilotageDecisionsComponent implements OnInit {
     this.message = '';
     const crise = this.crise;
     if (!crise) return;
-    const erreur = (e: any) => this.erreur = this.texteErreur(e);
-    if (o === 'releve') this.service.apercuReleve(crise).subscribe({ next: a => this.apercu = a, error: () => {} });
-    if (o === 'chronologie') this.service.chronologie(crise).subscribe({ next: c => this.chronologie = c, error: erreur });
+    const pour = this.pourLaCrise(crise);
+    const erreur = pour((e: any) => this.erreur = this.texteErreur(e));
+    if (o === 'releve') this.service.apercuReleve(crise).subscribe({ next: pour(a => this.apercu = a), error: () => {} });
+    if (o === 'chronologie') this.service.chronologie(crise).subscribe({ next: pour(c => this.chronologie = c), error: erreur });
     if (o === 'points') {
-      this.service.points(crise).subscribe({ next: p => { this.points = p; this.cadence = p.cadence_h; }, error: erreur });
-      this.service.apercuPoint(crise).subscribe({ next: a => { this.apercuPoint = a; this.preremplir(a); }, error: () => {} });
-      this.service.destinatairesCompteRendu(crise).subscribe({ next: d => this.destinataires = d, error: () => {} });
+      this.service.points(crise).subscribe({ next: pour(p => { this.points = p; this.cadence = p.cadence_h; }), error: erreur });
+      this.service.apercuPoint(crise).subscribe({ next: pour(a => { this.apercuPoint = a; this.preremplir(a); }), error: () => {} });
+      this.service.destinatairesCompteRendu(crise).subscribe({ next: pour(d => this.destinataires = d), error: () => {} });
     }
     if (o === 'retex') {
       this.service.retex(crise).subscribe({
-        next: r => {
+        next: pour(r => {
           this.retex = r;
           if (r.retex) Object.keys(this.retexSaisie).forEach(k => this.retexSaisie[k] = (r.retex as any)[k] || '');
-        },
+        }),
         error: erreur,
       });
-      this.service.mesures(crise).subscribe({ next: m => this.mesures = m, error: () => {} });
+      this.service.mesures(crise).subscribe({ next: pour(m => this.mesures = m), error: () => {} });
     }
     if (o === 'alerte') {
-      this.service.recueils(crise).subscribe({ next: r => this.recueils = r, error: erreur });
+      this.service.recueils(crise).subscribe({ next: pour(r => this.recueils = r), error: erreur });
       this.service.apercuFRAlert(crise).subscribe({
-        next: a => this.fr = { ...a, nature: a.type_evenement.toUpperCase(), zone: '', consignes: ['', '', ''], vecteurs: ['DIFFUSION_CELLULAIRE'], message: '' },
+        next: pour(a => this.fr = { ...a, nature: a.type_evenement.toUpperCase(), zone: '', consignes: ['', '', ''], vecteurs: ['DIFFUSION_CELLULAIRE'], message: '' }),
         error: () => {},
       });
     }
     if (o === 'anticipation') {
-      this.service.situations(crise).subscribe({ next: r => { this.situations = r.situations; this.moyens = r.moyens_disponibles; }, error: erreur });
+      this.service.situations(crise).subscribe({ next: pour(r => { this.situations = r.situations; this.moyens = r.moyens_disponibles; }), error: erreur });
     }
-    if (o === 'exercice') this.service.injects(crise).subscribe({ next: i => this.injects = i, error: erreur });
+    if (o === 'exercice') this.service.injects(crise).subscribe({ next: pour(i => this.injects = i), error: erreur });
   }
 
   // ── Décisions et actions ─────────────────────────────────────────────
@@ -259,10 +312,8 @@ export class PilotageDecisionsComponent implements OnInit {
   // ── Relève ───────────────────────────────────────────────────────────
   rediger(): void {
     if (!this.crise) return;
-    this.service.rediger(this.crise, this.pointsVigilance, this.posteReleve).subscribe({
-      next: r => { this.releves = [r, ...this.releves]; this.pointsVigilance = ''; this.message = 'Relève rédigée : elle attend d’être reprise par la personne qui arrive.'; },
-      error: e => this.erreur = this.texteErreur(e),
-    });
+    this.envoyer('releve', this.service.rediger(this.crise, this.pointsVigilance, this.posteReleve),
+      r => { this.releves = [r, ...this.releves]; this.pointsVigilance = ''; this.message = 'Relève rédigée : elle attend d’être reprise par la personne qui arrive.'; });
   }
 
   reprendre(r: ReleveCellule): void {
@@ -294,14 +345,14 @@ export class PilotageDecisionsComponent implements OnInit {
   }
 
   diffuserPoint(): void {
-    if (!this.crise) return;
-    this.service.diffuserPoint(this.crise, this.sections, [...this.decisionsDuPoint]).subscribe({
-      next: p => {
-        this.sections = SECTIONS_VIDES(); this.decisionsDuPoint.clear();
-        this.message = `Compte rendu n° ${p.numero} diffusé et inscrit à la main courante.`;
-        this.pilotage.rafraichirTerrain(); this.charger(); this.changerOnglet('points');
-      },
-      error: e => this.erreur = this.texteErreur(e),
+    const crise = this.crise;
+    if (!crise) return;
+    this.envoyer('point', this.service.diffuserPoint(crise, this.sections, [...this.decisionsDuPoint]), p => {
+      this.pilotage.rafraichirTerrain();
+      if (this.crise !== crise) return;   // une autre crise a été choisie pendant l'envoi
+      this.sections = SECTIONS_VIDES(); this.decisionsDuPoint.clear();
+      this.charger(); this.changerOnglet('points');
+      this.message = `Compte rendu n° ${p.numero} diffusé et inscrit à la main courante.`;
     });
   }
 
@@ -338,34 +389,32 @@ export class PilotageDecisionsComponent implements OnInit {
 
   envoyerCompteRendu(): void {
     if (!this.envoiPoint?.choisis.size) return;
-    this.service.envoyerCompteRendu(this.envoiPoint.id, [...this.envoiPoint.choisis]).subscribe({
-      next: r => { this.message = `Compte rendu envoyé à : ${r.envoye_a}.`; this.envoiPoint = null; },
-      error: e => this.erreur = this.texteErreur(e),
-    });
+    this.envoyer('envoi', this.service.envoyerCompteRendu(this.envoiPoint.id, [...this.envoiPoint.choisis]),
+      r => { this.message = `Compte rendu envoyé à : ${r.envoye_a}.`; this.envoiPoint = null; });
   }
 
   // ── Chronologie ──────────────────────────────────────────────────────
   ajouterJalon(): void {
     if (!this.crise || !this.nouveauJalon.trim()) return;
-    this.service.ajouterJalon(this.crise, this.nouveauJalon.trim()).subscribe({
-      next: () => { this.nouveauJalon = ''; this.changerOnglet('chronologie'); },
-      error: e => this.erreur = this.texteErreur(e),
-    });
+    this.envoyer('jalon', this.service.ajouterJalon(this.crise, this.nouveauJalon.trim()),
+      () => { this.nouveauJalon = ''; this.changerOnglet('chronologie'); });
   }
 
   // ── Alerte : recueil des faits, FR-Alert ─────────────────────────────
   enregistrerRecueil(): void {
-    if (!this.crise || !this.recueil.quoi.trim()) return;
-    this.service.ajouterRecueil(this.crise, this.recueil).subscribe({
-      next: r => { this.recueils = [r, ...this.recueils]; this.recueil = RECUEIL_VIDE(); this.message = 'Recueil des faits enregistré et inscrit à la main courante.'; },
-      error: e => this.erreur = this.texteErreur(e),
+    const crise = this.crise;
+    if (!crise || !this.recueil.quoi.trim()) return;
+    this.envoyer('recueil', this.service.ajouterRecueil(crise, this.recueil), r => {
+      if (this.crise === crise) this.recueils = [r, ...this.recueils];
+      this.recueil = RECUEIL_VIDE(); this.message = 'Recueil des faits enregistré et inscrit à la main courante.';
     });
   }
 
   composerMessageFR(): void {
-    if (!this.crise || !this.fr) return;
-    this.service.messageFRAlert(this.crise, { nature: this.fr.nature, commune: this.fr.commune, zone: this.fr.zone, consignes: this.fr.consignes })
-      .subscribe({ next: r => { if (this.fr) this.fr.message = r.message; }, error: e => this.erreur = this.texteErreur(e) });
+    const crise = this.crise;
+    if (!crise || !this.fr) return;
+    this.service.messageFRAlert(crise, { nature: this.fr.nature, commune: this.fr.commune, zone: this.fr.zone, consignes: this.fr.consignes })
+      .subscribe({ next: r => { if (this.fr && this.crise === crise) this.fr.message = r.message; }, error: e => this.erreur = this.texteErreur(e) });
   }
 
   get limiteFR(): number {
@@ -397,10 +446,8 @@ export class PilotageDecisionsComponent implements OnInit {
 
   frEnvoyee(): void {
     if (!this.crise || !this.fr) return;
-    this.service.frAlertEnvoyee(this.crise, this.fr.message).subscribe({
-      next: r => this.message = `Demande FR-Alert inscrite à la main courante (n° ${r.numero}).`,
-      error: e => this.erreur = this.texteErreur(e),
-    });
+    this.envoyer('fr', this.service.frAlertEnvoyee(this.crise, this.fr.message),
+      r => this.message = `Demande FR-Alert inscrite à la main courante (n° ${r.numero}).`);
   }
 
   // ── Anticipation ─────────────────────────────────────────────────────
@@ -417,10 +464,8 @@ export class PilotageDecisionsComponent implements OnInit {
   }
 
   retenir(s: SituationEnvisageable): void {
-    this.service.retenirSituation(s.id!, this.actionsSaisies(this.actionsDe(s))).subscribe({
-      next: maj => { Object.assign(s, maj); this.message = 'Situation retenue : décision et actions créées, inscrites à la main courante.'; this.charger(); },
-      error: e => this.erreur = this.texteErreur(e),
-    });
+    this.envoyer('retenir:' + s.id, this.service.retenirSituation(s.id!, this.actionsSaisies(this.actionsDe(s))),
+      maj => { Object.assign(s, maj); this.message = 'Situation retenue : décision et actions créées, inscrites à la main courante.'; this.charger(); });
   }
 
   // ── RETEX ────────────────────────────────────────────────────────────
@@ -484,7 +529,8 @@ export class PilotageDecisionsComponent implements OnInit {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  /** Le motif donné par le serveur, sinon ce qui s'est passé (réseau, serveur, session finie). */
   private texteErreur(e: { error?: { error?: string; detail?: string } }): string {
-    return e?.error?.error || e?.error?.detail || 'Action impossible.';
+    return e?.error?.error || e?.error?.detail || this.pilotage.motif(e);
   }
 }

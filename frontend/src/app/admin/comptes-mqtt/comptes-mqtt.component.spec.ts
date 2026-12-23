@@ -58,6 +58,24 @@ describe('ComptesMqttComponent', () => {
     expect(composant.motsDePasseAffiches['c1']).toBeUndefined();
   });
 
+  it('ne supprime ni ne désactive un compte sans confirmation (22/12/2026)', () => {
+    const composant = creerComposant();
+    http.expectOne(`${url}/`).flush([UN_COMPTE]);
+    const question = spyOn(window, 'confirm').and.returnValue(false);
+
+    composant.supprimer({ ...UN_COMPTE, actif: true });
+    composant.basculerActif({ ...UN_COMPTE, actif: true });
+
+    expect(question).toHaveBeenCalledTimes(2);
+    expect(question.calls.first().args[0]).toContain(UN_COMPTE.nom);
+    http.expectNone(`${url}/c1/`);
+
+    question.and.returnValue(true);
+    composant.supprimer({ ...UN_COMPTE, actif: true });
+    http.expectOne(r => r.method === 'DELETE' && r.url === `${url}/c1/`).flush(null);
+    http.expectOne(`${url}/`).flush([]);
+  });
+
   it('ne régénère pas sans confirmation explicite', () => {
     const composant = creerComposant();
     http.expectOne(`${url}/`).flush([UN_COMPTE]);

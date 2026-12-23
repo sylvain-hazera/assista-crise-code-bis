@@ -243,7 +243,7 @@ nœud réel directement) — sinon rien n'est mutualisé.
 | Variable | Obligatoire | Exemple |
 |---|---|---|
 | `DJANGO_API_URL` | oui | `http://backend:8000/api` |
-| `DJANGO_BRIDGE_EMAIL` | oui | `pont-meshtastic@assista-crise.fr` |
+| `DJANGO_BRIDGE_EMAIL` | oui | adresse du compte de service du pont |
 | `DJANGO_BRIDGE_PASSWORD` | oui | — |
 | `COMPAGNON_ID` | oui | l'UUID du `CompagnonMeshtastic` créé ci-dessus |
 | `POLL_INTERVAL_SECONDS` | non (def. 15) | fréquence d'interrogation des messages à envoyer |
@@ -261,6 +261,56 @@ d'environnement — récupérés via l'API au démarrage.
 `LOCAL_BRIDGE_EMAIL`/`LOCAL_BRIDGE_PASSWORD`/`FICHIER_ETAT_CONNECTIVITE`, ajoutés le 2026-09-17
 — même mécanisme que `meshcore-bridge/README.md` (voir cette section pour le détail et la
 limite connue sur la réconciliation UUID), pas dupliqué ici.
+
+## Quand le serveur ou la radio ne répond pas (22/12/2026)
+
+Le réseau radio sert quand il n'y a plus rien d'autre : ce que le pont entend ne doit pas
+dépendre de l'état du serveur au même instant.
+
+- **Messages entendus.** Chaque message reçu est écrit dans un fichier local *avant* le premier
+  essai de remise au serveur, rejoué jusqu'à ce que le serveur l'accepte (toutes les 5 s, puis
+  jusqu'à 60 s d'écart), et retrouvé au redémarrage du pont. Les copies du même message par
+  d'autres relais ne sont pas gardées deux fois. Chaque remise porte `cle_pont` (la même à
+  chaque nouvel essai) et `entendu_le` (l'heure d'écoute).
+- **Messages à émettre.** Un message n'est dit « envoyé » qu'une fois parti. Si le serveur ne
+  reçoit pas ce statut, le pont le lui rend au cycle suivant sans émettre une seconde fois.
+- **Signe de vie.** Le pont touche un fichier `vivant-…` toutes les 30 s ; un pont figé cesse de
+  le faire. Sonde possible pour le conteneur :
+  `python stockage_local.py --verifier 180` (sort en erreur si un pont du dossier n'a plus donné
+  signe de vie depuis 180 s).
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `PONT_DOSSIER_LOCAL` | sous-dossier du dossier temporaire | dossier du fichier des messages en attente et des signes de vie. **Y monter un volume** pour que la file survive à la recréation du conteneur (un simple redémarrage la conserve déjà) ; conteneur en lecture seule : volume ou tmpfs obligatoire |
+| `PONT_FILE_PLAFOND` | `5000` | messages gardés au plus ; au-delà les plus anciens tombent (ligne d'erreur au journal) |
+| `PONT_FILE_AGE_MAX_S` | 7 jours | âge au-delà duquel un message jamais accepté est abandonné (`0` = jamais) |
+| `PONT_SIGNE_DE_VIE_INTERVALLE_S` | `30` | rythme du signe de vie |
+| `BATTEMENT_INTERVALLE_S` | `300` | rythme auquel le pont redit son état au serveur tant que sa liaison tient |
+| `LIAISON_SANS_CONFIG_MAX_S` | `45` | liaison directe (TCP, série, Bluetooth) : délai laissé à l'appareil pour rendre sa configuration après une réouverture, avant de relancer le companion |
+| `TEXTE_MAX_OCTETS` | `200` | taille d'un texte par paquet radio ; un message direct plus long part en plusieurs paquets « … (i/N) » |
+
+Le fichier s'appelle `entrants-meshtastic.jsonl` (un seul pour tous les companions du pont). Il
+contient le texte des messages en clair le temps qu'ils attendent ; il n'est lisible que par le
+compte du pont et se vide dès la remise. Chaque remise porte aussi `reception` : `CLAIR` (paquet
+lisible par tous sur le broker, émetteur non prouvé), `PSK` (clé du canal), `PKI` (clé publique
+de l'émetteur) ou `APPAREIL` (déchiffré par la radio elle-même).
+
+Un message impossible à émettre (texte refusé par la radio, destinataire inconnu, aucun canal)
+est marqué en échec avec son motif et ne retient plus les suivants. Quand c'est la liaison qui
+manque (broker qui n'acquitte pas, appareil en cours de réouverture), les messages restent en
+attente et repartent au cycle suivant. Une radio ou un broker injoignable est rapporté en
+erreur au serveur, puis redit toutes les `BATTEMENT_INTERVALLE_S`.
+
+`proxy.py` accepte en plus `PROXY_CLIENTS_AUTORISES` et `PROXY_DELAI_ECRITURE_CLIENT_S` :
+
+| Variable | Obligatoire | Exemple |
+|---|---|---|
+| `PROXY_CLIENTS_AUTORISES` | non (def. vide) | adresses ou réseaux admis à se connecter, séparés par des virgules (`172.16.1.124, 172.18.0.0/16`) ; la machine du proxy l'est toujours. **Vide : toute machine qui joint le port parle à la radio** (émettre, lire les clés des canaux, la reconfigurer) — le proxy le rappelle à son démarrage. Penser aux réseaux Docker des ponts qui passent par le proxy |
+| `PROXY_DELAI_ECRITURE_CLIENT_S` | non (def. `2`) | un client qui ne lit plus ce qu'on lui envoie depuis ce délai est déconnecté, pour ne pas retenir les autres |
+
+Quand le nœud réel n'est plus joint, le proxy coupe ses clients et refuse les nouvelles
+connexions jusqu'à son retour : un client qui croirait la liaison ouverte dirait « envoyé » à
+des messages qui ne partent nulle part.
 
 ## Lancer en local (sans Docker)
 

@@ -185,7 +185,7 @@ implements OnInit, OnDestroy {
   loadCommentaires(): void {
 
     this.commentaireService
-      .getAll()
+      .getAll(this.recherche.id)
       .subscribe(data => {
 
         this.commentaires = data.filter(
@@ -199,7 +199,7 @@ implements OnInit, OnDestroy {
   loadPhotosCommentaires(): void {
 
     this.commentairePhotoService
-      .getAll()
+      .getAll(this.recherche.id)
       .subscribe(data => {
 
         this.photosCommentaires = data;

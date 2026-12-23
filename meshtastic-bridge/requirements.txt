@@ -1,5 +1,9 @@
-meshtastic
-paho-mqtt
-httpx>=0.27
-cryptography
-zeroconf
+# Versions figées (22/12/2026) sur celles de l'image en service : le pont s'appuie sur des
+# détails internes des bibliothèques (iface._getOrCreateByNum), une reconstruction ne doit pas
+# en changer sans qu'on l'ait décidé. Pour monter une version : la changer ici, reconstruire,
+# relancer les tests du dossier.
+meshtastic==2.7.11
+paho-mqtt==2.2.0
+httpx==0.29.0
+cryptography==51.0.1
+zeroconf==0.154.1

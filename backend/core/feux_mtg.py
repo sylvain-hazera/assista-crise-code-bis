@@ -278,9 +278,20 @@ def relever(maintenant=None):
     nouveaux = [(c, chemin) for c, chemin in fichiers_disponibles(session, maintenant)
                 if c >= depuis and c not in deja][:FICHIERS_PAR_RELEVE]
     for creneau, chemin in nouveaux:
-        r = session.get(SERVEUR + chemin, timeout=DELAI_REPONSE_S)
-        r.raise_for_status()
-        pixels = lire(r.content)
+        # Un fichier à la fois (23/12/2026) : un fichier abîmé faisait sortir du relevé et,
+        # repris en tête au passage suivant, bloquait tous les autres jusqu'à ce qu'il quitte le
+        # dossier du jour. Après `ECHECS_AVANT_ABANDON` essais, il est noté vide et passé.
+        try:
+            r = session.get(SERVEUR + chemin, timeout=DELAI_REPONSE_S)
+            r.raise_for_status()
+            pixels = lire(r.content)
+        except Exception:
+            if _echec_fichier(creneau) < ECHECS_AVANT_ABANDON:
+                logger.warning("Feux MTG : fichier %s illisible, repris au relevé suivant.", chemin, exc_info=True)
+                continue
+            logger.error("Feux MTG : fichier %s illisible %s fois, noté vide.", chemin, ECHECS_AVANT_ABANDON,
+                         exc_info=True)
+            pixels = []
         with transaction.atomic():
             ProduitFeuMTG.objects.create(creneau=creneau, detections=len(pixels), releve_le=timezone.now())
             DetectionFeuMTG.objects.bulk_create([DetectionFeuMTG(
@@ -290,7 +301,31 @@ def relever(maintenant=None):
     limite = maintenant - GARDER
     DetectionFeuMTG.objects.filter(creneau__lt=limite).delete()
     ProduitFeuMTG.objects.filter(creneau__lt=limite).delete()
-    return suivre(maintenant)
+    nombre = suivre(maintenant)
+    # Une donnée arrêtée n'est pas un relevé réussi (23/12/2026) : la page du dossier répondait
+    # toujours, le relevé se disait « réussi » sans fichier nouveau, et la supervision ne voyait
+    # rien. Les feux sont recalculés d'abord, la panne est dite ensuite.
+    dernier = ProduitFeuMTG.objects.order_by("-creneau").first()
+    if dernier is None or maintenant - dernier.creneau > FRAICHEUR_MAX:
+        raise RuntimeError("Aucune liste de feux MTG récente au LSA SAF.")
+    return nombre
+
+
+#: Essais d'un fichier illisible avant de le noter vide pour passer aux suivants.
+ECHECS_AVANT_ABANDON = 3
+
+
+def _echec_fichier(creneau):
+    """Compte les échecs de lecture d'un fichier (cache, un jour) ; rend le total."""
+    from django.core.cache import cache
+
+    cle = f"feux-mtg:echecs:{creneau:%Y%m%d%H%M}"
+    cache.add(cle, 0, 24 * 3600)
+    try:
+        return cache.incr(cle)
+    except ValueError:
+        cache.set(cle, 1, 24 * 3600)
+        return 1
 
 
 def suivre(maintenant=None):

@@ -61,6 +61,87 @@ describe('PilotageDecisionsComponent', () => {
     expect(req.request.body).toEqual(jasmine.objectContaining({ crise: 'c1', situation: 'Eau à 1,20 m', besoins: 'Deux pompes', decisions: ['d1'] }));
   });
 
+  it('au changement de crise, rien de la crise quittée ne reste ni ne part sous la nouvelle (22/12/2026)', () => {
+    TestBed.configureTestingModule({
+      imports: [PilotageDecisionsComponent],
+      providers: [...fournisseursDeTest(), provideHttpClientTesting(),
+                  { provide: AuthService, useValue: { getCurrentUser: () => ({ institution_id: null }), isLoggedIn: () => true } }],
+    });
+    const pilotage = TestBed.inject(PilotageService);
+    pilotage.choisir('c1');
+    const http = TestBed.inject(HttpTestingController);
+    const fixture = TestBed.createComponent(PilotageDecisionsComponent);
+    fixture.detectChanges();
+    const c = fixture.componentInstance;
+    c.changerOnglet('points');
+    const deLaCrise = (crise: string, fin: string) => http.expectOne(r => r.url.endsWith(fin) && r.params.get('crise') === crise);
+    deLaCrise('c1', '/cellule/decisions/').flush([{ id: 'd1', crise: 'c1', texte: 'Évacuer', point: null, actions: [] }]);
+    deLaCrise('c1', '/cellule/points/apercu/').flush({ chiffres: { dossiers_ouverts: 12, dossiers_urgents: 3 }, accueil: { presents: 40 } });
+    deLaCrise('c1', '/cellule/points/').flush({ cadence_h: 2, prochain: null, du: false, points: [] });
+    deLaCrise('c1', '/cellule/comptes-rendus/destinataires/').flush([{ id: 'p1', nom: 'Préfecture A', categorie: 'PREFECTURE' }]);
+    expect(c.sections.bilan).toContain('12 dossiers ouverts dont 3 urgents');
+    c.basculerDecisionDuPoint('d1');
+    // Une lecture de c1 encore en route au moment du changement de crise.
+    c.changerOnglet('alerte');
+    const frDeC1 = deLaCrise('c1', '/cellule/fr-alert/apercu/');
+    c.changerOnglet('points');
+    http.match(() => true).forEach(r => { if (!r.cancelled && r !== frDeC1) r.flush([]); });
+
+    pilotage.choisir('c2');
+    fixture.detectChanges();
+    // Avant toute réponse pour c2 : plus rien de c1, ni lu ni prérempli.
+    expect(c.sections.bilan).toBe('');
+    expect(c.decisions).toEqual([]);
+    expect(c.decisionsDuPoint.size).toBe(0);
+    expect(c.destinataires).toEqual([]);
+    expect(c.cadence).toBeNull();
+    // La réponse tardive de c1 est ignorée.
+    frDeC1.flush({ type_evenement: 'inondation', commune: 'Commune A', prefecture: [], demandeur: 'Maire de A', limites: { SMS: 160, DIFFUSION_CELLULAIRE: 600 } });
+    expect(c.fr).toBeNull();
+    // L'onglet ouvert est relu pour c2, et prérempli avec ses chiffres à elle.
+    deLaCrise('c2', '/cellule/decisions/').flush([]);
+    deLaCrise('c2', '/cellule/points/apercu/').flush({ chiffres: { dossiers_ouverts: 2, dossiers_urgents: 0 } });
+    expect(c.sections.bilan).toContain('2 dossiers ouverts dont 0 urgents');
+    expect(c.sections.bilan).not.toContain('40 personnes');
+    http.match(() => true);
+  });
+
+  it('un second toucher sur « Diffuser » n’envoie pas un second compte rendu (22/12/2026)', () => {
+    TestBed.configureTestingModule({
+      imports: [PilotageDecisionsComponent],
+      providers: [...fournisseursDeTest(), provideHttpClientTesting(),
+                  { provide: AuthService, useValue: { getCurrentUser: () => ({ institution_id: null }), isLoggedIn: () => true } }],
+    });
+    TestBed.inject(PilotageService).choisir('c1');
+    const http = TestBed.inject(HttpTestingController);
+    const fixture = TestBed.createComponent(PilotageDecisionsComponent);
+    fixture.detectChanges();
+    http.match(() => true).forEach(r => r.flush([]));
+    const c = fixture.componentInstance;
+    c.sections.situation = 'Eau à 1,20 m';
+    c.diffuserPoint();
+    c.diffuserPoint();
+    expect(c.occupe('point')).toBeTrue();
+    const envois = http.match(r => r.method === 'POST' && r.url.endsWith('/cellule/points/'));
+    expect(envois.length).toBe(1);
+    envois[0].flush({ id: 'p1', numero: 4 });
+    expect(c.occupe('point')).toBeFalse();
+    expect(c.message).toContain('n° 4');
+    expect(c.sections.situation).toBe('');
+
+    // Un envoi refusé libère le bouton et dit pourquoi.
+    c.nouveauJalon = 'Digue surveillée';
+    c.ajouterJalon();
+    c.ajouterJalon();
+    const jalons = http.match(r => r.method === 'POST' && r.url.endsWith('/cellule/chronologie/'));
+    expect(jalons.length).toBe(1);
+    jalons[0].flush('', { status: 502, statusText: 'Bad Gateway' });
+    expect(c.occupe('jalon')).toBeFalse();
+    expect(c.erreur).toContain('indisponible');
+    expect(c.nouveauJalon).toBe('Digue surveillée');
+    http.match(() => true);
+  });
+
   it('trie le tableau de suivi par priorité puis échéance', () => {
     TestBed.configureTestingModule({
       imports: [PilotageDecisionsComponent],

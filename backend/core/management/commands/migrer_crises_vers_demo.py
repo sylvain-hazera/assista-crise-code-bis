@@ -61,8 +61,21 @@ def _nettoyer(valeur):
     return _nettoyer_texte(valeur)
 
 
-def valeur_anonyme(nom_champ, valeur, rang):
+#: Ce qui remplace un texte chiffré que son nom ne permet pas de classer (titre, description,
+#: notes…) : chiffré, il est personnel par convention ; il ne garde rien (23/12/2026). Il ne
+#: retirait jusque-là que courriels et téléphones, et le récit de l'habitant restait.
+TEXTE_ANONYME = "[texte anonymisé]"
+
+
+def valeur_anonyme(nom_champ, valeur, rang, max_length=None):
     """Ce qui remplace un champ personnel. Le nom du champ dit sa nature."""
+    resultat = _valeur_anonyme(nom_champ, valeur, rang)
+    if isinstance(resultat, str) and max_length:
+        return resultat[:max_length]
+    return resultat
+
+
+def _valeur_anonyme(nom_champ, valeur, rang):
     if valeur in (None, ""):
         return valeur
     nom = nom_champ.lower()
@@ -79,7 +92,18 @@ def valeur_anonyme(nom_champ, valeur, rang):
         return f"Personne {rang}"
     if isinstance(valeur, (dict, list)):
         return _nettoyer(valeur)
-    return _nettoyer_texte(valeur)
+    if isinstance(valeur, str):
+        return TEXTE_ANONYME
+    return valeur
+
+
+def position_arrondie(point):
+    """Une position au kilomètre près (deux décimales) : le point exact d'un domicile ne part
+    pas en démonstration (23/12/2026)."""
+    if point is None:
+        return None
+    from django.contrib.gis.geos import Point
+    return Point(round(point.x, 2), round(point.y, 2), srid=point.srid or 4326)
 
 
 def collecter(crise):
@@ -102,12 +126,18 @@ def collecter(crise):
         ids = list(modele.objects.filter(**{relation.field.name: crise}).values_list("pk", flat=True))
         if ids:
             a_deplacer.setdefault(modele, set()).update(ids)
-    for parent in list(a_deplacer):
+    # Les enfants, puis leurs propres enfants, à toute profondeur (23/12/2026) : le troisième
+    # niveau restait en production, rattaché à un parent passé en démonstration.
+    a_voir = list(a_deplacer)
+    while a_voir:
+        parent = a_voir.pop(0)
         for relation in relations(parent, cascade_seulement=True):
             enfant = relation.related_model
-            ids = list(enfant.objects.filter(**{f"{relation.field.name}__in": a_deplacer[parent]}).values_list("pk", flat=True))
-            if ids:
-                a_deplacer.setdefault(enfant, set()).update(ids)
+            ids = set(enfant.objects.filter(**{f"{relation.field.name}__in": a_deplacer[parent]}).values_list("pk", flat=True))
+            nouveaux = ids - a_deplacer.get(enfant, set())
+            if nouveaux:
+                a_deplacer.setdefault(enfant, set()).update(nouveaux)
+                a_voir.append(enfant)
     return a_deplacer
 
 
@@ -120,8 +150,15 @@ def textes_libres(modele):
     mais on en efface courriels et numéros de téléphone. Un nom écrit en toutes lettres dans une
     phrase ne se détecte pas de façon sûre : c'est la limite de ce nettoyage."""
     from django.db import models as m
+    # Les CharField sans choix et les JSONField en clair aussi (23/12/2026).
     return [f for f in modele._meta.concrete_fields
-            if isinstance(f, m.TextField) and "Encrypted" not in type(f).__name__]
+            if "Encrypted" not in type(f).__name__ and not f.primary_key and not f.choices
+            and (isinstance(f, (m.TextField, m.JSONField)) or (isinstance(f, m.CharField) and not f.name.endswith("_bidx")))]
+
+
+def positions(modele):
+    from django.contrib.gis.db.models import PointField
+    return [f for f in modele._meta.concrete_fields if isinstance(f, PointField)]
 
 
 def champs_fichier(modele):
@@ -204,19 +241,28 @@ class Command(BaseCommand):
             for crise, a_deplacer in plan.items():
                 for modele, ids in a_deplacer.items():
                     personnels, fichiers, libres = champs_personnels(modele), champs_fichier(modele), textes_libres(modele)
-                    if personnels or fichiers or libres:
+                    points = positions(modele)
+                    if personnels or fichiers or libres or points:
                         for objet in modele.objects.filter(pk__in=ids):
                             rang += 1
                             for champ in personnels:
-                                setattr(objet, champ.attname, valeur_anonyme(champ.name, getattr(objet, champ.attname), rang))
+                                setattr(objet, champ.attname, valeur_anonyme(
+                                    champ.name, getattr(objet, champ.attname), rang, getattr(champ, "max_length", None)))
                             for champ in libres:
-                                setattr(objet, champ.attname, _nettoyer_texte(getattr(objet, champ.attname)))
+                                setattr(objet, champ.attname, _nettoyer(getattr(objet, champ.attname)))
+                            for champ in points:
+                                setattr(objet, champ.attname, position_arrondie(getattr(objet, champ.attname)))
                             for champ in fichiers:
-                                setattr(objet, champ.attname, "")       # la photo reste en production
+                                # Le fichier est effacé, pas seulement oublié (23/12/2026) : vidé,
+                                # le champ laissait sur le disque une photo que plus rien ne désignait.
+                                fichier = getattr(objet, champ.name)
+                                if getattr(fichier, "name", None):
+                                    transaction.on_commit(lambda f=fichier.name, st=fichier.storage: st.delete(f))
+                                setattr(objet, champ.attname, "")
                             # Écriture directe : ni signaux ni effets d'une création ; les index
                             # aveugles éventuels sont recalculés par save() du modèle si on l'appelle,
                             # d'où save(update_fields=…) quand le modèle en a.
-                            noms = [c.attname for c in personnels + fichiers + libres]
+                            noms = [c.attname for c in personnels + fichiers + libres + points]
                             noms += [c.attname for c in modele._meta.concrete_fields if c.attname.endswith("_bidx")]
                             objet.save(update_fields=sorted(set(noms)))
                     if any(f.name == "environment" for f in modele._meta.concrete_fields):

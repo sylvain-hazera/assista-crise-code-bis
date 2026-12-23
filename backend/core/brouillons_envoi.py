@@ -245,8 +245,10 @@ def resoudre_modele(institution, cle):
     if institution is None or not defaut.personnalisable:
         return defaut.sujet, defaut.corps, False
 
+    # Le modèle de la zone de l'institution seulement (23/12/2026) : un texte écrit en formation
+    # pour une institution réelle ne part pas dans ses vrais courriels.
     propre = ModeleMessage.objects.filter(
-        institution=institution, cle=cle, actif=True,
+        institution=institution, cle=cle, actif=True, environment=institution.environment,
     ).first()
     if propre is None:
         return defaut.sujet, defaut.corps, False

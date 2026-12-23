@@ -389,4 +389,65 @@ describe('CampagnesDisponibiliteComponent', () => {
       expect(composant.creditsInsuffisants).toBeFalse();
     });
   });
+
+  // ── 22/12/2026 : décompte périmé, réponse perdue, gestes confirmés ──
+  describe('les garde-fous de l\'envoi', () => {
+    it('réenregistrer les critères retire le décompte et son bouton d\'envoi', () => {
+      composant.institutionChoisie = 'i1';
+      composant.campagne = CAMPAGNE;
+      composant.saisie = { ...CAMPAGNE, echelon: 'NATIONAL', ciblage_large: true };
+      composant.apercu = { total: 12, aCompleter: 0, noms: [], tronque: false };
+      composant.canaux = [canal({})];
+
+      composant.enregistrer();
+
+      expect(composant.apercu).toBeNull();
+      expect(composant.canaux).toEqual([]);
+      http.expectOne(`${api}/campagnes-disponibilite/c1/`).flush({ ...CAMPAGNE, ciblage_large: true });
+      composant.envoyer();
+      http.expectNone(`${api}/campagnes-disponibilite/c1/envoyer/`);
+    });
+
+    it('une réponse perdue n\'est pas annoncée comme un échec : la campagne est relue', () => {
+      composant.institutionChoisie = 'i1';
+      composant.campagne = CAMPAGNE;
+      composant.campagnes = [CAMPAGNE];
+      composant.apercu = { total: 3, aCompleter: 0, noms: [], tronque: false };
+
+      composant.envoyer();
+      http.expectOne(`${api}/campagnes-disponibilite/c1/envoyer/`).flush('', { status: 504, statusText: 'Gateway Timeout' });
+
+      expect(composant.erreur).toContain('a pu partir');
+      expect(composant.apercu).toBeNull();          // plus de bouton « Envoyer » sans recompter
+      http.expectOne(r => r.method === 'GET' && r.url === `${api}/campagnes-disponibilite/`)
+        .flush([{ ...CAMPAGNE, statut: 'ENVOYEE' }]);
+      expect(composant.campagne?.statut).toBe('ENVOYEE');
+      expect(composant.onglet).toBe('suivi');
+      http.match(() => true);
+    });
+
+    it('relancer et clôturer demandent confirmation', () => {
+      const question = spyOn(window, 'confirm').and.returnValue(false);
+      composant.campagne = { ...CAMPAGNE, statut: 'ENVOYEE', suivi: { sans_reponse: 37 } as any };
+
+      composant.relancer();
+      expect(question.calls.mostRecent().args[0]).toContain('37');
+      composant.cloturer();
+
+      expect(question).toHaveBeenCalledTimes(2);
+      http.expectNone(`${api}/campagnes-disponibilite/c1/relancer/`);
+      http.expectNone(`${api}/campagnes-disponibilite/c1/cloturer/`);
+    });
+
+    it('le suivi d\'une campagne ne reste pas affiché sous la suivante', () => {
+      composant.campagne = { ...CAMPAGNE, statut: 'ENVOYEE' };
+      composant.chargerSuivi();
+      const cibles = http.expectOne(`${api}/campagnes-disponibilite/c1/cibles/`);
+      composant.campagne = { ...CAMPAGNE, id: 'c2', statut: 'ENVOYEE' };
+      composant.chargerSuivi();
+      cibles.flush([{ id: 'x', nom: 'Ancienne cible' }]);
+      expect(composant.cibles).toEqual([]);
+      http.match(() => true);
+    });
+  });
 });

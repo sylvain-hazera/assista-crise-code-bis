@@ -4,12 +4,20 @@
     <select id="crlt-crise" class="form-select" [(ngModel)]="criseId" (change)="onCriseChange()">
       <option value="">Choisissez la crise concernée</option>
       @for (crise of crises; track crise.id) {
-        <option [value]="crise.id">{{ crise.name }}</option>
+        <option [value]="crise.id">{{ crise.essai ? '[EXERCICE] ' : '' }}{{ crise.name }}</option>
       }
     </select>
     <span class="material-icons select-arrow">arrow_drop_down</span>
   </div>
 </div>
+
+@if (crise?.essai) {
+  <p class="alerte-exercice" role="alert">
+    <strong>EXERCICE.</strong> Cette crise est un essai ouvert par une collectivité pour s'entraîner.
+    Si votre besoin est réel, ne le déposez pas ici : choisissez une autre crise ou contactez votre
+    mairie ; en cas de danger immédiat, appelez le 112.
+  </p>
+}
 
 @if (criseId) {
   <div class="form-group">

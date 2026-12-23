@@ -14,6 +14,7 @@ import {
 import { CriseACandidater } from '../../shared/models/crisis.model';
 import { Besoin } from '../../shared/models/besoin.model';
 import { Team } from '../../shared/models/team.model';
+import { jourLocal } from '../../shared/utils/jour-local';
 
 /**
  * Mobiliser l'association sur une crise, de l'appel au retour (15/12/2026).
@@ -44,8 +45,8 @@ export class MobilisationsComponent implements OnInit {
 
   // Appel
   texteAppel = '';
-  periodeDebut = new Date().toISOString().slice(0, 10);
-  periodeFin = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
+  periodeDebut = jourLocal();
+  periodeFin = jourLocal(new Date(Date.now() + 3 * 86400000));
   // Équipe
   nomEquipe = '';
   /** Les équipes permanentes de l'association, pour partir de l'une d'elles. */
@@ -196,7 +197,10 @@ export class MobilisationsComponent implements OnInit {
   // ── Appel ──
   lancerAppel(): void {
     const m = this.courante;
-    if (!m) return;
+    if (!m || this.enCours) return;
+    // Chaque envoi crée un nouvel appel et écrit à tous les membres : pas au premier clic.
+    if (!confirm("Envoyer l'appel à disponibilité à tous les membres ?\n"
+        + `Période du ${this.periodeDebut} au ${this.periodeFin}. Chaque envoi crée un nouvel appel.`)) return;
     this.executer(this.mobilisationService.appel(m.id, {
       texte: this.texteAppel.trim() || undefined, periode_debut: this.periodeDebut, periode_fin: this.periodeFin,
     }), r => this.succes = `Appel envoyé${r.bilan ? ` à ${r.bilan['envoyes'] ?? 0} membre(s)` : ''}.`);

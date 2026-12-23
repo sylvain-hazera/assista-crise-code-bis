@@ -2,8 +2,8 @@ import { Component, OnDestroy, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Subscription, interval } from 'rxjs';
-import { startWith, switchMap } from 'rxjs/operators';
+import { EMPTY, Subscription, interval } from 'rxjs';
+import { catchError, startWith, switchMap } from 'rxjs/operators';
 
 import { TableauMeshCoreComponent } from './tableau-meshcore/tableau-meshcore.component';
 import { CompagnonMeshtasticService } from '../../services/compagnon-meshtastic.service';
@@ -55,6 +55,8 @@ export class TableauRadioComponent implements OnInit, OnDestroy {
   fenetreHistorique: FenetreTableauRadio = '24h';
 
   private abonnement?: Subscription;
+  /** Heure de la dernière lecture réussie, rappelée quand une relève échoue. */
+  private derniereLecture: Date | null = null;
 
   constructor(
     private readonly passerellesService: CompagnonMeshtasticService,
@@ -84,14 +86,26 @@ export class TableauRadioComponent implements OnInit, OnDestroy {
     this.chargement = !this.tableau;
     this.abonnement = interval(60_000).pipe(
       startWith(0),
-      switchMap(() => this.passerellesService.tableau(this.passerelleId, this.fenetre)),
+      // L'erreur est rattrapée ICI, dans la lecture : laissée remonter, elle terminait la
+      // minuterie, et « indisponible pour le moment » restait affiché pour de bon.
+      switchMap(() => this.passerellesService.tableau(this.passerelleId, this.fenetre).pipe(
+        catchError((e: HttpErrorResponse) => {
+          this.chargement = false;
+          if (e.status === 403) {
+            // Un refus ne changera pas à la minute suivante : on arrête de demander.
+            this.erreur = "Vous n'avez pas accès au tableau de cette passerelle.";
+            this.abonnement?.unsubscribe();
+          } else {
+            const depuis = this.derniereLecture
+              ? ` Dernière lecture réussie à ${this.derniereLecture.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}.`
+              : '';
+            this.erreur = `Tableau radio indisponible pour le moment.${depuis} Nouvel essai dans une minute.`;
+          }
+          return EMPTY;
+        }),
+      )),
     ).subscribe({
-      next: t => { this.tableau = t; this.chargement = false; this.erreur = null; },
-      error: (e: HttpErrorResponse) => {
-        this.chargement = false;
-        this.erreur = e.status === 403 ? "Vous n'avez pas accès au tableau de cette passerelle."
-          : 'Tableau radio indisponible pour le moment.';
-      },
+      next: t => { this.tableau = t; this.chargement = false; this.erreur = null; this.derniereLecture = new Date(); },
     });
   }
 

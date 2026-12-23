@@ -211,11 +211,11 @@ def _anneaux(geometrie, tampon_m, simplification_m):
     return [[[round(x, 6), round(y, 6)] for x, y in p.exterior_ring.coords] for p in polygones if not p.empty]
 
 
-def fermetures(utilisateur, environment, cadre, maintenant=None):
+def fermetures(utilisateur, environment, cadre, maintenant=None, request=None):
     """Les fermetures connues dans le cadre (ouest, sud, est, nord), pour le calcul d'itinéraire.
 
     - Marqueur « route coupée » (deux sens, ou sens non précisé) ou « inondation », validé par la
-      régulation ou posé depuis le site : PHYSIQUE.
+      régulation ou posé depuis le site par la régulation : PHYSIQUE.
     - Route coupée dans un seul sens, danger, ou marqueur pas encore validé (terrain, radio) :
       DECONSEILLE.
     - Arrêté DiaLog « circulation interdite » en vigueur : ADMINISTRATIF.
@@ -234,7 +234,8 @@ def fermetures(utilisateur, environment, cadre, maintenant=None):
     zone.srid = 4326
     resultat = []
 
-    marqueurs = (mt.visibles_par(utilisateur, environment).filter(actif=True, location__intersects=zone)
+    marqueurs = (mt.visibles_par(utilisateur, environment, request=request,
+                                 parmi=MarqueurTerrain.objects.filter(actif=True, location__intersects=zone))
                  .exclude(decision=MarqueurTerrain.Decision.CLOS)
                  .filter(Q(genre__startswith="ROUTE_COUPEE") | Q(genre__in=["INONDATION", "DANGER"])))
     for m in marqueurs[:FERMETURES_MAX]:

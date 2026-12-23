@@ -97,19 +97,44 @@ class TestInscriptionPubliqueEnvoieLeLien:
 @pytest.mark.django_db
 class TestRenvoiDuLienActivation:
 
+    def _institution(self):
+        from core.models import Institution, InstitutionType
+        nature, _ = InstitutionType.objects.get_or_create(code="MAIRIE", defaults={"libelle": "Mairie"})
+        return Institution.objects.get_or_create(nom="Mairie du renvoi", defaults={"type": nature})[0]
+
     def _compte(self, create_user, enabled=False, **kwargs):
         # create_user force enabled=True après création : on repose l'état voulu ensuite.
+        from core.models import ContactInstitution
         compte = create_user(**{"type": "AUT_LOCALE", **kwargs})
         compte.enabled = enabled
         compte.save(update_fields=["enabled"])
+        ContactInstitution.objects.create(institution=self._institution(), utilisateur=compte, actif=True)
         return compte
 
     def _client_institutionnel(self, create_user):
+        """Un responsable de la même institution (22/12/2026) : on ne relance que les comptes
+        que l'on voit, plus ceux de tout le site."""
         from rest_framework.test import APIClient
+        from core.models import ContactInstitution
+        cadre = create_user(
+            username="cadre-renvoi@test.fr", email="cadre-renvoi@test.fr", type="AUT_LOCALE")
+        ContactInstitution.objects.create(
+            institution=self._institution(), utilisateur=cadre, actif=True, membre_bureau=True)
         client = APIClient()
-        client.force_authenticate(user=create_user(
-            username="cadre-renvoi@test.fr", email="cadre-renvoi@test.fr", type="AUT_LOCALE"))
+        client.force_authenticate(user=cadre)
         return client
+
+    def test_pas_de_renvoi_pour_un_compte_hors_de_son_institution(self, create_user):
+        from core.models import ContactInstitution
+        cible = self._compte(create_user, username="loin@mairie-test.fr", email="loin@mairie-test.fr")
+        ContactInstitution.objects.filter(utilisateur=cible).delete()
+        client = self._client_institutionnel(create_user)
+        mail.outbox.clear()
+
+        reponse = client.post(reverse("user-renvoyer-activation", args=[cible.id]))
+
+        assert reponse.status_code == status.HTTP_404_NOT_FOUND
+        assert mail.outbox == []
 
     def test_renvoi_a_un_compte_non_active(self, create_user):
         cible = self._compte(create_user, username="muet@mairie-test.fr", email="muet@mairie-test.fr")

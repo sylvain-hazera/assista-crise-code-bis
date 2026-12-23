@@ -42,6 +42,31 @@ docker run --rm -v "$PWD/monitoring/alertmanager":/m --entrypoint amtool prom/al
 **Test de bout en bout** : `docker compose stop proxy` → email `[FIRING:1] ServiceDown` dans
 MailHog après ~3 min ; `docker compose start proxy` → `[RESOLVED]` en ~5 min.
 
+### Sur .114, avant de déployer la supervision
+
+```bash
+scripts/114/verifier-supervision.sh
+```
+
+Il valide ce qu'aucune construction d'image ne voit : `prometheus.114.yml` et `config.alloy`
+(montés depuis le dépôt), `alertmanager.114.yml` (hors dépôt), les règles et leurs tests, et
+l'accord entre la liste nommée de l'alerte `ContainerDown` et les conteneurs de
+`docker-compose.114.yml`. Rien de ce qui tourne n'est touché (conteneurs jetables, sans réseau).
+
+### Ce que la machine mesure elle-même (.114)
+
+Des mesures que seul un script de l'hôte peut faire, écrites dans `~/supervision-textfile`
+et lues par node-exporter :
+
+| Script | Lancé par | Mesures | Alertes |
+|---|---|---|---|
+| `scripts/114/sonde-securite.sh` | minuteur systemd, chaque minute | trafic sortant, shells dans les conteneurs, santé déclarée par Docker (`assista_conteneur_sain`) | `ShellInContainer`, `HostOutboundTrafficUnusual`, `ContainerUnhealthy`, `SecurityProbeMissing` |
+| `scripts/114/mesurer-sauvegardes.sh` | cron, toutes les 5 min (copie dans `~/scripts`) | âge et taille du dernier dump déclaré réussi, âge des copies vers le NAS (media, wal, config, basebackup), cache Docker | groupe `backups` |
+| `scripts/114/temoin-tache.sh` | dernière ligne de chaque tâche planifiée | heure de la dernière réussite et période attendue | `ScheduledTaskStale`, `DataPurgeNeverRan` |
+
+Les scripts que cron lance depuis `~/scripts` sont des copies : après une modification dans le
+dépôt, les recopier (`cp scripts/114/<script>.sh ~/scripts/`), `temoin-tache.sh` compris.
+
 ## Mots de passe sur un volume existant
 
 Les secrets et variables `POSTGRES_*` ne s'appliquent qu'à la **création** d'un volume :

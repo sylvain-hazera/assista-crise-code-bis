@@ -39,11 +39,17 @@ USER root
 # pip et le compilateur sont retirés de l'image du backend (20/12/2026) : réinstallés le temps de
 # ces ajouts (pysteps se compile), puis retirés avec les en-têtes (linux-libc-dev : CVE critiques).
 # libgomp1 (OpenMP de pysteps) installé nommément pour survivre au retrait de gcc.
+# Contraintes (22/12/2026) : les versions de ce que ces ajouts tirent derrière eux (matplotlib,
+# pandas, dask...) et de ce qu'ils partagent avec le backend (numpy, scipy) sont figées aussi.
+COPY contraintes.txt contraintes-meteo.txt /tmp/contraintes/
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends gcc libc6-dev libgomp1 \
     && python -m ensurepip && python -m pip install --no-cache-dir -U pip \
-    && python -m pip install --no-cache-dir "pysteps==1.21.5" "opencv-python-headless==5.1.0.95" \
+    && python -m pip install --no-cache-dir \
+      -c /tmp/contraintes/contraintes.txt -c /tmp/contraintes/contraintes-meteo.txt \
+      "pysteps==1.21.5" "opencv-python-headless==5.1.0.95" \
       "tobac==1.6.4" "trackpy==0.7" "scitools-iris==3.11.1" "cartopy==0.25.0" "xarray==2025.6.1" \
       "scikit-learn==1.7.2" \
+    && rm -rf /tmp/contraintes \
     && python -m pip uninstall -y pip \
     && apt-get purge -y --auto-remove gcc libc6-dev linux-libc-dev && rm -rf /var/lib/apt/lists/*
 COPY --from=bbufr /opt/bbufr /opt/bbufr

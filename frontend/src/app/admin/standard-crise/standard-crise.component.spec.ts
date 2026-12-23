@@ -54,4 +54,18 @@ describe('StandardCriseComponent', () => {
     requete.flush({ texte: 'POINT DE SITUATION', chiffres: {}, par_centre: [], equipes: [] });
     expect(composant.situation?.texte).toBe('POINT DE SITUATION');
   });
+
+  it('deux clics n\'ouvrent qu\'un dossier pour le même appel', () => {
+    const appel = { id: 'a1', numero: 3, crise: 'c1' } as any;
+
+    composant.ouvrirDossier(appel, 'NORMALE');
+    composant.ouvrirDossier(appel, 'URGENTE');       // second geste avant la réponse
+
+    const requetes = http.match(r => r.method === 'POST' && r.url.includes('/a1/'));
+    expect(requetes.length).toBe(1);
+    expect(composant.dossierEnCours).toBe('a1');
+    requetes[0].flush({ numero: 3, dossier_numero: 'D-2026-0001' });
+    expect(composant.dossierEnCours).toBeNull();
+    expect(composant.message).toContain('D-2026-0001');
+  });
 });

@@ -30,6 +30,8 @@ export const ONGLETS_SUPERVISION: OngletSupervision[] = [
 
 /** Renouvelle le jeton avant son expiration : Grafana le renvoie à chaque requête. */
 const MARGE_RENOUVELLEMENT_S = 300;
+/** Délai avant de redemander un jeton après une coupure ou une réponse 5xx. */
+const DELAI_NOUVEL_ESSAI_S = 30;
 
 type ErreurSupervision = 'refus' | 'non-configuree' | 'indisponible';
 
@@ -105,6 +107,12 @@ export class MonitoringComponent implements OnInit, OnDestroy {
           this.jeton = null;
           this.url = null;
           this.erreur = e.status === 403 ? 'refus' : e.status === 503 ? 'non-configuree' : 'indisponible';
+          // Coupure ou serveur en cours de redémarrage : on réessaie seul, sinon le tableau
+          // disparu ne revenait qu'au rechargement de la page. Un refus ou une supervision non
+          // configurée ne changent pas d'eux-mêmes : pas de nouvel essai.
+          if (this.erreur === 'indisponible') {
+            this.renouvellement = setTimeout(() => this.chargerJeton(), DELAI_NOUVEL_ESSAI_S * 1000);
+          }
         },
       });
   }

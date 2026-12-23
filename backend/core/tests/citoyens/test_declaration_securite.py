@@ -730,3 +730,66 @@ class TestAdmissionSansContact:
         declaration = DeclarationSecurite.objects.get(id=response.data['id'])
         assert declaration.contact_referent == 'bon@example.org'
         assert declaration.telephone_referent == '0611111111'
+
+
+@pytest.mark.django_db
+class TestDepotRejouable:
+    """22/12/2026 : réponse perdue ou double appui, le second envoi retrouve la première fiche."""
+
+    def _declarer(self, client, crisis, identifiant=None, nom='Durand'):
+        corps = {
+            'type_declarant': 'PERSONNE_SEULE', 'nom_referent': nom, 'prenom_referent': 'Luc',
+            'contact_referent': 'luc@test.fr', 'nombre_adultes': 1, 'nombre_enfants': 0,
+            'crise': str(crisis.id),
+        }
+        if identifiant:
+            corps['identifiant_client'] = identifiant
+        return client.post(reverse('declarationsecurite-list'), corps, format='json')
+
+    def test_le_meme_identifiant_ne_cree_qu_une_fiche(self, api_client):
+        from core.models import DeclarationSecurite
+        crisis = _make_crisis()
+        identifiant = '6f1f3c2e-8f0a-4a57-9b53-0d1e2f3a4b5c'
+
+        premiere = self._declarer(api_client, crisis, identifiant)
+        seconde = self._declarer(api_client, crisis, identifiant)
+
+        assert premiere.status_code == status.HTTP_201_CREATED
+        assert seconde.status_code == status.HTTP_200_OK and seconde.data['id'] == premiere.data['id']
+        assert DeclarationSecurite.objects.count() == 1
+
+    def test_deux_identifiants_ou_aucun_font_deux_fiches(self, api_client):
+        from core.models import DeclarationSecurite
+        crisis = _make_crisis()
+
+        self._declarer(api_client, crisis, '11111111-1111-4111-8111-111111111111')
+        self._declarer(api_client, crisis, '22222222-2222-4222-8222-222222222222')
+        self._declarer(api_client, crisis)
+        self._declarer(api_client, crisis)
+
+        assert DeclarationSecurite.objects.count() == 4
+
+    def test_un_envoi_refuse_ne_bloque_pas_le_suivant(self, api_client):
+        from core.models import DeclarationSecurite, DepotClient
+        crisis = _make_crisis()
+        identifiant = '33333333-3333-4333-8333-333333333333'
+
+        refuse = self._declarer(api_client, crisis, identifiant, nom='')
+        assert refuse.status_code == status.HTTP_400_BAD_REQUEST
+        assert not DepotClient.objects.exists()
+
+        assert self._declarer(api_client, crisis, identifiant).status_code == status.HTTP_201_CREATED
+        assert DeclarationSecurite.objects.count() == 1
+
+    def test_l_identifiant_d_un_autre_ne_rend_pas_sa_fiche(self, api_client, create_user):
+        crisis = _make_crisis()
+        identifiant = '44444444-4444-4444-8444-444444444444'
+        from rest_framework.test import APIClient
+        auteur = APIClient()
+        auteur.force_authenticate(user=create_user(username='auteur-depot@test.fr', email='auteur-depot@test.fr'))
+        assert self._declarer(auteur, crisis, identifiant).status_code == status.HTTP_201_CREATED
+
+        curieux = self._declarer(api_client, crisis, identifiant)
+
+        assert curieux.status_code == status.HTTP_409_CONFLICT
+        assert 'nom_referent' not in curieux.data

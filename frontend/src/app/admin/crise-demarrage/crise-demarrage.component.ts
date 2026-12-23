@@ -2,7 +2,8 @@ import { Component, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { Observable, forkJoin } from 'rxjs';
+import { Observable, forkJoin, of } from 'rxjs';
+import { catchError, map } from 'rxjs/operators';
 
 import { CrisisService } from '../../services/crisis.service';
 import { PlanService } from '../../services/plan.service';
@@ -484,9 +485,12 @@ export class CriseDemarrageComponent implements OnInit {
     return normalise(a) === normalise(b);
   }
 
-  /** Crée en un lot les points nommés (case vide = non pourvu, déjà en place = non recréé). */
+  /** Crée en un lot les points nommés (case vide = non pourvu, déjà en place = non recréé).
+   * Un point créé passe aussitôt « déjà en place » : si une autre création échoue et qu'on
+   * relance, seul ce qui a échoué est renvoyé (sinon la crise recevait deux fois le même point). */
   terminerEtapePoints(): void {
-    const aCreer = this.etapes.filter(e => e.nom.trim() && !e.dejaEnPlace);
+    if (this.saving) { return; }
+    const aCreer = this.etapes.filter(e => e.nom.trim() && !e.dejaEnPlace && !e.cree);
     const sansType = aCreer.find(e => !e.pointTypeCode);
     if (sansType) {
       this.errorMessage = `Choisissez un type pour "${sansType.nom}".`;
@@ -514,7 +518,9 @@ export class CriseDemarrageComponent implements OnInit {
       if (restant === 0) {
         this.saving = false;
         if (echec) {
-          this.errorMessage = "Certains points n'ont pas pu être créés — réessayez, ou retirez-les avant de continuer.";
+          const rates = aCreer.filter(e => !e.cree).map(e => `« ${e.nom.trim()} »`).join(', ');
+          this.errorMessage = `Ces points n'ont pas pu être créés : ${rates}. Réessayez (les autres sont en place `
+            + 'et ne seront pas recréés), ou retirez-les avant de continuer.';
         } else {
           this.step = 2;
         }
@@ -528,7 +534,13 @@ export class CriseDemarrageComponent implements OnInit {
         adresse: etape.adresse,
         location: JSON.stringify({ type: 'Point', coordinates: [etape.longitude, etape.latitude] }),
       }).subscribe({
-        next: (point) => { etape.cree = true; etape.point = point; fini(); },
+        next: (point) => {
+          etape.cree = true;
+          etape.dejaEnPlace = true;
+          etape.point = point;
+          this.pointsExistants = [...this.pointsExistants, point];
+          fini();
+        },
         error: () => { echec = true; fini(); },
       });
     });
@@ -541,7 +553,9 @@ export class CriseDemarrageComponent implements OnInit {
   /** Passe par `nouvelle_equipe_nom` sur le point, comme point-modal : implication de
    * l'institution, notification du référent, journalisation (_creer_equipe_pour_point). */
   terminerEtapeEquipes(): void {
+    if (this.saving) { return; }
     const affectations = this.etapesAvecPoint.filter(e => e.point && (e.equipeId || e.nouvelleEquipeNom.trim()));
+    this.errorMessage = '';
     if (affectations.length === 0) {
       this.step = 3;
       return;
@@ -549,16 +563,32 @@ export class CriseDemarrageComponent implements OnInit {
     this.saving = true;
     let restant = affectations.length;
     const equipesACrise = new Set<string>();
+    /** Les points dont l'équipe n'a pas pu être enregistrée : on reste sur l'étape et on les
+     * nomme, au lieu d'afficher un récapitulatif qui les dirait pourvus. */
+    const sansEquipe: EtapePoint[] = [];
+    const conclure = (criseNonLiee: boolean) => {
+      this.saving = false;
+      if (sansEquipe.length) {
+        this.errorMessage = "L'équipe n'a pas pu être affectée à : "
+          + sansEquipe.map(e => `« ${e.nom.trim()} »`).join(', ')
+          + '. Réessayez, ou choisissez « Aucune équipe pour l\'instant » pour continuer sans elle.';
+        return;
+      }
+      if (criseNonLiee) {
+        this.errorMessage = "Une équipe n'a pas pu être rattachée à la crise. Réessayez.";
+        return;
+      }
+      this.step = 3;
+    };
     const terminerSiFini = () => {
       restant--;
-      if (restant === 0) {
-        // Lier un point n'ajoute pas la crise à Team.assigned_crises : appel explicite nécessaire.
-        equipesACrise.forEach(equipeId => {
-          this.teamService.assignerCrise(equipeId, this.criseId).subscribe({ error: () => {} });
-        });
-        this.saving = false;
-        this.step = 3;
-      }
+      if (restant !== 0) { return; }
+      // Lier un point n'ajoute pas la crise à Team.assigned_crises : appel explicite nécessaire.
+      const equipes = [...equipesACrise];
+      if (!equipes.length) { conclure(false); return; }
+      forkJoin(equipes.map(equipeId => this.teamService.assignerCrise(equipeId, this.criseId)
+        .pipe(map(() => true), catchError(() => of(false)))))
+        .subscribe(resultats => conclure(resultats.includes(false)));
     };
     affectations.forEach(etape => {
       const nomNouvelleEquipe = etape.nouvelleEquipeNom.trim();
@@ -578,7 +608,7 @@ export class CriseDemarrageComponent implements OnInit {
           }
           terminerSiFini();
         },
-        error: () => terminerSiFini(),
+        error: () => { sansEquipe.push(etape); terminerSiFini(); },
       });
     });
   }

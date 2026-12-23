@@ -36,4 +36,19 @@ describe('HomeComponent', () => {
     expect(lienDeLApplication('192.168.1.20')).toBe('/mobile/assista-crise.apk');
     expect(lien!.hasAttribute('download')).toBeTrue();
   });
+
+  it('une crise d\'essai est annoncée comme un exercice dans le récapitulatif public', () => {
+    component.chargementRecap = false;
+    component.recapIndisponible = false;
+    component.groupes = [
+      { cle: 'c1', crise: { id: 'c1', name: 'Inondation — Rive-de-Gier', essai: true } as any,
+        titre: 'Inondation — Rive-de-Gier', type: '', localisation: '', debut: null, centres: [] },
+      { cle: 'c2', crise: { id: 'c2', name: 'Feu de forêt', essai: false } as any,
+        titre: 'Feu de forêt', type: '', localisation: '', debut: null, centres: [] },
+    ];
+    fixture.detectChanges();
+    const etiquettes = fixture.nativeElement.querySelectorAll('.etiquette-exercice');
+    expect(etiquettes.length).toBe(1);
+    expect(etiquettes[0].textContent).toContain('EXERCICE');
+  });
 });

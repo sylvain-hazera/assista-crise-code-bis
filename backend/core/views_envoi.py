@@ -27,6 +27,13 @@ class ConnecteurSMTPSerializer(serializers.ModelSerializer):
                   "dernier_succes", "dernier_echec", "dernier_echec_motif", "date_creation"]
         read_only_fields = ["dernier_succes", "dernier_echec", "dernier_echec_motif", "date_creation"]
 
+    def validate_hote(self, valeur):
+        from .envoi_connecteurs import MESSAGE_HOTE_INTERNE, hote_interne
+        # Sans résolution de nom ici : le contrôle complet se refait à chaque envoi.
+        if hote_interne(valeur, resoudre=False):
+            raise serializers.ValidationError(MESSAGE_HOTE_INTERNE)
+        return valeur
+
     def get_identifiant_renseigne(self, obj):
         return bool(obj.identifiant)
 
@@ -72,6 +79,19 @@ class ConnecteurSMTPViewSet(viewsets.ModelViewSet):
             return qs
         bureaux = ContactInstitution.objects.filter(utilisateur=self.request.user, membre_bureau=True, actif=True)
         return qs.filter(institution_id__in=bureaux.values("institution_id"))
+
+    def create(self, request, *args, **kwargs):
+        # Le droit AVANT la validation (23/12/2026) : qui n'est pas du bureau reçoit un refus,
+        # pas le détail de ce qui cloche dans sa saisie.
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from .models import Institution
+        try:
+            institution = Institution.objects.filter(pk=request.data.get("institution")).first()
+        except (TypeError, ValueError, DjangoValidationError):
+            institution = None
+        if institution is None or not _peut_gerer(request, institution):
+            raise PermissionDenied("Seul le bureau de cette institution gère ses connecteurs d'envoi.")
+        return super().create(request, *args, **kwargs)
 
     def perform_create(self, serializer):
         institution = serializer.validated_data.get("institution")

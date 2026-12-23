@@ -4,8 +4,9 @@ Décision de Sylvain : depuis l'application, un marqueur ne se pose qu'en phase 
 manifestation, rattaché à l'une ou à l'autre, ET à un endroit qui est dans sa zone. Hors zone,
 le clic long ne le propose pas ; le serveur le refuse aussi.
 
-- Zone d'une crise : le polygone dessiné, sinon l'union des communes ou départements tamponnés
-  (`zone_secteurs`), sinon un cercle de `radius` km autour de son lieu.
+- Zone d'une crise : l'union du polygone dessiné, des communes ou départements ajoutés
+  (`zone_secteurs`) et des zones ajoutées (23/12/2026), sinon un cercle de `radius` km autour
+  de son lieu.
 - Zone d'une manifestation : à moins de RAYON_MANIFESTATION_KM de son lieu, d'un poste placé,
   ou, faute de position, du centre d'une de ses communes.
 
@@ -28,10 +29,21 @@ def _km(lat1, lon1, lat2, lon2):
 
 
 def contour_de_crise(crise):
-    """La géométrie de la zone (GEOS), ou None quand seule la règle du rayon s'applique."""
-    if crise.zone is not None:
-        return crise.zone
-    return crise.zone_secteurs
+    """La géométrie de la zone (GEOS), ou None quand seule la règle du rayon s'applique.
+
+    23/12/2026 : l'union de toutes les géométries de la zone (core/zones_crise.geometries) --
+    le polygone initial, les communes et départements ajoutés, les zones dessinées en plus.
+    Le polygone initial seul faisait refuser « hors de la zone » un marqueur posé dans une
+    commune ajoutée ensuite, et amputait les cartes hors ligne."""
+    from .zones_crise import geometries
+
+    morceaux = geometries(crise)
+    if not morceaux:
+        return None
+    union = morceaux[0]
+    for morceau in morceaux[1:]:
+        union = union.union(morceau)
+    return union
 
 
 def zone_effective(crise):
@@ -48,9 +60,12 @@ def zone_effective(crise):
 def dans_la_crise(crise, latitude, longitude):
     from django.contrib.gis.geos import Point
 
-    contour = contour_de_crise(crise)
-    if contour is not None:
-        return contour.covers(Point(longitude, latitude, srid=4326))
+    from .zones_crise import geometries
+
+    morceaux = geometries(crise)
+    if morceaux:
+        point = Point(longitude, latitude, srid=4326)
+        return any(g.covers(point) for g in morceaux)
     if crise.location is None:
         return False
     return _km(latitude, longitude, crise.location.y, crise.location.x) <= float(crise.radius or 10)

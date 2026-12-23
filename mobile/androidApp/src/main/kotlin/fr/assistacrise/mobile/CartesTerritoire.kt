@@ -49,6 +49,8 @@ object CartesTerritoire {
             is Reponse.Injoignable -> return r.message
         }
         val version = manifeste["version"]?.jsonPrimitive?.content ?: return "Réponse du serveur illisible."
+        // La version sert de nom de dossier : une date (AAAAMMJJ, parfois suivie d'un rang), rien d'autre.
+        if (!Regex("^[0-9]{8}(-[0-9]{1,4})?$").matches(version)) return "Réponse du serveur illisible."
         val fichiers = manifeste["fichiers"]?.jsonObject ?: return "Réponse du serveur illisible."
         val adresses = manifeste["adresses"]?.jsonObject ?: return "Réponse du serveur illisible."
         if (styleLocal(contexte, territoire)?.contains("/$version/") == true) return null

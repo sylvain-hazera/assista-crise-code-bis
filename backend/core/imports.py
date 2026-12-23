@@ -92,10 +92,26 @@ LABELS_PERSONNEL_COMMUNAL = {
 }
 
 
+# Bornes d'un fichier importé (23/12/2026) : rien ne bornait ni la taille, ni le nombre de
+# lignes ou de colonnes, ni la taille décompressée d'un XLSX (quelques Mo sur le réseau peuvent
+# en faire plusieurs Go en mémoire). Un import réel compte quelques centaines de lignes.
+MAX_OCTETS_IMPORT = 10 * 1024 * 1024
+MAX_OCTETS_DECOMPRESSES_XLSX = 100 * 1024 * 1024
+MAX_LIGNES_IMPORT = 10000
+MAX_COLONNES_IMPORT = 200
+
+
+def _trop_de_lignes():
+    return ValueError(f"Ce fichier dépasse {MAX_LIGNES_IMPORT} lignes : découpez-le en plusieurs imports.")
+
+
 def parse_fichier(fichier):
     """Retourne (colonnes, lignes) où colonnes est la liste des en-têtes dans l'ordre du
     fichier et lignes une liste de dict {colonne: valeur}. Détecte CSV vs XLSX par extension ;
-    lève ValueError si le format n'est pas reconnu."""
+    lève ValueError si le format n'est pas reconnu ou si le fichier dépasse les bornes."""
+    taille = getattr(fichier, "size", None)
+    if taille is not None and taille > MAX_OCTETS_IMPORT:
+        raise ValueError(f"Ce fichier dépasse {MAX_OCTETS_IMPORT // (1024 * 1024)} Mo.")
     nom = (fichier.name or "").lower()
     if nom.endswith(".xlsx"):
         return _parse_xlsx(fichier)
@@ -146,7 +162,10 @@ def _separateur_csv(premiere_ligne):
 
 
 def _parse_csv(fichier):
-    contenu = _decoder_csv(fichier.read())
+    brut = fichier.read(MAX_OCTETS_IMPORT + 1)
+    if len(brut) > MAX_OCTETS_IMPORT:
+        raise ValueError(f"Ce fichier dépasse {MAX_OCTETS_IMPORT // (1024 * 1024)} Mo.")
+    contenu = _decoder_csv(brut)
     premiere_ligne = contenu.splitlines()[0] if contenu else ""
     reader = csv.reader(io.StringIO(contenu), delimiter=_separateur_csv(premiere_ligne))
     try:
@@ -156,24 +175,42 @@ def _parse_csv(fichier):
     # En-têtes nettoyées : un espace de fin invisible (« Email » / « Email ») empêchait la
     # pré-sélection de la colonne et obligeait à tout remapper à la main.
     colonnes = [str(c).strip() for c in entetes]
+    if len(colonnes) > MAX_COLONNES_IMPORT:
+        raise ValueError(f"Ce fichier a plus de {MAX_COLONNES_IMPORT} colonnes.")
     lignes = []
     for row in reader:
         if not any((v or "").strip() for v in row):
             continue
+        if len(lignes) >= MAX_LIGNES_IMPORT:
+            raise _trop_de_lignes()
         lignes.append({colonnes[i]: row[i] if i < len(row) else None for i in range(len(colonnes))})
     return colonnes, lignes
 
 
 def _parse_xlsx(fichier):
+    # Taille décompressée lue dans le sommaire de l'archive AVANT de l'ouvrir.
+    import zipfile
+    try:
+        with zipfile.ZipFile(fichier) as archive:
+            decompresse = sum(info.file_size for info in archive.infolist())
+    except zipfile.BadZipFile:
+        raise ValueError("Ce fichier .xlsx est illisible.")
+    if decompresse > MAX_OCTETS_DECOMPRESSES_XLSX:
+        raise ValueError("Ce classeur est trop volumineux une fois ouvert : découpez-le.")
+    fichier.seek(0)
     classeur = openpyxl.load_workbook(fichier, read_only=True, data_only=True)
     feuille = classeur.active
     lignes_brutes = feuille.iter_rows(values_only=True)
     entetes = next(lignes_brutes, [])
     colonnes = [str(c).strip() if c is not None else "" for c in entetes]
+    if len(colonnes) > MAX_COLONNES_IMPORT:
+        raise ValueError(f"Ce fichier a plus de {MAX_COLONNES_IMPORT} colonnes.")
     lignes = []
     for row in lignes_brutes:
         if all(v is None for v in row):
             continue
+        if len(lignes) >= MAX_LIGNES_IMPORT:
+            raise _trop_de_lignes()
         lignes.append({colonnes[i]: row[i] if i < len(row) else None for i in range(len(colonnes))})
     return colonnes, lignes
 
@@ -506,6 +543,10 @@ def _parcelle_cadastrale_via_point(lat, lon):
         return None
 
 
+#: Adresses qu'un import d'habitations localise lui-même (voir importer_habitations).
+GEOCODAGES_PAR_IMPORT = 200
+
+
 def importer_habitations(request, lignes, mapping, crise=None, zone=None):
     """mapping : {champ_cible: colonne_source}, champ_cible parmi CHAMPS_HABITATIONS. adresse
     obligatoire ; latitude/longitude/parcelle_cadastrale géocodés au besoin (voir
@@ -515,10 +556,27 @@ def importer_habitations(request, lignes, mapping, crise=None, zone=None):
     from django.contrib.gis.geos import Point
 
     from .audit import audit_log
+    from .habitations import institution_accede_commune
     from .models import Habitation
     from .permissions import get_active_environment
 
+    environment = get_active_environment(request)
     crees, erreurs = [], []
+    a_geocoder = 0
+    acces, connues = {}, {}
+
+    def deja_la(commune, adresse):
+        """Même adresse, même commune, même crise : la ligne a déjà été importée (fichier
+        renvoyé après une erreur, double clic). L'adresse est chiffrée : comparée ici, pas en SQL."""
+        if commune not in connues:
+            connues[commune] = {" ".join((h.adresse or "").lower().split()) for h in Habitation.objects.filter(
+                commune_code=commune, crise=crise, environment=environment).only("adresse")}
+        cle = " ".join(adresse.lower().split())
+        if cle in connues[commune]:
+            return True
+        connues[commune].add(cle)
+        return False
+
     for numero, ligne in enumerate(lignes, start=2):
         adresse = _valeur(ligne, mapping, "adresse")
         if not adresse:
@@ -537,13 +595,37 @@ def importer_habitations(request, lignes, mapping, crise=None, zone=None):
         except ValueError:
             lat, lon = None, None
 
-        if lat is None or lon is None:
-            lat, lon, geocode_commune_code, geocode_commune_nom = _geocoder_adresse(adresse)
+        if lat is None or lon is None or not commune_code:
+            # Chaque géocodage est un appel extérieur de plusieurs secondes, fait dans la
+            # requête : au-delà du plafond, la ligne est rendue en erreur plutôt que de laisser
+            # tout l'import mourir au délai du serveur.
+            if a_geocoder >= GEOCODAGES_PAR_IMPORT:
+                erreurs.append({"ligne": numero, "message": (
+                    f"Adresse à localiser : pas plus de {GEOCODAGES_PAR_IMPORT} par import. "
+                    "Réimportez cette ligne à part, ou donnez latitude, longitude et code de commune.")})
+                continue
+            a_geocoder += 1
+            g_lat, g_lon, geocode_commune_code, geocode_commune_nom = _geocoder_adresse(adresse)
+            if lat is None or lon is None:
+                lat, lon = g_lat, g_lon
             commune_code = commune_code or geocode_commune_code
             commune_nom = commune_nom or geocode_commune_nom
 
         if lat is None or lon is None:
             erreurs.append({"ligne": numero, "message": "Coordonnées introuvables (ni fournies, ni géocodées)."})
+            continue
+        # Ligne par ligne (22/12/2026) : il suffisait d'avoir UNE commune pour créer des
+        # habitations dans toutes les autres.
+        if not commune_code:
+            erreurs.append({"ligne": numero, "message": "Commune introuvable : donnez son code INSEE."})
+            continue
+        if commune_code not in acces:
+            acces[commune_code] = bool(institution_accede_commune(request, commune_code, crise=crise))
+        if not acces[commune_code]:
+            erreurs.append({"ligne": numero, "message": f"La commune {commune_code} ne relève pas de vous."})
+            continue
+        if deja_la(commune_code, adresse):
+            erreurs.append({"ligne": numero, "message": "Déjà au référencement (même adresse, même commune)."})
             continue
 
         if not parcelle:
@@ -557,7 +639,7 @@ def importer_habitations(request, lignes, mapping, crise=None, zone=None):
             parcelle_cadastrale=parcelle,
             crise=crise,
             zone=zone,
-            environment=get_active_environment(request),
+            environment=environment,
         )
         crees.append(habitation.adresse)
 

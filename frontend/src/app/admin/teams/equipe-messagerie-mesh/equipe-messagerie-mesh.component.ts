@@ -145,6 +145,7 @@ export class EquipeMessagerieMeshComponent implements OnChanges, OnDestroy {
   }
 
   envoyer(): void {
+    if (this.envoiEnCours) return;      // Entrée deux fois = une seule émission
     if (!this.nouveauMessage.trim() || !this.compagnonId || !this.destinatairePubkey) return;
     this.envoiEnCours = true;
     this.messageService.envoyer(this.compagnonId, this.destinatairePubkey, this.nouveauMessage.trim()).subscribe({

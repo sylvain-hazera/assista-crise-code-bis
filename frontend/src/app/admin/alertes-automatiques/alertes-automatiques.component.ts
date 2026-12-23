@@ -72,16 +72,24 @@ export class AlertesAutomatiquesComponent implements OnInit, OnDestroy {
     if (this.minuterie) clearInterval(this.minuterie);
   }
 
+  /** Numéro de la dernière lecture de matrice lancée : une réponse plus ancienne est ignorée. */
+  private lecture = 0;
+
   charger(alerteAOuvrir: string | null = null): void {
     this.chargement = true;
+    const lecture = ++this.lecture;
     this.service.matrice(this.institution).subscribe({
       next: (matrice) => {
+        // La réponse d'une institution quittée entre-temps ne s'affiche pas sous le nom de la
+        // nouvelle, et ne redevient pas la cible des enregistrements.
+        if (lecture !== this.lecture) { return; }
         this.appliquer(matrice);
         this.chargement = false;
         if (alerteAOuvrir) { this.ouvrirParId(alerteAOuvrir); }
         if (this.historiqueOuvert && !this.historique.length && matrice.alertes_anciennes) { this.chargerHistorique(); }
       },
       error: (e) => {
+        if (lecture !== this.lecture) { return; }
         this.erreur = e?.error?.detail ?? e?.error?.institution ?? 'Impossible de charger les alertes automatiques.';
         this.chargement = false;
       },
@@ -103,8 +111,10 @@ export class AlertesAutomatiquesComponent implements OnInit, OnDestroy {
   chargerHistorique(suite = false): void {
     if (!this.institution || this.enCours === 'historique') { return; }
     this.enCours = 'historique';
-    this.service.historique(this.institution, suite ? this.historiqueSuivant : null).subscribe({
+    const institution = this.institution;
+    this.service.historique(institution, suite ? this.historiqueSuivant : null).subscribe({
       next: (page) => {
+        if (institution !== this.institution) { this.enCours = null; return; }
         this.historique = suite ? [...this.historique, ...page.alertes] : page.alertes;
         this.historiqueSuivant = page.suivant;
         this.enCours = null;
@@ -118,10 +128,20 @@ export class AlertesAutomatiquesComponent implements OnInit, OnDestroy {
     this.ouverte = null;
     this.historique = [];
     this.historiqueSuivant = null;
+    // Les lignes de l'institution quittée ne restent pas réglables sous le nom de la nouvelle.
+    this.familles = [];
+    this.message = null;
+    this.erreur = null;
     this.charger();
   }
 
-  private appliquer(matrice: MatriceAlertes): void {
+  /** `garderLesSaisies` : les seuils modifiés mais pas encore enregistrés survivent à une action
+   * qui relit toute la matrice (tout activer, tout couper, départements voisins). */
+  private appliquer(matrice: MatriceAlertes, garderLesSaisies = false): void {
+    const enAttente = new Map<string, Ligne>();
+    if (garderLesSaisies && this.matrice?.institution.id === matrice.institution.id) {
+      for (const f of this.familles) { for (const l of f.lignes) { if (l.modifiee) { enAttente.set(l.phenomene.code, l); } } }
+    }
     this.matrice = matrice;
     this.institution = matrice.institution.id;
     if (!matrice.options?.departement.actif) { this.portee = 'SECTEUR'; }
@@ -136,6 +156,12 @@ export class AlertesAutomatiquesComponent implements OnInit, OnDestroy {
         reglages, application: regle?.application ?? true, email: regle?.email ?? true, radio: p.radio_possible && (regle?.radio_si_exceptionnel ?? true),
         nuit: regle?.silence_nuit ?? true, modifiee: false, enregistree: !!regle,
       };
+      const saisie = enAttente.get(p.code);
+      if (saisie) {
+        Object.assign(ligne, { alerte: saisie.alerte, exceptionnel: saisie.exceptionnel, reglages: saisie.reglages,
+                               application: saisie.application, email: saisie.email, radio: saisie.radio, nuit: saisie.nuit,
+                               modifiee: true });
+      }
       parFamille.set(p.famille, [...(parFamille.get(p.famille) ?? []), ligne]);
     }
     this.familles = [...parFamille.entries()].map(([nom, lignes]) => ({ nom, lignes }));
@@ -157,10 +183,13 @@ export class AlertesAutomatiquesComponent implements OnInit, OnDestroy {
     if (!this.institution) { return; }
     this.enCours = 'options';
     this.erreur = null;
-    this.service.options(this.institution, { [nom]: actif }).subscribe({
+    const institution = this.institution;
+    this.service.options(institution, { [nom]: actif }).subscribe({
       next: (matrice) => {
+        if (institution !== this.institution) { this.enCours = null; return; }
         if (nom === 'departement') { this.portee = actif ? 'DEPARTEMENT' : 'SECTEUR'; }
-        this.appliquer(matrice);
+        // Les seuils en attente valent pour la portée affichée : ils ne suivent pas un changement de portée.
+        this.appliquer(matrice, nom === 'voisins');
         this.enCours = null;
         this.message = nom === 'voisins'
           ? (actif ? 'Les alertes des départements voisins sont ajoutées.' : 'Les départements voisins ne sont plus surveillés.')
@@ -201,11 +230,13 @@ export class AlertesAutomatiquesComponent implements OnInit, OnDestroy {
   }
 
   basculer(ligne: Ligne): void {
+    const avant = ligne.actif;
     ligne.actif = !ligne.actif;
-    this.enregistrer(ligne);
+    // Si l'enregistrement échoue, l'interrupteur revient où le serveur l'a laissé.
+    this.enregistrer(ligne, () => { ligne.actif = avant; });
   }
 
-  enregistrer(ligne: Ligne): void {
+  enregistrer(ligne: Ligne, siEchec?: () => void): void {
     if (!this.institution) { return; }
     this.enCours = ligne.phenomene.code;
     this.erreur = null;
@@ -223,6 +254,7 @@ export class AlertesAutomatiquesComponent implements OnInit, OnDestroy {
         this.message = `${ligne.phenomene.libelle} : ${enregistree.actif ? 'alerte active' : 'alerte coupée'}.`;
       },
       error: (e) => {
+        siEchec?.();
         this.erreur = e?.error?.seuils ?? 'Enregistrement impossible.';
         this.enCours = null;
       },
@@ -234,10 +266,17 @@ export class AlertesAutomatiquesComponent implements OnInit, OnDestroy {
     if (actif && !confirm('Activer toutes les alertes avec les valeurs conseillées ? Les réglages déjà faits sont gardés.')) {
       return;
     }
+    const nom = this.matrice?.institution?.nom;
+    if (!actif && !confirm(`Couper toutes les alertes automatiques${nom ? ' de ' + nom : ''} ? `
+      + 'Plus aucune alerte (vigilance, crues, feux…) ne sera envoyée tant qu\'elles ne sont pas réactivées.')) {
+      return;
+    }
     this.enCours = 'tout';
-    this.service.toutes(this.institution, actif, this.portee).subscribe({
+    const institution = this.institution;
+    this.service.toutes(institution, actif, this.portee).subscribe({
       next: (matrice) => {
-        this.appliquer(matrice);
+        if (institution !== this.institution) { this.enCours = null; return; }
+        this.appliquer(matrice, true);
         this.enCours = null;
         this.message = actif ? 'Toutes les alertes sont actives.' : 'Toutes les alertes sont coupées.';
       },

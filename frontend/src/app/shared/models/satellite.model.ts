@@ -15,6 +15,8 @@ export interface Satellite {
   statut_enrolement: StatutEnrolementSatellite;
   statut_enrolement_libelle: string;
   compte_service: string | null;
+  /** Confirmé par l'administrateur de la plateforme : condition de la connexion hors ligne (empreintes des mots de passe). */
+  valide_par_administrateur?: boolean;
   dernier_contact: string | null;
   version_logicielle: string;
   date_creation: string;

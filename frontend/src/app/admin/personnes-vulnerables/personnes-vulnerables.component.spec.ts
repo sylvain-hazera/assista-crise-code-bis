@@ -127,22 +127,82 @@ describe('PersonnesVulnerablesComponent — édition du registre', () => {
       expect(fixture.nativeElement.querySelectorAll('.lien-adresse').length).toBe(1);
     });
 
-    it('rattache une fiche à l’adresse proposée, ou toutes les identiques d’un coup', () => {
-      demarrer({}, [{ ...fiche('p1', '42207'), adresse_ban_id: 'b1' }, fiche('p2', '42207')]);
+    it('rattache une fiche avec la réponse du serveur, sans relire le registre ni rouvrir les autres fiches', () => {
+      rattachement = { releve_disponible: true, fiches: 3, rattachees: 1, exactes: 1, a_rattacher: [
+        { id: 'p2', nom: 'Jeanne Exemple', adresse: '3 chemin du Moulin', lien_perdu: false,
+          propositions: [{ ban_id: 'b3', adresse: '3 Chemin du Moulin 42400 Saint-Chamond', exacte: true }] },
+        { id: 'p3', nom: 'Jean Exemple', adresse: 'le moulin', lien_perdu: false, propositions: [] }] };
+      demarrer({}, [{ ...fiche('p1', '42207'), adresse_ban_id: 'b1' }, fiche('p2', '42207'), fiche('p3', '42207')]);
       const composant = fixture.componentInstance;
 
       composant.rattacher('p2', 'b3');
       const requete = http.expectOne(`${api}/personnes-vulnerables/p2/rattacher/`);
       expect(requete.request.body).toEqual({ ban_id: 'b3' });
-      requete.flush(fiche('p2', '42207'));
-      http.expectOne(`${api}/personnes-vulnerables/`).flush([fiche('p1', '42207'), fiche('p2', '42207')]);
-      http.expectOne(r => r.url === `${api}/personnes-vulnerables/rattachement/`).flush(rattachement);
+      requete.flush({ ...fiche('p2', '42207'), adresse_ban_id: 'b3' });
+
+      // Chaque relecture ferait rouvrir tout le registre au coffre, dont les lectures sont
+      // comptées par heure pour toutes les collectivités : aucune ne part.
+      http.expectNone(`${api}/personnes-vulnerables/`);
+      http.expectNone(r => r.url === `${api}/personnes-vulnerables/rattachement/`);
+      http.expectNone(r => r.url === `${api}/personnes-vulnerables/exposition/`);
+      expect(composant.personnes.find(p => p.id === 'p2')!.adresse_ban_id).toBe('b3');
+      expect(composant.rattachement!.rattachees).toBe(2);
+      expect(composant.rattachement!.exactes).toBe(0);
+      expect(composant.rattachement!.a_rattacher.map(f => f.id)).toEqual(['p3']);
+    });
+
+    it('après la dernière fiche rattachée, relit une fois l’état et l’exposition', () => {
+      demarrer({}, [{ ...fiche('p1', '42207'), adresse_ban_id: 'b1' }, fiche('p2', '42207')]);
+
+      fixture.componentInstance.rattacher('p2', 'b3');
+      http.expectOne(`${api}/personnes-vulnerables/p2/rattacher/`).flush({ ...fiche('p2', '42207'), adresse_ban_id: 'b3' });
+
+      http.expectNone(`${api}/personnes-vulnerables/`);
+      http.expectOne(r => r.url === `${api}/personnes-vulnerables/rattachement/`).flush({ ...rattachement, rattachees: 2, exactes: 0, a_rattacher: [] });
       http.expectOne(r => r.url === `${api}/personnes-vulnerables/exposition/`).flush(exposition);
+    });
+
+    it('rattache toutes les identiques d’un coup : l’état vient de la réponse, la liste est relue une fois', () => {
+      demarrer({}, [{ ...fiche('p1', '42207'), adresse_ban_id: 'b1' }, fiche('p2', '42207')]);
+      const composant = fixture.componentInstance;
 
       composant.rattacherExactes();
       http.expectOne(`${api}/personnes-vulnerables/rattacher-exactes/`).flush({ ...rattachement, rattachees: 2, a_rattacher: [] });
       http.expectOne(`${api}/personnes-vulnerables/`).flush([fiche('p1', '42207'), fiche('p2', '42207')]);
-      http.match(() => true).forEach(r => r.flush(r.request.url.endsWith('exposition/') ? exposition : rattachement));
+      http.expectNone(r => r.url === `${api}/personnes-vulnerables/rattachement/`);
+      http.expectOne(r => r.url === `${api}/personnes-vulnerables/exposition/`).flush(exposition);
+      expect(composant.rattachement!.a_rattacher).toEqual([]);
+    });
+
+    it('une fiche enregistrée ou radiée met la liste à jour sans la relire', () => {
+      demarrer({}, [{ ...fiche('p1', '42207'), adresse_ban_id: 'b1' }, fiche('p2', '42207')]);
+      const composant = fixture.componentInstance;
+
+      composant.onSaved({ ...fiche('p1', '42207'), adresse: '9 rue Neuve' });
+      http.expectNone(`${api}/personnes-vulnerables/`);
+      http.expectOne(r => r.url === `${api}/personnes-vulnerables/rattachement/`).flush(rattachement);
+      http.expectNone(r => r.url === `${api}/personnes-vulnerables/exposition/`);
+      expect(composant.personnes.find(p => p.id === 'p1')!.adresse).toBe('9 rue Neuve');
+      // L'ancien niveau d'eau ne reste pas affiché pour une adresse qui a changé.
+      expect(composant.situation(composant.personnes.find(p => p.id === 'p1')!)).toBe('');
+
+      spyOn(window, 'confirm').and.returnValue(true);
+      composant.radierPersonne(fiche('p2', '42207'), new Event('click'));
+      http.expectOne(r => r.method === 'DELETE' && r.url === `${api}/personnes-vulnerables/p2/`).flush(null);
+      http.expectNone(`${api}/personnes-vulnerables/`);
+      expect(composant.personnes.map(p => p.id)).toEqual(['p1']);
+      expect(composant.rattachement!.a_rattacher).toEqual([]);
+      expect(composant.rattachement!.fiches).toBe(1);
+    });
+
+    it('dit que le plafond de lecture est atteint au lieu de garder l’ancien état sans rien dire', () => {
+      demarrer({}, [{ ...fiche('p1', '42207'), adresse_ban_id: 'b1' }, fiche('p2', '42207')]);
+
+      fixture.componentInstance.rattacher('p2', 'b3');
+      http.expectOne(`${api}/personnes-vulnerables/p2/rattacher/`).flush(
+        { detail: 'Plafond de lecture des données protégées atteint.' }, { status: 429, statusText: 'Too Many Requests' });
+
+      expect(fixture.componentInstance.errorMessage).toContain('Plafond de lecture');
     });
 
     it('ne demande rien de tout cela pour la lecture d’exploitation de l’administrateur', () => {

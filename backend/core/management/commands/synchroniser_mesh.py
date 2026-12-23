@@ -79,6 +79,7 @@ class Command(jeton_central.CommandeEnBoucle, BaseCommand):
             return
 
         crees = self._creer_localement(donnees)
+        self._eteindre_copies_parties_ailleurs(donnees)
         rapportes = self._rapporter(base, satellite_id, entetes, donnees.get("messages", []))
         self.stdout.write(f"Messages mesh : {crees} créé(s) en local, {rapportes} rapporté(s) au central.")
 
@@ -119,6 +120,31 @@ class Command(jeton_central.CommandeEnBoucle, BaseCommand):
                 continue
             crees += 1
         return crees
+
+    @staticmethod
+    def _eteindre_copies_parties_ailleurs(donnees):
+        """Une copie locale « en attente » d'un message que le central ne propose plus est déjà
+        partie : le pont, en ligne, l'a prise dans la file du central (23/12/2026). Restée en
+        attente ici, elle repartait à la coupure suivante, quand le pont lit la file locale.
+
+        Seulement les copies venues du central : un message tapé ici a son événement de
+        synchronisation, et il n'a pas encore été remis au central."""
+        from core.models import DirectionMessageMesh, EvenementSynchronisation
+
+        proposes = {str(m.get("id")) for m in donnees.get("messages", [])}
+        for nom_modele in MODELES_ATTENDUS:
+            Modele = apps.get_model('core', nom_modele)
+            locaux = Modele.objects.filter(direction=DirectionMessageMesh.SORTANT, statut=StatutMessageMesh.EN_ATTENTE)
+            ids = [i for i in locaux.values_list("id", flat=True) if str(i) not in proposes]
+            if not ids:
+                continue
+            tapes_ici = set(EvenementSynchronisation.objects.filter(
+                modele=nom_modele, objet_id__in=ids).values_list("objet_id", flat=True))
+            a_eteindre = [i for i in ids if i not in tapes_ici]
+            if a_eteindre:
+                Modele.objects.filter(id__in=a_eteindre).update(
+                    statut=StatutMessageMesh.ENVOYE, erreur="Émis par le central (copie locale).")
+                logger.info("%s copie(s) locale(s) %s déjà émise(s) par le central.", len(a_eteindre), nom_modele)
 
     @staticmethod
     def _creer_sans_echo(Modele, objet_id, champs):

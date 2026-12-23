@@ -84,8 +84,8 @@
               <td class="gestes">
                 @if (a.suite === 'A_TRAITER') {
                   @if (a.crise) {
-                    <button type="button" class="lien" (click)="ouvrirDossier(a, 'NORMALE')">Ouvrir un dossier</button><br>
-                    <button type="button" class="lien" (click)="ouvrirDossier(a, 'URGENTE')">Dossier urgent</button><br>
+                    <button type="button" class="lien" [disabled]="!!dossierEnCours" (click)="ouvrirDossier(a, 'NORMALE')">Ouvrir un dossier</button><br>
+                    <button type="button" class="lien" [disabled]="!!dossierEnCours" (click)="ouvrirDossier(a, 'URGENTE')">Dossier urgent</button><br>
                   }
                   <button type="button" class="lien" (click)="enCloture = a; suiteDonnee = ''">Donner la suite</button>
                 }

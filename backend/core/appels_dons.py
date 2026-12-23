@@ -355,6 +355,10 @@ def recevoir(envoi, comptes: dict, depot=None, auteur=None) -> list:
     """Réception d'un envoi par l'institution qui a lancé l'appel. `comptes` : {engagement: quantité
     comptée} ; un engagement absent est compté conforme. Ce qui est là entre en stock dans `depot`
     (s'il est donné) ; ce qui manque rouvre la ligne."""
+    # L'envoi est verrouillé puis relu : deux réceptions simultanées (double appui) ne font
+    # qu'une entrée en stock, la seconde trouve l'envoi déjà reçu.
+    EnvoiDon.objects.select_for_update().filter(pk=envoi.pk).first()
+    envoi.refresh_from_db(fields=["statut"])
     if envoi.statut != StatutEnvoiDon.ANNONCE:
         raise ErreurStock("Cet envoi est déjà réceptionné.")
     appel, mouvements = envoi.appel, []

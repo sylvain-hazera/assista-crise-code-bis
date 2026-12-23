@@ -2,10 +2,12 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Router } from '@angular/router';
 import { definirTerritoireUtilisateur } from '../../shared/utils/territoire';
-import { BehaviorSubject, catchError, delay, map, Observable, of, tap, throwError } from 'rxjs';
+import { BehaviorSubject, catchError, defer, delay, firstValueFrom, from, map, Observable, of, tap, throwError } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { User, UserRole, UserPayload, Environment, EtatSecondFacteur } from '../../shared/models/user.model';
 import { SuiviPositionPermanentService } from '../../services/suivi-position-permanent.service';
+import { effacerCopiesTerrain } from '../../services/coffres-terrain';
+import { CollectiviteConsulteeService } from '../../core/collectivite-consultee.service';
 import { DefiInscriptionService } from './defi-inscription.service';
 
 interface TokenResponse {
@@ -36,6 +38,30 @@ export class ErreurConnexion extends Error {
   }
 }
 
+const SESSION_EXPIREE = 'Session expirée : reconnectez-vous.';
+
+/**
+ * Le serveur a refusé de renouveler la session : elle est finie (jeton expiré ou révoqué, compte
+ * désactivé, code de sécurité à activer). À ne pas confondre avec un renouvellement qui n'a pas
+ * pu aboutir (pas de réseau, serveur en redémarrage, limite de débit), qui laisse la session
+ * intacte et se retente plus tard.
+ */
+export class SessionFinie extends Error {
+  /** Même forme qu'un refus du serveur, pour les écrans qui affichent `error.detail` ou
+   * regardent `status` : ils disent « session expirée », pas « vérifiez le réseau ». */
+  readonly status = 401;
+  readonly error = { detail: SESSION_EXPIREE, error: SESSION_EXPIREE };
+
+  constructor(public readonly origine?: unknown) {
+    super(SESSION_EXPIREE);
+  }
+}
+
+/** Les espaces où rester à l'écran sans session n'a pas de sens : on y renvoie à la connexion. */
+const ESPACES_FERMES = /^\/(admin|terrain|pilotage)(\/|$)/;
+/** Nom du verrou partagé par les onglets du navigateur pour le renouvellement de session. */
+const VERROU_RENOUVELLEMENT = 'assista-crise-renouvellement-session';
+
 export const CODE_REQUIS = 'CODE_REQUIS';
 /** Lien reçu par e-mail sur un compte dont le code arrive aussi par e-mail : c'est le mot de
  * passe qui sert de second facteur. */
@@ -61,8 +87,49 @@ export class AuthService {
   private readonly url = `${environment.apiUrl}`;
 
   private defiInscription = inject(DefiInscriptionService);
+  private collectiviteConsultee = inject(CollectiviteConsulteeService);
 
-  constructor(private http: HttpClient, private suiviPosition: SuiviPositionPermanentService) {}
+  constructor(private http: HttpClient, private suiviPosition: SuiviPositionPermanentService) {
+    // La zone (réel / formation) est commune aux onglets du navigateur : quand elle change dans
+    // un autre onglet, celui-ci afficherait encore les données de l'ancienne tout en écrivant
+    // dans la nouvelle. On le recharge (22/12/2026).
+    if (typeof window !== 'undefined') {
+      window.addEventListener('storage', (evenement: StorageEvent) => {
+        if (evenement.key === AuthService.CLE_ZONE && evenement.oldValue !== evenement.newValue) {
+          this.rechargerLaPage();
+        }
+        // Le compte a changé dans un autre onglet (déconnexion, relève sur un poste partagé) :
+        // celui-ci montrerait encore ce que l'ancien compte avait chargé, et écrirait sous le
+        // nouveau. Seul l'identifiant compte : le profil est réécrit à chaque relecture.
+        if (evenement.key === 'current_user' && AuthService.compteAChange(evenement.oldValue, evenement.newValue)) {
+          this.rechargerLaPage();
+        }
+      });
+    }
+  }
+
+  /** Vrai si un compte était connecté et que ce n'est plus lui (un autre, ou plus personne).
+   * Un onglet anonyme n'a rien d'un compte à l'écran : il n'est pas rechargé. */
+  static compteAChange(avant: string | null, apres: string | null): boolean {
+    const identifiant = (brut: string | null): string | null => {
+      try { return brut ? (JSON.parse(brut) as { id?: string })?.id ?? null : null; } catch { return null; }
+    };
+    const ancien = identifiant(avant);
+    return ancien !== null && ancien !== identifiant(apres);
+  }
+
+  /** À part pour que les essais puissent s'assurer du rechargement sans le subir. */
+  protected rechargerLaPage(): void {
+    window.location.reload();
+  }
+
+  /** Idem pour le retour à la page de connexion (rechargement complet : la mémoire de l'onglet
+   * ne garde rien de la session finie). */
+  protected allerALaConnexion(retour: string): void {
+    window.location.assign(`/login?returnUrl=${encodeURIComponent(retour)}`);
+  }
+
+  private static readonly CLE_ZONE = 'active_environment';
 
   /** Stocke la session (access, refresh, utilisateur) ; appelé après /token/ et après activation. */
   setSession(accessToken: string, refreshToken: string, user: User): void {
@@ -95,9 +162,19 @@ export class AuthService {
   }
 
   private viderSessionLocale(): void {
+    // Ce que l'espace terrain avait gardé pour la lecture hors ligne ne reste pas pour le compte
+    // suivant ; les envois en attente, eux, attendent le retour de leur auteur.
+    try { effacerCopiesTerrain(this.getCurrentUser()?.id); } catch { /* profil illisible */ }
+    // Le suivi de position s'arrête avec la session (la préférence de la personne est gardée).
+    this.suiviPosition.suspendre();
+    // La commune consultée était un choix de CE compte : le suivant ne doit pas en hériter.
+    this.collectiviteConsultee.choisir(null);
     localStorage.removeItem('access_token');
     localStorage.removeItem('refresh_token');
     localStorage.removeItem('current_user');
+    // La zone de formation ne survit pas à la session : le visiteur suivant sur ce navigateur
+    // lisait des crises fictives et déposait sa demande d'aide là où personne ne la verrait.
+    localStorage.removeItem(AuthService.CLE_ZONE);
     definirTerritoireUtilisateur(null);
   }
 
@@ -262,18 +339,80 @@ export class AuthService {
     localStorage.setItem('current_user', JSON.stringify({ ...utilisateur, second_facteur: etat }));
   }
 
-  /** POST /api/token/refresh/. ROTATE_REFRESH_TOKENS : le nouveau refresh doit être stocké,
-   * l'ancien est blacklisté. */
-  refreshToken(): Observable<TokenResponse> {
+  /** Renouvellement en cours dans cet onglet : tout appelant reçoit le même. */
+  private renouvellementEnCours: Promise<TokenResponse> | null = null;
+
+  /**
+   * Renouvelle la session (POST /api/token/refresh/). C'EST LE SEUL POINT DE PASSAGE : le jeton
+   * de renouvellement est à usage unique (l'ancien est révoqué dès qu'il a servi), deux
+   * demandes avec le même en font donc échouer une.
+   *
+   * - Dans l'onglet : les appelants simultanés (requêtes refusées, sonnette) partagent une
+   *   seule demande, et reçoivent tous la même issue : aucun ne reste en attente.
+   * - Entre onglets : un verrou du navigateur fait passer les onglets l'un après l'autre, et
+   *   chacun relit le stockage commun avant de demander : si un autre a déjà renouvelé, on
+   *   prend son jeton sans rien demander au serveur.
+   *
+   * `jetonRefuse` : le jeton d'accès que le serveur vient de refuser à l'appelant ; s'il n'est
+   * plus celui du stockage, le renouvellement a déjà eu lieu.
+   *
+   * Échoue avec `SessionFinie` quand le serveur refuse pour de bon (la session locale est alors
+   * effacée) ; avec l'erreur d'origine quand le renouvellement n'a pas pu aboutir (réseau, 502,
+   * 429…) : la session reste alors intacte.
+   */
+  refreshToken(jetonRefuse?: string | null): Observable<TokenResponse> {
+    return defer(() => {
+      this.renouvellementEnCours ??= this.sousVerrou(() => this.renouveler(jetonRefuse ?? null))
+        .finally(() => { this.renouvellementEnCours = null; });
+      return from(this.renouvellementEnCours);
+    });
+  }
+
+  /** Un seul onglet à la fois. Sans verrou disponible (navigateur ancien, page en http), la
+   * relecture du stockage avant et après la demande limite la course sans l'exclure. */
+  private sousVerrou<T>(faire: () => Promise<T>): Promise<T> {
+    const verrous = typeof navigator !== 'undefined' ? navigator.locks : undefined;
+    if (!verrous?.request) return faire();
+    return verrous.request(VERROU_RENOUVELLEMENT, faire) as Promise<T>;
+  }
+
+  private async renouveler(jetonRefuse: string | null): Promise<TokenResponse> {
+    const acces = localStorage.getItem('access_token');
     const refresh = localStorage.getItem('refresh_token');
-    return this.http
-      .post<TokenResponse>(`${this.url}/token/refresh/`, { refresh })
-      .pipe(tap(res => {
-        localStorage.setItem('access_token', res.access);
-        if (res.refresh) {
-          localStorage.setItem('refresh_token', res.refresh);
-        }
-      }));
+    if (!refresh) {
+      this.sessionFinie(null);
+      throw new SessionFinie();
+    }
+    // Un autre onglet (ou un autre appelant) a renouvelé depuis l'envoi de la requête refusée.
+    if (jetonRefuse && acces && acces !== jetonRefuse) return { access: acces, refresh };
+    try {
+      const res = await firstValueFrom(this.http.post<TokenResponse>(`${this.url}/token/refresh/`, { refresh }));
+      localStorage.setItem('access_token', res.access);
+      if (res.refresh) localStorage.setItem('refresh_token', res.refresh);
+      return res;
+    } catch (erreur) {
+      const statut = erreur instanceof HttpErrorResponse ? erreur.status : -1;
+      // Seul un refus du serveur met fin à la session. Pas de réseau, serveur en redémarrage,
+      // limite de débit : le jeton de renouvellement vaut toujours, on réessaiera.
+      if (statut !== 401 && statut !== 400) throw erreur;
+      // Refusé parce qu'un autre onglet venait de s'en servir : son résultat est dans le stockage.
+      const refreshActuel = localStorage.getItem('refresh_token');
+      const accesActuel = localStorage.getItem('access_token');
+      if (refreshActuel && refreshActuel !== refresh && accesActuel) return { access: accesActuel, refresh: refreshActuel };
+      this.sessionFinie(refresh);
+      throw new SessionFinie(erreur);
+    }
+  }
+
+  /** La session est finie : on l'efface ici (sans toucher à celle qu'un autre onglet viendrait
+   * d'ouvrir), et depuis un espace fermé on revient à la connexion plutôt que de laisser à
+   * l'écran des données qui ne se mettent plus à jour. */
+  private sessionFinie(refreshRefuse: string | null): void {
+    if (localStorage.getItem('refresh_token') !== refreshRefuse) return;
+    this.viderSessionLocale();
+    if (typeof window === 'undefined') return;
+    const chemin = window.location.pathname;
+    if (ESPACES_FERMES.test(chemin)) this.allerALaConnexion(chemin + window.location.search);
   }
 
   /** POST /api/register/, accompagné du calcul anti-robot (voir DefiInscriptionService) :
@@ -364,10 +503,7 @@ export class AuthService {
         error: () => {},
       });
     }
-    localStorage.removeItem('access_token');
-    localStorage.removeItem('refresh_token');
-    localStorage.removeItem('current_user');
-    definirTerritoireUtilisateur(null);
+    this.viderSessionLocale();
   }
 
   getCurrentUser(): User | null {
@@ -445,12 +581,15 @@ export class AuthService {
 
   /** Zone active (PROD par défaut), envoyée par l'intercepteur dans X-Environment. */
   getEnvironment(): Environment {
-    return (localStorage.getItem('active_environment') as Environment) || 'PROD';
+    // La formation n'existe que pour un compte connecté à qui elle a été ouverte : jamais pour
+    // un visiteur anonyme, ni pour le compte suivant sur le même appareil (22/12/2026).
+    if (localStorage.getItem(AuthService.CLE_ZONE) !== 'DEMO') return 'PROD';
+    return this.isLoggedIn() && this.canAccessDemo() ? 'DEMO' : 'PROD';
   }
 
   /** Rechargement complet : toutes les données repartent sous le nouvel environnement. */
   setEnvironment(env: Environment): void {
-    localStorage.setItem('active_environment', env);
+    localStorage.setItem(AuthService.CLE_ZONE, env);
     window.location.reload();
   }
 

@@ -1,10 +1,10 @@
 import { RETOUR_STANDARD, SaisieStandard, lireSaisieStandard, marquerSaisieStandard, nouvelleSaisiePourAutrui } from '../../../shared/utils/saisie-standard';
-import { Component, OnInit } from '@angular/core';
+import { Component, HostListener, OnInit } from '@angular/core';
 import { FormGroup, FormBuilder, Validators, ReactiveFormsModule, FormArray } from '@angular/forms';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { CommonModule } from '@angular/common';
-import { forkJoin, Observable } from 'rxjs';
+import { Observable } from 'rxjs';
 import { RequestService } from '../../../services/request.service';
 import { Crisis } from '../../../shared/models/crisis.model';
 import { Request } from '../../../shared/models/request.model';
@@ -59,6 +59,7 @@ import {
 } from '../../../shared/utils/classement';
 import { MOTIF_TELEPHONE, completerIndicatif } from '../../../shared/utils/motif-telephone';
 import { exempleTelephone } from '../../../shared/utils/territoire';
+import { envoyerUnParUn, identifiantClient, joindreUnParUn, messageEchecEnvoi } from '../../../shared/utils/envoi-public';
 @Component({
   selector: 'app-request-help-form',
   standalone: true,
@@ -328,6 +329,27 @@ export class RequestHelpFormComponent implements OnInit {
   formErrorsStep1: string[] = [];
   formErrorsStep2: string[] = [];
 
+  // --- Envoi ---------------------------------------------------------------------------------
+  /** Vrai dès l'appui sur « Soumettre » et jusqu'à l'issue : le bouton est alors inactif. Sur
+   * un réseau lent, chaque appui de plus créait une demande de plus. */
+  envoiEnCours = false;
+  /** Ce qui s'est passé quand l'envoi a échoué, affiché au-dessus du bouton. */
+  erreurEnvoi = '';
+  /** Un identifiant par besoin, tiré à sa création et renvoyé à chaque essai (tableau parallèle
+   * à needsType) : le serveur peut y reconnaître une demande déjà reçue. */
+  identifiantsBesoins: string[] = [];
+  /** Les demandes déjà créées, par identifiant de besoin : un nouvel essai ne les renvoie pas. */
+  private demandesCreees = new Map<string, Request>();
+  private depotTermine = false;
+
+  /** Recharger ou quitter la page efface toute la saisie : le navigateur demande confirmation
+   * tant qu'un formulaire commencé n'est pas parti. */
+  @HostListener('window:beforeunload', ['$event'])
+  avantDeQuitter(evenement: Event): void {
+    const commence = this.requestForm?.dirty || this.informationForm?.dirty;
+    if (commence && !this.depotTermine) evenement.preventDefault();
+  }
+
   /** « Votre adresse » est facultative si tous les besoins sont des recherches de logement. */
   addressRequired(): boolean {
     return this.needsType.controls.some((_c, i) => !this.estRechercheLogement(i));
@@ -362,6 +384,9 @@ export class RequestHelpFormComponent implements OnInit {
     this.needsType.markAllAsTouched();
     this.formErrorsStep2 = this.step2ValidationErrors();
     if (this.formErrorsStep2.length > 0) return;
+    if (this.envoiEnCours) return;
+    this.envoiEnCours = true;
+    this.erreurEnvoi = '';
 
     const crisisId = this.requestForm.get('crisisId')?.value;
     const localisation = { type: 'Point', coordinates: [this.longitude, this.latitude] };
@@ -425,40 +450,48 @@ export class RequestHelpFormComponent implements OnInit {
       }
 
       formData.append('status', 'NON_TRAITEE');
+      formData.append('identifiant_client', this.identifiantsBesoins[i]);
       if (this.currentUser?.id) formData.append('author', this.currentUser.id);
       if (this.selectedPhotos[0]) formData.append('photo', this.selectedPhotos[0]);
 
       return this.helpRequestService.create(formData);
     });
 
-    forkJoin(creations).subscribe({
+    const lot = creations.map((creer, i) => ({ identifiant: this.identifiantsBesoins[i], creer }));
+    envoyerUnParUn(lot, this.demandesCreees).subscribe({
       next: (requests) => {
-        // Photos supplémentaires postées après création de chaque demande.
+        // Photos supplémentaires postées après création de chaque demande. On attend leur
+        // issue : l'écran de confirmation dit si l'une d'elles n'est pas partie.
         const photosSupplementaires = this.selectedPhotos.slice(1);
-        requests.forEach(r => {
-          photosSupplementaires.forEach((file, i) => {
-            this.helpRequestService.addPhoto(r.id, file, i).subscribe({
-              error: (err) => console.error('Erreur ajout photo galerie:', err),
+        const envois = requests.flatMap(r =>
+          photosSupplementaires.map((file, i) => this.helpRequestService.addPhoto(r.id, file, i)));
+        joindreUnParUn(envois).subscribe(manquees => {
+          this.depotTermine = true;
+          if (this.saisieStandard) {
+            alert('Demande enregistrée pour l\'appelant.'
+              + (manquees ? ` ${manquees} photo(s) n'ont pas pu être envoyées.` : ''));
+            this.router.navigate([RETOUR_STANDARD]);
+          } else {
+            this.router.navigate(['/depot-enregistre'], {
+              queryParams: { type: 'demande', ...(manquees ? { photos_manquantes: manquees } : {}) },
             });
-          });
+          }
         });
-        if (this.saisieStandard) {
-          alert('Demande enregistrée pour l\'appelant.');
-          this.router.navigate([RETOUR_STANDARD]);
-        } else {
-          this.router.navigate(['/depot-enregistre'], { queryParams: { type: 'demande' } });
-        }
       },
       error: (err) => {
-        console.error('Erreur création demande:', err);
-        if (err.status === 400) {
-          if (err.error && err.error.photo) {
-            alert("ERREUR PHOTO : " + err.error.photo[0]);
-          } else {
-            alert(this.extractApiErrorMessage(err));
-          }
+        this.envoiEnCours = false;
+        const dejaParties = this.demandesCreees.size;
+        const reste = dejaParties > 0
+          ? ` ${dejaParties} de vos besoins ${dejaParties > 1 ? 'sont déjà enregistrés' : 'est déjà enregistré'} : `
+            + 'un nouvel essai n\'enverra que les autres.'
+          : '';
+        const passager = messageEchecEnvoi(err);
+        if (passager) {
+          this.erreurEnvoi = passager + reste;
+        } else if (err.status === 400 && err.error && err.error.photo) {
+          this.erreurEnvoi = 'Photo refusée : ' + err.error.photo[0] + reste;
         } else {
-          alert("Une erreur technique est survenue. Veuillez réessayer.");
+          this.erreurEnvoi = this.extractApiErrorMessage(err) + reste;
         }
       }
     });
@@ -496,6 +529,7 @@ export class RequestHelpFormComponent implements OnInit {
     this.needsType.push(this.formBuilder.control('', Validators.required));
     this.descriptions.push(this.formBuilder.control('', [Validators.minLength(10)]));
     this.subCategorySelections.push('');
+    this.identifiantsBesoins.push(identifiantClient());
     this.hebergementDetails.push(emptyHebergementDetails());
     this.beneficiaires.push('');
     this.categoriesAnimaux.push('');
@@ -506,6 +540,7 @@ export class RequestHelpFormComponent implements OnInit {
     this.needsType.removeAt(index);
     this.descriptions.removeAt(index);
     this.subCategorySelections.splice(index, 1);
+    this.identifiantsBesoins.splice(index, 1);
     this.hebergementDetails.splice(index, 1);
     this.beneficiaires.splice(index, 1);
     this.categoriesAnimaux.splice(index, 1);

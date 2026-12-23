@@ -176,7 +176,7 @@
             *ngFor="let crise of crises"
             [value]="crise.id"
           >
-            {{ crise.name }}
+            {{ crise.essai ? '[EXERCICE] ' : '' }}{{ crise.name }}
           </option>
 
         </select>
@@ -326,7 +326,7 @@
         </label>
 
         <input
-          type="text"
+          type="tel" inputmode="tel" autocomplete="tel"
           class="form-input"
           [(ngModel)]="modele.contact_telephone"
         >
@@ -335,14 +335,19 @@
 
     </div>
 
+    @if (erreurEnvoi) {
+      <p class="erreur-envoi" role="alert">{{ erreurEnvoi }}</p>
+    }
+
     <div class="form-actions">
 
       <button
         type="button"
         class="btn-submit"
+        [disabled]="envoiEnCours"
         (click)="enregistrer()"
       >
-        Créer la recherche
+        {{ envoiEnCours ? 'Envoi en cours…' : 'Créer la recherche' }}
       </button>
 
     </div>

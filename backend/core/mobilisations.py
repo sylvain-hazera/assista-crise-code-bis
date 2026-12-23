@@ -21,6 +21,7 @@ Le parcours, demandé par Sylvain :
 Les transitions vivent ici ; les vues (core/views_mobilisations.py) ne font que vérifier qui
 appelle et traduire les erreurs.
 """
+import datetime
 import logging
 
 from django.db import transaction
@@ -31,6 +32,19 @@ logger = logging.getLogger(__name__)
 
 class RefusMobilisation(Exception):
     """Une étape demandée hors de son ordre, ou sur un objet qui ne s'y prête pas."""
+
+
+def _verrouiller(mobilisation):
+    """Relit le statut sous verrou, dans la transaction en cours : de deux gestes simultanés
+    (double appui, deux membres du bureau), le second attend le premier et voit ce qu'il a fait."""
+    from .models import Mobilisation
+    mobilisation.statut = Mobilisation.objects.select_for_update().values_list("statut", flat=True) \
+        .get(pk=mobilisation.pk)
+    return mobilisation
+
+
+#: Délai avant de pouvoir relancer un appel aux bénévoles : en dessous, c'est un double appui.
+DELAI_ENTRE_APPELS = datetime.timedelta(minutes=2)
 
 
 # ── Qui fait quoi ───────────────────────────────────────────────────────────────────────────
@@ -189,12 +203,24 @@ def lancer_appel(request, mobilisation, *, texte="", periode_debut, periode_fin,
     )
     if canaux is not None and hasattr(CampagneDisponibilite, "canaux"):
         champs["canaux"] = list(canaux)
-    campagne = CampagneDisponibilite.objects.create(**champs)
-    constituer_les_cibles(campagne)
-    bilan = envoyer_campagne(campagne, request)
-    mobilisation.campagne = campagne
-    mobilisation.save(update_fields=["campagne"])
-    return bilan
+    with transaction.atomic():
+        # Un appel vient de partir : le second (double appui) solliciterait chaque bénévole deux
+        # fois, par l'application, le courriel et le SMS.
+        _verrouiller(mobilisation)
+        precedente = CampagneDisponibilite.objects.filter(mobilisations=mobilisation).order_by("-date_creation").first()
+        if precedente is not None and timezone.now() - precedente.date_creation < DELAI_ENTRE_APPELS:
+            raise RefusMobilisation("Un appel vient de partir. Attendez quelques minutes avant d'en lancer un autre.")
+        campagne = CampagneDisponibilite.objects.create(**champs)
+        mobilisation.campagne = campagne
+        mobilisation.save(update_fields=["campagne"])
+    try:
+        constituer_les_cibles(campagne)
+        return envoyer_campagne(campagne, request)
+    except Exception:
+        # L'appel n'est pas parti : il ne retient pas le suivant.
+        mobilisation.campagne = precedente
+        mobilisation.save(update_fields=["campagne"])
+        raise
 
 
 # ── 2. Qui est là ───────────────────────────────────────────────────────────────────────────
@@ -565,7 +591,21 @@ def apres_decision(request, implication, acceptees):
         mobilisation = implication.mobilisation
     except Exception:  # noqa: BLE001
         return
-    if mobilisation is None or not acceptees:
+    if mobilisation is None:
+        return
+    if mobilisation.statut == StatutMobilisation.ACCEPTEE and implication.statut != "VALIDEE":
+        # Plus aucune commune n'accepte l'aide : la mobilisation attend de nouveau une réponse,
+        # le bureau ne peut plus faire partir ses équipes.
+        mobilisation.statut = StatutMobilisation.PROPOSEE
+        mobilisation.save(update_fields=["statut"])
+        for membre in bureau(mobilisation.institution):
+            prevenir(membre, f"Accord retiré — {mobilisation.crise.name}",
+                     "Plus aucune commune n'accepte votre aide pour l'instant : la mobilisation ne peut pas "
+                     "être validée tant qu'une commune ne l'a pas acceptée de nouveau.",
+                     lien=f"/admin/mobilisations/{mobilisation.id}", institution=mobilisation.institution,
+                     crise=mobilisation.crise)
+        return
+    if not acceptees:
         return
     if mobilisation.statut == StatutMobilisation.PROPOSEE and implication.communes:
         mobilisation.statut = StatutMobilisation.ACCEPTEE
@@ -607,8 +647,15 @@ def valider(request, mobilisation, *, point=None, lieu=""):
     from .stocks_logistique import ErreurStock
     from .views import affecter_competences_aux_crises, rebrasser
 
+    _verrouiller(mobilisation)
     if mobilisation.statut != StatutMobilisation.ACCEPTEE:
         raise RefusMobilisation("La mobilisation se valide une fois l'aide acceptée par au moins une commune.")
+    # L'accord se relit au moment de partir : une commune a pu le retirer depuis.
+    from .models import ImplicationInstitution
+    implication = ImplicationInstitution.objects.filter(pk=mobilisation.implication_id).first()
+    if implication is None or not implication.actif or implication.statut != "VALIDEE":
+        raise RefusMobilisation("Plus aucune commune n'accepte votre aide : la mobilisation ne part pas "
+                                "tant qu'une commune ne l'a pas acceptée de nouveau.")
     if not mobilisation.equipes.exists():
         raise RefusMobilisation("Composez au moins une équipe avant de valider.")
     if point is not None and point.crise_id != mobilisation.crise_id:
@@ -652,6 +699,7 @@ def valider(request, mobilisation, *, point=None, lieu=""):
                     else TypeDemandeMobilisation.MISE_A_DISPOSITION)
     import secrets
     ordres = 0
+    attestations = []
     for membre in _membres(mobilisation):
         demande = DemandeMobilisation.objects.create(
             crise=crise, institution_emettrice=mobilisation.institution, emetteur=request.user,
@@ -666,7 +714,9 @@ def valider(request, mobilisation, *, point=None, lieu=""):
                  f"{mobilisation.institution.nom} vous mobilise. Rendez-vous : {ou}. Votre attestation "
                  f"vous parvient par mail.", urgent=True, lien="/terrain/qr",
                  institution=mobilisation.institution, crise=crise)
-        transaction.on_commit(lambda d=demande: _envoyer_attestation(request, d))
+        attestations.append(str(demande.pk))
+    if attestations:
+        transaction.on_commit(lambda: _confier_attestations(request, attestations))
 
     mobilisation.statut = StatutMobilisation.ENGAGEE
     mobilisation.validee_par, mobilisation.validee_le = request.user, timezone.now()
@@ -682,8 +732,63 @@ def valider(request, mobilisation, *, point=None, lieu=""):
             "suggestions": suggestions}
 
 
+def _confier_attestations(request, demande_ids):
+    """Les attestations partent en tâche de fond : un PDF et un courriel par bénévole, c'est trop
+    long pour la réponse à celui qui valide. File de tâches injoignable : envoi sur place."""
+    auteur = getattr(getattr(request, "user", None), "pk", None)
+    try:
+        from .tasks import envoyer_attestations_mobilisation_task
+        # Sans nouvelle tentative : une file injoignable se sait tout de suite.
+        envoyer_attestations_mobilisation_task.apply_async(
+            args=[list(demande_ids), str(auteur) if auteur else None], retry=False)
+    except Exception:  # noqa: BLE001
+        logger.warning("File de tâches indisponible : attestations de mobilisation envoyées sur place", exc_info=True)
+        envoyer_attestations(demande_ids, request=request)
+
+
+class _RequeteDeTache:
+    """Ce que la main courante lit d'une requête, pour un envoi fait hors requête au nom de
+    celui qui a validé."""
+
+    def __init__(self, utilisateur, environment):
+        from django.contrib.auth.models import AnonymousUser
+        self.user = utilisateur or AnonymousUser()
+        self.META = {"HTTP_X_ENVIRONMENT": environment} if environment else {}
+
+
+def _attestation_partie(demande) -> bool:
+    from .models import AuditLog
+    return AuditLog.objects.filter(objet_type="DemandeMobilisation", objet_id=demande.pk,
+                                   action__code="ENVOI_EMAIL", succes=True).exists()
+
+
+def envoyer_attestations(demande_ids, auteur_id=None, request=None) -> dict:
+    """Envoie l'attestation de chaque ordre de départ. Rejouable : une attestation déjà partie
+    (tracée à la main courante sur l'ordre) ne repart pas. Rend {envoyees, echecs: [ids]}."""
+    from .audit import audit_log
+    from .models import DemandeMobilisation, User
+
+    auteur = User.objects.filter(pk=auteur_id).first() if auteur_id else None
+    envoyees, echecs = 0, []
+    for demande in DemandeMobilisation.objects.filter(pk__in=list(demande_ids)) \
+            .select_related("crise", "institution_emettrice", "cible_utilisateur", "point_operationnel"):
+        if _attestation_partie(demande):
+            continue
+        requete = request or _RequeteDeTache(auteur, demande.environment)
+        resultat = _envoyer_attestation(requete, demande)
+        if resultat is False:
+            echecs.append(str(demande.pk))
+        elif resultat:
+            envoyees += 1
+            audit_log(request=requete, action_code="ENVOI_EMAIL", objet_type="DemandeMobilisation",
+                      objet_id=demande.pk, crise=demande.crise, institution=demande.institution_emettrice,
+                      commentaire="Attestation de mobilisation envoyée avec l'ordre de départ")
+    return {"envoyees": envoyees, "echecs": echecs}
+
+
 def _envoyer_attestation(request, demande):
-    """L'attestation PDF par mail ; un échec n'annule pas l'ordre (il est dans l'appli)."""
+    """L'attestation PDF par mail ; un échec n'annule pas l'ordre (il est dans l'appli). Rend
+    vrai si elle est partie, faux si l'envoi a échoué, None s'il n'y a pas d'adresse."""
     from django.conf import settings
 
     from .attestation_mobilisation import email_cible, generer_pdf_demande_mobilisation
@@ -691,7 +796,7 @@ def _envoyer_attestation(request, demande):
 
     destinataire = email_cible(demande)
     if not destinataire:
-        return
+        return None
     try:
         pdf = generer_pdf_demande_mobilisation(demande, settings.SERVER_URL)
         send_mail_with_attachment_logged(
@@ -703,8 +808,10 @@ def _envoyer_attestation(request, demande):
             attachment_filename="ordre_de_depart.pdf", attachment_content=pdf,
             attachment_mimetype="application/pdf",
         )
+        return True
     except Exception:  # noqa: BLE001
         logger.exception("Attestation de mobilisation non envoyée (%s)", demande.pk)
+        return False
 
 
 def _prevenir_collectivites(mobilisation):
@@ -821,8 +928,11 @@ def demobiliser(request, mobilisation, equipe=None):
     from . import stocks
     from .models import DemandeMobilisation, StatutDemandeMobilisation, StatutMobilisation, TypeMouvementStock
 
+    _verrouiller(mobilisation)
     if mobilisation.statut != StatutMobilisation.ENGAGEE:
         raise RefusMobilisation("Seule une mobilisation engagée se démobilise.")
+    if equipe is not None and not mobilisation.equipes.filter(pk=equipe.pk).exists():
+        raise RefusMobilisation("Cette équipe ne fait pas partie de la mobilisation.")
     crise = mobilisation.crise
     equipes = [equipe] if equipe is not None else list(mobilisation.equipes.all())
     for e in equipes:
@@ -884,11 +994,13 @@ def _liberer_vehicules(mobilisation, equipes):
         ligne.save(update_fields=["rendu_le"])
 
 
+@transaction.atomic
 def annuler(mobilisation):
     """Abandon avant le départ : réservations libérées, proposition retirée."""
     from .models import StatutMobilisation
     from .stocks_logistique import liberer
 
+    _verrouiller(mobilisation)
     if mobilisation.statut not in (StatutMobilisation.PREPARATION, StatutMobilisation.PROPOSEE,
                                    StatutMobilisation.ACCEPTEE):
         raise RefusMobilisation("Une mobilisation engagée se démobilise, elle ne s'annule pas.")

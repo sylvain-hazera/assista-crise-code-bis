@@ -18,7 +18,12 @@
 
   @if (derniere) {
     <section class="bloc" role="status">
-      <h2>Alerte envoyée à {{ derniere.destinataires }} personne{{ derniere.destinataires > 1 ? 's' : '' }}</h2>
+      @if (derniere.statut === 'EN_COURS') {
+        <h2>Alerte en cours d'envoi à {{ derniere.destinataires }} personne{{ derniere.destinataires > 1 ? 's' : '' }}…</h2>
+        <p class="note">L'envoi se poursuit même si vous quittez cette page. Les chiffres ci-dessous avancent au fil des envois.</p>
+      } @else {
+        <h2>Alerte envoyée à {{ derniere.destinataires }} personne{{ derniere.destinataires > 1 ? 's' : '' }}</h2>
+      }
       <ul>
         @for (code of derniere.canaux; track code) {
           <li><span><strong>{{ libelle(code) }}</strong> — {{ derniere.bilan[code].partis }} parti{{ derniere.bilan[code].partis > 1 ? 's' : '' }}@if (derniere.bilan[code].echecs) {, {{ derniere.bilan[code].echecs }} en échec}@if (derniere.bilan[code].note) { <span class="manquantes">— {{ derniere.bilan[code].note }}</span> }</span></li>
@@ -123,7 +128,7 @@
           <span class="coordonnees">{{ alerte.date | date:'dd/MM/yyyy HH:mm' }}@if (alerte.auteur) { — {{ alerte.auteur }} }</span>
         </div>
         <p class="generalites texte-alerte">{{ alerte.message }}</p>
-        <p class="note">{{ alerte.destinataires }} destinataire{{ alerte.destinataires > 1 ? 's' : '' }}@if (alerte.crise_nom) { — crise : {{ alerte.crise_nom }} } —
+        <p class="note">@if (alerte.statut === 'EN_COURS') { <strong>Envoi en cours</strong> — }{{ alerte.destinataires }} destinataire{{ alerte.destinataires > 1 ? 's' : '' }}@if (alerte.crise_nom) { — crise : {{ alerte.crise_nom }} } —
           @for (code of alerte.canaux; track code; let dernier = $last) {
             {{ libelle(code) }} : {{ alerte.bilan[code].partis }}@if (alerte.bilan[code].note) { ({{ alerte.bilan[code].note }})}{{ dernier ? '' : ', ' }}
           }

@@ -254,17 +254,19 @@ def en_csv(formulaire, tableau) -> str:
     """Pour un tableur : point-virgule et BOM, ce qu'Excel et LibreOffice ouvrent sans réglage."""
     sortie = io.StringIO()
     ecrire = csv.writer(sortie, delimiter=";")
+    from .cellules_csv import ligne_sans_formule, sans_formule
     from .heure_locale import fuseau_pour, libelle
     fuseau = fuseau_pour(institution=formulaire.institution)
     ecrire.writerow([f"Saisie le ({libelle(fuseau)})", "Par", "Institution", "Latitude", "Longitude"]
-                    + [q["libelle"] for q in formulaire.questions])
+                    + ligne_sans_formule([q["libelle"] for q in formulaire.questions]))
     for ligne in tableau:
         saisie = ligne["saisie_le"]
         ecrire.writerow(
-            [saisie.astimezone(fuseau).strftime("%d/%m/%Y %H:%M") if saisie else "", ligne["auteur"], ligne["institution"],
+            [saisie.astimezone(fuseau).strftime("%d/%m/%Y %H:%M") if saisie else "", sans_formule(ligne["auteur"]),
+             sans_formule(ligne["institution"]),
              ligne["latitude"] if ligne["latitude"] is not None else "",
              ligne["longitude"] if ligne["longitude"] is not None else ""]
-            + [_cellule(q, ligne) for q in formulaire.questions]
+            + ligne_sans_formule([_cellule(q, ligne) for q in formulaire.questions])
         )
     return "﻿" + sortie.getvalue()
 
@@ -319,12 +321,15 @@ def institutions_delegantes(request) -> set:
 
     from .models import DelegationCompetence
     from .perimetre_admin import institution_regardee
+    from .permissions import get_active_environment
+    from .revue_droits import zones_valables
 
     institution = institution_regardee(request)
     if institution is None:
         return set()
     return set(
-        DelegationCompetence.objects.filter(institution_cible=institution, active=True)
+        DelegationCompetence.objects.filter(institution_cible=institution, active=True,
+                                            environment__in=zones_valables(get_active_environment(request)))
         .filter(Q(date_fin__isnull=True) | Q(date_fin__gt=timezone.now()))
         .exclude(institution_source=institution)
         .values_list("institution_source_id", flat=True)

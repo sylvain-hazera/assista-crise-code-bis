@@ -14,6 +14,7 @@ import { User } from '../../shared/models/user.model';
 import { Institution } from '../../shared/models/institution.model';
 import { Offer } from '../../shared/models/offer.model';
 import { ScannerMobilisationComponent } from '../../shared/components/common/scanner-mobilisation/scanner-mobilisation.component';
+import { ouvrirPiece } from '../../shared/utils/ouvrir-piece';
 
 type TypeCible = 'utilisateur' | 'institution' | 'offre';
 
@@ -201,18 +202,15 @@ export class DemandesMobilisationComponent implements OnInit {
   /** Ouvre l'attestation dans un onglet, sans l'envoyer à personne.
    *
    * Passe par un blob : la route exige l'en-tête d'authentification posé par l'intercepteur,
-   * qu'un `<a href>` n'enverrait pas. L'URL temporaire est révoquée au bout d'une minute —
-   * assez pour que le lecteur PDF ait chargé, assez tôt pour ne pas laisser le document en
-   * mémoire. */
+   * qu'un `<a href>` n'enverrait pas. `ouvrirPiece` affiche un PDF et télécharge tout autre
+   * type ; l'adresse temporaire est révoquée au bout d'une minute. */
   previsualiser(demande: DemandeMobilisation): void {
     this.previsualisationEnCours = demande.id;
     this.envoiAttestationErreur = '';
     this.service.previsualiserAttestation(demande.id).subscribe({
       next: (blob) => {
         this.previsualisationEnCours = null;
-        const url = URL.createObjectURL(blob);
-        window.open(url, '_blank');
-        setTimeout(() => URL.revokeObjectURL(url), 60000);
+        ouvrirPiece(blob, 'attestation');
       },
       error: () => {
         this.previsualisationEnCours = null;

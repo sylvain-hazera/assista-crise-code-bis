@@ -159,7 +159,7 @@ def relever(maintenant=None):
         precedent = connus.get(code)
         return {c: getattr(precedent, c) for c in champs_bulletin} if precedent else {}
 
-    lignes, avec_bulletin, pannes_de_suite = [], 0, 0
+    lignes, avec_bulletin, pannes_de_suite, lus = [], 0, 0, 0
     for rang, (code, massif) in enumerate(sorted(massifs.items())):
         if pannes_de_suite >= PANNES_AVANT_ABANDON:
             bulletin = precedent_de(code)
@@ -170,6 +170,7 @@ def relever(maintenant=None):
                 xml = telecharger_bulletin(code)
                 bulletin = (analyser_bulletin(xml) if xml else None) or {}
                 pannes_de_suite = 0
+                lus += 1
             except requests.RequestException as exc:
                 pannes_de_suite += 1
                 logger.warning("Avalanche : bulletin du massif %s non relevé (%s), le précédent est gardé.",
@@ -187,4 +188,9 @@ def relever(maintenant=None):
         RisqueAvalanche.objects.bulk_create(
             lignes, update_conflicts=True, unique_fields=["massif_code"], update_fields=champs)
         RisqueAvalanche.objects.exclude(massif_code__in=list(massifs)).delete()
+    # Aucun bulletin lu (quota, clé, service muet) : les indices précédents sont gardés, mais le
+    # relevé n'est pas « réussi » (23/12/2026) -- la supervision ne voyait rien et la source ne
+    # devenait jamais périmée.
+    if massifs and not lus:
+        raise RuntimeError("Avalanche : aucun bulletin lu, indices précédents conservés.")
     return avec_bulletin

@@ -16,6 +16,7 @@ import { StocksCommandesComponent } from './stocks-commandes/stocks-commandes.co
 import { StocksPretsComponent } from './stocks-prets/stocks-prets.component';
 import { StocksLogistiqueComponent } from './stocks-logistique/stocks-logistique.component';
 import { StocksTiersComponent } from './stocks-tiers/stocks-tiers.component';
+import { jourLocal } from '../../shared/utils/jour-local';
 
 type Onglet = 'etat' | 'journal' | 'depots' | 'commandes' | 'prets' | 'tiers' | 'reservations' | 'dotations' | 'appareils';
 
@@ -374,7 +375,7 @@ export class StocksComponent implements OnInit {
         const url = URL.createObjectURL(blob);
         const lien = document.createElement('a');
         lien.href = url;
-        lien.download = `etat-du-stock-${new Date().toISOString().slice(0, 10)}.csv`;
+        lien.download = `etat-du-stock-${jourLocal()}.csv`;
         lien.click();
         setTimeout(() => URL.revokeObjectURL(url), 10000);
       },

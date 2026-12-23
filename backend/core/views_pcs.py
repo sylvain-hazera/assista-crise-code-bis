@@ -3,6 +3,7 @@
 Voir core/document_pcs.py pour ce que le document contient et pourquoi il n'est jamais stocké.
 """
 import datetime
+import logging
 
 from django.http import HttpResponse
 from django.utils import timezone
@@ -18,6 +19,8 @@ from .models import RevisionPCS
 from .perimetre_admin import institution_regardee
 from .permissions import IsInstitutionalActor, get_active_environment, nom_affichable
 
+logger = logging.getLogger(__name__)
+
 CHAMPS_MODIFIABLES = ("arrete_numero", "arrete_date", "lieu_pcc", "lieu_pcc_repli", "modalites_activation",
                       "astreinte_transmise_prefecture_le")
 
@@ -25,6 +28,9 @@ CHAMPS_MODIFIABLES = ("arrete_numero", "arrete_date", "lieu_pcc", "lieu_pcc_repl
 def _institution(request):
     """L'institution dont on tient le plan : celle de la personne, ou celle que regarde
     l'administrateur. Un compte institutionnel sans rattachement n'a pas de plan à ouvrir."""
+    from . import acces_limite
+    if acces_limite.ferme_pour(request, acces_limite.Domaine.PCS):
+        raise PermissionDenied(acces_limite.MESSAGE)
     institution = institution_regardee(request)
     if institution is None:
         raise PermissionDenied("Aucune collectivité n'est rattachée à votre compte : il n'y a pas de plan à ouvrir.")
@@ -757,15 +763,19 @@ class PieceJointePCSViewSet(_ListeDuDossierPCS):
 from rest_framework.permissions import IsAuthenticated  # noqa: E402
 
 from . import alerte_population  # noqa: E402
-from .models import AbonnementAlerte, AlertePopulation, Crisis, Institution  # noqa: E402
+from .models import AbonnementAlerte, AlertePopulation, Crisis, Institution, StatutAlertePopulation  # noqa: E402
 
 
 def _alerte_en_clair(alerte, request) -> dict:
+    en_cours = alerte.statut == StatutAlertePopulation.EN_COURS
     return {
         "id": str(alerte.id), "titre": alerte.titre, "message": alerte.message, "urgent": alerte.urgent,
         "crise": str(alerte.crise_id) if alerte.crise_id else None,
         "crise_nom": alerte.crise.name if alerte.crise_id else None,
-        "canaux": alerte.canaux, "bilan": alerte.bilan, "destinataires": alerte.destinataires,
+        "canaux": alerte.canaux, "destinataires": alerte.destinataires,
+        # Envoi en cours : le bilan est relu dans les envois déjà faits, l'écran le voit avancer.
+        "bilan": alerte_population._bilan_des_envois(alerte) if en_cours else alerte.bilan,
+        "statut": alerte.statut, "termine_le": alerte.termine_le,
         "terrain": alerte.terrain or [],
         "auteur": _nommer(request)(alerte.auteur) if alerte.auteur_id else "", "date": alerte.date_creation,
     }
@@ -777,6 +787,15 @@ def _crise_demandee(request, valeur):
     crise = Crisis.objects.filter(pk=valeur, end_date__isnull=True, environment=get_active_environment(request)).first()
     if crise is None:
         raise ValidationError({"crise": "Cette crise n'existe pas ou est clôturée."})
+    # Une crise où la collectivité intervient, ou qui touche sa commune (22/12/2026) : n'importe
+    # quelle commune écrivait aux sinistrés de la crise d'une autre.
+    from . import role_crise
+    from .permissions import administre
+    institution = institution_regardee(request)
+    chez_elle = bool(institution and institution.commune_code
+                     and institution.commune_code in (crise.zone_communes or []))
+    if not (chez_elle or role_crise.est_membre(request, crise) or administre(request, crise)):
+        raise ValidationError({"crise": "Votre collectivité n'intervient pas sur cette crise."})
     return crise
 
 
@@ -790,6 +809,12 @@ class AlertesPopulationView(APIView):
         institution = _institution(request)
         environment = get_active_environment(request)
         crise = _crise_demandee(request, request.query_params.get("crise"))
+        # Une alerte dont la tâche d'envoi ne donne plus signe de vie est reprise à la lecture.
+        if AlertePopulation.objects.filter(institution=institution, statut=StatutAlertePopulation.EN_COURS).exists():
+            try:
+                alerte_population.reprendre_les_envois_muets()
+            except Exception:  # noqa: BLE001 -- la page doit s'afficher même si la reprise échoue
+                logger.exception("Alertes aux habitants : reprise des envois muets impossible.")
         alertes = AlertePopulation.objects.filter(institution=institution, environment=environment).select_related("crise", "auteur")[:50]
         return Response({
             "apercu": alerte_population.apercu(institution, crise, environment),

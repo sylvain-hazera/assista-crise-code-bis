@@ -866,7 +866,8 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
                   + (a.description ? `<br>${this.echapper(a.description)}` : '')
                   + `<br>${a.fin ? `Jusqu'au ${jour(a.fin)}` : 'Arrêté permanent'}`
                   + (a.autorite ? ` — ${this.echapper(a.autorite)}` : '')
-                  + (a.url ? `<br><a href="${this.echapper(a.url)}" target="_blank" rel="noopener noreferrer">Voir l'arrêté</a>` : '')
+                  // L'adresse vient d'une source ouverte : seul un lien http(s) est rendu cliquable.
+                  + (a.url && /^https?:\/\//i.test(a.url) ? `<br><a href="${this.echapper(a.url)}" target="_blank" rel="noopener noreferrer">Voir l'arrêté</a>` : '')
                   + '<br><small>Source : DiaLog. Seules les collectivités qui y publient figurent ici.</small>',
               },
             })),
@@ -2249,7 +2250,6 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
   loadCrises() {
     this.subscription = this.crisisService.getAll().subscribe({
       next: (crises) => {
-        console.log('Données de crises reçues:', crises);
         this.crises = crises;
         if (this.map) {
           this.addCrisisMarkers();

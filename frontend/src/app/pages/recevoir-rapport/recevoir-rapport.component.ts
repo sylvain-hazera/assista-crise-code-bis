@@ -4,6 +4,7 @@ import { Component, OnInit } from '@angular/core';
 import { ActivatedRoute } from '@angular/router';
 
 import { environment } from '../../../environments/environment';
+import { SERVEUR_INJOIGNABLE, lienInvalide, messageEchecEnvoi } from '../../shared/utils/envoi-public';
 
 export interface RemiseRapport {
   rapport: string;
@@ -32,24 +33,42 @@ export class RecevoirRapportComponent implements OnInit {
   chargement = true;
   envoi = false;
   erreur = '';
+  /** Le serveur n'a pas pu être joint : le lien n'est pas en cause, on propose de réessayer. */
+  injoignable = false;
   private adresse = '';
 
   constructor(private http: HttpClient, private route: ActivatedRoute) {}
 
   ngOnInit(): void {
     this.adresse = `${environment.apiUrl}/rapports/recevoir/${encodeURIComponent(this.route.snapshot.paramMap.get('jeton') || '')}/`;
+    this.charger();
+  }
+
+  charger(): void {
+    this.chargement = true;
+    this.injoignable = false;
+    this.erreur = '';
     this.http.get<RemiseRapport>(this.adresse).subscribe({
       next: (remise) => { this.remise = remise; this.chargement = false; },
-      error: (e) => { this.chargement = false; this.erreur = e?.error?.error || 'Ce lien n’est plus valable.'; },
+      error: (e) => {
+        this.chargement = false;
+        if (lienInvalide(e)) {
+          this.erreur = e?.error?.error || 'Ce lien n’est plus valable.';
+        } else {
+          this.injoignable = true;
+          this.erreur = SERVEUR_INJOIGNABLE;
+        }
+      },
     });
   }
 
   envoyer(): void {
+    if (this.envoi) return;
     this.envoi = true;
     this.erreur = '';
     this.http.post<RemiseRapport>(this.adresse, {}).subscribe({
       next: (remise) => { this.remise = remise; this.envoi = false; },
-      error: (e) => { this.envoi = false; this.erreur = e?.error?.error || 'Le rapport n’a pas pu être envoyé. Réessayez dans un moment.'; },
+      error: (e) => { this.envoi = false; this.erreur = messageEchecEnvoi(e, false) || e?.error?.error || 'Le rapport n’a pas pu être envoyé. Réessayez dans un moment.'; },
     });
   }
 }

@@ -1,4 +1,4 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, effect, inject, signal, untracked } from '@angular/core';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 
@@ -170,7 +170,7 @@ import { MiniCartePointsEauComponent } from './mini-carte-points-eau.component';
     .activer:disabled { opacity: .5; cursor: default; }
   `],
 })
-export class PilotageEauComponent implements OnInit {
+export class PilotageEauComponent {
   readonly pilotage = inject(PilotageService);
   readonly occupe = signal(false);
   readonly erreur = signal<string | null>(null);
@@ -178,7 +178,20 @@ export class PilotageEauComponent implements OnInit {
   choix: Record<number, boolean> = {};
   equipes: Record<number, string | undefined> = {};
 
-  ngOnInit(): void { this.pilotage.rafraichirCircuitEau(true); }
+  constructor() {
+    // À l'ouverture, puis à chaque autre crise choisie dans l'en-tête : les points proches et les
+    // équipes sont relus pour elle, et ce qui était coché pour la précédente ne part pas sous la
+    // nouvelle.
+    effect(() => {
+      this.pilotage.criseId();
+      untracked(() => {
+        this.choix = {};
+        this.equipes = {};
+        this.erreur.set(null);
+        this.pilotage.rafraichirCircuitEau(true);
+      });
+    });
+  }
 
   /** Un point touché sur la mini-carte : coché ou décoché, comme dans la liste. */
   basculer(id: number): void { this.choix = { ...this.choix, [id]: !this.choix[id] }; }

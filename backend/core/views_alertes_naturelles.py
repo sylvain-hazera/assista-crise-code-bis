@@ -2,19 +2,20 @@
 règles, l'historique des alertes, et les deux gestes qui en partent — ouvrir une crise,
 demander les disponibilités (24/11/2026)."""
 import datetime
+import uuid
 
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import permissions
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from . import alertes_naturelles
 from .audit import audit_log
 from .heure_locale import fuseau_pour, heure_pour, libelle
-from .models import AlerteNaturelle, Institution, PorteeAlerte, RegleAlerte
-from .permissions import INSTITUTIONAL_TYPES, get_active_environment, get_effective_role
+from .models import AlerteNaturelle, Environment, Institution, PorteeAlerte, RegleAlerte, UserRole
+from .permissions import INSTITUTIONAL_TYPES, administre, get_active_environment, get_effective_role
 
 
 def _institution(request, institution_id, ecriture=False):
@@ -24,12 +25,20 @@ def _institution(request, institution_id, ecriture=False):
         institution_id = _par_defaut(request)
     if not institution_id:
         raise ValidationError({"institution": "Précisez la collectivité."})
-    institution = get_object_or_404(Institution, pk=institution_id)
+    try:
+        institution = Institution.objects.filter(pk=uuid.UUID(str(institution_id))).first()
+    except (TypeError, ValueError, AttributeError):
+        institution = None
+    if institution is None:
+        raise NotFound("Collectivité introuvable.")
     visibles = institutions_visibles(request)
     if visibles is not None and institution.pk not in set(visibles):
         raise PermissionDenied("Cette collectivité n'est pas la vôtre.")
     if ecriture and get_effective_role(request) not in INSTITUTIONAL_TYPES:
         raise PermissionDenied("Régler les alertes est réservé aux responsables de la collectivité.")
+    # Le rôle d'administrateur prêté pour la formation ne règle que les institutions de formation.
+    if ecriture and get_effective_role(request) == UserRole.ADMINISTRATOR and not administre(request, institution):
+        raise PermissionDenied("En zone de formation, on ne règle pas les alertes d'une institution réelle.")
     return institution
 
 
@@ -245,6 +254,9 @@ class OptionsAlertesView(APIView):
 
     def post(self, request):
         institution = _institution(request, request.data.get("institution"), ecriture=True)
+        # Ces deux réglages sont portés par la fiche de l'institution, commune aux deux zones.
+        if get_active_environment(request) == Environment.DEMO and institution.environment != Environment.DEMO:
+            raise PermissionDenied("Ce réglage est celui de la structure réelle : il se fait hors de la zone de formation.")
         changes = []
         if "voisins" in request.data:
             if not alertes_naturelles.peut_voir_voisins(institution):
@@ -336,9 +348,12 @@ class AlertesHistoriqueView(APIView):
         avant = request.query_params.get("avant")
         if avant:
             try:
-                limite = min(limite, datetime.datetime.fromisoformat(avant.replace("Z", "+00:00")))
+                borne = datetime.datetime.fromisoformat(avant.replace("Z", "+00:00"))
             except ValueError:
                 raise ValidationError({"avant": "Date illisible."})
+            if timezone.is_naive(borne):
+                borne = timezone.make_aware(borne)
+            limite = min(limite, borne)
         alertes = list(AlerteNaturelle.objects.filter(institution=institution, environment=get_active_environment(request),
                                                       emise_le__lt=limite)
                        .select_related("crise").order_by("-emise_le")[:HISTORIQUE_PAR_PAGE + 1])
@@ -376,7 +391,15 @@ class CriseDepuisAlerteView(APIView):
         alerte = _alerte(request, alerte_id)
         if get_effective_role(request) not in INSTITUTIONAL_TYPES:
             raise PermissionDenied()
-        crise = get_object_or_404(Crisis, pk=request.data.get("crise"))
+        from . import role_crise
+
+        # La crise reliée est une crise de la même zone, sur laquelle l'appelant est engagé.
+        try:
+            crise = Crisis.objects.filter(pk=uuid.UUID(str(request.data.get("crise"))), environment=alerte.environment).first()
+        except (TypeError, ValueError, AttributeError):
+            crise = None
+        if crise is None or not role_crise.est_membre(request, crise):
+            raise NotFound("Crise introuvable.")
         alerte.crise = crise
         alerte.save(update_fields=["crise"])
         audit_log(request=request, action_code="MODIFICATION", objet_type="AlerteNaturelle", objet_id=alerte.id,

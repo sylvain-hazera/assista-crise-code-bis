@@ -93,9 +93,15 @@ class MessagerieRadio(private val app: Application) {
         val maintenant = System.currentTimeMillis()
         val pr = pilote.protocole
         for (m in messages) {
-            // « ✓ A-c0ffee » (12/12/2026) : le serveur a reçu mon envoi étiqueté ⚑ ; il sort de la
-            // file. Sur tout canal, écouté ou non, et jamais affiché comme un message.
-            RadioCrise.lireAccuseServeur(m.texte)?.let { ident -> portee.launch { app.synchro.accuseDuServeur(ident) }; continue }
+            // « ✓ A-c0ffee » (12/12/2026) : le serveur a reçu mon envoi étiqueté ⚑. Jamais affiché
+            // comme un message. Il n'est retenu que sur un canal d'équipe ou de crise de la
+            // plateforme, là où l'étiquette est partie et où le serveur répond ; et il ne fait que
+            // marquer l'envoi « accusé » : c'est la réponse du serveur par les données qui le
+            // sort de la file (22/12/2026), un accusé radio n'ayant pas d'émetteur vérifiable.
+            RadioCrise.lireAccuseServeur(m.texte)?.let { ident ->
+                if (m.canalEcoute == null && app.radio.equipeDuCanal(pr, m.canal) != null) portee.launch { app.synchro.accuseDuServeur(ident) }
+                continue
+            }
             // Canal écouté sans emplacement (#ac-crises, canal de la crise) : le poste de
             // pilotage s'en occupe (CrisesPilotage), pas la messagerie (03/12/2026).
             if (m.canalEcoute != null) continue
@@ -143,6 +149,20 @@ class MessagerieRadio(private val app: Application) {
             }
         }
         for (d in directs) {
+            // « AC-PREUVE <code> » (22/12/2026) : le serveur prouve que ce compte tient ce nœud en
+            // lui envoyant un code en message direct. Si une preuve l'attend, l'application le
+            // renvoie toute seule et ne l'affiche pas ; sinon c'est un message comme un autre.
+            if (fr.assistacrise.mobile.donnees.DepotPreuveNoeud.lireCode(d.texte) != null) {
+                val identite = identiteDuNoeud(pilote)
+                if (app.preuves.attendUnCode(pr.name, identite)) {
+                    portee.launch {
+                        val r = runCatching { app.preuves.codeRecu(pr.name, identite, d.texte) }.getOrNull()
+                        if (r?.prouve == true) app.alertes.etat("noeud-prouve-${pr.name}", "Radio ${pr.libelle} rattachée à votre compte",
+                            "Le code reçu par radio a été vérifié par le serveur : ce nœud est bien le vôtre.")
+                    }
+                    continue
+                }
+            }
             val k = cle(pr, "d:${d.de}")
             // Un message de salon MeshCore (28/11/2026) : l'auteur est celui qui l'a posté, pas le salon.
             val nom = d.auteurSalon?.let { auteurDuSalon(pr, it) } ?: nomDuContact(k)
@@ -162,6 +182,14 @@ class MessagerieRadio(private val app: Application) {
             alerter(k, "$nom · message direct ${pr.libelle}", FormatNotification.ligneRadio("", d.texte))
             FormatNotification.urgenceTerrain(app, nom, d.texte, CIBLE + k)
         }
+    }
+
+    /** L'identité du nœud relié, telle que le serveur la connaît : clé publique en hexadécimal
+     * (MeshCore) ou numéro de nœud en décimal (Meshtastic) ; null tant que la radio ne l'a pas dite. */
+    fun identiteDuNoeud(pilote: PiloteRadio): String? = when (pilote) {
+        is PiloteMeshCore -> pilote.avance.moi?.pubkeyHex?.lowercase()
+        is PiloteMeshtastic -> pilote.avance.monNoeud?.toString()
+        else -> null
     }
 
     /** Où en est la lecture des messages reçus par le serveur, par protocole (heure du serveur, ms). */

@@ -15,8 +15,18 @@ def _make_institution(**kwargs):
     return Institution.objects.create(**defaults)
 
 
+@pytest.fixture(autouse=True)
+def _cache_vide():
+    from django.core.cache import cache
+    cache.clear()
+    yield
+    cache.clear()
+
+
 @pytest.fixture
-def institutional_client(create_user):
+def institutional_client(create_user, settings):
+    # Sur un satellite : c'est le réseau local de la structure (sur le central, voir plus bas).
+    settings.INSTANCE_SATELLITE_LOCALE = True
     institution = _make_institution()
     from core.models import ContactInstitution
     user = create_user(username='mairie-local@test.fr', email='mairie-local@test.fr', type='AUT_LOCALE')
@@ -89,3 +99,53 @@ class TestMeshLocalDetecter:
         client.force_authenticate(user=user)
         response = client.post(reverse('mesh_local_detecter'), {'ip': '192.168.1.1', 'port': 4403}, format='json')
         assert response.status_code == status.HTTP_403_FORBIDDEN
+
+
+@pytest.mark.django_db
+class TestGardeFous:
+    """Le serveur se connecte lui-même à l'adresse donnée (22/12/2026)."""
+
+    def test_sur_le_central_l_administrateur_seulement(self, institutional_client, create_user, settings):
+        client, _ = institutional_client
+        settings.INSTANCE_SATELLITE_LOCALE = False
+        r = client.post(reverse('mesh_local_detecter'), {'ip': '192.168.1.42', 'port': 4403}, format='json')
+        assert r.status_code == status.HTTP_403_FORBIDDEN
+        admin = APIClient()
+        admin.force_authenticate(user=create_user(username='adm-local@test.fr', email='adm-local@test.fr', type='ADMIN'))
+        with patch('socket.create_connection'), \
+             patch('core.views._detecter_meshtastic_local', return_value={'node_num': 77}):
+            r = admin.post(reverse('mesh_local_detecter'), {'ip': '192.168.1.42', 'port': 4403}, format='json')
+        assert r.status_code == status.HTTP_201_CREATED, r.data
+
+    @pytest.mark.parametrize("ip", ["127.0.0.1", "localhost", "ac_db", "169.254.1.1", "0.0.0.0", "::1"])
+    def test_ni_nom_d_hote_ni_la_machine_elle_meme(self, institutional_client, ip):
+        client, _ = institutional_client
+        with patch('socket.create_connection') as connexion:
+            r = client.post(reverse('mesh_local_detecter'), {'ip': ip, 'port': 5432}, format='json')
+        assert r.status_code == status.HTTP_400_BAD_REQUEST
+        assert not connexion.called
+
+    def test_une_seule_reponse_en_cas_d_echec(self, institutional_client):
+        """« Rien ne répond » et « un service répond mais ce n'est pas une radio » se disent
+        pareil : la vue ne sert pas à savoir quels ports sont ouverts."""
+        from django.core.cache import cache
+
+        client, _ = institutional_client
+        with patch('socket.create_connection', side_effect=OSError()):
+            ferme = client.post(reverse('mesh_local_detecter'), {'ip': '192.168.1.9', 'port': 22}, format='json')
+        cache.clear()
+        with patch('socket.create_connection'), \
+             patch('core.views._detecter_meshtastic_local', return_value=None), \
+             patch('core.views._detecter_meshcore_local', return_value=None):
+            ouvert = client.post(reverse('mesh_local_detecter'), {'ip': '192.168.1.9', 'port': 5432}, format='json')
+        assert ferme.status_code == ouvert.status_code == 400
+        assert ferme.data == ouvert.data
+
+    def test_pas_depuis_la_zone_de_formation(self, institutional_client):
+        client, user = institutional_client
+        user.demo_role = 'AUT_LOCALE'
+        user.save()
+        r = client.post(reverse('mesh_local_detecter'), {'ip': '192.168.1.42', 'port': 4403}, format='json',
+                        HTTP_X_ENVIRONMENT='DEMO')
+        assert r.status_code == status.HTTP_403_FORBIDDEN
+

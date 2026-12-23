@@ -268,10 +268,10 @@ class FauxDjangoLocal:
     async def canaux_avec_cle(self, compagnon_id):
         return [{"id": "canal-emcom", "nom": "Fr_EMCOM"}]
 
-    async def logger_canal_entrant(self, canal_id, node_num, contenu):
+    async def logger_canal_entrant(self, canal_id, node_num, contenu, cle=None, reception=None):
         self.canal_entrants.append((canal_id, node_num, contenu))
 
-    async def logger_dm_entrant(self, compagnon_id, canal_id, node_num, contenu):
+    async def logger_dm_entrant(self, compagnon_id, canal_id, node_num, contenu, cle=None, reception=None):
         self.dm_entrants.append((node_num, contenu))
 
     def __getattr__(self, nom):
@@ -670,6 +670,9 @@ class FauxClientMqtt:
         return self
 
     def wait_for_publish(self, timeout=None):
+        return True
+
+    def is_published(self):
         return True
 
 

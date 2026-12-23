@@ -61,7 +61,8 @@ urlpatterns = [
 # profondeur (dev sans nginx devant, ou nginx un jour mal reconfiguré — déjà arrivé sur ce
 # projet). Aujourd'hui, TOUT champ à fichier du site tombe sous l'un de ces trois préfixes
 # (voir secure_*_path dans core/models.py) : rien n'est plus jamais requis en accès direct.
-PREFIXES_MEDIA_PROTEGES = ('photos/', 'documents/', 'recherches/')
+# `archives/` (22/12/2026) : le résumé des crises purgées y était écrit, donc lisible de tous.
+PREFIXES_MEDIA_PROTEGES = ('photos/', 'documents/', 'recherches/', 'archives/')
 
 
 def serve_media(request, path, document_root=None):

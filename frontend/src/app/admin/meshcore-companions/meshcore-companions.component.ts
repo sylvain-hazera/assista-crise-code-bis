@@ -23,6 +23,7 @@ import { RelaisMeshCore } from '../../shared/models/relais-meshcore.model';
 import { NoeudMeshUtilisateur } from '../../shared/models/noeud-mesh-utilisateur.model';
 import { ContactMeshCore, TracerouteMeshCore, SautTraceroute } from '../../shared/models/contact-meshcore.model';
 import { User } from '../../shared/models/user.model';
+import { messageErreurServeur } from '../../shared/utils/message-erreur';
 
 type Direction = 'asc' | 'desc';
 
@@ -431,8 +432,9 @@ export class MeshcoreCompanionsComponent implements OnInit, OnDestroy {
 
   supprimerRelais(relais: RelaisMeshCore): void {
     if (!confirm(`Supprimer le relais « ${relais.nom} » ?`)) return;
-    this.relaisService.delete(relais.id).subscribe(() => {
-      this.relais = this.relais.filter(r => r.id !== relais.id);
+    this.relaisService.delete(relais.id).subscribe({
+      next: () => { this.relais = this.relais.filter(r => r.id !== relais.id); },
+      error: (e) => { this.errorMessage = messageErreurServeur(e, 'Ce relais n’a pas pu être supprimé.'); },
     });
   }
 
@@ -492,8 +494,9 @@ export class MeshcoreCompanionsComponent implements OnInit, OnDestroy {
 
   supprimerNoeud(noeud: NoeudMeshUtilisateur): void {
     if (!confirm(`Retirer le nœud de « ${noeud.utilisateur_nom} » ?`)) return;
-    this.noeudService.delete(noeud.id).subscribe(() => {
-      this.noeuds = this.noeuds.filter(n => n.id !== noeud.id);
+    this.noeudService.delete(noeud.id).subscribe({
+      next: () => { this.noeuds = this.noeuds.filter(n => n.id !== noeud.id); },
+      error: (e) => { this.errorMessage = messageErreurServeur(e, 'Ce nœud n’a pas pu être retiré.'); },
     });
   }
 
@@ -595,8 +598,9 @@ export class MeshcoreCompanionsComponent implements OnInit, OnDestroy {
 
   supprimer(companion: CompagnonMeshCore): void {
     if (!confirm(`Supprimer le companion « ${companion.nom} » ?`)) return;
-    this.service.delete(companion.id).subscribe(() => {
-      this.companions = this.companions.filter(c => c.id !== companion.id);
+    this.service.delete(companion.id).subscribe({
+      next: () => { this.companions = this.companions.filter(c => c.id !== companion.id); },
+      error: (e) => { this.errorMessage = messageErreurServeur(e, 'Ce companion n’a pas pu être supprimé.'); },
     });
   }
 

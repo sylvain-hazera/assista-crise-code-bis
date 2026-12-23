@@ -63,11 +63,13 @@ actifs se disputeraient les mêmes lignes EN_ATTENTE et UN SEUL des deux transme
 réellement (l'autre ne verrait plus jamais la ligne, déjà marquée ENVOYE par le premier). Voir
 MessageCanalMeshtastic.compagnon : une ligne CIBLÉE est créée par companion actif, pour
 garantir que l'alerte parte bien par CHAQUE voie (locale ET MQTT)."""
+import datetime
 import logging
 import math
 
 import requests
 from django.core.management.base import BaseCommand
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -147,6 +149,19 @@ def _distance_km(lat1, lon1, lat2, lon2):
     return 2 * R * math.asin(math.sqrt(a))
 
 
+def _date(texte):
+    """L'heure d'un catalogue, toujours avec fuseau (23/12/2026) : les catalogues FDSN donnent
+    l'heure en UTC, parfois sans le dire ; une heure sans fuseau face à une heure avec faisait
+    lever la fusion et arrêtait tout le cycle. None si illisible."""
+    try:
+        date = parse_datetime(str(texte).strip()) if texte else None
+    except (TypeError, ValueError):
+        return None
+    if date is not None and timezone.is_naive(date):
+        date = date.replace(tzinfo=datetime.timezone.utc)
+    return date
+
+
 def _recuperer_evenements_france(magnitude_min, depuis):
     reponse = requests.get(
         FRANCESEISME_URL,
@@ -164,7 +179,7 @@ def _recuperer_evenements_france(magnitude_min, depuis):
         try:
             evenements.append({
                 "event_id": champs[0],
-                "date": parse_datetime(champs[1]),
+                "date": _date(champs[1]),
                 "latitude": float(champs[2]),
                 "longitude": float(champs[3]),
                 "magnitude": float(champs[10]),
@@ -191,13 +206,21 @@ def _recuperer_evenements_emsc(magnitude_min, depuis):
     # EMSC répond 204 sans corps quand il n'y a aucun séisme : ce n'est pas une panne.
     if reponse.status_code == 204 or not reponse.content.strip():
         return []
+    # Forme vérifiée (23/12/2026) : une liste, `null` ou `"features": null` levaient une
+    # erreur que rien n'attrapait, avant l'évaluation des orages, de la foudre et de la pluie.
+    donnees = reponse.json()
+    features = donnees.get("features") if isinstance(donnees, dict) else None
+    if not isinstance(features, list):
+        raise ValueError("réponse EMSC sans liste « features »")
     evenements = []
-    for feature in reponse.json().get("features", []):
-        props = feature.get("properties", {})
+    for feature in features:
+        props = feature.get("properties") if isinstance(feature, dict) else None
+        if not isinstance(props, dict):
+            continue
         try:
             evenements.append({
                 "event_id": f"emsc-{props['unid']}",
-                "date": parse_datetime(props["time"]),
+                "date": _date(props["time"]),
                 "latitude": float(props["lat"]),
                 "longitude": float(props["lon"]),
                 "magnitude": float(props["mag"]),
@@ -209,6 +232,33 @@ def _recuperer_evenements_emsc(magnitude_min, depuis):
     return evenements
 
 
+def _meme_seisme(a, b):
+    """Deux lectures du même séisme : moins de 300 s et de 50 km d'écart."""
+    try:
+        if a.get("date") is None or b.get("date") is None:
+            return False
+        if abs((a["date"] - b["date"]).total_seconds()) > APPARIEMENT_SECONDES:
+            return False
+        return _distance_km(a["latitude"], a["longitude"], b["latitude"], b["longitude"]) <= APPARIEMENT_KM
+    except (TypeError, ValueError, KeyError):
+        return False
+
+
+def _deja_diffuse(evt):
+    """Déjà sur Fr_EMCOM : sous son identifiant, ou sous celui de l'autre catalogue (23/12/2026 :
+    vu d'abord par un seul catalogue, puis par les deux, l'identifiant changeait et le même
+    séisme repartait sur les ondes)."""
+    if SeismeDiffuse.objects.filter(institution__isnull=True, event_id=str(evt["event_id"])[:64]).exists():
+        return True
+    if evt.get("date") is None:
+        return False
+    fenetre = datetime.timedelta(seconds=APPARIEMENT_SECONDES)
+    return any(_meme_seisme(evt, {"date": d.date_evenement, "latitude": d.latitude, "longitude": d.longitude})
+               for d in SeismeDiffuse.objects.filter(institution__isnull=True,
+                                                     date_evenement__gte=evt["date"] - fenetre,
+                                                     date_evenement__lte=evt["date"] + fenetre))
+
+
 def _fusionner_evenements(fr_evenements, emsc_evenements):
     """Recoupe les deux catalogues -- voir docstring du module. Retourne une liste fusionnée,
     un évènement par séisme physique (pas par lecture de catalogue)."""
@@ -218,11 +268,7 @@ def _fusionner_evenements(fr_evenements, emsc_evenements):
     for fr in fr_evenements:
         meilleure_correspondance = None
         for i, emsc in enumerate(emsc_evenements):
-            if i in emsc_apparies or fr["date"] is None or emsc["date"] is None:
-                continue
-            if abs((fr["date"] - emsc["date"]).total_seconds()) > APPARIEMENT_SECONDES:
-                continue
-            if _distance_km(fr["latitude"], fr["longitude"], emsc["latitude"], emsc["longitude"]) > APPARIEMENT_KM:
+            if i in emsc_apparies or not _meme_seisme(fr, emsc):
                 continue
             meilleure_correspondance = i
             break
@@ -261,20 +307,29 @@ class Command(BaseCommand):
         magnitude_min_globale = min(seuils + [EMCOM_MAGNITUDE_MIN])
         depuis = (timezone.now() - timezone.timedelta(hours=FENETRE_RECHERCHE_HEURES)).strftime("%Y-%m-%dT%H:%M:%S")
 
+        # Toute erreur d'un catalogue est attrapée (23/12/2026), pas seulement celles du réseau :
+        # une réponse mal formée arrêtait la commande AVANT l'évaluation des orages, de la
+        # foudre, de la pluie, des feux et du tsunami.
         try:
             evenements_fr = _recuperer_evenements_france(magnitude_min_globale, depuis)
-        except requests.RequestException as exc:
-            logger.warning("Échec de requête à l'API sismique française (%s) -- retentée au prochain passage.", exc)
+        except Exception as exc:
+            logger.warning("Échec de lecture de l'API sismique française (%s) -- retentée au prochain passage.",
+                           type(exc).__name__)
             evenements_fr = None
 
         try:
             evenements_emsc = _recuperer_evenements_emsc(magnitude_min_globale, depuis)
-        except requests.RequestException as exc:
-            logger.warning("Échec de requête à l'API sismique EMSC (%s) -- retentée au prochain passage.", exc)
+        except Exception as exc:
+            logger.warning("Échec de lecture de l'API sismique EMSC (%s) -- retentée au prochain passage.",
+                           type(exc).__name__)
             evenements_emsc = None
 
         repondu = evenements_fr is not None or evenements_emsc is not None
-        evenements = _fusionner_evenements(evenements_fr or [], evenements_emsc or []) if repondu else []
+        try:
+            evenements = _fusionner_evenements(evenements_fr or [], evenements_emsc or []) if repondu else []
+        except Exception:
+            logger.exception("Alertes sismiques : fusion des catalogues impossible.")
+            evenements, repondu = [], False
 
         # Les phénomènes rapides de la matrice (séisme, orages, foudre, feux suivis, pluie) passent
         # à chaque cycle de deux minutes, qu'il y ait eu un séisme ou non.
@@ -282,7 +337,10 @@ class Command(BaseCommand):
                                              contexte={"seismes": evenements if repondu else None})
         # Puis le suivi des alertes déjà émises : l'orage avance, le feu bouge (18/12/2026).
         from core import suivi_alertes
-        suivi_alertes.suivre()
+        try:
+            suivi_alertes.suivre()
+        except Exception:
+            logger.exception("Alertes sismiques : suivi des alertes en échec.")
 
         if not repondu:
             self.stdout.write(f"Alertes sismiques : aucune des deux API n'a répondu ; {len(alertes)} alerte(s) automatique(s).")
@@ -294,10 +352,14 @@ class Command(BaseCommand):
                 continue
             if not _concerne_france(evt["latitude"], evt["longitude"]):
                 continue
-            if SeismeDiffuse.objects.filter(institution__isnull=True, event_id=evt["event_id"]).exists():
+            # Sans heure lisible, pas de marque anti-doublon possible : pas de diffusion (23/12/2026).
+            if evt.get("date") is None or _deja_diffuse(evt):
                 continue
-            if self._diffuser_emcom(evt):
-                diffusions_emcom += 1
+            try:
+                if self._diffuser_emcom(evt):
+                    diffusions_emcom += 1
+            except Exception:
+                logger.exception("Alertes sismiques : diffusion Fr_EMCOM en échec (%s).", evt.get("event_id"))
 
         self.stdout.write(
             f"Alertes sismiques : {len(evenements_fr or [])} évènement(s) FR, {len(evenements_emsc or [])} EMSC, "
@@ -320,19 +382,33 @@ class Command(BaseCommand):
         # juste, et « près de Strasbourg » devient « 8 km NE de Strasbourg (67), 48.621N 7.853E ».
         texte = f"Seisme M{evt['magnitude']:.1f} {quand_et_ou(evt['latitude'], evt['longitude'], evt.get('date'), lieu)}."
 
-        canal_meshtastic_nom, environment_mt = self._diffuser_emcom_meshtastic(texte)
-        canaux_meshcore_noms, environment_mc = self._diffuser_emcom_meshcore(texte)
-        if canal_meshtastic_nom is None and not canaux_meshcore_noms:
+        # La marque anti-doublon et les messages d'un seul bloc, la marque d'abord (23/12/2026) :
+        # écrite après coup, une marque refusée (heure vide, lieu trop long) laissait les messages
+        # en file et le même séisme repartait à chaque cycle, sur les canaux nationaux.
+        try:
+            return self._diffuser_emcom_marque(evt, texte, lieu)
+        except IntegrityError:
+            # Un autre cycle vient d'écrire la marque de ce séisme : il l'a diffusé, pas nous.
             return False
 
-        canaux_touches = ([canal_meshtastic_nom] if canal_meshtastic_nom else []) + canaux_meshcore_noms
-        environment = environment_mt or environment_mc
+    def _diffuser_emcom_marque(self, evt, texte, lieu):
+        with transaction.atomic():
+            marque = SeismeDiffuse.objects.create(
+                institution=None, event_id=str(evt["event_id"])[:64], magnitude=evt["magnitude"],
+                lieu=str(evt["lieu"] or "")[:255], latitude=evt["latitude"], longitude=evt["longitude"],
+                date_evenement=evt["date"],
+            )
+            canal_meshtastic_nom, environment_mt = self._diffuser_emcom_meshtastic(texte)
+            canaux_meshcore_noms, environment_mc = self._diffuser_emcom_meshcore(texte)
+            if canal_meshtastic_nom is None and not canaux_meshcore_noms:
+                transaction.set_rollback(True)
+                return False
+            environment = environment_mt or environment_mc
+            if environment and environment != marque.environment:
+                marque.environment = environment
+                marque.save(update_fields=["environment"])
 
-        SeismeDiffuse.objects.create(
-            institution=None, event_id=evt["event_id"], magnitude=evt["magnitude"], lieu=evt["lieu"],
-            latitude=evt["latitude"], longitude=evt["longitude"], date_evenement=evt["date"],
-            environment=environment,
-        )
+        canaux_touches = ([canal_meshtastic_nom] if canal_meshtastic_nom else []) + canaux_meshcore_noms
         logger.info(
             "Alerte sismique diffusée sur %s : %s (sources : %s)",
             ", ".join(canaux_touches), texte, ", ".join(sorted(evt["sources"])),

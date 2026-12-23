@@ -12,6 +12,8 @@ refus. Deux publics :
 """
 import datetime
 
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import transaction
 from django.db.models import Q
 from rest_framework import permissions, serializers, status, viewsets
 from rest_framework.decorators import action
@@ -98,7 +100,10 @@ def _date(valeur, champ):
 
 
 def _objet(modele, pk, message, **filtres):
-    obj = modele.objects.filter(pk=pk, **filtres).first() if pk else None
+    try:
+        obj = modele.objects.filter(pk=pk, **filtres).first() if pk else None
+    except (TypeError, ValueError, DjangoValidationError):
+        obj = None      # identifiant mal formé : même refus qu'un identifiant inconnu
     if obj is None:
         raise ValidationError({"error": message})
     return obj
@@ -145,7 +150,8 @@ class MobilisationViewSet(viewsets.ReadOnlyModelViewSet):
         institution = _objet(Institution, request.data.get("institution"), "Association inconnue.")
         if not mobilisations.est_bureau(request.user, institution):
             raise PermissionDenied("Seul le bureau de l'association peut la mobiliser.")
-        crise = _objet(Crisis, request.data.get("crise"), "Crise inconnue.")
+        crise = _objet(Crisis, request.data.get("crise"), "Crise inconnue.",
+                       environment=get_active_environment(request))
         try:
             mobilisation, creee = mobilisations.creer(request, institution, crise,
                                                       request.data.get("motif_hors_perimetre") or "")
@@ -402,27 +408,30 @@ class MobilisationViewSet(viewsets.ReadOnlyModelViewSet):
 
         mobilisation = self.get_object()
         self._bureau(mobilisation)
-        if mobilisation.statut != StatutMobilisation.PREPARATION:
-            return Response({"error": "L'aide est déjà proposée."}, status=status.HTTP_409_CONFLICT)
-        if not mobilisation.equipes.exists():
-            return Response({"error": "Composez au moins une équipe avant de vous proposer."},
-                            status=status.HTTP_400_BAD_REQUEST)
-        donnees = {
-            "themes": request.data.get("themes") or [],
-            "aides": request.data.get("aides") or [],
-            "message": request.data.get("message") or "",
-            "equipes": [str(pk) for pk in mobilisation.equipes.values_list("pk", flat=True)],
-            "materiel": mobilisations.resume_materiel(mobilisation),
-        }
-        if not donnees["themes"]:
-            return Response({"error": "Dites sur quels besoins vous intervenez : c'est ce qui vous oriente les demandes."},
-                            status=status.HTTP_400_BAD_REQUEST)
-        reponse = proposer_aide_pour(
-            request, mobilisation.crise, mobilisation.institution, donnees,
-            apres=lambda implication: mobilisations.rattacher_proposition(mobilisation, implication),
-        )
-        if reponse.status_code >= 400:
-            return reponse
+        with transaction.atomic():
+            # Relu sous verrou : un double appui ne dépose qu'une proposition.
+            mobilisations._verrouiller(mobilisation)
+            if mobilisation.statut != StatutMobilisation.PREPARATION:
+                return Response({"error": "L'aide est déjà proposée."}, status=status.HTTP_409_CONFLICT)
+            if not mobilisation.equipes.exists():
+                return Response({"error": "Composez au moins une équipe avant de vous proposer."},
+                                status=status.HTTP_400_BAD_REQUEST)
+            donnees = {
+                "themes": request.data.get("themes") or [],
+                "aides": request.data.get("aides") or [],
+                "message": request.data.get("message") or "",
+                "equipes": [str(pk) for pk in mobilisation.equipes.values_list("pk", flat=True)],
+                "materiel": mobilisations.resume_materiel(mobilisation),
+            }
+            if not donnees["themes"]:
+                return Response({"error": "Dites sur quels besoins vous intervenez : c'est ce qui vous oriente les demandes."},
+                                status=status.HTTP_400_BAD_REQUEST)
+            reponse = proposer_aide_pour(
+                request, mobilisation.crise, mobilisation.institution, donnees,
+                apres=lambda implication: mobilisations.rattacher_proposition(mobilisation, implication),
+            )
+            if reponse.status_code >= 400:
+                return reponse
         return self._rendu(mobilisation)
 
     @action(detail=True, methods=["post"])
@@ -550,7 +559,8 @@ class MobilisationViewSet(viewsets.ReadOnlyModelViewSet):
     @action(detail=False, methods=["get"])
     def pool(self, request):
         """GET /mobilisations/pool/?crise=<id> — les moyens mis à disposition de l'appelant."""
-        crise = _objet(Crisis, request.query_params.get("crise"), "Crise inconnue.")
+        crise = _objet(Crisis, request.query_params.get("crise"), "Crise inconnue.",
+                       environment=get_active_environment(request))
         engagees = Mobilisation.objects.filter(crise=crise, statut=StatutMobilisation.ENGAGEE,
                                                environment=get_active_environment(request)) \
             .select_related("institution", "implication", "crise")

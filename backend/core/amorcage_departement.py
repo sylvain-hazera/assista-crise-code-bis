@@ -30,11 +30,15 @@ relançable seule, chacune consignée dans `AmorcageDepartement.etapes` :
 Seules des données publiques circulent : des codes de commune et de département.
 """
 import json
+import logging
 import time
 import urllib.parse
 import urllib.request
 
+from django.db import transaction
 from django.utils import timezone
+
+logger = logging.getLogger(__name__)
 
 URL_ANNUAIRE = "https://api-lannuaire.service-public.gouv.fr/api/records/1.0/search/"
 ETAPES = ("referentiel", "annuaire", "repertoires", "adresses", "risques", "sites", "entreprises", "simulations")
@@ -186,6 +190,7 @@ def _etape_annuaire(cg, communes, interroger, pause) -> dict:
     comptes = {"communes": 0, "mairies_creees": 0, "mairies_completees": 0, "epci_crees": 0,
                "epci_completes": 0, "annuaire_ajoutes": 0, "rattachements": 0, "echecs": 0}
     echecs = []
+    env = cg.environment
     for code in communes:
         try:
             records = interroger(code)
@@ -194,56 +199,113 @@ def _etape_annuaire(cg, communes, interroger, pause) -> dict:
             echecs.append(f"{code} : {exc}"[:200])
             continue
         comptes["communes"] += 1
-        for record in records:
-            fiche = lire_enregistrement(record)
-            if fiche["type"] == "mairie":
-                mairie = (Institution.objects.filter(commune_code=code, type__code__iexact="mairie")
-                          .order_by("date_creation").first())
-                if mairie is None:
-                    mairie = Institution.objects.create(nom=fiche["nom"] or f"Mairie {code}", type=type_mairie,
-                                                        commune_code=code, email=fiche["email"],
-                                                        telephone=fiche["telephone"], adresse=fiche["adresse"])
-                    comptes["mairies_creees"] += 1
-                elif _completer(mairie, fiche):
-                    comptes["mairies_completees"] += 1
-            elif fiche["type"] == "epci":
-                epci_code = epci_par_commune.get(code)
-                epci = (Institution.objects.filter(type__code__iexact="epci", epci_code=epci_code).first()
-                        if epci_code else None)
-                if epci is None:
-                    epci = Institution.objects.create(nom=fiche["nom"], type=type_epci, commune_code=code,
-                                                      epci_code=epci_code, email=fiche["email"],
-                                                      telephone=fiche["telephone"], adresse=fiche["adresse"])
-                    comptes["epci_crees"] += 1
-                elif _completer(epci, fiche):
-                    comptes["epci_completes"] += 1
-            if fiche["type"] in SERVICES_CRISE:
-                contact = par_cle.get(fiche["id"]) if fiche["id"] else None
-                if contact is None:
-                    contact = anciennes.pop((fiche["nom"], fiche["type"]), None)
-                    if contact is not None and fiche["id"]:
-                        contact.cle_source = fiche["id"]
-                        contact.save(update_fields=["cle_source"])
-                if contact is None:
-                    contact = InterlocuteurAlertePCS.objects.create(
-                        nom=fiche["nom"], organisme=fiche["type"], categorie=SERVICES_CRISE[fiche["type"]],
-                        email=fiche["email"], telephone=fiche["telephone"], departement_code=cg.departement_code,
-                        notes=fiche["adresse"] or None, prevenir_ouverture_crise=False, environment=cg.environment,
-                        cle_source=fiche["id"],
-                    )
-                    contact.institutions.add(cg)
-                    comptes["annuaire_ajoutes"] += 1
-                if fiche["id"]:
-                    par_cle[fiche["id"]] = contact
-                # Le même service revient pour chaque commune qu'il sert : on cumule.
-                deja_vu = services.get(contact.id)
-                servies = set(competence(record, fiche["type"])) | (set(deja_vu[3]) if deja_vu else set())
-                services[contact.id] = (contact, fiche["type"], deja_vu[2] if deja_vu else code, sorted(servies))
+        # Une commune en erreur n'arrête plus les suivantes (23/12/2026) : un nom de mairie déjà
+        # pris faisait échouer toute l'étape, définitivement, et `rattacher_services` ne passait
+        # jamais. L'échec est consigné.
+        try:
+            with transaction.atomic():
+                _verser_commune(cg, code, records, env, type_mairie, type_epci, epci_par_commune, comptes,
+                                par_cle, anciennes, services)
+        except Exception as exc:
+            logger.exception("Amorçage %s : commune %s en échec.", cg.departement_code, code)
+            comptes["echecs"] += 1
+            echecs.append(f"{code} : {type(exc).__name__}"[:200])
+        _battre(cg, code)
         if pause:
             time.sleep(pause)
     # Redistribution : chaque service aussi aux mairies et EPCI qu'il sert (repertoires_departement).
     comptes["rattachements"] = rattacher_services(cg, list(services.values()))
     return {"comptes": comptes, "erreurs": echecs[:20]}
+
+
+def nom_libre(nom, code):
+    """Un nom d'institution libre (le nom est unique sur toute la base) : « Mairie - Sainte-Colombe »
+    déjà pris par l'homonyme d'un autre département devient « Mairie - Sainte-Colombe (40) », puis
+    « … (40123) » (23/12/2026)."""
+    from .alertes_naturelles import departement_du_code
+    from .models import Institution
+
+    nom = (nom or "").strip()[:240]
+    for candidat in (nom, f"{nom} ({departement_du_code(code)})", f"{nom} ({code})"):
+        if not Institution.objects.filter(nom=candidat).exists():
+            return candidat
+    return f"{nom} ({code}-{_nouveau_jeton()[:6]})"
+
+
+def _battre(cg, code):
+    """Le battement de la tâche principale, commune par commune (23/12/2026) : une étape
+    annuaire de plus de trente minutes était tenue pour morte et relancée par la reprise."""
+    from .models import AmorcageDepartement
+
+    try:
+        with transaction.atomic():
+            a = AmorcageDepartement.objects.select_for_update().filter(
+                delegation__collectivite=cg, fin__isnull=True).order_by("-debut").first()
+            if a is None:
+                return
+            principal = (a.etapes or {}).get("_principal")
+            if principal is None:
+                return
+            principal["battement"] = timezone.now().isoformat()
+            a.save(update_fields=["etapes"])
+    except Exception:
+        logger.warning("Amorçage %s : battement non écrit (commune %s).", cg.departement_code, code, exc_info=True)
+
+
+def _verser_commune(cg, code, records, env, type_mairie, type_epci, epci_par_commune, comptes, par_cle, anciennes,
+                    services):
+    from .models import Institution, InterlocuteurAlertePCS
+    from .repertoires_departement import competence
+
+    for record in records:
+        fiche = lire_enregistrement(record)
+        if fiche["type"] == "mairie":
+            # La zone du conseil départemental (23/12/2026) : un amorçage de démonstration
+            # créait et complétait des mairies réelles.
+            mairie = (Institution.objects.filter(commune_code=code, type__code__iexact="mairie", environment=env)
+                      .order_by("date_creation").first())
+            if mairie is None:
+                mairie = Institution.objects.create(nom=nom_libre(fiche["nom"] or f"Mairie {code}", code),
+                                                    type=type_mairie, commune_code=code, email=fiche["email"],
+                                                    telephone=fiche["telephone"], adresse=fiche["adresse"],
+                                                    environment=env)
+                comptes["mairies_creees"] += 1
+            elif _completer(mairie, fiche):
+                comptes["mairies_completees"] += 1
+        elif fiche["type"] == "epci":
+            epci_code = epci_par_commune.get(code)
+            epci = (Institution.objects.filter(type__code__iexact="epci", epci_code=epci_code, environment=env).first()
+                    if epci_code else None)
+            if epci is None:
+                epci = Institution.objects.create(nom=nom_libre(fiche["nom"], code), type=type_epci,
+                                                  commune_code=code, epci_code=epci_code, email=fiche["email"],
+                                                  telephone=fiche["telephone"], adresse=fiche["adresse"],
+                                                  environment=env)
+                comptes["epci_crees"] += 1
+            elif _completer(epci, fiche):
+                comptes["epci_completes"] += 1
+        if fiche["type"] in SERVICES_CRISE:
+            contact = par_cle.get(fiche["id"]) if fiche["id"] else None
+            if contact is None:
+                contact = anciennes.pop((fiche["nom"], fiche["type"]), None)
+                if contact is not None and fiche["id"]:
+                    contact.cle_source = fiche["id"]
+                    contact.save(update_fields=["cle_source"])
+            if contact is None:
+                contact = InterlocuteurAlertePCS.objects.create(
+                    nom=fiche["nom"], organisme=fiche["type"], categorie=SERVICES_CRISE[fiche["type"]],
+                    email=fiche["email"], telephone=fiche["telephone"], departement_code=cg.departement_code,
+                    notes=fiche["adresse"] or None, prevenir_ouverture_crise=False, environment=cg.environment,
+                    cle_source=fiche["id"],
+                )
+                contact.institutions.add(cg)
+                comptes["annuaire_ajoutes"] += 1
+            if fiche["id"]:
+                par_cle[fiche["id"]] = contact
+            # Le même service revient pour chaque commune qu'il sert : on cumule.
+            deja_vu = services.get(contact.id)
+            servies = set(competence(record, fiche["type"])) | (set(deja_vu[3]) if deja_vu else set())
+            services[contact.id] = (contact, fiche["type"], deja_vu[2] if deja_vu else code, sorted(servies))
 
 
 def etape_repertoires(cg, communes) -> dict:
@@ -385,8 +447,6 @@ def enchainer(etape, amorcage_id, jeton, environment):
     """Traite la prochaine commune de l'étape, la retire des restantes, et programme la suivante.
     Ignore un message dont le jeton n'est plus le bon. Une erreur sur une commune n'arrête pas
     les autres."""
-    import logging
-    from django.db import transaction
     from .models import AmorcageDepartement
     from .releve_georisques import relever_tout
 
@@ -535,49 +595,90 @@ FONCTIONS = {"referentiel": etape_referentiel, "annuaire": etape_annuaire, "repe
              "simulations": etape_simulations}
 
 
-def executer(amorcage, etapes=ETAPES) -> None:
+class _JetonPerdu(Exception):
+    """Une reprise a donné la main à une autre tâche : celle-ci s'arrête."""
+
+
+def _ecrire(amorcage, jeton, nom=None, valeur=None, fin=False):
+    """Écrit l'état d'une étape sous verrou, en relisant `etapes` en base (23/12/2026) : la
+    tâche écrasait le `_principal` posé par une reprise, jeton compris, et l'avancement des
+    étapes longues. Lève `_JetonPerdu` si une autre tâche a pris la main."""
+    from .models import AmorcageDepartement
+
+    with transaction.atomic():
+        frais = AmorcageDepartement.objects.select_for_update().get(pk=amorcage.pk)
+        etapes = frais.etapes or {}
+        principal = etapes.get("_principal") or {}
+        if principal.get("jeton") and principal["jeton"] != jeton:
+            raise _JetonPerdu()
+        etapes["_principal"] = {**principal, "jeton": jeton, "battement": timezone.now().isoformat()}
+        if nom is not None:
+            etapes[nom] = valeur
+        frais.etapes = etapes
+        champs = ["etapes"]
+        if fin:
+            frais.fin = timezone.now()
+            champs.append("fin")
+        frais.save(update_fields=champs)
+    amorcage.etapes = etapes
+    if fin:
+        amorcage.fin = frais.fin
+    return etapes
+
+
+def executer(amorcage, etapes=ETAPES, jeton=None) -> None:
     """Déroule les étapes demandées, en consignant chacune avant et après : l'écran doit
-    pouvoir dire « en cours » et ce qui a échoué, même si la tâche s'interrompt."""
+    pouvoir dire « en cours » et ce qui a échoué, même si la tâche s'interrompt.
+
+    23/12/2026 : la tâche tient un jeton (celui de son message, ou un nouveau au premier
+    lancement) ; elle s'arrête si une reprise l'a remplacée, et saute les étapes déjà menées
+    (une tâche relivrée par Redis ou relancée refaisait tout)."""
     from .models import Commune
 
     cg = amorcage.delegation.collectivite
+    jeton = jeton or ((amorcage.etapes or {}).get("_principal") or {}).get("jeton") or _nouveau_jeton()
 
     def communes_du_departement():
         return sorted(Commune.objects.filter(departement_code=cg.departement_code).values_list("code", flat=True))
 
-    communes = communes_du_departement()
-    for nom in etapes:
-        principal = amorcage.etapes.get("_principal") or {}
-        amorcage.etapes["_principal"] = {**principal, "battement": timezone.now().isoformat()}
-        if nom in ETAPES_SANS_SOURCE.get(cg.departement_code, ()):
-            amorcage.etapes[nom] = {"statut": "SANS_OBJET", "fin": timezone.now().isoformat(),
-                                    "motif": "Source nationale sans couverture de ce territoire."}
-            amorcage.save(update_fields=["etapes"])
-            continue
-        amorcage.etapes[nom] = {"statut": "EN_COURS", "debut": timezone.now().isoformat()}
-        amorcage.save(update_fields=["etapes"])
-        try:
-            resultat = FONCTIONS[nom](cg, communes)
-            if nom in CHAINES:
-                # L'avancement vit en base (communes restantes, jeton) : c'est ce qui permet de
-                # reprendre après un redéploiement ou un redémarrage.
-                jeton = _nouveau_jeton()
-                amorcage.etapes[nom] = {"statut": "PROGRAMMEE", "fin": timezone.now().isoformat(), **resultat,
-                                        "restantes": list(communes), "jeton": jeton,
-                                        "battement": timezone.now().isoformat()}
-                if communes:
-                    _lancer_chaine(amorcage.pk, nom, cg.environment, jeton)
+    try:
+        _ecrire(amorcage, jeton)
+        communes = communes_du_departement()
+        for nom in etapes:
+            etat = _ecrire(amorcage, jeton).get(nom) or {}
+            if etat.get("statut") not in (None, "EN_ATTENTE", "EN_COURS"):
+                continue   # déjà menée (terminée, programmée, sans objet, en échec)
+            if nom in ETAPES_SANS_SOURCE.get(cg.departement_code, ()):
+                _ecrire(amorcage, jeton, nom, {"statut": "SANS_OBJET", "fin": timezone.now().isoformat(),
+                                               "motif": "Source nationale sans couverture de ce territoire."})
+                continue
+            _ecrire(amorcage, jeton, nom, {"statut": "EN_COURS", "debut": timezone.now().isoformat()})
+            try:
+                resultat = FONCTIONS[nom](cg, communes)
+                if nom in CHAINES:
+                    # L'avancement vit en base (communes restantes, jeton) : c'est ce qui permet de
+                    # reprendre après un redéploiement ou un redémarrage.
+                    jeton_chaine = _nouveau_jeton()
+                    valeur = {"statut": "PROGRAMMEE", "fin": timezone.now().isoformat(), **resultat,
+                              "restantes": list(communes), "jeton": jeton_chaine,
+                              "battement": timezone.now().isoformat()}
+                    if not communes:
+                        valeur["statut"] = "TERMINEE"
+                    _ecrire(amorcage, jeton, nom, valeur)
+                    if communes:
+                        _lancer_chaine(amorcage.pk, nom, cg.environment, jeton_chaine)
                 else:
-                    amorcage.etapes[nom]["statut"] = "TERMINEE"
-            else:
-                amorcage.etapes[nom] = {"statut": "TERMINEE", "fin": timezone.now().isoformat(), **resultat}
-        except Exception as exc:
-            amorcage.etapes[nom] = {"statut": "ECHEC", "fin": timezone.now().isoformat(), "erreur": str(exc)[:500]}
-        amorcage.save(update_fields=["etapes"])
-        if nom == "referentiel":
-            communes = communes_du_departement()  # le référentiel vient d'être complété
-    amorcage.fin = timezone.now()
-    amorcage.save(update_fields=["fin"])
+                    _ecrire(amorcage, jeton, nom, {"statut": "TERMINEE", "fin": timezone.now().isoformat(), **resultat})
+            except _JetonPerdu:
+                raise
+            except Exception as exc:
+                _ecrire(amorcage, jeton, nom, {"statut": "ECHEC", "fin": timezone.now().isoformat(),
+                                               "erreur": str(exc)[:500]})
+            if nom == "referentiel":
+                communes = communes_du_departement()  # le référentiel vient d'être complété
+        _ecrire(amorcage, jeton, fin=True)
+    except _JetonPerdu:
+        logger.warning("Amorçage %s : une reprise a pris la main, cette tâche s'arrête.", amorcage.pk)
 
 
 def est_interrompu(amorcage) -> bool:

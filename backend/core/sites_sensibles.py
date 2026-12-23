@@ -243,9 +243,17 @@ def _appliquer(existant, propose, commune_code, commune_nom):
         modifie = True
 
     # Les attributs appartiennent à la source : un site qui passe Seveso seuil haut doit le dire.
-    if existant.attributs != propose.attributs:
-        existant.attributs = propose.attributs
+    # Ce qu'une autre source y a versé (`_fusionner`) est gardé (23/12/2026) : le ré-import de la
+    # source d'origine l'effaçait.
+    attributs = dict(propose.attributs or {})
+    anciens = existant.attributs or {}
+    for cle in (*CLES_COMPLEMENTAIRES, "nom_autre_source", "sources_liees"):
+        if attributs.get(cle) in (None, "", [], {}) and anciens.get(cle) not in (None, "", [], {}):
+            attributs[cle] = anciens[cle]
+    if existant.attributs != attributs:
+        existant.attributs = attributs
         modifie = True
+    autre_source = any(source != existant.source for source in (attributs.get("sources_liees") or []))
 
     # La catégorie vient de la source, et son classement s'améliore avec le temps : les
     # élevages ont longtemps atterri avec les usines. On la rafraîchit, mais seulement sur une
@@ -271,7 +279,10 @@ def _appliquer(existant, propose, commune_code, commune_nom):
     # Personne physique ou non est un fait de la source, pas une appréciation : toujours à jour,
     # sinon une ligne cesserait d'être protégée (ou le resterait à tort) après un changement de
     # forme juridique.
-    if existant.personne_physique != propose.personne_physique:
+    # Exception (23/12/2026) : quand une AUTRE source a dit « personne physique » (SIRENE), le
+    # ré-import de la source d'origine, qui ne le dit pas, ne démasque pas l'exploitant.
+    garde_masque = existant.personne_physique and not propose.personne_physique and autre_source
+    if existant.personne_physique != propose.personne_physique and not garde_masque:
         existant.personne_physique = propose.personne_physique
         modifie = True
 
@@ -282,7 +293,7 @@ def _appliquer(existant, propose, commune_code, commune_nom):
     if not existant.telephone and propose.telephone:
         existant.telephone = propose.telephone
         modifie = True
-    if propose.personne_physique:
+    if existant.personne_physique:
         # Jamais de point en clair pour un domicile : des coordonnées GPS le désignent aussi
         # sûrement que l'adresse.
         coordonnees = _coordonnees_personnelles(propose)

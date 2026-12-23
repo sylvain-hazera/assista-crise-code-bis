@@ -20,6 +20,7 @@ Le serveur retrouve l'intervenant parmi les membres des équipes de la mission :
 suffit, la liste est courte. Un message dont l'intervenant n'est pas retrouvé est ignoré
 (il reste dans le fil radio, lisible par tous).
 """
+import datetime
 import logging
 import re
 
@@ -36,6 +37,9 @@ CODES = {
 }
 CODE_DU_TYPE = {v: k for k, v in CODES.items()}
 PRIORITAIRES = {"DANGER", "PREMIERS_SECOURS"}
+#: Avance d'horloge admise sur la date d'émission donnée par le téléphone ; au-delà, l'heure de
+#: réception fait foi.
+AVANCE_TOLEREE = datetime.timedelta(minutes=5)
 #: Le statut courant de l'intervenant que chaque message établit (le PC le lit).
 STATUT_DU_TYPE = {
     "ARRIVE": "Sur place", "TERMINEE": "Intervention terminée", "EN_ROUTE_SUIVANTE": "En route",
@@ -72,7 +76,15 @@ def enregistrer(auteur, mission, type_, texte="", nombre=None, latitude=None, lo
 
     if type_ == "PREMIERS_SECOURS" and not (texte or "").strip():
         raise ValueError("Pour quel motif demander des secours ?")
-    existant = MessageTerrain.objects.filter(auteur=auteur, identifiant_client=identifiant_client).first() if identifiant_client else None
+    if not identifiant_client:
+        # Sans identifiant du téléphone, chaque envoi est un message à part : un identifiant
+        # vide commun à tous faisait rendre le tout premier message à la place du nouveau.
+        import uuid
+        identifiant_client = uuid.uuid4().hex[:16]
+    # Une horloge de téléphone en avance ne fige pas ce message comme « dernier statut ».
+    if emis_le is not None and emis_le > timezone.now() + AVANCE_TOLEREE:
+        emis_le = None
+    existant = MessageTerrain.objects.filter(auteur=auteur, identifiant_client=identifiant_client).first()
     if existant is not None:
         if canal not in (existant.canaux_recus or []):
             existant.canaux_recus = list(existant.canaux_recus or []) + [canal]
@@ -274,12 +286,17 @@ def alerter(message, request=None):
         destinataires = {message.auteur}
         titre = f"[DEMO] {titre}"
         corps = f"[DEMO] {corps}"
-    emails = [u.email for u in destinataires if u.email]
-    if emails:
-        send_mail_logged(request, f"[assista-crise] {titre}", corps, settings.DEFAULT_FROM_EMAIL, emails)
+    # L'application et le site d'abord : ils ne dépendent pas du serveur de courriel. Un
+    # courriel refusé ou un serveur muet ne doit pas priver la cellule de l'alerte.
     for u in destinataires:
         prevenir(u, titre, corps, urgent=True, lien="/pilotage/terrain", crise=message.crise,
                  environment=message.environment)
+    emails = [u.email for u in destinataires if u.email]
+    if emails:
+        try:
+            send_mail_logged(request, f"[assista-crise] {titre}", corps, settings.DEFAULT_FROM_EMAIL, emails)
+        except Exception:
+            logger.exception("Courriel d'alerte prioritaire non parti pour le message de terrain %s.", message.id)
 
 
 def auteur_hors_mission(auteur6):
@@ -321,7 +338,7 @@ def depuis_radio(texte, canal):
         if auteur is None:
             return None
         dossier = None
-        if lu.get("dossier6"):
+        if lu.get("dossier6") and mission is not None:
             dossier = next((d for d in mission.dossiers.all() if d.id.hex.startswith(lu["dossier6"])), None)
         message, _cree = enregistrer(auteur, mission, lu["type"], texte=lu["texte"], canal=canal,
                                      identifiant_client=lu["ident"], dossier=dossier)

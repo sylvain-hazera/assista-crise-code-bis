@@ -1,5 +1,6 @@
-import { HttpInterceptorFn } from '@angular/common/http';
+import { HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
 import { inject } from '@angular/core';
+import { catchError, throwError } from 'rxjs';
 
 import { CollectiviteConsulteeService } from './collectivite-consultee.service';
 
@@ -22,11 +23,23 @@ const CHEMINS_TERRITORIAUX = ['/vue_mairie/', '/vue_secteur/'];
  * le périmètre accordé et répond 403 sinon (voir `zone_scoping._institution_commune_or_400`).
  * Un paramètre déjà posé par l'appelant n'est jamais écrasé : un écran qui demande
  * explicitement une commune sait mieux que ce contexte global.
+ *
+ * Quand le serveur refuse la commune gardée (403 : l'accord est tombé avec la crise, ou c'est un
+ * autre compte qui l'avait choisie sur ce poste), le choix est oublié et l'appel repart sans
+ * lui : l'écran retrouve alors la réponse ordinaire du serveur, dont la liste des communes
+ * permises, au lieu de rester sur un refus sans issue.
  */
 export const collectiviteInterceptor: HttpInterceptorFn = (req, next) => {
-  const commune = inject(CollectiviteConsulteeService).communeChoisie;
+  const consultee = inject(CollectiviteConsulteeService);
+  const commune = consultee.communeChoisie;
   if (!commune) return next(req);
   if (!CHEMINS_TERRITORIAUX.some(chemin => req.url.includes(chemin))) return next(req);
   if (req.params.has('commune')) return next(req);
-  return next(req.clone({ params: req.params.set('commune', commune) }));
+  return next(req.clone({ params: req.params.set('commune', commune) })).pipe(
+    catchError((erreur: HttpErrorResponse) => {
+      if (erreur?.status !== 403) return throwError(() => erreur);
+      if (consultee.communeChoisie === commune) consultee.choisir(null);
+      return next(req);
+    }),
+  );
 };

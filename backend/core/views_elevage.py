@@ -11,10 +11,12 @@ Trois publics, une seule API :
 
 Chaque écriture laisse sa ligne de main courante ; les lectures, le middleware s'en charge.
 """
+import datetime
 import json
 import re
 
 from django.contrib.gis.geos import GEOSGeometry, Point
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Q
 from django.utils import timezone
 from rest_framework import permissions, serializers, status, viewsets
@@ -132,11 +134,21 @@ class LotAnimauxSerializer(_PositionMixin, serializers.ModelSerializer):
         return json.loads(obj.parcelle.geojson) if obj.parcelle else None
 
     def get_ordre_en_cours(self, obj):
-        ligne = (obj.lignes_ordres.select_related("ordre").filter(ordre__crise__end_date__isnull=True)
-                 .order_by("-ordre__date_emission").first())
+        request = self.context.get("request")
+        ligne = None
+        for candidate in (obj.lignes_ordres.select_related("ordre", "ordre__crise")
+                          .filter(ordre__crise__end_date__isnull=True).order_by("-ordre__date_emission")[:10]):
+            # L'ordre d'une crise d'essai ne se montre pas à l'éleveur : il n'a pas été prévenu,
+            # et y répondre ouvrirait une vraie demande. La cellule et l'auteur de l'essai le voient.
+            if candidate.ordre.crise.essai and not (request and (
+                    est_institutionnel(request) or candidate.ordre.emis_par_id == request.user.id)):
+                continue
+            ligne = candidate
+            break
         if ligne is None:
             return None
         return {
+            "exercice": bool(ligne.ordre.crise.essai),
             "ligne": str(ligne.id), "niveau": ligne.ordre.niveau, "niveau_libelle": ligne.ordre.get_niveau_display(),
             "message": ligne.ordre.message, "date": ligne.ordre.date_emission, "crise": str(ligne.ordre.crise_id),
             "reponse": ligne.reponse, "reponse_le": ligne.reponse_le, "demande": str(ligne.demande_id) if ligne.demande_id else None,
@@ -308,6 +320,14 @@ class _Base(viewsets.ModelViewSet):
 
     def _env(self):
         return get_active_environment(self.request)
+
+    def _de_ma_zone(self, donnees, *champs):
+        """Les objets rattachés (crise, équipe, lieu d'accueil, offre) sont de la zone active :
+        rien de la formation ne se mêle à la production, ni l'inverse."""
+        for champ in champs:
+            objet = donnees.get(champ)
+            if objet is not None and getattr(objet, "environment", self._env()) != self._env():
+                raise ValidationError({champ: "Référence inconnue."})
 
 
 class LotAnimauxViewSet(_Base):
@@ -632,7 +652,9 @@ class AccueilAnimauxViewSet(_Base):
 
 class TransfertAnimauxViewSet(_Base):
     serializer_class = TransfertAnimauxSerializer
-    http_method_names = ["get", "post", "patch", "head", "options"]
+    # Pas de modification après coup : un transfert se crée (contrôles de `perform_create`),
+    # puis avance par `avancer`. Se tromper, c'est annuler et recréer.
+    http_method_names = ["get", "post", "head", "options"]
 
     def get_queryset(self):
         user = self.request.user
@@ -660,6 +682,7 @@ class TransfertAnimauxViewSet(_Base):
         if not (detenteur or (est_institutionnel(self.request) and filter_queryset_to_viewer_zone(
                 self.request, LotAnimaux.objects.filter(pk=lot.pk)).exists())):
             raise PermissionDenied("Ce lot n'est pas dans votre périmètre.")
+        self._de_ma_zone(serializer.validated_data, "crise", "accueil", "equipe", "offre_transport")
         if serializer.validated_data["tetes_prevues"] < 1 or serializer.validated_data["tetes_prevues"] > lot.nombre_tetes:
             raise ValidationError({"tetes_prevues": f"Entre 1 et {lot.nombre_tetes} têtes."})
         accueil = serializer.validated_data.get("accueil")
@@ -747,6 +770,10 @@ class LivraisonAnimauxViewSet(_Base):
         if lot.environment != self._env() or not filter_queryset_to_viewer_zone(
                 self.request, LotAnimaux.objects.filter(pk=lot.pk)).exists():
             raise PermissionDenied("Ce lot n'est pas dans votre périmètre.")
+        self._de_ma_zone(serializer.validated_data, "crise", "equipe", "offre")
+        quantite = serializer.validated_data.get("quantite")
+        if quantite is not None and quantite < 0:
+            raise ValidationError({"quantite": "La quantité ne peut pas être négative."})
         livraison = serializer.save(environment=self._env(), cree_par=self.request.user,
                                     crise=serializer.validated_data.get("crise") or lot.crise)
         audit_log(self.request, "CREATION", "LivraisonAnimaux", objet_id=livraison.id, crise=livraison.crise,
@@ -819,6 +846,7 @@ class SignalementAnimauxViewSet(_Base):
         return super().create(request, *args, **kwargs)
 
     def perform_create(self, serializer):
+        self._de_ma_zone(serializer.validated_data, "crise")
         signalement = serializer.save(environment=self._env(), location=_point(self.request.data),
                                       signale_par=self.request.user, photo=self.request.FILES.get("photo"))
         elevage.localiser(signalement)
@@ -843,11 +871,18 @@ class SignalementAnimauxViewSet(_Base):
             raise PermissionDenied("Réservé à la cellule de crise.")
         s = self.get_object()
         if request.data.get("lot"):
-            lot = LotAnimaux.objects.filter(id=request.data["lot"], environment=self._env()).first()
+            try:
+                lot = filter_queryset_to_viewer_zone(request, LotAnimaux.objects.filter(
+                    id=request.data["lot"], environment=self._env())).first()
+            except (TypeError, ValueError, DjangoValidationError):
+                lot = None
             if lot is None:
                 raise ValidationError({"lot": "Lot inconnu."})
+            # Les morts ne se comptent qu'au premier rapprochement : un second appel (double
+            # appui, second agent) retirait deux fois les bêtes du lot.
+            deja_rapproche = s.lot_id == lot.id
             s.lot, s.statut = lot, StatutSignalementAnimaux.RAPPROCHE
-            if s.type_signalement == TypeSignalementAnimaux.MORT:
+            if s.type_signalement == TypeSignalementAnimaux.MORT and not deja_rapproche:
                 lot.tetes_mortes = min(lot.tetes_mortes + s.nombre, lot.nombre_tetes)
                 lot.save(update_fields=["tetes_mortes", "date_maj"])
         if request.data.get("prendre_en_charge") and s.demande_id is None:
@@ -936,7 +971,13 @@ class OrdreAnimauxViewSet(viewsets.ReadOnlyModelViewSet):
         niveau = request.data.get("niveau")
         if niveau not in NiveauOrdreAnimaux.values:
             raise ValidationError({"niveau": "Niveau inconnu."})
-        zone = Zone.objects.filter(id=request.data.get("zone")).first() if request.data.get("zone") else None
+        try:
+            zone = (Zone.objects.filter(id=request.data.get("zone"), environment=env).first()
+                    if request.data.get("zone") else None)
+        except (TypeError, ValueError, DjangoValidationError):
+            zone = None
+        if request.data.get("zone") and zone is None:
+            raise ValidationError({"zone": "Zone inconnue."})
         perimetre = _polygone(request.data.get("perimetre"))
         lots = request.data.get("lots") or None
         # Les lots visés, toujours ramenés à ma zone. Une liste choisie mais entièrement hors zone
@@ -948,6 +989,13 @@ class OrdreAnimauxViewSet(viewsets.ReadOnlyModelViewSet):
         lots = [str(i) for i in visibles.values_list("id", flat=True)]
         if request.data.get("lots") and not lots:
             raise ValidationError({"lots": "Aucun des lots choisis n'est dans votre zone."})
+        # Le même ordre renvoyé dans la minute (double appui, réponse perdue) rend le premier :
+        # les éleveurs ne reçoivent pas deux fois « évacuation demandée ».
+        recent = (OrdreEvacuationAnimaux.objects.filter(
+            crise=crise, niveau=niveau, emis_par=request.user, environment=env,
+            date_emission__gte=timezone.now() - datetime.timedelta(seconds=60)).order_by("-date_emission").first())
+        if recent is not None and {str(i) for i in recent.lignes.values_list("lot_id", flat=True)} == set(lots):
+            return Response(self.get_serializer(recent).data, status=status.HTTP_200_OK)
         ordre = elevage.emettre_ordre(crise, niveau, auteur=request.user, institution=_institution(request),
                                       zone=zone, perimetre=perimetre, lots=lots, message=request.data.get("message", ""))
         audit_log(request, "CREATION", "OrdreEvacuationAnimaux", objet_id=ordre.id, crise=crise,

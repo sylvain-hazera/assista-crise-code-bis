@@ -59,11 +59,55 @@ class ServiceTerrain : Service(), LocationListener {
             }
             return START_STICKY
         }
+        // Processus neuf (Android a tué l'application, ou elle a planté, et il relance le
+        // service) : rien n'est encore relu du disque, ni la mission ni la radio choisie. On ne
+        // décide donc pas de s'arrêter maintenant : une notification provisoire, la relecture,
+        // et seulement alors le service reste ou s'éteint.
+        if (!app.estRestaure) {
+            passerAuPremierPlanProvisoire()
+            if (boucle == null) boucle = portee.launch {
+                app.restaurer()
+                app.radio.reprendreSiChoisie()
+                if (app.session.compte.value == null || !passerAuPremierPlan()) { boucle = null; eteindre(); return@launch }
+                vivre()
+            }
+            return START_STICKY
+        }
         // Android exige l'appel à startForeground dans les secondes qui suivent : d'abord la
         // notification, avec ce qu'on sait déjà, puis l'état relu du disque.
         if (!passerAuPremierPlan()) { stopSelf(); return START_NOT_STICKY }
         if (boucle == null) boucle = portee.launch { vivre() }
         return START_STICKY
+    }
+
+    /** Le temps de relire l'état : au premier plan avec ce qu'Android permet à cet instant (le
+     * type « appareil connecté » si la radio est autorisée, sinon « position »). Un refus
+     * d'Android n'arrête rien : la relecture se fait quand même. */
+    private fun passerAuPremierPlanProvisoire() {
+        val provisoire = Notification.Builder(this, CANAL).also { creerLeCanal() }
+            .setOngoing(true)
+            .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+            .setContentTitle("Reprise du service de terrain…")
+            .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+            .build()
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val type = when {
+                    radioAutorisee(this) -> ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+                    positionAutorisee(this) -> ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+                    else -> return
+                }
+                startForeground(ID_NOTIFICATION, provisoire, type)
+            } else startForeground(ID_NOTIFICATION, provisoire)
+        }
+    }
+
+    private fun creerLeCanal() {
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel(CANAL, "Terrain : radio et suivi en mission", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "Affichée tant que la radio est connectée ou que votre position est partagée."
+            },
+        )
     }
 
     private suspend fun vivre() {
@@ -114,8 +158,14 @@ class ServiceTerrain : Service(), LocationListener {
             var types = 0
             if (mission) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
             if (radio) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
-            runCatching { startForeground(ID_NOTIFICATION, notification(mission), types) }
-                .onFailure { return false }
+            runCatching { startForeground(ID_NOTIFICATION, notification(mission), types) }.onFailure {
+                // Android a refusé (le type « position » n'est pas permis depuis l'arrière-plan,
+                // ou la permission vient d'être retirée) : la radio, elle, ne doit pas s'arrêter
+                // pour autant. Nouvel essai avec le seul type « appareil connecté ».
+                if (!(mission && radio)) return false
+                runCatching { startForeground(ID_NOTIFICATION, notification(false), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE) }
+                    .onFailure { return false }
+            }
         } else {
             startForeground(ID_NOTIFICATION, notification(mission))
         }
@@ -169,12 +219,7 @@ class ServiceTerrain : Service(), LocationListener {
     }
 
     private fun notification(mission: Boolean): Notification {
-        val gestionnaire = getSystemService(NotificationManager::class.java)
-        gestionnaire.createNotificationChannel(
-            NotificationChannel(CANAL, "Terrain : radio et suivi en mission", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "Affichée tant que la radio est connectée ou que votre position est partagée."
-            },
-        )
+        creerLeCanal()
         val ouvrir = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         // Une ou deux radios (23/11/2026) : la notification les nomme toutes.
         val texteRadio = app.radio.toutes.filter { it.choisie() }.map { l ->

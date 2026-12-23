@@ -1,13 +1,19 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, effect, inject, untracked } from '@angular/core';
+import { Component, OnDestroy, OnInit, effect, inject, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { EMPTY, Subscription } from 'rxjs';
+import { map } from 'rxjs/operators';
 
 import { CrisisService } from '../../services/crisis.service';
 import {
   AppelStandard, NatureAppel, PointDeSituation, StandardCriseService, SuiteAppel, SyntheseAppels, SyntheseCommunes, FicheLiee } from '../../services/standard-crise.service';
 import { Crisis } from '../../shared/models/crisis.model';
 import { PilotageService } from '../../pilotage/pilotage.service';
+import { pollWhileVisible } from '../../shared/utils/polling.util';
+
+/** Le standard se tient à plusieurs : la liste des appels est relue à cette cadence. */
+const RELEVE_APPELS_MS = 20_000;
 
 /**
  * Standard de crise et point de situation (17/11/2026).
@@ -27,7 +33,7 @@ import { PilotageService } from '../../pilotage/pilotage.service';
   templateUrl: './standard-crise.component.html',
   styleUrl: './standard-crise.component.scss',
 })
-export class StandardCriseComponent implements OnInit {
+export class StandardCriseComponent implements OnInit, OnDestroy {
   onglet: 'appels' | 'situation' = 'appels';
   crises: Crisis[] = [];
   criseId: string | null = null;
@@ -39,6 +45,10 @@ export class StandardCriseComponent implements OnInit {
   erreur = '';
   message = '';
   envoi = false;
+  /** L'appel pour lequel un dossier est en train de s'ouvrir : ses deux boutons sont inactifs,
+   * sinon deux clics (ou « Ouvrir un dossier » puis « Dossier urgent ») ouvraient deux dossiers. */
+  dossierEnCours: string | null = null;
+  private suiviAppels?: Subscription;
 
   /** La fiche en cours de saisie : l'agent a le combiné à l'oreille, tout tient sur un écran. */
   saisie = this.ficheVide();
@@ -69,6 +79,7 @@ export class StandardCriseComponent implements OnInit {
 
   ngOnInit(): void {
     if (this.route.snapshot.data['onglet'] === 'situation') this.onglet = 'situation';
+    this.suivreLesAppels();
     if (this.dansPilotage) return;
     this.crisisService.getAll().subscribe({
       next: (crises) => {
@@ -78,6 +89,26 @@ export class StandardCriseComponent implements OnInit {
         this.charger();
       },
       error: () => this.charger(),
+    });
+  }
+
+  ngOnDestroy(): void {
+    this.suiviAppels?.unsubscribe();
+  }
+
+  /** Relit la liste des appels pendant que l'onglet est affiché : chaque agent voit les fiches
+   * notées par les autres sans avoir à enregistrer lui-même quelque chose. Le premier tour est
+   * sauté (le chargement de la page vient de le faire), une lecture ratée aussi. */
+  private suivreLesAppels(): void {
+    let premierTour = true;
+    this.suiviAppels = pollWhileVisible(() => {
+      if (premierTour) { premierTour = false; return EMPTY; }
+      if (this.onglet !== 'appels') return EMPTY;
+      const crise = this.criseId;
+      return this.service.appels(crise).pipe(map(appels => ({ crise, appels })));
+    }, RELEVE_APPELS_MS).subscribe(({ crise, appels }) => {
+      // Crise ou onglet changés pendant la lecture : cette réponse n'est plus la bonne.
+      if (crise === this.criseId && this.onglet === 'appels') this.appels = appels;
     });
   }
 
@@ -158,9 +189,11 @@ export class StandardCriseComponent implements OnInit {
   }
 
   ouvrirDossier(appel: AppelStandard, priorite: 'NORMALE' | 'URGENTE'): void {
+    if (this.dossierEnCours) return;
+    this.dossierEnCours = appel.id;
     this.service.ouvrirDossier(appel.id, priorite).subscribe({
-      next: (maj) => { this.message = `Dossier ${maj.dossier_numero} ouvert pour l'appel n° ${maj.numero}.`; this.charger(); },
-      error: (err) => this.erreur = err?.error?.detail || "Le dossier n'a pas pu être ouvert.",
+      next: (maj) => { this.dossierEnCours = null; this.message = `Dossier ${maj.dossier_numero} ouvert pour l'appel n° ${maj.numero}.`; this.charger(); },
+      error: (err) => { this.dossierEnCours = null; this.erreur = err?.error?.detail || "Le dossier n'a pas pu être ouvert."; },
     });
   }
 

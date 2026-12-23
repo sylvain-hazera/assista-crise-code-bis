@@ -47,7 +47,65 @@ class EchecEnvoi(Exception):
     pass
 
 
+MESSAGE_HOTE_INTERNE = ("Ce serveur d'envoi n'est pas joignable depuis la plateforme : indiquez le nom public du "
+                        "serveur de votre fournisseur de messagerie.")
+
+
+def hote_interne(hote, resoudre=True) -> bool:
+    """Vrai si le serveur désigné est la plateforme elle-même ou son réseau privé (boucle locale,
+    adresses privées ou de lien local, nom sans domaine). Un connecteur sert à joindre le serveur
+    d'un fournisseur de messagerie : il ne doit pas servir à interroger les services internes.
+    `SMTP_CONNECTEUR_RESEAU_PRIVE = True` (réglage) l'autorise, pour une installation qui relaie
+    par un serveur de son réseau local."""
+    import ipaddress
+    import socket
+
+    if getattr(settings, "SMTP_CONNECTEUR_RESEAU_PRIVE", False):
+        return False
+    hote = (hote or "").strip().strip("[]").rstrip(".").lower()
+    if not hote:
+        return True
+    try:
+        return not ipaddress.ip_address(hote).is_global
+    except ValueError:
+        pass
+    if "." not in hote or hote == "localhost" or hote.endswith((".localhost", ".local", ".internal", ".lan")):
+        return True
+    if not resoudre:
+        return False
+    try:
+        adresses = {info[4][0].split("%")[0] for info in socket.getaddrinfo(hote, None)}
+    except OSError:
+        return False      # nom introuvable : la connexion échouera d'elle-même
+    return any(not ipaddress.ip_address(adresse).is_global for adresse in adresses)
+
+
+def motif_d_echec(exc) -> str:
+    """Ce qu'on dit au bureau d'un envoi SMTP manqué : la famille de la panne, pas la réponse
+    brute du serveur joint."""
+    import smtplib
+    import ssl
+
+    if isinstance(exc, EchecEnvoi):
+        return str(exc)
+    if isinstance(exc, smtplib.SMTPAuthenticationError):
+        return "Le serveur refuse l'identifiant ou le mot de passe."
+    if isinstance(exc, (smtplib.SMTPRecipientsRefused, smtplib.SMTPSenderRefused)):
+        return "Le serveur refuse l'adresse d'expédition ou le destinataire."
+    if isinstance(exc, ssl.SSLError):
+        return "La liaison chiffrée ne s'établit pas : vérifiez le port et le chiffrement choisis."
+    if isinstance(exc, TimeoutError):
+        return "Le serveur ne répond pas (délai dépassé)."
+    if isinstance(exc, smtplib.SMTPException):
+        return "Le serveur d'envoi a refusé le message."
+    if isinstance(exc, OSError):
+        return "Connexion au serveur impossible : vérifiez son nom et son port."
+    return "L'envoi a échoué."
+
+
 def _smtp(connecteur, sujet, corps, destinataire, reply_to=None):
+    if hote_interne(connecteur.hote):
+        raise EchecEnvoi(MESSAGE_HOTE_INTERNE)
     connexion = get_connection(
         backend=settings.EMAIL_BACKEND, host=connecteur.hote, port=connecteur.port,
         username=connecteur.identifiant or None, password=connecteur.mot_de_passe or None,
@@ -100,9 +158,12 @@ def envoyer(cle, sujet, corps, destinataire, reply_to=None, institutions_permise
         try:
             _smtp(connecteur, sujet, corps, destinataire, reply_to)
         except Exception as exc:  # noqa: BLE001
-            connecteur.dernier_echec, connecteur.dernier_echec_motif = timezone.now(), str(exc)[:300]
+            # Le détail (ce que le serveur a répondu) reste au journal ; l'écran reçoit le motif.
+            logger.warning("Connecteur SMTP %s : envoi en échec : %s", connecteur.pk, str(exc)[:300])
+            motif = motif_d_echec(exc)
+            connecteur.dernier_echec, connecteur.dernier_echec_motif = timezone.now(), motif
             connecteur.save(update_fields=["dernier_echec", "dernier_echec_motif"])
-            raise EchecEnvoi(str(exc)[:300]) from exc
+            raise EchecEnvoi(motif) from exc
         connecteur.dernier_succes = timezone.now()
         connecteur.save(update_fields=["dernier_succes"])
         return f"smtp:{connecteur.nom}"

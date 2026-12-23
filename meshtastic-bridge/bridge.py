@@ -24,12 +24,15 @@ seul, sans redémarrage du service (demande explicite du 14/09).
 
 import asyncio
 import base64
+import hashlib
 import json
 import logging
 import os
 import random
 import socket
+import threading
 import time
+import weakref
 
 import httpx
 import paho.mqtt.client as mqtt
@@ -38,6 +41,7 @@ from meshtastic.protobuf import mesh_pb2, mqtt_pb2, portnums_pb2, telemetry_pb2
 
 import admin_meshtastic
 import crypto
+import stockage_local
 
 logger = logging.getLogger("meshtastic-bridge")
 
@@ -69,6 +73,19 @@ CONTACTS_FLUSH_INTERVAL_SECONDS = int(os.environ.get("CONTACTS_FLUSH_INTERVAL_SE
 # liaison est une agregation, elle ne perime pas vite.
 LIAISONS_FLUSH_INTERVAL_SECONDS = int(os.environ.get("LIAISONS_FLUSH_INTERVAL_SECONDS", "60"))
 RECONNECT_DELAY_SECONDS = int(os.environ.get("RECONNECT_DELAY_SECONDS", "10"))
+# Battement (22/12/2026) : tant que sa liaison tient (broker MQTT ou appareil), chaque companion
+# redit « CONNECTE » au serveur à cet intervalle ; une radio injoignable est redite en ERREUR au
+# même rythme. `derniere_connexion` est ainsi l'heure du dernier signe de vie.
+BATTEMENT_INTERVALLE_S = int(os.environ.get("BATTEMENT_INTERVALLE_S", "300"))
+# Liaison directe (TCP, série, Bluetooth) : la bibliothèque rouvre seule une liaison coupée, sans
+# le dire. Si l'appareil n'a pas rendu sa configuration au bout de ce délai, la liaison est
+# tenue pour perdue et le companion relancé.
+LIAISON_SANS_CONFIG_MAX_S = int(os.environ.get("LIAISON_SANS_CONFIG_MAX_S", "45"))
+LIAISON_VERIFICATION_S = 5
+# Taille d'un texte que la radio accepte en un paquet. Le firmware refuse au-delà de 233 octets
+# (Constants.DATA_PAYLOAD_LEN) ; le serveur découpe les messages de canal à 200, même valeur ici
+# pour les messages directs, qu'il sert entiers.
+TEXTE_MAX_OCTETS = int(os.environ.get("TEXTE_MAX_OCTETS", "200"))
 
 # Tâches d'administration à distance (admin_meshtastic.py) : relevées plus souvent que les
 # messages, parce qu'un exploitant qui clique attend une réponse, et moins souvent que la radio
@@ -132,6 +149,22 @@ def _nom_hardware(valeur: int) -> str | None:
         return mesh_pb2.HardwareModel.Name(valeur)
     except ValueError:
         return None
+
+
+def _nom_portnum(valeur: int) -> str:
+    """Nom du type de paquet ; un numéro que la bibliothèque ne connaît pas (firmware plus
+    récent, module privé) garde son numéro au lieu de faire échouer le traitement du paquet."""
+    try:
+        return portnums_pb2.PortNum.Name(valeur)
+    except ValueError:
+        return f"PORT_{valeur}"
+
+
+# Ce que le serveur range pour un nœud (ContactMeshtastic) : au-delà, le lot de contacts entier
+# pourrait être refusé.
+NOM_LONG_MAX = 40
+NOM_COURT_MAX = 4
+MODELE_MAX = 40
 
 
 async def _tester_localhost_backend(port=None, timeout=2.0):
@@ -202,6 +235,13 @@ async def resoudre_url_locale():
     return None
 
 
+def jeton_appareil(email, password):
+    """Identifiant d'appareil présenté à l'ouverture de session — voir meshcore-bridge/bridge.py,
+    même fonction : le même à chaque fois pour un compte donné, pour que le serveur tienne au
+    pont son propre compteur d'essais au lieu de celui des appareils inconnus."""
+    return hashlib.sha256(f"pont-radio|{email}|{password}".encode("utf-8")).hexdigest()
+
+
 class _CibleAuth:
     """Une cible (central OU local) avec son propre token — voir meshcore-bridge/bridge.py,
     même classe."""
@@ -211,6 +251,7 @@ class _CibleAuth:
         self.email = email
         self.password = password
         self.access_token = None
+        self.appareil = jeton_appareil(email, password)
 
 
 class CentralInjoignable(Exception):
@@ -225,12 +266,20 @@ class DjangoClient:
 
     def __init__(self, central_url, central_email, central_password,
                  local_url=None, local_email=None, local_password=None,
-                 fichier_etat_connectivite=None):
+                 fichier_etat_connectivite=None, fichier_entrants=None):
         self._central = _CibleAuth(central_url, central_email, central_password)
         self._local = _CibleAuth(local_url, local_email, local_password) if local_url else None
         self._fichier_etat_connectivite = fichier_etat_connectivite or FICHIER_ETAT_CONNECTIVITE
         self._cible_precedente = None
         self._client = httpx.AsyncClient(timeout=15)
+        # Messages entendus sur la radio : gardés sur le disque jusqu'à ce que le serveur les
+        # accepte (voir stockage_local.py). `fichier_entrants` absent : file en mémoire seulement.
+        self.entrants = stockage_local.Remise(
+            stockage_local.FileEntrants(fichier_entrants), self._poster_entrant,
+            est_central=lambda: self._cible_actuelle() is self._central)
+
+    async def _poster_entrant(self, chemin, corps):
+        await self._request("POST", chemin, json=corps)
 
     def _cible_actuelle(self):
         cible = self._central
@@ -249,7 +298,8 @@ class DjangoClient:
 
     async def _authenticate(self, cible):
         response = await self._client.post(
-            f"{cible.base_url}/token/", json={"email": cible.email, "password": cible.password}
+            f"{cible.base_url}/token/",
+            json={"email": cible.email, "password": cible.password, "appareil": cible.appareil},
         )
         response.raise_for_status()
         cible.access_token = response.json()["access"]
@@ -359,11 +409,23 @@ class DjangoClient:
             payload["erreur"] = erreur
         await self._request("PATCH", f"/messages-meshtastic/{message_id}/", json=payload)
 
-    async def logger_dm_entrant(self, compagnon_id, canal_id, contact_node_num, contenu):
-        await self._request("POST", "/messages-meshtastic/", json={
+    def logger_dm_entrant(self, compagnon_id, canal_id, contact_node_num, contenu, cle=None, reception=None):
+        """Garde le message reçu (tout de suite, depuis le fil de la radio) et rend la coroutine
+        de sa remise au serveur, à planifier dans la boucle asyncio. Un serveur qui ne répond pas
+        ne fait pas lever : le message reste dans la file, rejouée jusqu'à l'acceptation
+        (stockage_local.Remise).
+
+        `cle` : identité radio du paquet (émetteur et identifiant), la même pour toutes ses
+        copies. `reception` : comment il est arrivé — « CLAIR » (lisible par tous, émetteur non
+        prouvé), « PSK » (clé du canal), « PKI » (clé publique de l'émetteur) ou « APPAREIL »
+        (déchiffré par la radio elle-même)."""
+        corps = {
             "compagnon": compagnon_id, "canal": canal_id, "direction": "ENTRANT",
             "contact_node_num": contact_node_num, "contenu": contenu,
-        })
+        }
+        if reception:
+            corps["reception"] = reception
+        return self.entrants.confier("/messages-meshtastic/", corps, cle=f"dm:{compagnon_id}:{cle}" if cle else None)
 
     async def canal_a_envoyer(self, canal_id, compagnon_id=None):
         """`compagnon_id` (demande utilisateur du 10/10) : ne renvoie que les messages NON
@@ -398,11 +460,17 @@ class DjangoClient:
             payload["erreur"] = erreur
         await self._request("PATCH", f"/messages-canal-meshtastic/{message_id}/", json=payload)
 
-    async def logger_canal_entrant(self, canal_id, contact_node_num, contenu):
-        await self._request("POST", "/messages-canal-meshtastic/", json={
+    def logger_canal_entrant(self, canal_id, contact_node_num, contenu, cle=None, reception=None):
+        """Comme `logger_dm_entrant`. La copie d'un message qui attend déjà sa remise (même
+        canal, même paquet) n'est pas gardée une seconde fois."""
+        corps = {
             "canal": canal_id, "direction": "ENTRANT",
             "contact_node_num": contact_node_num, "contenu": contenu,
-        })
+        }
+        if reception:
+            corps["reception"] = reception
+        return self.entrants.confier("/messages-canal-meshtastic/", corps,
+                                     cle=f"canal:{canal_id}:{cle}" if cle else None)
 
 
 class RegistreCanaux:
@@ -634,6 +702,8 @@ class TamponContacts:
     Django par lot — évite un POST HTTP par paquet MQTT reçu, potentiellement très fréquent sur
     un relais régional actif."""
 
+    PLAFOND = 5000
+
     def __init__(self):
         self._par_node_num = {}
 
@@ -666,6 +736,26 @@ class TamponContacts:
         self._par_node_num.clear()
         return contacts
 
+    def remettre(self, contacts):
+        """Un lot qui n'est pas parti (serveur injoignable) revient dans le tampon ; ce qui a été
+        entendu depuis sur un même nœud l'emporte. Borné : au-delà de PLAFOND nœuds, les plus
+        anciens du lot ne sont pas repris."""
+        for contact in contacts[-self.PLAFOND:]:
+            if len(self._par_node_num) >= self.PLAFOND and contact["node_num"] not in self._par_node_num:
+                continue
+            self._par_node_num[contact["node_num"]] = {**contact, **self._par_node_num.get(contact["node_num"], {})}
+
+
+def serveur_indisponible(erreur):
+    """Vrai si l'échec vient de l'état du serveur (injoignable, en redémarrage, session refusée)
+    et non de ce qu'on lui a envoyé : ce qui n'est pas parti mérite alors d'être gardé."""
+    if isinstance(erreur, CentralInjoignable):
+        return True
+    if isinstance(erreur, httpx.HTTPStatusError):
+        return (erreur.response.status_code in stockage_local.STATUTS_INDISPONIBLE
+                or erreur.request.url.path.rstrip("/").endswith("/token"))
+    return isinstance(erreur, httpx.HTTPError)
+
 
 async def boucle_flush_contacts(django, compagnon_id, tampon, nom_compagnon="?"):
     """Voir boucle_flush_liaisons pour le nom. Le décompte des nœuds POSITIONNÉS est séparé
@@ -683,8 +773,14 @@ async def boucle_flush_contacts(django, compagnon_id, tampon, nom_compagnon="?")
                 "[%s] Contacts Meshtastic synchronisés : %d, dont %d positionné(s).",
                 nom_compagnon, len(contacts), positionnes,
             )
-        except Exception:
-            logger.exception("Échec de synchronisation des contacts (%s).", nom_compagnon)
+        except Exception as erreur:
+            if serveur_indisponible(erreur):
+                # Les positions des équipes ne se perdent pas pour une minute de redémarrage.
+                tampon.remettre(contacts)
+                logger.warning("Contacts non synchronisés (%s, serveur indisponible) : gardés pour "
+                               "le prochain essai.", nom_compagnon)
+            else:
+                logger.exception("Échec de synchronisation des contacts (%s).", nom_compagnon)
 
 
 class DejaVus:
@@ -969,15 +1065,24 @@ class EchangeCles:
 
 
 def _traiter_paquet_dechiffre(payload, node_num, to_node, canal_id, canal_nom, tampon, tampon_liaisons, django, compagnon_id, boucle,
-                              echange=None, packet_id=0, tampon_telemetrie=None):
+                              echange=None, packet_id=0, tampon_telemetrie=None, reception=None):
     """Décodage du Data protobuf déjà déchiffré — dispatch par portnum. Retourne une coroutine
-    à planifier si un appel réseau est nécessaire (log message entrant), sinon None."""
+    à planifier si un appel réseau est nécessaire (log message entrant), sinon None.
+
+    `reception` : comment le paquet est arrivé (« CLAIR », « PSK », « PKI »), transmis au serveur
+    avec le message."""
     data = mesh_pb2.Data()
     data.ParseFromString(payload)
     if echange is not None and canal_id is not None:
         echange.annuaire.entendu(node_num, canal_nom)
     if tampon_telemetrie is not None:
-        tampon_telemetrie.compter(portnums_pb2.PortNum.Name(data.portnum))
+        tampon_telemetrie.compter(_nom_portnum(data.portnum))
+    # Identité radio du message et mode de réception : seulement s'ils sont connus.
+    en_plus = {}
+    if packet_id:
+        en_plus["cle"] = f"{node_num:08x}:{packet_id:08x}"
+    if reception:
+        en_plus["reception"] = reception
 
     if data.portnum == portnums_pb2.PortNum.TELEMETRY_APP:
         if tampon_telemetrie is not None:
@@ -987,9 +1092,11 @@ def _traiter_paquet_dechiffre(payload, node_num, to_node, canal_id, canal_nom, t
     if data.portnum == portnums_pb2.PortNum.TEXT_MESSAGE_APP:
         contenu = data.payload.decode("utf-8", errors="replace")
         if to_node == compagnon_id["node_num"]:
-            logger.info("[%s] DM Meshtastic reçu de %08x : %s",
-                        compagnon_id.get("nom", "?"), node_num, contenu)
-            return django.logger_dm_entrant(compagnon_id["id"], canal_id, node_num, contenu)
+            # La longueur, pas le texte : ce journal part dans la supervision et dans les
+            # fichiers qu'un utilisateur de la passerelle Windows transmet en cas de panne.
+            logger.info("[%s] DM Meshtastic reçu de %08x (%d caractères).",
+                        compagnon_id.get("nom", "?"), node_num, len(contenu))
+            return django.logger_dm_entrant(compagnon_id["id"], canal_id, node_num, contenu, **en_plus)
         if to_node == BROADCAST_NUM:
             if canal_id is None:
                 # Paquet arrivé EN CLAIR sur un canal qu'on ne connaît pas : il est lisible,
@@ -1002,9 +1109,9 @@ def _traiter_paquet_dechiffre(payload, node_num, to_node, canal_id, canal_nom, t
                     "Message de canal '%s' ignoré : canal inconnu de ce companion.", canal_nom,
                 )
                 return None
-            logger.info("[%s] Message de canal '%s' reçu de %08x : %s",
-                        compagnon_id.get("nom", "?"), canal_nom, node_num, contenu)
-            return django.logger_canal_entrant(canal_id, node_num, contenu)
+            logger.info("[%s] Message de canal '%s' reçu de %08x (%d caractères).",
+                        compagnon_id.get("nom", "?"), canal_nom, node_num, len(contenu))
+            return django.logger_canal_entrant(canal_id, node_num, contenu, **en_plus)
         # Adressé à un AUTRE nœud que nous, sur un canal dont on a la clé : on peut le
         # déchiffrer mais ce n'est pas notre conversation — on ne le journalise pas (on
         # n'agrège pas indiscriminément les DM d'autrui).
@@ -1027,10 +1134,12 @@ def _traiter_paquet_dechiffre(payload, node_num, to_node, canal_id, canal_nom, t
     if data.portnum == portnums_pb2.PortNum.NODEINFO_APP:
         user = mesh_pb2.User()
         user.ParseFromString(data.payload)
+        # Longueurs venues de l'air : une clé X25519 fait 32 octets, toute autre taille est
+        # écartée (comme pour l'annuaire, EchangeCles.identite_recue) ; les noms sont bornés.
         tampon.maj_identite(
-            node_num, long_name=user.long_name, short_name=user.short_name,
-            hardware_model=_nom_hardware(user.hw_model),
-            public_key_hex=bytes(user.public_key).hex() if user.public_key else None,
+            node_num, long_name=user.long_name[:NOM_LONG_MAX], short_name=user.short_name[:NOM_COURT_MAX],
+            hardware_model=(_nom_hardware(user.hw_model) or "")[:MODELE_MAX] or None,
+            public_key_hex=bytes(user.public_key).hex() if len(user.public_key) == 32 else None,
         )
         if echange is not None:
             return echange.identite_recue(node_num, to_node, canal_nom, user, data, packet_id)
@@ -1136,10 +1245,14 @@ def _dechiffrer_message_pki(paquet, node_num, packet_id, cle_privee_hex, annuair
 
 
 def demarrer_mqtt(compagnon, registre, tampon, tampon_liaisons, django, boucle, file_a_planifier, cle_privee_hex,
-                  echange=None, tampon_telemetrie=None):
+                  echange=None, tampon_telemetrie=None, connecter=True):
     """paho-mqtt tourne dans son propre thread (loop_start) — chaque callback poste les
     coroutines réseau à exécuter dans la boucle asyncio principale via
-    call_soon_threadsafe, jamais d'appel réseau direct depuis le thread MQTT."""
+    call_soon_threadsafe, jamais d'appel réseau direct depuis le thread MQTT.
+
+    `connecter=False` : le client est rendu prêt, sans connexion. L'appelant la fait hors de la
+    boucle asyncio (`connecter_mqtt`) : elle est bloquante, et un broker qui ne répond pas
+    gèlerait tous les autres companions du pont."""
 
     # mid -> topic : le rappel d'abonnement ne reçoit qu'un identifiant de message.
     topics_par_mid = {}
@@ -1199,9 +1312,12 @@ def demarrer_mqtt(compagnon, registre, tampon, tampon_liaisons, django, boucle, 
 
     deja_vus = DejaVus()
     annuaire = echange.annuaire if echange is not None else None
+    # Canaux à clé sur lesquels un paquet en clair a déjà été signalé (une ligne par canal).
+    clairs_signales = set()
 
     def on_message(client, userdata, msg):
         compteurs.recus += 1
+        node_num = packet_id = None
         try:
             enveloppe = mqtt_pb2.ServiceEnvelope()
             enveloppe.ParseFromString(msg.payload)
@@ -1225,8 +1341,20 @@ def demarrer_mqtt(compagnon, registre, tampon, tampon_liaisons, django, boucle, 
             tampon.maj_reception(node_num, (paquet.hop_start - paquet.hop_limit) if paquet.hop_start else None)
 
             if paquet.HasField("decoded"):
+                # Paquet en clair : lisible, mais rien ne prouve ni son canal ni son émetteur
+                # (quiconque publie sur le broker peut l'avoir écrit). Il est transmis comme les
+                # autres — une passerelle réglée sans chiffrement MQTT publie ainsi — avec la
+                # mention « CLAIR », et signalé une fois quand le canal a pourtant une clé.
                 payload = paquet.decoded.SerializeToString()
+                reception = "CLAIR"
+                if canal is not None and len(canal["psk"]) in (16, 32) and canal_nom not in clairs_signales:
+                    clairs_signales.add(canal_nom)
+                    logger.warning(
+                        "[%s] Paquet reçu EN CLAIR sur le canal '%s', qui a une clé : passerelle sans "
+                        "chiffrement MQTT, ou paquet déposé sur le broker par un tiers.",
+                        compagnon.get("nom", "?"), canal_nom)
             elif paquet.pki_encrypted or canal_nom == "PKI":
+                reception = "PKI"
                 # DM chiffré par clé publique (PKI, firmware 2.5+) — indépendant de tout canal,
                 # voir crypto.py. On ne peut de toute façon déchiffrer que ce qui nous est
                 # adressé (il faudrait NOTRE clé privée, jamais celle d'un tiers).
@@ -1244,7 +1372,14 @@ def demarrer_mqtt(compagnon, registre, tampon, tampon_liaisons, django, boucle, 
                     )
                     return
             elif canal is not None and paquet.HasField("encrypted") and paquet.encrypted:
-                payload = crypto.dechiffrer(canal["psk"], packet_id, node_num, bytes(paquet.encrypted))
+                reception = "PSK"
+                try:
+                    payload = crypto.dechiffrer(canal["psk"], packet_id, node_num, bytes(paquet.encrypted))
+                except crypto.PskInvalidePourDechiffrement as erreur:
+                    # Clé de canal de longueur invalide : une ligne par paquet, sans trace.
+                    compteurs.illisibles += 1
+                    logger.debug("Canal '%s' : clé inutilisable (%s).", canal_nom, erreur)
+                    return
             else:
                 # Canal qu'on ne connaît pas (pas la clé) : rien à faire pour nous -- mais le
                 # paquet EST arrivé, et c'est ce que le bilan de réception doit distinguer d'un
@@ -1258,6 +1393,7 @@ def demarrer_mqtt(compagnon, registre, tampon, tampon_liaisons, django, boucle, 
                 payload, node_num, to_node, canal_id, canal_nom, tampon, tampon_liaisons, django,
                 {"id": compagnon["id"], "node_num": compagnon["node_num"], "nom": compagnon.get("nom", "?")}, boucle,
                 echange=echange, packet_id=packet_id, tampon_telemetrie=tampon_telemetrie,
+                reception=reception,
             )
             if coro is not None:
                 boucle.call_soon_threadsafe(file_a_planifier.put_nowait, coro)
@@ -1270,6 +1406,9 @@ def demarrer_mqtt(compagnon, registre, tampon, tampon_liaisons, django, boucle, 
             logger.debug("Paquet indéchiffrable sur le canal '%s' (autre clé).", canal_nom)
         except Exception:
             compteurs.erreurs += 1
+            # Ni traité ni gardé : sa copie par une autre passerelle doit pouvoir être retentée.
+            if node_num is not None and packet_id:
+                deja_vus.oublier(node_num, packet_id)
             logger.exception("Échec de traitement d'un message MQTT entrant.")
 
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
@@ -1281,9 +1420,15 @@ def demarrer_mqtt(compagnon, registre, tampon, tampon_liaisons, django, boucle, 
         client.username_pw_set(compagnon["mqtt_username"], compagnon.get("mqtt_password") or None)
     if compagnon.get("mqtt_use_tls"):
         client.tls_set()
+    if connecter:
+        connecter_mqtt(client, compagnon)
+    return client, compteurs
+
+
+def connecter_mqtt(client, compagnon):
+    """Connexion au broker puis démarrage du fil MQTT. Bloquant : hors de la boucle asyncio."""
     client.connect(compagnon["broker_host"], compagnon["broker_port"], keepalive=60)
     client.loop_start()
-    return client, compteurs
 
 
 async def boucle_execution_planifiee(file_a_planifier):
@@ -1297,123 +1442,229 @@ async def boucle_execution_planifiee(file_a_planifier):
             logger.exception("Échec d'une tâche planifiée depuis le thread MQTT.")
 
 
+class EnvoiDiffere(Exception):
+    """L'émission n'a pas pu être confirmée (broker ou radio injoignable) : le message reste en
+    attente côté serveur et sera représenté au cycle suivant."""
+
+
+class MessageInemettable(Exception):
+    """Ce message ne peut pas partir tel qu'il est (aucun canal, destinataire absent) : il est
+    marqué en échec, avec ce motif, et ne retient pas ceux qui le suivent."""
+
+
+def erreur_de_liaison(erreur):
+    """Vrai si l'échec d'une émission tient à la liaison (broker, appareil) et non au message."""
+    return (isinstance(erreur, (EnvoiDiffere, OSError))
+            or "Timed out waiting for connection" in str(erreur))
+
+
+def decouper_texte(texte, max_octets=None):
+    """Découpe un texte trop long pour un paquet radio en morceaux « … (i/N) », sans couper un
+    caractère ni, si possible, un mot — la même règle que le serveur pour les messages de canal
+    (core/views.py, _decouper_message_mesh). Un texte qui tient en un paquet est rendu tel quel.
+    Rien n'est retiré du message : il part en entier, en plusieurs paquets."""
+    max_octets = TEXTE_MAX_OCTETS if max_octets is None else max_octets
+    texte = texte or ""
+    if len(texte.encode("utf-8")) <= max_octets:
+        return [texte]
+    texte = texte.strip()
+    morceaux, reste = [], texte
+    budget = max_octets - 10            # place du suffixe « (i/N) »
+    while reste:
+        morceau = reste
+        while len(morceau.encode("utf-8")) > budget:
+            morceau = morceau[:-1]
+        if len(morceau) < len(reste):
+            coupe = morceau.rfind(" ")
+            if coupe > 0:
+                morceau = morceau[:coupe]
+        morceaux.append(morceau)
+        reste = reste[len(morceau):].lstrip()
+    return [f"{m} ({i}/{len(morceaux)})" for i, m in enumerate(morceaux, start=1)]
+
+
+def identifiant_paquet(message_id, texte):
+    """Identifiant radio d'un paquet sortant, tiré du message et de son texte : le même si le
+    message est représenté (statut non rendu au serveur, publication non confirmée). Les radios
+    reconnaissent alors la redite et ne la rediffusent pas, ce qu'un identifiant tiré au hasard à
+    chaque essai ne permettait pas. Jamais 0, que le firmware réserve."""
+    empreinte = hashlib.sha256(f"{message_id}|{texte}".encode("utf-8")).digest()
+    return int.from_bytes(empreinte[:4], "big") or 1
+
+
+#: Messages déjà émis dont le serveur n'a pas reçu le statut : voir stockage_local.MarquagesDus.
+MARQUAGES_DUS = stockage_local.MarquagesDus()
+
+
+async def emettre_et_marquer(emettre, marquer, genre, message, marquages=None):
+    """Un message sortant : l'émettre (`await emettre(message)`), puis rendre son statut au
+    serveur (`marquer(id, statut, erreur=...)`).
+
+    Chaque message est traité pour lui-même. Celui qui ne peut pas partir (trop long, sans
+    destinataire, clé invalide) est marqué en échec et ne retient pas les suivants ; avant le
+    22/12/2026 il restait premier de la file et la bloquait pour toujours. Rend False quand
+    c'est la liaison qui manque : le cycle s'arrête là, les messages restent en attente."""
+    marquages = MARQUAGES_DUS if marquages is None else marquages
+    du = marquages.du(genre, message)
+    if du is not None:
+        # Déjà émis à un cycle précédent : seul son statut restait à rendre.
+        await stockage_local.rendre_marquage(marquer, marquages, genre, message, *du)
+        return True
+    try:
+        await emettre(message)
+    except Exception as erreur:
+        if erreur_de_liaison(erreur):
+            logger.warning("Message %s non émis, liaison indisponible (%s) : il reste en attente.",
+                           message.get("id"), erreur)
+            return False
+        if isinstance(erreur, MessageInemettable):
+            logger.warning("Message %s inémettable : %s", message.get("id"), erreur)
+        else:
+            logger.exception("Échec d'émission du message %s.", message.get("id"))
+        try:
+            await marquer(message["id"], "ECHEC", erreur=str(erreur)[:500])
+        except Exception as erreur_statut:
+            logger.warning("Message %s : échec non rendu au serveur (%s).", message.get("id"), type(erreur_statut).__name__)
+        return True
+    await stockage_local.rendre_marquage(marquer, marquages, genre, message, "ENVOYE")
+    return True
+
+
+def construire_paquets_dm(message, compagnon, registre, cle_privee_hex):
+    """Les paquets d'un message direct sortant : liste de (canal MQTT, paquet, mode). Un texte
+    trop long pour un paquet part en plusieurs (decouper_texte). Lève MessageInemettable si
+    aucun canal ne peut le porter."""
+    canal_id = message.get("canal")
+    canal_nom = registre.nom_par_id(canal_id) if canal_id else None
+    destinataire_pubkey_hex = message.get("contact_public_key_hex")
+    if message.get("contact_node_num") is None:
+        raise MessageInemettable("Destinataire inconnu (pas de numéro de nœud).")
+    paquets = []
+    for texte in decouper_texte(message["contenu"]):
+        packet_id = identifiant_paquet(message["id"], texte)
+        data = mesh_pb2.Data(portnum=portnums_pb2.PortNum.TEXT_MESSAGE_APP, payload=texte.encode("utf-8"))
+        paquet = mesh_pb2.MeshPacket()
+        setattr(paquet, "from", compagnon["node_num"])
+        paquet.to = message["contact_node_num"]
+        paquet.id = packet_id
+        paquet.hop_limit = 7
+        paquet.hop_start = 7
+        paquet.want_ack = True
+
+        if not compagnon.get("chiffrement_supporte"):
+            # CompagnonMeshtastic.chiffrement_supporte décoché (cas Gaulix, jamais
+            # confirmé relayer un paquet chiffré PSK ou PKI) : on force le clair pour CE
+            # broker quoi qu'il arrive, sans même tenter PKI/PSK — voir modèle Django.
+            if canal_nom is None:
+                canal_nom = registre.nom_principal()
+            if canal_nom is None:
+                raise MessageInemettable("Aucun canal disponible pour ce DM.")
+            canal = registre.get(canal_nom)
+            paquet.channel = crypto.hash_canal(canal_nom, canal["psk"]) if canal else 0
+            paquet.decoded.CopyFrom(data)
+            canal_id_mqtt = canal_nom
+            mode = "clair (forcé, chiffrement non supporté par ce broker)"
+        # Un vrai DM 1-à-1 chiffré DOIT passer par PKI : le firmware officiel rejette
+        # délibérément un texte adressé (`to=`) déchiffré via la PSK *partagée* d'un
+        # canal ("Rejecting legacy DM", Router.cpp::perhapsDecode) — seul un broadcast
+        # ou un message non adressé peut utiliser la PSK de canal. Trouvé le 13/09 en
+        # lisant le firmware officiel (github.com/meshtastic/firmware), après un test
+        # comparatif contrôlé qui avait montré un DM PSK canal confirmé reçu (test3)
+        # contre un DM PKI jamais confirmé (test5) envoyés dans les mêmes conditions.
+        elif ENVOI_PKI_ACTIF and destinataire_pubkey_hex:
+            # Deuxième bug trouvé le même jour : le firmware ne tente le déchiffrement
+            # PKI que si `packet.channel == 0` (Router.cpp::perhapsDecode) et publie/
+            # attend le topic/channel_id MQTT littéral "PKI", pas un nom de canal
+            # (MQTT.cpp::onSend) — avant ce correctif on laissait le hash du canal
+            # classique dans `channel`, donc aucun destinataire ne tentait jamais le
+            # déchiffrement PKI de nos paquets.
+            paquet.channel = 0
+            paquet.pki_encrypted = True
+            paquet.public_key = bytes.fromhex(crypto.cle_publique_depuis_privee_hex(cle_privee_hex))
+            paquet.encrypted = crypto.chiffrer_pkc(
+                cle_privee_hex, destinataire_pubkey_hex, packet_id, compagnon["node_num"], data.SerializeToString(),
+            )
+            canal_id_mqtt = "PKI"
+            mode = "PKI"
+        else:
+            if canal_nom is None:
+                canal_nom = registre.nom_principal()
+            canal = registre.get(canal_nom) if canal_nom is not None else None
+            if canal is None:
+                raise MessageInemettable("Aucun canal disponible pour ce DM.")
+            paquet.channel = crypto.hash_canal(canal_nom, canal["psk"])
+            chiffre = crypto.chiffrer(canal["psk"], packet_id, compagnon["node_num"], data.SerializeToString())
+            if chiffre is None:
+                paquet.decoded.CopyFrom(data)
+            else:
+                paquet.encrypted = chiffre
+            canal_id_mqtt = canal_nom
+            mode = "PSK canal"
+        paquets.append((canal_id_mqtt, paquet, mode))
+    return paquets
+
+
 async def boucle_envoi_dm(mqtt_client, compagnon, registre, django, cle_privee_hex):
     # Compagnon jamais rafraîchi après le démarrage (comme broker_host/topic_racine) : la valeur
     # de chiffrement_supporte est donc figée pour la durée du process, un redémarrage du pont
     # suffit à prendre en compte un changement fait en admin.
-    chiffrement_supporte = bool(compagnon.get("chiffrement_supporte"))
+    async def emettre(message):
+        for canal_id_mqtt, paquet, mode in construire_paquets_dm(message, compagnon, registre, cle_privee_hex):
+            # Hors de la boucle asyncio : la publication attend le broker jusqu'à dix secondes.
+            await asyncio.to_thread(_publier, mqtt_client, compagnon, canal_id_mqtt, paquet)
+            logger.info("DM Meshtastic (%s) publié vers %08x sur '%s'.", mode, message["contact_node_num"], canal_id_mqtt)
+
     while True:
         try:
             for message in await django.dm_a_envoyer(compagnon["id"]):
-                canal_id = message.get("canal")
-                canal_nom = registre.nom_par_id(canal_id) if canal_id else None
-                destinataire_pubkey_hex = message.get("contact_public_key_hex")
-
-                packet_id = random.randint(1, 0xFFFFFFFF)
-                data = mesh_pb2.Data(portnum=portnums_pb2.PortNum.TEXT_MESSAGE_APP, payload=message["contenu"].encode("utf-8"))
-                paquet = mesh_pb2.MeshPacket()
-                setattr(paquet, "from", compagnon["node_num"])
-                paquet.to = message["contact_node_num"]
-                paquet.id = packet_id
-                paquet.hop_limit = 7
-                paquet.hop_start = 7
-                paquet.want_ack = True
-
-                if not chiffrement_supporte:
-                    # CompagnonMeshtastic.chiffrement_supporte décoché (cas Gaulix, jamais
-                    # confirmé relayer un paquet chiffré PSK ou PKI) : on force le clair pour CE
-                    # broker quoi qu'il arrive, sans même tenter PKI/PSK — voir modèle Django.
-                    if canal_nom is None:
-                        canal_nom = registre.nom_principal()
-                    if canal_nom is None:
-                        await django.marquer_dm(message["id"], "ECHEC", erreur="Aucun canal disponible pour ce DM.")
-                        continue
-                    canal = registre.get(canal_nom)
-                    paquet.channel = crypto.hash_canal(canal_nom, canal["psk"]) if canal else 0
-                    paquet.decoded.CopyFrom(data)
-                    canal_id_mqtt = canal_nom
-                    mode = "clair (forcé, chiffrement non supporté par ce broker)"
-                # Un vrai DM 1-à-1 chiffré DOIT passer par PKI : le firmware officiel rejette
-                # délibérément un texte adressé (`to=`) déchiffré via la PSK *partagée* d'un
-                # canal ("Rejecting legacy DM", Router.cpp::perhapsDecode) — seul un broadcast
-                # ou un message non adressé peut utiliser la PSK de canal. Trouvé le 13/09 en
-                # lisant le firmware officiel (github.com/meshtastic/firmware), après un test
-                # comparatif contrôlé qui avait montré un DM PSK canal confirmé reçu (test3)
-                # contre un DM PKI jamais confirmé (test5) envoyés dans les mêmes conditions.
-                elif ENVOI_PKI_ACTIF and destinataire_pubkey_hex:
-                    # Deuxième bug trouvé le même jour : le firmware ne tente le déchiffrement
-                    # PKI que si `packet.channel == 0` (Router.cpp::perhapsDecode) et publie/
-                    # attend le topic/channel_id MQTT littéral "PKI", pas un nom de canal
-                    # (MQTT.cpp::onSend) — avant ce correctif on laissait le hash du canal
-                    # classique dans `channel`, donc aucun destinataire ne tentait jamais le
-                    # déchiffrement PKI de nos paquets.
-                    paquet.channel = 0
-                    paquet.pki_encrypted = True
-                    paquet.public_key = bytes.fromhex(crypto.cle_publique_depuis_privee_hex(cle_privee_hex))
-                    paquet.encrypted = crypto.chiffrer_pkc(
-                        cle_privee_hex, destinataire_pubkey_hex, packet_id, compagnon["node_num"], data.SerializeToString(),
-                    )
-                    canal_id_mqtt = "PKI"
-                    mode = "PKI"
-                else:
-                    if canal_nom is None:
-                        canal_nom = registre.nom_principal()
-                    if canal_nom is None:
-                        await django.marquer_dm(message["id"], "ECHEC", erreur="Aucun canal disponible pour ce DM.")
-                        continue
-                    canal = registre.get(canal_nom)
-                    paquet.channel = crypto.hash_canal(canal_nom, canal["psk"])
-                    chiffre = crypto.chiffrer(canal["psk"], packet_id, compagnon["node_num"], data.SerializeToString())
-                    if chiffre is None:
-                        paquet.decoded.CopyFrom(data)
-                    else:
-                        paquet.encrypted = chiffre
-                    canal_id_mqtt = canal_nom
-                    mode = "PSK canal"
-
-                _publier(mqtt_client, compagnon, canal_id_mqtt, paquet)
-
-                await django.marquer_dm(message["id"], "ENVOYE")
-                logger.info("DM Meshtastic (%s) publié vers %08x sur '%s'.", mode, message["contact_node_num"], canal_id_mqtt)
+                if not await emettre_et_marquer(emettre, django.marquer_dm, "dm", message):
+                    break
         except Exception:
             logger.exception("Échec du cycle d'envoi des DM.")
         await asyncio.sleep(POLL_INTERVAL_SECONDS)
 
 
+def construire_paquet_canal(message, compagnon, canal_nom, canal):
+    """Le paquet d'un message de canal sortant (déjà découpé par le serveur)."""
+    packet_id = identifiant_paquet(message["id"], message["contenu"])
+    data = mesh_pb2.Data(portnum=portnums_pb2.PortNum.TEXT_MESSAGE_APP, payload=message["contenu"].encode("utf-8"))
+    paquet = mesh_pb2.MeshPacket()
+    setattr(paquet, "from", compagnon["node_num"])
+    paquet.to = BROADCAST_NUM
+    paquet.id = packet_id
+    paquet.channel = crypto.hash_canal(canal_nom, canal["psk"])
+    paquet.hop_limit = 7
+    paquet.hop_start = 7
+
+    # chiffrement_supporte décoché : on ne tente même pas crypto.chiffrer, même
+    # logique de fail-closed que boucle_envoi_dm (voir modèle Django).
+    chiffre = (
+        crypto.chiffrer(canal["psk"], packet_id, compagnon["node_num"], data.SerializeToString())
+        if compagnon.get("chiffrement_supporte") else None
+    )
+    if chiffre is None:
+        paquet.decoded.CopyFrom(data)
+    else:
+        paquet.encrypted = chiffre
+    return paquet
+
+
 async def boucle_envoi_canaux(mqtt_client, compagnon, registre, django):
-    chiffrement_supporte = bool(compagnon.get("chiffrement_supporte"))
     while True:
         try:
             par_id = {str(c["id"]): (nom, c) for nom, c in registre.tous().items()}
+
+            async def emettre(message):
+                canal_nom, canal = par_id[message["canal"]]
+                paquet = construire_paquet_canal(message, compagnon, canal_nom, canal)
+                await asyncio.to_thread(_publier, mqtt_client, compagnon, canal_nom, paquet)
+                logger.info("Message de canal '%s' publié.", canal_nom)
+
             for message in await django.canaux_a_envoyer(list(par_id), compagnon["id"]):
                 if message.get("canal") not in par_id:
                     continue
-                canal_nom, canal = par_id[message["canal"]]
-                packet_id = random.randint(1, 0xFFFFFFFF)
-                data = mesh_pb2.Data(portnum=portnums_pb2.PortNum.TEXT_MESSAGE_APP, payload=message["contenu"].encode("utf-8"))
-                paquet = mesh_pb2.MeshPacket()
-                setattr(paquet, "from", compagnon["node_num"])
-                paquet.to = BROADCAST_NUM
-                paquet.id = packet_id
-                paquet.channel = crypto.hash_canal(canal_nom, canal["psk"])
-                paquet.hop_limit = 7
-                paquet.hop_start = 7
-
-                # chiffrement_supporte décoché : on ne tente même pas crypto.chiffrer, même
-                # logique de fail-closed que boucle_envoi_dm (voir modèle Django).
-                chiffre = (
-                    crypto.chiffrer(canal["psk"], packet_id, compagnon["node_num"], data.SerializeToString())
-                    if chiffrement_supporte else None
-                )
-                if chiffre is None:
-                    paquet.decoded.CopyFrom(data)
-                else:
-                    paquet.encrypted = chiffre
-
-                _publier(mqtt_client, compagnon, canal_nom, paquet)
-
-                await django.marquer_message_canal(message["id"], "ENVOYE")
-                logger.info("Message de canal '%s' publié.", canal_nom)
+                if not await emettre_et_marquer(emettre, django.marquer_message_canal, "canal", message):
+                    break
         except Exception:
             logger.exception("Échec du cycle d'envoi des messages de canal.")
         await asyncio.sleep(POLL_INTERVAL_SECONDS)
@@ -1433,6 +1684,9 @@ def racines_d_emission(compagnon):
     return racines
 
 
+PUBLICATION_DELAI_S = 10
+
+
 def _publier(mqtt_client, compagnon, canal_id_mqtt, paquet):
     """Publie un paquet sous `canal_id_mqtt` (un nom de canal, ou « PKI »), sur chaque racine
     d'émission du companion."""
@@ -1441,7 +1695,16 @@ def _publier(mqtt_client, compagnon, canal_id_mqtt, paquet):
     ).SerializeToString()
     for racine in racines_d_emission(compagnon):
         info = mqtt_client.publish(f"{racine}/2/e/{canal_id_mqtt}/!{compagnon['node_num']:08x}", enveloppe)
-        info.wait_for_publish(timeout=10)
+        # Au bout du délai, `wait_for_publish` rend la main sans rien dire si le broker ne
+        # répond plus : seul `is_published` dit que le paquet est parti. Sinon l'appelant ne doit
+        # pas dire « envoyé » — le message serait perdu au prochain arrêt du pont.
+        try:
+            info.wait_for_publish(timeout=PUBLICATION_DELAI_S)
+            parti = info.is_published()
+        except (RuntimeError, ValueError) as erreur:
+            raise EnvoiDiffere(f"publication MQTT refusée ({erreur})") from erreur
+        if not parti:
+            raise EnvoiDiffere(f"broker MQTT sans réponse depuis {PUBLICATION_DELAI_S} s")
 
 
 def _publier_paquet(mqtt_client, compagnon, canal_nom, canal, paquet):
@@ -1476,11 +1739,13 @@ async def boucle_annonce_position(mqtt_client, compagnon, registre):
                 paquet.hop_start = 7
                 _poser_charge(paquet, data, POSITION_ANNONCE_CANAL, canal, compagnon)
 
-                _publier_paquet(mqtt_client, compagnon, POSITION_ANNONCE_CANAL, canal, paquet)
+                await asyncio.to_thread(_publier_paquet, mqtt_client, compagnon, POSITION_ANNONCE_CANAL, canal, paquet)
                 logger.info(
                     "Position annoncée (%.4f, %.4f) sur '%s'.",
                     POSITION_ANNONCE_LATITUDE, POSITION_ANNONCE_LONGITUDE, POSITION_ANNONCE_CANAL,
                 )
+        except EnvoiDiffere as differe:
+            logger.warning("Annonce de position non partie (%s).", differe)
         except Exception:
             logger.exception("Échec de l'annonce de position.")
         await asyncio.sleep(POSITION_ANNONCE_INTERVAL_SECONDS)
@@ -1493,8 +1758,10 @@ async def boucle_annonce_identite(mqtt_client, compagnon, registre, cle_publique
         try:
             for canal_nom, canal in registre.tous().items():
                 paquet = construire_identite(compagnon, canal_nom, canal, cle_publique_hex)
-                _publier_paquet(mqtt_client, compagnon, canal_nom, canal, paquet)
+                await asyncio.to_thread(_publier_paquet, mqtt_client, compagnon, canal_nom, canal, paquet)
                 logger.info("NodeInfo annoncé sur '%s'.", canal_nom)
+        except EnvoiDiffere as differe:
+            logger.warning("Annonce NodeInfo non partie (%s).", differe)
         except Exception:
             logger.exception("Échec de l'annonce NodeInfo.")
         await asyncio.sleep(NODEINFO_ANNONCE_INTERVAL_SECONDS)
@@ -1513,12 +1780,45 @@ async def demarrer_pour_compagnon(django, compagnon):
     executeurs_locaux = {"TCP": _executer_compagnon_tcp, "SERIE": _executer_compagnon_serie,
                          "BLE": _executer_compagnon_ble}
     executer = executeurs_locaux.get(compagnon.get("connexion_type"), _executer_compagnon_mqtt)
+    dernier_rapport = None              # (motif, instant) du dernier état ERREUR rapporté
     while True:
         try:
             await executer(django, compagnon)
-        except Exception:
+        except Exception as erreur:
             logger.exception("Échec du companion '%s' — nouvelle tentative dans %ds.", compagnon["nom"], RECONNECT_DELAY_SECONDS)
+            # Le serveur doit savoir que la radio ou le broker est injoignable : sans ce rapport
+            # la fiche restait sur son dernier état connu, « connectée » pendant toute la panne.
+            # Redit quand le motif change, et sinon au rythme du battement.
+            motif = motif_d_echec(erreur)
+            if (dernier_rapport is None or dernier_rapport[0] != motif
+                    or time.monotonic() - dernier_rapport[1] >= BATTEMENT_INTERVALLE_S):
+                try:
+                    await django.rapporter_etat(compagnon["id"], "ERREUR", erreur=motif)
+                    dernier_rapport = (motif, time.monotonic())
+                except Exception as erreur_rapport:
+                    logger.warning("État ERREUR de '%s' non rapporté au serveur (%s).",
+                                   compagnon["nom"], type(erreur_rapport).__name__)
         await asyncio.sleep(RECONNECT_DELAY_SECONDS)
+
+
+def motif_d_echec(erreur):
+    """Le motif lisible d'un échec de companion (les erreurs d'un groupe de tâches sont dépliées)."""
+    while isinstance(erreur, BaseExceptionGroup) and erreur.exceptions:
+        erreur = erreur.exceptions[0]
+    return (str(erreur) or type(erreur).__name__)[:500]
+
+
+async def boucle_battement_mqtt(django, compagnon, mqtt_client):
+    """Tant que le broker est joint, redit « CONNECTE » au serveur à chaque intervalle : sans
+    cela l'état n'était rapporté qu'aux changements, et rien ne distinguait un pont vivant d'un
+    pont figé."""
+    while True:
+        await asyncio.sleep(BATTEMENT_INTERVALLE_S)
+        try:
+            if mqtt_client.is_connected():
+                await django.rapporter_etat(compagnon["id"], "CONNECTE")
+        except Exception as erreur:
+            logger.warning("Battement de '%s' non rapporté au serveur (%s).", compagnon.get("nom", "?"), type(erreur).__name__)
 
 
 def _cle_publique_appareil_hex(iface):
@@ -1654,6 +1954,38 @@ async def boucle_cles_locale(django, compagnon, iface, node_num, libelle_connexi
             logger.exception("Échec du cycle d'échange des clés (%s, %s).", libelle_connexion, compagnon["nom"])
 
 
+# Les événements de la bibliothèque Meshtastic (pubsub) sont communs à tout le processus : avec
+# deux appareils dans le même pont (passerelle Windows, satellite à deux radios), chaque
+# companion reçoit aussi ceux de l'autre. Chacun ne retient donc que ceux de SON interface.
+# Pendant qu'une interface se construit, personne ne la connaît encore : les constructions se
+# font une à la fois (verrou), et un événement venu d'une interface que nul ne s'est attribuée
+# revient au companion en cours de construction. Une interface reste attribuée après sa
+# fermeture, tant qu'elle existe : ses derniers événements (« liaison perdue ») arrivent en
+# différé et ne doivent pas être pris pour ceux de la radio qu'un autre companion ouvre.
+_VERROU_CONSTRUCTION = threading.Lock()
+_INTERFACES_ATTRIBUEES = set()
+
+
+def _attribuer_interface(interface):
+    repere = id(interface)
+    _INTERFACES_ATTRIBUEES.add(repere)
+    try:
+        weakref.finalize(interface, _INTERFACES_ATTRIBUEES.discard, repere)
+    except TypeError:                   # objet sans référence faible : gardé attribué
+        pass
+
+
+def liaison_prete(iface):
+    """Faux quand l'appareil n'est pas en état de recevoir un envoi : liaison signalée perdue, ou
+    en cours de réouverture par la bibliothèque (qui avale alors ce qu'on lui confie)."""
+    connectee = getattr(iface, "isConnected", None)
+    if connectee is not None and not connectee.is_set():
+        return False
+    if getattr(iface, "socket", True) is None:      # TCP : entre la coupure et la réouverture
+        return False
+    return getattr(iface, "myInfo", True) is not None
+
+
 async def _executer_compagnon_interface_locale(django, compagnon, construire_interface, libelle_connexion):
     """Factorise TCP et SERIE (voir les deux wrappers ci-dessous) : dans les deux cas un VRAI
     appareil est joint directement via la lib officielle `meshtastic` (TCPInterface ou
@@ -1705,7 +2037,22 @@ async def _executer_compagnon_interface_locale(django, compagnon, construire_int
             nom = ""
         return canaux_par_nom.get(nom.lower()) if nom else None
 
+    # 04/12/2026 : une liaison perdue (radio redemarree, proxy relance) n'etait jamais rouverte --
+    # les boucles continuaient sur l'interface morte (« Timed out waiting for connection
+    # completion » toutes les 45 s, toute la matinee). Desormais la perte arrete ce companion,
+    # et la supervision (_executer_compagnon) le relance avec une interface neuve.
+    liaison_perdue = asyncio.Event()
+    courante = {"iface": None, "en_construction": False}
+
+    def est_la_mienne(interface):
+        """Vrai si l'événement vient de l'appareil de CE companion (pubsub est global)."""
+        if courante["iface"] is not None:
+            return interface is courante["iface"]
+        return courante["en_construction"] and id(interface) not in _INTERFACES_ATTRIBUEES
+
     def on_receive(packet, interface):
+        if not est_la_mienne(interface):
+            return
         try:
             try:
                 _observer(packet)
@@ -1719,8 +2066,12 @@ async def _executer_compagnon_interface_locale(django, compagnon, construire_int
                 return
             expediteur = packet.get("from")
             destinataire = packet.get("to", BROADCAST_NUM)
+            # Identité radio du paquet : gardée avec le message tant qu'il attend le serveur.
+            en_plus = {"reception": "APPAREIL"}
+            if expediteur and packet.get("id"):
+                en_plus["cle"] = f"{expediteur:08x}:{packet['id']:08x}"
             if destinataire == node_num["valeur"]:
-                coro = django.logger_dm_entrant(compagnon["id"], None, expediteur, texte)
+                coro = django.logger_dm_entrant(compagnon["id"], None, expediteur, texte, **en_plus)
             elif destinataire == BROADCAST_NUM:
                 canal_id = _canal_django_du_paquet(packet, interface)
                 if canal_id is None:
@@ -1728,7 +2079,7 @@ async def _executer_compagnon_interface_locale(django, compagnon, construire_int
                     # enregistrer, et surtout pas un POST voué au refus.
                     logger.debug("Message de canal ignoré : canal local inconnu du central.")
                     return
-                coro = django.logger_canal_entrant(canal_id, expediteur, texte)
+                coro = django.logger_canal_entrant(canal_id, expediteur, texte, **en_plus)
             else:
                 return
             boucle.call_soon_threadsafe(file_a_planifier.put_nowait, coro)
@@ -1736,6 +2087,8 @@ async def _executer_compagnon_interface_locale(django, compagnon, construire_int
             logger.exception("Échec de traitement d'un paquet %s entrant (%s).", libelle_connexion, compagnon["nom"])
 
     def on_connection(interface, topic=None):
+        if not est_la_mienne(interface):
+            return
         if interface.myInfo is not None:
             node_num["valeur"] = interface.myInfo.my_node_num
         boucle.call_soon_threadsafe(file_a_planifier.put_nowait, django.rapporter_etat(compagnon["id"], "CONNECTE"))
@@ -1749,36 +2102,100 @@ async def _executer_compagnon_interface_locale(django, compagnon, construire_int
                 django.rapporter_cle_publique_appareil(compagnon["id"], cle),
             )
 
-    # 04/12/2026 : une liaison perdue (radio redemarree, proxy relance) n'etait jamais rouverte --
-    # les boucles continuaient sur l'interface morte (« Timed out waiting for connection
-    # completion » toutes les 45 s, toute la matinee). Desormais la perte arrete ce companion,
-    # et la supervision (_executer_compagnon) le relance avec une interface neuve.
-    liaison_perdue = asyncio.Event()
-    courante = {"iface": None}
-
     def on_lost(interface):
-        if courante["iface"] is not None and interface is not courante["iface"]:
+        if not est_la_mienne(interface):
             return                                     # autre companion (pubsub est global)
-        boucle.call_soon_threadsafe(file_a_planifier.put_nowait, django.rapporter_etat(compagnon["id"], "DECONNECTE"))
+        # L'état DECONNECTE est rapporté à la sortie de cette fonction, une fois les boucles
+        # arrêtées : déposé ici dans la file, il était annulé avec elles avant d'être parti.
         boucle.call_soon_threadsafe(liaison_perdue.set)
+
+    def construire():
+        """Ouvre la liaison ; hors de la boucle asyncio, la bibliothèque attend l'appareil
+        jusqu'à trente secondes. Une construction à la fois dans le processus."""
+        with _VERROU_CONSTRUCTION:
+            courante["en_construction"] = True
+            try:
+                nouvelle = construire_interface()
+                _attribuer_interface(nouvelle)
+                courante["iface"] = nouvelle
+                return nouvelle
+            finally:
+                courante["en_construction"] = False
+
+    def fermer(interface):
+        try:
+            interface.close()
+        except Exception:
+            logger.debug("Fermeture de l'interface %s (%s).", libelle_connexion, compagnon["nom"], exc_info=True)
+
+    def desabonner():
+        pub.unsubscribe(on_receive, "meshtastic.receive")
+        pub.unsubscribe(on_connection, "meshtastic.connection.established")
+        pub.unsubscribe(on_lost, "meshtastic.connection.lost")
 
     pub.subscribe(on_receive, "meshtastic.receive")
     pub.subscribe(on_connection, "meshtastic.connection.established")
     pub.subscribe(on_lost, "meshtastic.connection.lost")
 
-    iface = construire_interface()
-    courante["iface"] = iface
+    construction = asyncio.ensure_future(asyncio.to_thread(construire))
+    try:
+        iface = await asyncio.shield(construction)
+    except asyncio.CancelledError:
+        # Companion arrêté pendant l'ouverture : l'interface, si elle finit par s'ouvrir, est
+        # refermée aussitôt — sinon elle garderait la radio pour elle.
+        construction.add_done_callback(
+            lambda fut: fermer(fut.result()) if not fut.cancelled() and fut.exception() is None else None)
+        desabonner()
+        raise
+    except BaseException:
+        desabonner()
+        raise
 
     async def surveiller_liaison():
-        await liaison_perdue.wait()
+        """Arrête ce companion quand la liaison est perdue : signalée par la bibliothèque, ou
+        rouverte par elle sans que l'appareil ait rendu sa configuration (elle ne le dit pas)."""
+        sans_config_depuis = None
+        while not liaison_perdue.is_set():
+            try:
+                await asyncio.wait_for(liaison_perdue.wait(), timeout=LIAISON_VERIFICATION_S)
+            except asyncio.TimeoutError:
+                pass
+            if liaison_prete(iface):
+                sans_config_depuis = None
+                continue
+            sans_config_depuis = sans_config_depuis or time.monotonic()
+            if time.monotonic() - sans_config_depuis >= LIAISON_SANS_CONFIG_MAX_S:
+                break
         raise ConnectionError(f"Liaison {libelle_connexion} perdue avec {compagnon['nom']}.")
 
+    async def boucle_battement():
+        while True:
+            await asyncio.sleep(BATTEMENT_INTERVALLE_S)
+            try:
+                if liaison_prete(iface):
+                    await django.rapporter_etat(compagnon["id"], "CONNECTE")
+            except Exception as erreur:
+                logger.warning("Battement de '%s' non rapporté au serveur (%s).", compagnon["nom"], type(erreur).__name__)
+
+    def envoyer_texte(texte, **destination):
+        """Confie un texte à l'appareil ; hors de la boucle asyncio (appel bloquant)."""
+        if liaison_perdue.is_set() or not liaison_prete(iface):
+            raise EnvoiDiffere(f"liaison {libelle_connexion} en cours de réouverture")
+        iface.sendText(texte, **destination)
+
     async def boucle_envoi_dm():
+        async def emettre(message):
+            if message.get("contact_node_num") is None:
+                raise MessageInemettable("Destinataire inconnu (pas de numéro de nœud).")
+            # Un texte trop long pour un paquet part en plusieurs : la radio le refuserait entier.
+            for texte in decouper_texte(message["contenu"]):
+                await asyncio.to_thread(envoyer_texte, texte, destinationId=message["contact_node_num"])
+
         while True:
             try:
                 for message in await django.dm_a_envoyer(compagnon["id"]):
-                    iface.sendText(message["contenu"], destinationId=message["contact_node_num"])
-                    await django.marquer_dm(message["id"], "ENVOYE")
+                    if not await emettre_et_marquer(emettre, django.marquer_dm, "dm", message):
+                        break
             except Exception:
                 logger.exception("Échec du cycle d'envoi des DM (%s, %s).", libelle_connexion, compagnon["nom"])
             await asyncio.sleep(POLL_INTERVAL_SECONDS)
@@ -1800,16 +2217,19 @@ async def _executer_compagnon_interface_locale(django, compagnon, construire_int
                     canal_local = iface.localNode.getChannelByName(canal["nom"])
                     if canal_local is not None:
                         servis[str(canal["id"])] = (canal, canal_local)
-                for message in await django.canaux_a_envoyer(list(servis), compagnon["id"]):
-                    if message.get("canal") not in servis:
-                        continue
+                async def emettre(message):
                     canal, canal_local = servis[message["canal"]]
-                    iface.sendText(message["contenu"], channelIndex=canal_local.index)
-                    await django.marquer_message_canal(message["id"], "ENVOYE")
+                    await asyncio.to_thread(envoyer_texte, message["contenu"], channelIndex=canal_local.index)
                     logger.info(
                         "Message de canal '%s' envoyé en %s (index local %d, %s).",
                         canal["nom"], libelle_connexion, canal_local.index, compagnon["nom"],
                     )
+
+                for message in await django.canaux_a_envoyer(list(servis), compagnon["id"]):
+                    if message.get("canal") not in servis:
+                        continue
+                    if not await emettre_et_marquer(emettre, django.marquer_message_canal, "canal", message):
+                        break
             except Exception:
                 logger.exception("Échec du cycle d'envoi de canal (%s, %s).", libelle_connexion, compagnon["nom"])
             await asyncio.sleep(POLL_INTERVAL_SECONDS)
@@ -1863,6 +2283,7 @@ async def _executer_compagnon_interface_locale(django, compagnon, construire_int
         async with asyncio.TaskGroup() as groupe:
             for coro in (
                 surveiller_liaison(),
+                boucle_battement(),
                 boucle_execution_planifiee(file_a_planifier),
                 boucle_envoi_dm(),
                 boucle_envoi_canaux_locale(),
@@ -1873,10 +2294,14 @@ async def _executer_compagnon_interface_locale(django, compagnon, construire_int
             ):
                 groupe.create_task(coro)
     finally:
-        pub.unsubscribe(on_receive, "meshtastic.receive")
-        pub.unsubscribe(on_connection, "meshtastic.connection.established")
-        pub.unsubscribe(on_lost, "meshtastic.connection.lost")
-        iface.close()
+        desabonner()
+        fermer(iface)
+        # Après l'arrêt des boucles, pour que le rapport parte vraiment. Le motif précis de
+        # l'arrêt est redit en ERREUR par demarrer_pour_compagnon.
+        try:
+            await asyncio.wait_for(django.rapporter_etat(compagnon["id"], "DECONNECTE"), 20)
+        except Exception as erreur:
+            logger.warning("État DECONNECTE de '%s' non rapporté au serveur (%s).", compagnon["nom"], type(erreur).__name__)
 
 
 async def _executer_compagnon_tcp(django, compagnon):
@@ -1938,14 +2363,18 @@ async def _executer_compagnon_mqtt(django, compagnon):
     echange = EchangeCles(compagnon, registre, compagnon["x25519_public_key_hex"])
     mqtt_client, compteurs = demarrer_mqtt(
         compagnon, registre, tampon, tampon_liaisons, django, boucle, file_a_planifier, cle_privee_hex,
-        echange=echange, tampon_telemetrie=tampon_telemetrie,
+        echange=echange, tampon_telemetrie=tampon_telemetrie, connecter=False,
     )
     echange.publier = lambda canal_nom, paquet: _publier_paquet(
         mqtt_client, compagnon, canal_nom, registre.get(canal_nom), paquet,
     )
 
     try:
+        # Hors de la boucle asyncio : la connexion est bloquante, et un broker qui ne répond pas
+        # ne doit pas geler les autres companions du pont.
+        await asyncio.to_thread(connecter_mqtt, mqtt_client, compagnon)
         await asyncio.gather(
+            boucle_battement_mqtt(django, compagnon, mqtt_client),
             boucle_execution_planifiee(file_a_planifier),
             boucle_rafraichissement_canaux(django, registre, compagnon["id"]),
             boucle_flush_contacts(django, compagnon["id"], tampon, compagnon.get("nom", "?")),
@@ -2014,8 +2443,19 @@ async def main():
     django = DjangoClient(
         DJANGO_API_URL, DJANGO_EMAIL, DJANGO_PASSWORD,
         local_url=url_locale, local_email=LOCAL_BRIDGE_EMAIL, local_password=LOCAL_BRIDGE_PASSWORD,
+        fichier_entrants=stockage_local.chemin_local("entrants-meshtastic.jsonl"),
     )
-    await boucle_reconciliation_compagnons(django, {})
+    # Pour toute la vie du pont, pas par companion : un message entendu juste avant la coupure
+    # d'un broker ou d'un appareil doit encore pouvoir être remis au serveur.
+    taches_de_fond = [
+        asyncio.create_task(django.entrants.boucle()),
+        asyncio.create_task(stockage_local.boucle_signe_de_vie("meshtastic")),
+    ]
+    try:
+        await boucle_reconciliation_compagnons(django, {})
+    finally:
+        for tache in taches_de_fond:
+            tache.cancel()
 
 
 if __name__ == "__main__":

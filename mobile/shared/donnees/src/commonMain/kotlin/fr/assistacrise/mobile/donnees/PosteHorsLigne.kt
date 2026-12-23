@@ -122,6 +122,16 @@ class PosteHorsLigne(
     fun remise(entree: EntreeLocale): Boolean =
         !entree.enAttenteDeCrise && (entree.action == null || file.actions.value.none { it.id == entree.action })
 
+    /** À la déconnexion : la main courante locale et la crise du poste citent des personnes,
+     * elles ne restent pas pour le compte suivant. (Les copies de situation, rangées par nom,
+     * partent avec le ménage du magasin.) */
+    suspend fun toutEffacer() = verrou.withLock {
+        _entrees.value = emptyList()
+        _crise.value = null
+        magasin.effacer(FICHIER_ENTREES)
+        magasin.effacer(FICHIER_CRISE)
+    }
+
     suspend fun retenir(nom: String, reponseJson: String) =
         magasin.ecrire(FICHIER_COPIE + nom, json.encodeToString(Copie.serializer(), Copie(reponseJson, horloge())))
 

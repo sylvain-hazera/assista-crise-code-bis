@@ -91,6 +91,7 @@ export const ADMIN_ROUTES: Routes = [
   { path: 'parc-radio', loadComponent: () => import('./parc-radio/parc-radio.component').then(m => m.ParcRadioComponent), canActivate: [parcRadioGuard] },
   { path: 'campagnes-disponibilite', loadComponent: () => import('./campagnes-disponibilite/campagnes-disponibilite.component').then(m => m.CampagnesDisponibiliteComponent), canActivate: [campagnesGuard] },   // le bureau d'une association aussi (16/12/2026) : le serveur filtre par périmètre de pilotage
   // Revue des droits des contacts d'une institution et de ses filles (23/11/2026).
+  { path: 'acces-limite', loadComponent: () => import('./acces-limite/acces-limite.component').then(m => m.AccesLimiteComponent), canActivate: [institutionnelOuBureauGuard] },
   { path: 'revue-droits', loadComponent: () => import('./revue-droits/revue-droits.component').then(m => m.RevueDroitsComponent), canActivate: [institutionalEffectiveGuard, revueDroitsGuard] },
   // Mobilisation de l'association sur une crise, de l'appel au retour (15/12/2026).
   { path: 'mobilisations', loadComponent: () => import('./mobilisations/mobilisations.component').then(m => m.MobilisationsComponent), canActivate: [institutionnelOuBureauGuard, membresAssociationGuard] },

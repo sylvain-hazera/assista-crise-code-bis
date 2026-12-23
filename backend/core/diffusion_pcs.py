@@ -413,9 +413,18 @@ def diffuser(crise_id, commune_id, evenement, detail, cle, auteur_id=None):
                     crise=crise, commune=commune, destinataire=inst, destinataire_nom=nom[:255], genre=genre,
                     contact=contact, interlocuteur=interlocuteur, email=email, email_bidx=blind_index(email),
                     evenement=evenement, detail=detail[:200], cle=cle[:120], jeton=secrets.token_urlsafe(32),
+                    # « Pas encore parti » tant que le message n'est pas remis au relais
+                    # (22/12/2026) : créée ENVOYE, la ligne le restait si la tâche mourait avant
+                    # l'envoi, et un échec n'était jamais repris.
+                    statut=EnvoiActivationPCS.Statut.ECHEC,
                     environment=crise.environment)
         except IntegrityError:
-            continue   # déjà envoyée à cette adresse
+            # Déjà envoyée à cette adresse... sauf si l'envoi avait échoué : on le reprend.
+            envoi = EnvoiActivationPCS.objects.filter(
+                crise=crise, commune=commune, cle=cle[:120], email_bidx=blind_index(email),
+                statut=EnvoiActivationPCS.Statut.ECHEC).first()
+            if envoi is None:
+                continue
         titre, message = _message(crise, commune, inst, nom, evenement, detail, etat, lien(envoi))
         try:
             send_branded_mail(None, commune, subject=titre, message=message, recipient_list=[email],
@@ -424,6 +433,7 @@ def diffuser(crise_id, commune_id, evenement, detail, cle, auteur_id=None):
             logger.warning("Activation PCS non envoyée (envoi %s)", envoi.pk, exc_info=True)
             EnvoiActivationPCS.objects.filter(pk=envoi.pk).update(statut=EnvoiActivationPCS.Statut.ECHEC)
             continue
+        EnvoiActivationPCS.objects.filter(pk=envoi.pk).update(statut=EnvoiActivationPCS.Statut.ENVOYE)
         prevenus[nom] = prevenus.get(nom, 0) + 1
     if not prevenus:
         return 0
@@ -437,3 +447,37 @@ def diffuser(crise_id, commune_id, evenement, detail, cle, auteur_id=None):
     except Exception:  # noqa: BLE001
         logger.warning("Main courante non écrite après diffusion PCS", exc_info=True)
     return sum(prevenus.values())
+
+
+def reste_a_envoyer(crise_id, commune_id, cle) -> int:
+    """Combien d'adresses n'ont pas reçu cette nouvelle (envoi en échec ou jamais conclu)."""
+    from .models import EnvoiActivationPCS
+
+    return EnvoiActivationPCS.objects.filter(crise_id=crise_id, commune_id=commune_id, cle=cle[:120],
+                                             statut=EnvoiActivationPCS.Statut.ECHEC).count()
+
+
+def noter_les_echecs(crise_id, commune_id, cle, auteur_id=None) -> int:
+    """Après le dernier essai : la main courante de la commune nomme les partenaires que le
+    message n'a pas atteints, pour qu'on les prévienne par téléphone. Jusqu'au 22/12/2026 un
+    échec ne se voyait nulle part, et la cellule croyait ses partenaires prévenus."""
+    from .main_courante_cellule import ecrire
+    from .models import Crisis, EnvoiActivationPCS, Institution, User
+
+    echecs = list(EnvoiActivationPCS.objects.filter(crise_id=crise_id, commune_id=commune_id, cle=cle[:120],
+                                                    statut=EnvoiActivationPCS.Statut.ECHEC))
+    if not echecs:
+        return 0
+    crise = Crisis.objects.filter(pk=crise_id).first()
+    commune = Institution.objects.filter(pk=commune_id).first()
+    if crise is None or commune is None:
+        return len(echecs)
+    noms = sorted({e.destinataire_nom or "partenaire sans nom" for e in echecs})
+    try:
+        ecrire(commune, crise, User.objects.filter(pk=auteur_id).first() if auteur_id else None,
+               "Message automatique NON REMIS à : " + ", ".join(noms) + ". Prévenez-les par téléphone.",
+               categorie="ACTION", importance="IMPORTANTE", origine="Diffusion automatique",
+               environment=crise.environment)
+    except Exception:  # noqa: BLE001
+        logger.warning("Main courante non écrite après échec de diffusion PCS", exc_info=True)
+    return len(echecs)

@@ -83,10 +83,11 @@ fun EcranDossier(modele: ModeleApplication) {
         val (position, autorise, demanderPosition) = positionDuMoment()
         var texte by rememberSaveable { mutableStateOf("") }
         var legende by rememberSaveable { mutableStateOf("") }
-        var prise by remember { mutableStateOf<File?>(null) }
+        var prise by rememberSaveable(stateSaver = GardeLaPrise) { mutableStateOf<File?>(null) }
         val appareil = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { reussie ->
             val fichier = prise
             prise = null
+            if (reussie && fichier == null) modele.photoPerdue()
             if (reussie && fichier != null) { modele.ajouterPhoto(d, fichier, position, legende); legende = "" } else fichier?.delete()
         }
 

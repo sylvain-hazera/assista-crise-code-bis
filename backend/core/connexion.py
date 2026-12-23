@@ -194,7 +194,25 @@ def utilisateur_a_enroler(jeton_enrolement: str):
 
 # ── Étape 3 : le mot de passe ────────────────────────────────────────────────────────────────
 
-def avant_mot_de_passe(email: str, jeton_etape: str, appareil: str = ""):
+def _service_sur_le_reseau_interne(utilisateur, request) -> bool:
+    """Un compte de service (pont radio, compte machine, satellite) qui se connecte depuis une
+    adresse privée (23/12/2026). Ces comptes n'envoient pas d'appareil : ils partageaient le
+    compteur des inconnus, et quelques échecs d'un tiers bloquaient le pont radio. Leur compteur
+    est alors à part ; depuis Internet, rien ne change. L'adresse vient du relais (X-Real-IP)."""
+    import ipaddress
+
+    from .audit import get_client_ip
+    from .tracabilite import est_compte_systeme
+
+    if utilisateur is None or request is None or not est_compte_systeme(utilisateur):
+        return False
+    try:
+        return ipaddress.ip_address(str(get_client_ip(request) or "")).is_private
+    except ValueError:
+        return False
+
+
+def avant_mot_de_passe(email: str, jeton_etape: str, appareil: str = "", request=None):
     """À appeler AVANT de regarder le mot de passe. Rend `(utilisateur ou None, clé du compteur)`.
 
     Lève si le compte est freiné, ou s'il est protégé par un code qui n'a pas été donné —
@@ -208,7 +226,8 @@ def avant_mot_de_passe(email: str, jeton_etape: str, appareil: str = ""):
                              voie="code-verifie")
         exiger_libre(compteur)
         return utilisateur, compteur
-    compteur = frein.cle(frein.ETAPE_MOT_DE_PASSE, email, utilisateur, appareil)
+    voie = "service-interne" if _service_sur_le_reseau_interne(utilisateur, request) else ""
+    compteur = frein.cle(frein.ETAPE_MOT_DE_PASSE, email, utilisateur, appareil, voie=voie)
     exiger_libre(compteur)
     if protege:
         echec_mot_de_passe(compteur)

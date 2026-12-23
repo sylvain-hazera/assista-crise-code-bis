@@ -6,6 +6,7 @@ import { CrisisService } from '../../services/crisis.service';
 import { RecherchePersonneService } from '../../services/recherche-personne.service';
 import { AuthService } from '../../auth/services/auth.service';
 import { Router, RouterLink } from '@angular/router';
+import { allegerPhoto, identifiantClient, messageEchecEnvoi } from '../../shared/utils/envoi-public';
 
 @Component({
   selector: 'app-recherche-personne-create',
@@ -29,6 +30,16 @@ export class RecherchePersonneCreateComponent {
   fichier?: File;
   previewUrl: string | null = null;
 
+  /** Vrai dès l'appui sur « Créer la recherche » et jusqu'à l'issue : l'envoi d'une photo peut
+   * durer, et chaque appui de plus créait une fiche de plus. */
+  envoiEnCours = false;
+  /** Ce qui s'est passé quand l'envoi a échoué ; la saisie reste à l'écran. */
+  erreurEnvoi = '';
+  /** Tiré à l'ouverture, renvoyé à chaque essai : le serveur peut y reconnaître une fiche déjà reçue. */
+  private readonly identifiantDepot = identifiantClient();
+  /** Remplaçable dans les essais : la vraie réduction décode l'image dans le navigateur. */
+  alleger: (fichier: File) => Promise<File> = fichier => allegerPhoto(fichier);
+
   constructor(
     private service: RecherchePersonneService,
     private crisisService: CrisisService,
@@ -36,14 +47,16 @@ export class RecherchePersonneCreateComponent {
     private router: Router
   ) {}
 
-  onFileSelected(event: any): void {
+  async onFileSelected(event: any): Promise<void> {
 
     if (
       event.target.files &&
       event.target.files.length > 0
     ) {
 
-      const file = event.target.files[0];
+      // Une photo de téléphone pèse couramment 5 à 12 Mo : réduite ici, elle part en quelques
+      // secondes au lieu de plusieurs minutes sur un réseau faible.
+      const file = await this.alleger(event.target.files[0]);
 
       this.fichier = file;
 
@@ -97,7 +110,23 @@ export class RecherchePersonneCreateComponent {
     }
   }
 
+  /** Le motif donné par le serveur (premier champ refusé), sinon une phrase générale. */
+  private motifDuRefus(err: any): string {
+    const corps = err?.error;
+    if (corps && typeof corps === 'object') {
+      if (typeof corps.detail === 'string') return corps.detail;
+      if (typeof corps.error === 'string') return corps.error;
+      const champ = Object.keys(corps)[0];
+      const valeur = champ ? (Array.isArray(corps[champ]) ? corps[champ][0] : corps[champ]) : null;
+      if (typeof valeur === 'string') return `La fiche n'a pas été créée (${champ}) : ${valeur}`;
+    }
+    return 'La fiche n\'a pas été créée. Votre saisie est conservée : vérifiez-la, puis réessayez.';
+  }
+
   enregistrer(): void {
+
+    if (this.envoiEnCours) return;
+    this.erreurEnvoi = '';
 
     if (!this.modele.crise) {
 
@@ -137,10 +166,13 @@ export class RecherchePersonneCreateComponent {
     }
 
     marquerSaisieStandard(formData, this.saisieStandard);
+    formData.append('identifiant_client', this.identifiantDepot);
+
+    this.envoiEnCours = true;
 
     this.service
       .create(formData)
-      .subscribe(() => {
+      .subscribe({ next: () => {
         if (this.saisieStandard) { this.router.navigate([RETOUR_STANDARD]); return; }
 
         // Le dépôt est ouvert à tout compte authentifié (voir public.routes.ts), mais la liste
@@ -152,7 +184,10 @@ export class RecherchePersonneCreateComponent {
           this.authService.isInstitutionalEffective() ? '/recherches-personnes' : '/accueil'
         ]);
 
-      });
+      }, error: (err) => {
+        this.envoiEnCours = false;
+        this.erreurEnvoi = messageEchecEnvoi(err) ?? this.motifDuRefus(err);
+      } });
 
   }
 

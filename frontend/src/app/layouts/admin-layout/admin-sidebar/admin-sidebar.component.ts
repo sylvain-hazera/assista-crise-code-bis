@@ -260,8 +260,20 @@ export class AdminSidebarComponent {
 
   /** Rôle effectif (AuthService.getEffectiveRole) : masque ce qui ne pourrait pas charger.
    * Les gardes de route protègent aussi les URL. */
+  /** Structure à accès limité (22/12/2026) : on ne montre pas les écrans que le serveur lui
+   *  refuserait. La liste des domaines fermés vient du serveur (`acces_limite`). */
+  private fermeParAccesLimite(item: NavItem): boolean {
+    const fermes = this.authService.getCurrentUser()?.acces_limite ?? [];
+    const route = item.route;
+    if (!fermes.length || !route) return false;
+    return (fermes.includes('PCS') && route.startsWith('/admin/pcs-'))
+      || (fermes.includes('DOSSIERS') && route === '/admin/dossiers')
+      || (fermes.includes('PERSONNES') && (route === '/admin/recherches-personnes' || route === '/admin/relogement-familles'));
+  }
+
   isNavItemVisible(item: NavItem): boolean {
     if (item.avance && !this.authService.isAdminPlateforme()) return false;
+    if (this.fermeParAccesLimite(item)) return false;
     switch (item.visibilite ?? 'institutionnel') {
       case 'tous':
         return true;

@@ -1,9 +1,9 @@
 import { RETOUR_STANDARD, SaisieStandard, lireSaisieStandard, marquerSaisieStandard, nouvelleSaisiePourAutrui } from '../../../shared/utils/saisie-standard';
-import { Component, OnInit } from '@angular/core';
+import { Component, HostListener, OnInit } from '@angular/core';
 import { FormGroup, FormBuilder, Validators, ReactiveFormsModule, FormArray, AbstractControl, ValidationErrors } from '@angular/forms';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
-import { forkJoin, Observable } from 'rxjs';
+import { Observable } from 'rxjs';
 import { CommonModule } from '@angular/common';
 import { OfferService } from '../../../services/offer.service';
 import { DisponibiliteOffreService } from '../../../services/disponibilite-offre.service';
@@ -23,6 +23,8 @@ import { RgpdNoticeComponent } from '../../../shared/components/public/rgpd-noti
 import { ValidationSummaryComponent } from '../../../shared/components/public/validation-summary/validation-summary.component';
 import { PhotoGalleryPickerComponent } from '../../../shared/components/public/photo-gallery-picker/photo-gallery-picker.component';
 import { CriseLieuThemeComponent } from '../../../shared/components/public/crise-lieu-theme/crise-lieu-theme.component';
+import { envoyerUnParUn, identifiantClient, joindreUnParUn, messageEchecEnvoi } from '../../../shared/utils/envoi-public';
+import { jourLocal } from '../../../shared/utils/jour-local';
 
 interface JourDispo {
   date: string;       // YYYY-MM-DD
@@ -442,7 +444,7 @@ export class ProposeHelpFormComponent implements OnInit {
       const d = new Date();
       d.setDate(d.getDate() + i);
       jours.push({
-        date: d.toISOString().slice(0, 10),
+        date: jourLocal(d),   // le jour affiché, pas le jour UTC
         label: d.toLocaleDateString('fr-FR', { weekday: 'short', day: '2-digit', month: '2-digit' }),
         creneaux: CRENEAUX.map(c => ({ ...c, checked: false })),
       });
@@ -542,11 +544,47 @@ export class ProposeHelpFormComponent implements OnInit {
     return errors;
   }
 
+  // --- Envoi ---------------------------------------------------------------------------------
+  /** Vrai dès l'appui sur le bouton et jusqu'à l'issue : chaque appui de plus créait une offre
+   * de plus. */
+  envoiEnCours = false;
+  /** Ce qui s'est passé quand l'envoi a échoué, affiché au-dessus du bouton. */
+  erreurEnvoi = '';
+  /** Un identifiant par ligne d'aide et par engin coché, renvoyé à chaque essai : le serveur
+   * peut y reconnaître une offre déjà reçue. */
+  private identifiants = new WeakMap<object, string>();
+  /** Les offres déjà créées, par identifiant : un nouvel essai ne les renvoie pas. */
+  private offresCreees = new Map<string, Offer>();
+  /** Identifiant du dépôt groupé, le même d'un essai à l'autre : sinon les offres créées au
+   * second essai ne seraient pas rangées avec celles du premier. */
+  private groupeDepot: string | null = null;
+  private depotTermine = false;
+
+  private identifiantDe(objet: object): string {
+    let identifiant = this.identifiants.get(objet);
+    if (!identifiant) {
+      identifiant = identifiantClient();
+      this.identifiants.set(objet, identifiant);
+    }
+    return identifiant;
+  }
+
+  /** Recharger ou quitter la page efface toute la saisie : le navigateur demande confirmation
+   * tant qu'un formulaire commencé n'est pas parti. */
+  @HostListener('window:beforeunload', ['$event'])
+  avantDeQuitter(evenement: Event): void {
+    const commence = this.requestForm?.dirty || this.informationForm?.dirty;
+    if (commence && !this.depotTermine) evenement.preventDefault();
+  }
+
   onSubmit(): void {
     this.informationForm.markAllAsTouched();
     this.offerRows.markAllAsTouched();
     this.formErrorsStep2 = this.step2ValidationErrors();
     if (this.formErrorsStep2.length > 0) return;
+    if (this.envoiEnCours) return;
+    this.envoiEnCours = true;
+    this.erreurEnvoi = '';
 
     const crisisId = this.requestForm.get('crisisId')?.value;
     const addressVisible = this.requestForm.get('addressVisible')?.value;
@@ -554,7 +592,8 @@ export class ProposeHelpFormComponent implements OnInit {
 
     // Dépôt groupé (organisation) : un groupe_id commun, seulement si un nom d'organisation est saisi.
     const organisationNom = (this.informationForm.get('organisationNom')?.value || '').trim();
-    const groupeId = organisationNom ? crypto.randomUUID() : null;
+    if (organisationNom) this.groupeDepot ??= identifiantClient();
+    const groupeId = organisationNom ? this.groupeDepot : null;
 
     // La ligne passerelle Engins est exclue ; `realRows` sert de base d'index pour la suite.
     const realRows = this.offerRows.controls.filter(row => {
@@ -661,6 +700,7 @@ export class ProposeHelpFormComponent implements OnInit {
         formData.append('organisation_nom', organisationNom);
         formData.append('groupe_id', groupeId!);
       }
+      formData.append('identifiant_client', this.identifiantDe(row));
       if (this.currentUser?.id) formData.append('author', this.currentUser.id);
       if (this.selectedPhotos[0]) formData.append('photo', this.selectedPhotos[0]);
       // Compétences reportées seulement si l'offreur est présent.
@@ -706,15 +746,19 @@ export class ProposeHelpFormComponent implements OnInit {
         formData.append('organisation_nom', organisationNom);
         formData.append('groupe_id', groupeId!);
       }
+      formData.append('identifiant_client', this.identifiantDe(line));
       if (this.currentUser?.id) formData.append('author', this.currentUser.id);
       if (line.photo) formData.append('photo', line.photo);
 
       return this.offerService.create(formData);
     });
 
-    const creations = [...rowCreations, ...engineCreations];
+    const creations = [
+      ...rowCreations.map((creer, i) => ({ identifiant: this.identifiantDe(realRows[i]), creer })),
+      ...engineCreations.map((creer, i) => ({ identifiant: this.identifiantDe(checkedEngineLines[i]), creer })),
+    ];
 
-    forkJoin(creations).subscribe({
+    envoyerUnParUn(creations, this.offresCreees).subscribe({
       next: (offers) => {
         // Disponibilités seulement pour les offres avec présence ; les lignes standard sont en tête
         // de `offers`.
@@ -722,29 +766,39 @@ export class ProposeHelpFormComponent implements OnInit {
         rowOffers.forEach((o, i) => {
           if (realRows[i].value.presencePhysique === true) this.declareDisponibilites(o.id);
         });
-        // Photos supplémentaires postées après création (lignes standard seulement).
+        // Photos supplémentaires postées après création (lignes standard seulement). On attend
+        // leur issue : l'écran de confirmation dit si l'une d'elles n'est pas partie.
         const photosSupplementaires = this.selectedPhotos.slice(1);
-        rowOffers.forEach(o => {
-          photosSupplementaires.forEach((file, i) => {
-            this.offerService.addPhoto(o.id, file, i).subscribe({
-              error: (err) => console.error('Erreur ajout photo galerie:', err),
+        const envois = rowOffers.flatMap(o =>
+          photosSupplementaires.map((file, i) => this.offerService.addPhoto(o.id, file, i)));
+        joindreUnParUn(envois).subscribe(manquees => {
+          this.depotTermine = true;
+          if (this.saisieStandard) {
+            alert('Offre enregistrée pour l\'appelant.'
+              + (manquees ? ` ${manquees} photo(s) n'ont pas pu être envoyées.` : ''));
+            this.router.navigate([RETOUR_STANDARD]);
+          } else {
+            this.router.navigate(['/depot-enregistre'], {
+              queryParams: { type: 'offre', ...(manquees ? { photos_manquantes: manquees } : {}) },
             });
-          });
+          }
         });
-        if (this.saisieStandard) {
-          alert('Offre enregistrée pour l\'appelant.');
-          this.router.navigate([RETOUR_STANDARD]);
-        } else {
-          this.router.navigate(['/depot-enregistre'], { queryParams: { type: 'offre' } });
-        }
       },
       error: (err) => {
-        console.error('Erreur création offre:', err);
-        if (err.status === 400 && err.error) {
-          const errors = Object.entries(err.error).map(([key, value]) => `${key}: ${value}`).join('\n');
-          alert(`Erreur de validation:\n${errors}`);
+        this.envoiEnCours = false;
+        const dejaParties = this.offresCreees.size;
+        const reste = dejaParties > 0
+          ? ` ${dejaParties} de vos propositions ${dejaParties > 1 ? 'sont déjà enregistrées' : 'est déjà enregistrée'} : `
+            + 'un nouvel essai n\'enverra que les autres.'
+          : '';
+        const passager = messageEchecEnvoi(err, false);
+        if (passager) {
+          this.erreurEnvoi = passager + reste;
+        } else if (err.status === 400 && err.error && typeof err.error === 'object') {
+          const errors = Object.entries(err.error).map(([key, value]) => `${key} : ${value}`).join(' ; ');
+          this.erreurEnvoi = `Le serveur a refusé cette proposition (${errors}).` + reste;
         } else {
-          alert('Erreur lors de l\'enregistrement. Veuillez réessayer.');
+          this.erreurEnvoi = 'L\'enregistrement n\'a pas abouti. Votre saisie est conservée : réessayez.' + reste;
         }
       }
     });

@@ -88,7 +88,8 @@ def _distances(campagne):
         .annotate(d=Distance("ressource__location", campagne.crise.location))
         .values_list("utilisateur_id", "d")
     )
-    return {uid: (d.m if d is not None else float("inf")) for uid, d in lignes}
+    # Distance inconnue (ressource sans position) : `None`, jamais l'infini, que `round()` refuse.
+    return {uid: (d.m if d is not None else None) for uid, d in lignes}
 
 
 def generer_rotations(campagne):
@@ -199,7 +200,7 @@ def generer_rotations(campagne):
                     candidats.append((
                         len(jours_poses[utilisateur_id]),           # 2. le moins mobilisé
                         creneaux_poses[utilisateur_id],             # 3. équité
-                        distances.get(utilisateur_id, 0),           # 4. proximité
+                        _rang_de_proximite(distances, utilisateur_id),  # 4. proximité
                         noms.get(utilisateur_id, ""),               # 5. déterminisme
                         utilisateur_id,
                     ))
@@ -244,6 +245,14 @@ def _repos_respecte(jours_deja_poses, jours_de_la_tranche, repos_min):
         # Chevauchement : la personne est déjà prise sur ces jours.
         return False
     return (premier_de_la_tranche - dernier).days > repos_min
+
+
+def _rang_de_proximite(distances, utilisateur_id):
+    """Clé de tri : sans ressource déclarée, comme avant (0) ; position inconnue, en dernier."""
+    if utilisateur_id not in distances:
+        return 0
+    distance = distances[utilisateur_id]
+    return distance if distance is not None else float("inf")
 
 
 def _motif(jours_poses, distances, utilisateur_id):

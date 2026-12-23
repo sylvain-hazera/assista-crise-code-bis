@@ -43,6 +43,8 @@ export interface User {
   association_a_declarer?: { nom: string; statut: 'A_DECLARER' | 'EN_ATTENTE' | 'REFUSEE'; motif?: string } | null;
   /** « Revue des droits » : administrateur, ou bureau / contact principal / responsable d'une institution. */
   acces_revue_droits?: boolean | null;
+  /** Domaines fermés à ce compte parce que sa structure est à accès limité (backend/core/acces_limite.py). */
+  acces_limite?: string[] | null;
   // Peut mener une campagne de disponibilite : bureau d'une association, agent ou elu d'une
   // collectivite, encadrant d'une equipe. Calcule cote serveur.
   acces_campagnes?: boolean;

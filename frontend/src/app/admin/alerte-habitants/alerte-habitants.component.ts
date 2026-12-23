@@ -1,6 +1,6 @@
 import { PiecesPlanComponent } from '../../shared/components/common/pieces-plan/pieces-plan.component';
 import { CommonModule } from '@angular/common';
-import { Component, OnInit } from '@angular/core';
+import { Component, OnDestroy, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 
@@ -23,7 +23,7 @@ import { Crisis } from '../../shared/models/crisis.model';
   templateUrl: './alerte-habitants.component.html',
   styleUrl: '../pcs-annuaire/pcs-paragraphe.scss',
 })
-export class AlerteHabitantsComponent implements OnInit {
+export class AlerteHabitantsComponent implements OnInit, OnDestroy {
   crises: Crisis[] = [];
   criseId = '';
   canaux: CanalAlerte[] = [];
@@ -68,6 +68,9 @@ export class AlerteHabitantsComponent implements OnInit {
         this.destinataires = etat.apercu.destinataires;
         this.exercice = !!etat.apercu.exercice;
         this.alertes = etat.alertes;
+        // L'alerte qu'on vient d'envoyer avance en tâche de fond : son bilan se relit ici.
+        if (this.derniere) this.derniere = etat.alertes.find(a => a.id === this.derniere!.id) ?? this.derniere;
+        this.suivre();
         if (premier) for (const canal of this.canaux) this.choisis[canal.code] = etat.par_defaut.includes(canal.code) && canal.disponible;
         this.chargement = false;
       },
@@ -101,6 +104,21 @@ export class AlerteHabitantsComponent implements OnInit {
 
   libelle(code: string): string {
     return this.canaux.find(c => c.code === code)?.libelle ?? code;
+  }
+
+  /** Tant qu'une alerte est en cours d'envoi, la page se relit toute seule. */
+  private suivi: ReturnType<typeof setTimeout> | null = null;
+  static readonly PAS_DU_SUIVI_MS = 4000;
+
+  private suivre(): void {
+    if (this.suivi) { clearTimeout(this.suivi); this.suivi = null; }
+    if (this.alertes.some(a => a.statut === 'EN_COURS')) {
+      this.suivi = setTimeout(() => { this.suivi = null; this.charger(); }, AlerteHabitantsComponent.PAS_DU_SUIVI_MS);
+    }
+  }
+
+  ngOnDestroy(): void {
+    if (this.suivi) clearTimeout(this.suivi);
   }
 
   envoyer(): void {

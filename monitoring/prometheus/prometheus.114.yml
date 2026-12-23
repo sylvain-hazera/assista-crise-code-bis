@@ -91,3 +91,22 @@ scrape_configs:
       # le résumé de l'alerte SiteDown (« {{ $labels.instance }} is unreachable »).
       - { target_label: instance, replacement: 'https://www.assista-crise.fr' }
       - { target_label: __address__, replacement: 'blackbox-exporter:9115' }
+
+  # Les autres domaines servis par le WAF, chacun avec son propre certificat (marque blanche des
+  # associations, Platexco). Jusqu'au 22/12/2026 seul celui de www.assista-crise.fr était sondé :
+  # un renouvellement manqué sur les deux autres ne se voyait que le jour de l'expiration, dans
+  # le navigateur des usagers. Même méthode que ci-dessus (adresse locale, nom passé en
+  # `hostname`), une cible par nom : chaque nom doit répondre 200 sans redirection, une
+  # redirection sortirait par le DNS et retomberait sur le défaut décrit plus haut.
+  # Tâche à part : SiteDown (qui fait taire tous les avertissements) reste réservé au site
+  # principal ; ici c'est PartnerSiteDown, et les deux alertes TLSCert* valent pour tout.
+  - job_name: blackbox-domaines
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs: [{ targets: ['platexco.fr', 'app.reserve-resilience.org'] }]
+    relabel_configs:
+      - { source_labels: [__address__], target_label: __param_hostname }
+      - { source_labels: [__address__], target_label: instance, replacement: 'https://$1' }
+      - { target_label: __param_target, replacement: 'https://172.16.1.114' }
+      - { target_label: __address__, replacement: 'blackbox-exporter:9115' }

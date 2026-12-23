@@ -27,6 +27,7 @@ export type TriRelogement = 'urgence' | 'nom' | 'terme' | 'personnes' | 'ouvertu
  * filtres, et deux personnes annonceraient deux chiffres différents en réunion.
  */
 import { TelephonePipe } from '../../shared/pipes/telephone.pipe';
+import { jourLocal } from '../../shared/utils/jour-local';
 
 @Component({
   selector: 'app-relogement-familles',
@@ -232,7 +233,7 @@ export class RelogementFamillesComponent implements OnInit {
   private solutionVierge(): Record<string, unknown> {
     return {
       type_solution: 'URGENCE', titre_occupation: 'CENTRE',
-      date_debut: new Date().toISOString().slice(0, 10),
+      date_debut: jourLocal(),
       date_fin_prevue: '', adresse: '', commune_nom: '', hebergeur: '',
       hebergeur_contact: '', loyer_mensuel: null, reste_a_charge: null,
       prise_en_charge_par: '', commentaire: '',
@@ -302,6 +303,7 @@ export class RelogementFamillesComponent implements OnInit {
   }
 
   cloturer(dossier: DossierRelogement): void {
+    if (!confirm(`Clore l'hébergement de la famille de ${dossier.nom_referent || 'ce dossier'} ?`)) return;
     this.relogementService.cloturerSolution(dossier.id).subscribe({
       next: () => { this.message = 'Hébergement clos.'; this.charger(); },
       error: (err) => this.erreur = err?.error?.error || "Impossible de clore cet hébergement.",

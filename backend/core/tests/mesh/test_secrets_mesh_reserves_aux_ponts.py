@@ -34,7 +34,8 @@ def compagnon_meshtastic(db, institution):
 
 @pytest.fixture
 def compagnon_meshcore(db, institution):
-    return CompagnonMeshCore.objects.create(nom="Companion", connexion_type="TCP")
+    # Tenu par l'institution : un satellite ne lit que les radios de sa structure (22/12/2026).
+    return CompagnonMeshCore.objects.create(nom="Companion", connexion_type="TCP", institution=institution)
 
 
 @pytest.fixture

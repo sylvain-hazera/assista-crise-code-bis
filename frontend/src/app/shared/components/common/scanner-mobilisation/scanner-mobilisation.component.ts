@@ -63,7 +63,11 @@ export class ScannerMobilisationComponent implements OnDestroy {
 
   constructor(private service: VerificationMobilisationService) {}
 
+  /** Le composant est fermé : un accès à la caméra accordé après coup doit être relâché. */
+  private detruit = false;
+
   ngOnDestroy(): void {
+    this.detruit = true;
     this.arreter();
   }
 
@@ -81,10 +85,17 @@ export class ScannerMobilisationComponent implements OnDestroy {
     try {
       // `facingMode: environment` : la caméra arrière. Sans ça, un téléphone ouvre la caméra
       // selfie et on scanne un document qu'on ne voit pas.
-      this.flux = await navigator.mediaDevices.getUserMedia({
+      const flux = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: { ideal: 'environment' } },
         audio: false,
       });
+      // La fenêtre a été fermée pendant la demande d'autorisation : sans cela la caméra
+      // resterait allumée jusqu'au rechargement de la page.
+      if (this.detruit) {
+        flux.getTracks().forEach(piste => piste.stop());
+        return;
+      }
+      this.flux = flux;
       this.detecteur = await creerLecteurQr();
       this.etat.set('scan');
       // Après le changement d'état : l'élément <video> n'existe dans le DOM qu'une fois

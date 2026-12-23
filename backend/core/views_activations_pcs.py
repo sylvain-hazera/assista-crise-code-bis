@@ -40,6 +40,9 @@ logger = logging.getLogger(__name__)
 
 CHAMPS_BOOLEENS = ("pre_alerte", "activation", "suivi", "actif")
 MAX_ADRESSES = 30
+#: Ce qu'une même commune peut ajouter à la fiche d'un partenaire : la fiche sert à toutes les
+#: communes du département, une seule ne la remplit pas.
+MAX_ADRESSES_PAR_COMMUNE = 8
 
 
 def _est_commune(institution):
@@ -147,6 +150,11 @@ class ActivationsPCSView(_Base):
             return Response({"error": "Cette adresse est déjà dans la fiche."}, status=status.HTTP_409_CONFLICT)
         if len(existants) >= MAX_ADRESSES:
             return Response({"error": f"{MAX_ADRESSES} adresses au plus par fiche."}, status=status.HTTP_400_BAD_REQUEST)
+        if ajoutee_par is not None and sum(
+                1 for c in existants if c.ajoutee_par_institution_id == ajoutee_par.id) >= MAX_ADRESSES_PAR_COMMUNE:
+            return Response({"error": f"Votre commune a déjà ajouté {MAX_ADRESSES_PAR_COMMUNE} adresses à cette fiche : "
+                                      "retirez-en une, ou laissez le partenaire compléter."},
+                            status=status.HTTP_400_BAD_REQUEST)
         contact = ContactActivationPCS.objects.create(
             institution=fiche, email=email, service=_service(request.data.get("service")),
             libelle=str(request.data.get("libelle") or "").strip()[:120], ajoutee_par_institution=ajoutee_par,
@@ -155,7 +163,22 @@ class ActivationsPCSView(_Base):
         audit_log(request=request, action_code="CREATION", objet_type="ContactActivationPCS", objet_id=contact.id,
                   commentaire=f"Adresse d'activation de PCS ajoutée à la fiche {fiche.nom}"
                               + (f" par {moi.nom}" if ajoutee_par else ""), institution=moi)
+        if ajoutee_par is not None:
+            _prevenir_le_partenaire(fiche, moi, contact)
         return Response(_en_dict(contact, moi), status=status.HTTP_201_CREATED)
+
+
+def _prevenir_le_partenaire(fiche, commune, contact):
+    """Le partenaire qui tient sa fiche apprend qu'une commune y a ajouté une adresse : cette
+    adresse recevra les nouvelles de toutes les communes du département, c'est à lui de la
+    garder ou de la retirer."""
+    from .notifications_application import prevenir
+
+    for membre in User.objects.filter(institution=fiche, is_active=True)[:50]:
+        prevenir(membre, f"Adresse ajoutée à votre fiche par {commune.nom}"[:200],
+                 f"{commune.nom} a ajouté l'adresse {contact.email} à la fiche de {fiche.nom} : elle recevra les "
+                 "pré-alertes et activations de PCS des communes du département. Vous pouvez la reprendre à votre "
+                 "compte ou la retirer.", lien="/admin/activations-pcs", institution=fiche, environment=fiche.environment)
 
 
 def _cod(prefecture):
@@ -329,6 +352,27 @@ def _fiche_pour_compte(envoi):
     return None
 
 
+#: Les domaines qui, à eux seuls, désignent le service : ceux de l'État pour une préfecture ou
+#: une gendarmerie, un nom en « sdis… » pour un SDIS. Tout autre cas attend un administrateur.
+DOMAINES_ETAT = ("gouv.fr", "gouv.nc", "gouv.pf")
+
+
+def _adresse_du_service(envoi, fiche, domaine) -> bool:
+    """L'adresse du message est-elle bien celle du partenaire ? Oui si c'est lui qui l'a posée
+    dans sa fiche (ou reprise à son compte), ou si son domaine est celui de ce genre de service.
+    Une adresse ajoutée par une commune, ou tirée de son annuaire, ne prouve rien d'autre."""
+    contact = envoi.contact if envoi.contact_id else None
+    if contact is not None and contact.ajoutee_par_institution_id is None and contact.institution_id == fiche.id:
+        return True
+    domaine = (domaine or "").lower().rstrip(".")
+    genre = diffusion_pcs.genre_de(fiche) or envoi.genre
+    if genre in ("prefecture", "gendarmerie", "sous_pref"):
+        return any(domaine == d or domaine.endswith("." + d) for d in DOMAINES_ETAT)
+    if genre == "sdis":
+        return any(partie.startswith(("sdis", "sdmis")) for partie in domaine.split("."))
+    return False
+
+
 class SuiviPCSCompteView(_Public):
     """Créer son compte depuis le lien du message, pour suivre la crise en ligne et tenir la
     fiche de son service. Adresse institutionnelle (xxx.gouv.fr, sdisNN.fr…) : rattachée
@@ -348,13 +392,20 @@ class SuiviPCSCompteView(_Public):
         if User.objects.filter(email_bidx=blind_index(e.email)).exists():
             return Response({"error": "Un compte existe déjà pour cette adresse : connectez-vous."},
                             status=status.HTTP_409_CONFLICT)
+        # Le lien sert à suivre la crise en cours : une fois la crise close, il n'ouvre plus de compte.
+        if e.crise.end_date is not None:
+            return Response({"error": "Cette crise est close : ce lien ne sert plus à créer un compte. "
+                                      "Inscrivez-vous depuis la page d'accueil."}, status=status.HTTP_410_GONE)
         fiche = e.destinataire or diffusion_pcs.partenaire(e.genre, e.commune.departement_code, creer=True)
         if fiche is None:
             return Response({"error": "Ce message ne désigne pas de service à rattacher."},
                             status=status.HTTP_400_BAD_REQUEST)
         domaine = e.email.rsplit("@", 1)[-1]
+        # Une adresse « d'allure institutionnelle » ne suffit pas : celle d'une mairie l'est
+        # aussi. Le rattachement d'office demande que ce soit bien une adresse DE CE service.
         institutionnelle = (InstitutionEmailValidator.validate_email_domain(e.email)[0]
-                            and not est_messagerie_publique(domaine))
+                            and not est_messagerie_publique(domaine)
+                            and _adresse_du_service(e, fiche, domaine))
         user = User.objects.create_user(
             username=e.email, email=e.email, first_name=prenom, last_name=nom, password=None,
             type=UserRole.LOCAL_AUTHORITY, enabled=False, is_active=False)

@@ -55,15 +55,28 @@ export class MoyensAlerteComponent implements OnChanges {
 
   charger(): void {
     if (!this.institution) { return; }
-    this.service.moyens(this.institution).subscribe({
-      next: (m) => this.appliquer(m),
-      error: () => this.erreur = 'Moyens d’alerte illisibles.',
+    const institution = this.institution;
+    this.service.moyens(institution).subscribe({
+      // La réponse d'une institution quittée entre-temps ne s'affiche pas sous la nouvelle.
+      next: (m) => { if (institution === this.institution) { this.appliquer(m); } },
+      error: () => { if (institution === this.institution) { this.erreur = 'Moyens d’alerte illisibles.'; } },
     });
   }
 
-  private appliquer(m: MoyensAlerte): void {
+  /** `garderLesCoches` : les cases cochées ou décochées mais pas encore enregistrées survivent
+   * à une autre action de la page (essai, bascule d'un protocole, ajout d'un canal). */
+  private appliquer(m: MoyensAlerte, garderLesCoches = false): void {
+    const avant = new Set(this.tousLesCanaux().filter(c => c.choisi).map(c => c.id));
+    const ajoutes = [...this.coches].filter(id => !avant.has(id));
+    const retires = [...avant].filter(id => !this.coches.has(id));
     this.moyens = m;
-    this.coches = new Set(this.tousLesCanaux(m).filter(c => c.choisi).map(c => c.id));
+    const coches = new Set(this.tousLesCanaux(m).filter(c => c.choisi).map(c => c.id));
+    if (garderLesCoches) {
+      const existants = new Set(this.tousLesCanaux(m).map(c => c.id));
+      ajoutes.filter(id => existants.has(id)).forEach(id => coches.add(id));
+      retires.forEach(id => coches.delete(id));
+    }
+    this.coches = coches;
     this.enCours = null;
   }
 
@@ -77,9 +90,16 @@ export class MoyensAlerteComponent implements OnChanges {
     this.enCours = quoi;
     this.erreur = null;
     this.message = null;
+    const institution = this.institution;
     requete().subscribe({
-      next: (m) => { this.appliquer(m); this.message = reussi; apres?.(); },
-      error: (e) => { this.enCours = null; this.erreur = this.lireErreur(e, 'Enregistrement impossible.'); },
+      next: (m) => {
+        if (institution !== this.institution) { return; }
+        this.appliquer(m, quoi !== 'choix'); this.message = reussi; apres?.();
+      },
+      error: (e) => {
+        if (institution !== this.institution) { return; }
+        this.enCours = null; this.erreur = this.lireErreur(e, 'Enregistrement impossible.');
+      },
     });
   }
 
@@ -161,6 +181,10 @@ export class MoyensAlerteComponent implements OnChanges {
   }
 
   retirerCanal(canal: CanalAlerte): void {
+    const question = canal.origine === 'RADIO'
+      ? `Masquer le canal « ${canal.nom} » ? Il ne sera plus proposé pour vos alertes.`
+      : `Retirer le canal « ${canal.nom} » ? Vos alertes n'y seront plus émises.`;
+    if (!confirm(question)) { return; }
     this.envoyer('retrait-' + canal.id, () => this.service.retirerCanal(this.institution!, canal.id),
       canal.origine === 'RADIO' ? 'Canal masqué : il ne sera plus proposé.' : 'Canal retiré.');
   }
@@ -188,12 +212,24 @@ export class MoyensAlerteComponent implements OnChanges {
 
   essayer(essai: { protocole?: ProtocoleRadio; canal?: string; passerelle?: string } = {}): void {
     if (!this.institution) { return; }
-    this.enCours = 'essai';
     this.erreur = null;
     this.message = null;
-    this.service.essaiRadio(this.institution, essai).subscribe({
+    // L'essai « sur les canaux choisis » part sur le choix ENREGISTRÉ : des cases en attente
+    // n'y sont pas encore.
+    if (!essai.canal && this.choixModifie()) {
+      this.erreur = 'Enregistrez d’abord votre choix de canaux : l’essai part sur les canaux enregistrés.';
+      return;
+    }
+    // Un essai est une vraie émission, reçue par toutes les radios à l'écoute de ces canaux.
+    const cible = essai.canal ? `le canal « ${this.tousLesCanaux().find(c => c.id === essai.canal)?.nom ?? essai.canal} »`
+      : essai.protocole ? `les canaux ${this.nomProtocole(essai.protocole)} choisis` : 'tous les canaux choisis';
+    if (!confirm(`Envoyer un message d'essai sur ${cible} ? Il est réellement émis sur les ondes et reçu par les radios à l'écoute.`)) { return; }
+    this.enCours = 'essai';
+    const institution = this.institution;
+    this.service.essaiRadio(institution, essai).subscribe({
       next: (r) => {
-        this.appliquer(r);
+        if (institution !== this.institution) { return; }
+        this.appliquer(r, true);
         const n = r.essai.length;
         const par = r.essai.map(d => d.passerelles[0]?.nom).filter(Boolean).join(', ');
         this.message = n
@@ -213,7 +249,8 @@ export class MoyensAlerteComponent implements OnChanges {
       'Radio ajoutée en secours.', () => this.ajout[protocole] = '');
   }
 
-  retirerPasserelle(id: string): void {
+  retirerPasserelle(id: string, nom = 'cette radio'): void {
+    if (!confirm(`Retirer ${nom} du secours de la région ? Elle ne relaiera plus les alertes.`)) { return; }
     this.envoyer('retrait', () => this.service.retirerPasserelle(this.institution!, id), 'Radio retirée.');
   }
 

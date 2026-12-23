@@ -148,6 +148,7 @@ class MeshStateCollector(Collector):
     def collect(self):
         try:
             yield from self._compagnons()
+            yield from self._entendus()
             yield from self._infrastructure()
             yield from self._administration()
             yield from self._telemetrie_meshtastic()
@@ -223,6 +224,43 @@ class MeshStateCollector(Collector):
                       if row["plus_ancien"] else 0)
             silence.add_metric([row["environment"]], ecoule)
         yield silence
+
+    #: Un pont redit son état toutes les 5 minutes (BATTEMENT_INTERVALLE_S) : trois battements
+    #: manqués, il n'est plus compté comme entendu.
+    ENTENDU_DEPUIS_S = 900
+
+    @classmethod
+    def _entendus(cls):
+        """Passerelles dont le pont a dit « connecté » récemment (22/12/2026), MeshCore et
+        Meshtastic ensemble. `assista_mesh_compagnons_actifs` compte des fiches cochées : tous
+        les ponts pouvaient être à terre sans qu'elle bouge. Zéro est publié explicitement,
+        pour que l'alerte puisse sonner ; les radios tenues par un navigateur et celles d'un
+        satellite éteint volontairement ne comptent pas."""
+        from datetime import timedelta
+        from .models import (
+            CompagnonMeshCore, CompagnonMeshtastic, Environment, MeshCoreConnexionType, Satellite,
+        )
+
+        limite = timezone.now() - timedelta(seconds=cls.ENTENDU_DEPUIS_S)
+        eteintes = set()
+        for satellite in Satellite.objects.filter(eteint_le__isnull=False):
+            eteintes.update(satellite.compagnons().values_list("pk", flat=True))
+        compte = {zone: 0 for zone in Environment.values}
+        meshcore = (CompagnonMeshCore.objects.filter(actif=True)
+                    .exclude(connexion_type=MeshCoreConnexionType.NAVIGATEUR).exclude(pk__in=eteintes))
+        meshtastic = CompagnonMeshtastic.objects.filter(actif=True).exclude(
+            satellite__eteint_le__isnull=False)
+        for passerelles in (meshcore, meshtastic):
+            vivantes = passerelles.filter(dernier_etat="CONNECTE", derniere_connexion__gte=limite)
+            for row in vivantes.values("environment").annotate(n=Count("pk")):
+                compte[row["environment"]] = compte.get(row["environment"], 0) + row["n"]
+        entendus = GaugeMetricFamily(
+            "assista_mesh_compagnons_entendus",
+            "Gateways (MeshCore and Meshtastic) whose bridge reported CONNECTE recently",
+            labels=["environment"])
+        for zone, n in sorted(compte.items()):
+            entendus.add_metric([zone], n)
+        yield entendus
 
     @staticmethod
     def _administration():
@@ -510,8 +548,37 @@ class SecuriteCollector(Collector):
 # Source unique des collecteurs personnalisés : `register()` les met dans le registre global, et
 # `metrics_view` dans le registre neuf du mode multi-processus. Les deux DOIVENT lire la même
 # liste — voir le commentaire de metrics_view.
+class FilesCollector(Collector):
+    """Longueur des files de tâches de fond, lue dans Redis (22/12/2026). Un worker vivant mais
+    occupé ou figé ne se voyait pas : le site répond pendant que les alertes, les notifications
+    et les courriels attendent. Redis injoignable : rien n'est publié (la santé de Redis est
+    surveillée à part), plutôt qu'un zéro rassurant."""
+
+    FILES = ("celery", "lourd")
+
+    def describe(self):
+        return []
+
+    def collect(self):
+        try:
+            import redis
+            from django.conf import settings
+
+            client = redis.Redis.from_url(settings.CELERY_BROKER_URL, socket_connect_timeout=0.5,
+                                          socket_timeout=0.5)
+            longueurs = [(file, client.llen(file)) for file in self.FILES]
+        except Exception:
+            logger.warning("Could not read task queue lengths", exc_info=True)
+            return
+        jauge = GaugeMetricFamily("assista_celery_file_longueur",
+                                  "Background tasks waiting in each queue", labels=["file"])
+        for file, longueur in longueurs:
+            jauge.add_metric([file], longueur)
+        yield jauge
+
+
 COLLECTEURS = (BusinessStateCollector, MeshStateCollector, VeilleCollector, SatelliteCollector,
-               SecuriteCollector)
+               SecuriteCollector, FilesCollector)
 
 
 def register():

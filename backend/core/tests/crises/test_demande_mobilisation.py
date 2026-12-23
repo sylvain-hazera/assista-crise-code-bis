@@ -1,4 +1,5 @@
 from core.tests.outils_chiffre import filtrer_chiffre
+from core.tests.outils_droits import connue
 import pytest
 from django.urls import reverse
 from rest_framework import status
@@ -75,7 +76,7 @@ class TestCreationDemandeMobilisation:
 
     def test_responsable_peut_emettre_vers_utilisateur(self, responsable_client, crisis, institution_a, create_user):
         client, _ = responsable_client
-        cible = create_user(username='cible-demande@test.fr', email='cible-demande@test.fr')
+        cible = connue(institution_a, create_user(username='cible-demande@test.fr', email='cible-demande@test.fr'))
 
         response = client.post(
             reverse('demandemobilisation-list'),
@@ -91,7 +92,7 @@ class TestCreationDemandeMobilisation:
 
     def test_regulateur_peut_emettre(self, regulateur_client, crisis, institution_a, create_user):
         client, _ = regulateur_client
-        cible = create_user(username='cible-demande-2@test.fr', email='cible-demande-2@test.fr')
+        cible = connue(institution_a, create_user(username='cible-demande-2@test.fr', email='cible-demande-2@test.fr'))
 
         response = client.post(
             reverse('demandemobilisation-list'),
@@ -103,7 +104,7 @@ class TestCreationDemandeMobilisation:
 
     def test_membre_simple_ne_peut_pas_emettre(self, simple_membre_client, crisis, institution_a, create_user):
         client, _ = simple_membre_client
-        cible = create_user(username='cible-demande-3@test.fr', email='cible-demande-3@test.fr')
+        cible = connue(institution_a, create_user(username='cible-demande-3@test.fr', email='cible-demande-3@test.fr'))
 
         response = client.post(
             reverse('demandemobilisation-list'),
@@ -155,7 +156,7 @@ class TestCreationDemandeMobilisation:
 
     def test_refuse_plusieurs_cibles(self, responsable_client, crisis, institution_a, create_user):
         client, _ = responsable_client
-        cible = create_user(username='cible-demande-4@test.fr', email='cible-demande-4@test.fr')
+        cible = connue(institution_a, create_user(username='cible-demande-4@test.fr', email='cible-demande-4@test.fr'))
         autre_institution = _make_institution(nom='Institution Demande Double')
 
         response = client.post(
@@ -170,7 +171,7 @@ class TestCreationDemandeMobilisation:
 
     def test_type_se_rendre_a_avec_lieu_texte(self, responsable_client, crisis, institution_a, create_user):
         client, _ = responsable_client
-        cible = create_user(username='cible-demande-5@test.fr', email='cible-demande-5@test.fr')
+        cible = connue(institution_a, create_user(username='cible-demande-5@test.fr', email='cible-demande-5@test.fr'))
 
         response = client.post(
             reverse('demandemobilisation-list'),
@@ -186,7 +187,7 @@ class TestCreationDemandeMobilisation:
 
     def test_notifie_la_cible_si_utilisateur(self, responsable_client, crisis, institution_a, create_user):
         client, _ = responsable_client
-        cible = create_user(username='cible-demande-6@test.fr', email='cible-demande-6@test.fr')
+        cible = connue(institution_a, create_user(username='cible-demande-6@test.fr', email='cible-demande-6@test.fr'))
 
         response = client.post(
             reverse('demandemobilisation-list'),
@@ -209,7 +210,7 @@ class TestVisibiliteDemandeMobilisation:
 
     def test_institution_emettrice_voit_sa_demande(self, responsable_client, crisis, institution_a, create_user):
         client, _ = responsable_client
-        cible = create_user(username='cible-vis-1@test.fr', email='cible-vis-1@test.fr')
+        cible = connue(institution_a, create_user(username='cible-vis-1@test.fr', email='cible-vis-1@test.fr'))
         create_response = client.post(
             reverse('demandemobilisation-list'),
             _payload_de_base(crisis, institution_a, cible_utilisateur=str(cible.id)),
@@ -222,7 +223,7 @@ class TestVisibiliteDemandeMobilisation:
 
     def test_cible_utilisateur_voit_la_demande(self, responsable_client, crisis, institution_a, create_user):
         client, _ = responsable_client
-        cible = create_user(username='cible-vis-2@test.fr', email='cible-vis-2@test.fr')
+        cible = connue(institution_a, create_user(username='cible-vis-2@test.fr', email='cible-vis-2@test.fr'))
         client.post(
             reverse('demandemobilisation-list'),
             _payload_de_base(crisis, institution_a, cible_utilisateur=str(cible.id)),
@@ -236,7 +237,7 @@ class TestVisibiliteDemandeMobilisation:
 
     def test_institution_tierce_ne_voit_rien(self, responsable_client, crisis, institution_a, create_user):
         client, _ = responsable_client
-        cible = create_user(username='cible-vis-3@test.fr', email='cible-vis-3@test.fr')
+        cible = connue(institution_a, create_user(username='cible-vis-3@test.fr', email='cible-vis-3@test.fr'))
         client.post(
             reverse('demandemobilisation-list'),
             _payload_de_base(crisis, institution_a, cible_utilisateur=str(cible.id)),
@@ -267,7 +268,7 @@ class TestRevocationDemandeMobilisation:
 
     def test_responsable_peut_revoquer(self, responsable_client, crisis, institution_a, create_user):
         client, _ = responsable_client
-        cible = create_user(username='cible-revoc-1@test.fr', email='cible-revoc-1@test.fr')
+        cible = connue(institution_a, create_user(username='cible-revoc-1@test.fr', email='cible-revoc-1@test.fr'))
         create_response = client.post(
             reverse('demandemobilisation-list'),
             _payload_de_base(crisis, institution_a, cible_utilisateur=str(cible.id)),
@@ -284,7 +285,7 @@ class TestRevocationDemandeMobilisation:
 
     def test_revocation_idempotente(self, responsable_client, crisis, institution_a, create_user):
         client, _ = responsable_client
-        cible = create_user(username='cible-revoc-2@test.fr', email='cible-revoc-2@test.fr')
+        cible = connue(institution_a, create_user(username='cible-revoc-2@test.fr', email='cible-revoc-2@test.fr'))
         create_response = client.post(
             reverse('demandemobilisation-list'),
             _payload_de_base(crisis, institution_a, cible_utilisateur=str(cible.id)),
@@ -304,7 +305,7 @@ class TestRevocationDemandeMobilisation:
 
     def test_membre_simple_ne_peut_pas_revoquer(self, responsable_client, simple_membre_client, crisis, institution_a, create_user):
         emetteur_client, _ = responsable_client
-        cible = create_user(username='cible-revoc-3@test.fr', email='cible-revoc-3@test.fr')
+        cible = connue(institution_a, create_user(username='cible-revoc-3@test.fr', email='cible-revoc-3@test.fr'))
         create_response = emetteur_client.post(
             reverse('demandemobilisation-list'),
             _payload_de_base(crisis, institution_a, cible_utilisateur=str(cible.id)),
@@ -318,3 +319,16 @@ class TestRevocationDemandeMobilisation:
         assert response.status_code == status.HTTP_403_FORBIDDEN
         demande = DemandeMobilisation.objects.get(id=demande_id)
         assert demande.statut == 'ACTIVE'
+
+
+@pytest.mark.django_db
+def test_on_ne_mobilise_pas_quelqu_un_qu_on_ne_voit_pas(responsable_client, crisis, institution_a, create_user):
+    """22/12/2026 : la cible était libre, et la réponse rendait son nom et son adresse."""
+    client, _ = responsable_client
+    inconnu = create_user(username='inconnu-demande@test.fr', email='inconnu-demande@test.fr')
+
+    reponse = client.post(reverse('demandemobilisation-list'),
+                          _payload_de_base(crisis, institution_a, cible_utilisateur=str(inconnu.id)), format='json')
+
+    assert reponse.status_code == status.HTTP_400_BAD_REQUEST
+    assert 'inconnu-demande' not in str(reponse.data)

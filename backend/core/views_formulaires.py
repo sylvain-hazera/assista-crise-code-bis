@@ -3,6 +3,7 @@ import json
 import uuid
 
 from django.contrib.gis.geos import Point
+from django.db import IntegrityError, transaction
 from django.http import HttpResponse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -84,6 +85,10 @@ class FormulaireTerrainViewSet(viewsets.ModelViewSet):
         if not gerees and not delegantes:
             return queryset.none()
         from django.db.models import Q
+        if getattr(self, "action", None) == "repondre":
+            # Le rejeu d'une saisie faite hors ligne doit retrouver son questionnaire même fermé
+            # entre-temps : `repondre` décide alors (déjà reçue, saisie avant la fermeture, ou refus).
+            return queryset.filter(Q(institution_id__in=gerees) | Q(institution_id__in=delegantes))
         return queryset.filter(
             Q(institution_id__in=gerees) | Q(institution_id__in=delegantes, actif=True))
 
@@ -137,16 +142,29 @@ class FormulaireTerrainViewSet(viewsets.ModelViewSet):
         """Enregistre une réponse. Rejouable : le même `identifiant_client` renvoyé après une
         coupure de réseau rend la réponse déjà rangée, sans doublon."""
         formulaire = self.get_object()
-        if not formulaire.actif:
-            raise ValidationError({"detail": "Ce questionnaire est fermé : il n'accepte plus de réponse."})
         try:
             identifiant = uuid.UUID(str(request.data.get("identifiant_client")))
         except ValueError:
             raise ValidationError({"identifiant_client": "Identifiant de saisie attendu."})
 
+        # La réponse déjà rangée d'abord : son rejeu doit dire « déjà reçue » même si le
+        # questionnaire a été fermé depuis, sinon le téléphone croit sa saisie refusée.
         existante = formulaire.reponses.filter(identifiant_client=identifiant).first()
         if existante is not None:
             return Response({"id": str(existante.id), "deja_recue": True})
+
+        try:
+            saisie_le = parse_datetime(str(request.data.get("saisie_le") or "")) or timezone.now()
+        except ValueError:
+            saisie_le = timezone.now()      # date impossible : l'heure de réception fait foi
+        if timezone.is_naive(saisie_le):
+            saisie_le = timezone.make_aware(saisie_le)
+        # L'heure d'un appareil mal réglé ne doit pas dater une réponse dans le futur.
+        saisie_le = min(saisie_le, timezone.now())
+        # Fermé : seule passe encore une saisie faite sur le terrain avant la fermeture et
+        # arrivée après (pas de réseau sur place).
+        if not formulaire.actif and saisie_le >= formulaire.date_modification:
+            raise ValidationError({"detail": "Ce questionnaire est fermé : il n'accepte plus de réponse."})
 
         try:
             donnees = ft.nettoyer_reponses(formulaire.questions, request.data.get("donnees"))
@@ -164,17 +182,19 @@ class FormulaireTerrainViewSet(viewsets.ModelViewSet):
                 raise ValidationError({"detail": "Position hors du globe."})
             location = Point(longitude, latitude, srid=4326)
 
-        saisie_le = parse_datetime(str(request.data.get("saisie_le") or "")) or timezone.now()
-        if timezone.is_naive(saisie_le):
-            saisie_le = timezone.make_aware(saisie_le)
-        # L'heure d'un appareil mal réglé ne doit pas dater une réponse dans le futur.
-        saisie_le = min(saisie_le, timezone.now())
-
-        reponse = ReponseFormulaireTerrain.objects.create(
-            formulaire=formulaire, auteur=request.user, institution_auteur=institution_regardee(request),
-            identifiant_client=identifiant, donnees=json.dumps(donnees, ensure_ascii=False),
-            location=location, saisie_le=saisie_le, environment=get_active_environment(request),
-        )
+        try:
+            with transaction.atomic():
+                reponse = ReponseFormulaireTerrain.objects.create(
+                    formulaire=formulaire, auteur=request.user, institution_auteur=institution_regardee(request),
+                    identifiant_client=identifiant, donnees=json.dumps(donnees, ensure_ascii=False),
+                    location=location, saisie_le=saisie_le, environment=get_active_environment(request),
+                )
+        except IntegrityError:
+            # Deux envois de la même saisie arrivés ensemble : le second retrouve la réponse du premier.
+            existante = formulaire.reponses.filter(identifiant_client=identifiant).first()
+            if existante is None:
+                raise
+            return Response({"id": str(existante.id), "deja_recue": True})
         return Response({"id": str(reponse.id), "deja_recue": False}, status=status.HTTP_201_CREATED)
 
     def _tableau(self, formulaire):

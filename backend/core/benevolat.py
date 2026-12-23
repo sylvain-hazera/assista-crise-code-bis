@@ -183,6 +183,9 @@ def export_lignes(institution, environment, annee, format_="csv"):
             float(_centimes(h * r.taux_horaire)) if r.taux_horaire else "",
             timezone.localtime(l.valide_le).strftime("%d/%m/%Y") if l.valide_le else "",
         ])
+    # Textes saisis par les bénévoles : jamais une formule à l'ouverture (23/12/2026).
+    from .cellules_csv import ligne_sans_formule
+    rangs = [ligne_sans_formule(r) for r in rangs]
     if format_ == "xlsx":
         from openpyxl import Workbook
         classeur = Workbook()

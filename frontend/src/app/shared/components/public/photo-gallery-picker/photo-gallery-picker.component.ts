@@ -1,6 +1,8 @@
 import { Component, EventEmitter, Input, Output, OnDestroy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 
+import { allegerPhoto } from '../../../utils/envoi-public';
+
 interface PickedPhoto {
   file: File;
   url: string;
@@ -33,30 +35,47 @@ export class PhotoGalleryPickerComponent implements OnDestroy {
   private static readonly VALID_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/gif'];
   private static readonly MAX_SIZE = 5 * 1024 * 1024;
 
-  onFilesSelected(event: Event): void {
+  /** Remplaçable dans les essais : la vraie réduction décode l'image dans le navigateur. */
+  alleger: (fichier: File) => Promise<File> = fichier => allegerPhoto(fichier);
+  /** Vrai pendant qu'une photo lourde est réduite : le sélecteur le dit. */
+  preparation = false;
+
+  async onFilesSelected(event: Event): Promise<void> {
     const input = event.target as HTMLInputElement;
     const files = input.files ? Array.from(input.files) : [];
     input.value = ''; // permet de resélectionner le même fichier plus tard si retiré
 
     this.errorMessage = '';
-    for (const file of files) {
-      if (this.photos.length >= this.maxFiles) {
-        this.errorMessage = `Maximum ${this.maxFiles} photos.`;
-        break;
+    this.preparation = true;
+    try {
+      for (const choisi of files) {
+        if (this.photos.length >= this.maxFiles) {
+          this.errorMessage = `Maximum ${this.maxFiles} photos.`;
+          break;
+        }
+        if (!PhotoGalleryPickerComponent.VALID_TYPES.includes(choisi.type)) {
+          this.errorMessage = 'Veuillez sélectionner des images valides (JPEG, PNG, GIF).';
+          continue;
+        }
+        // Une photo lourde est réduite au lieu d'être refusée : un téléphone récent dépasse
+        // couramment 5 Mo, et la personne n'a aucun moyen de l'alléger elle-même.
+        const file = await this.alleger(choisi);
+        if (file.size > PhotoGalleryPickerComponent.MAX_SIZE) {
+          this.errorMessage = "Cette image dépasse 5 Mo et n'a pas pu être réduite : choisissez-en une autre.";
+          continue;
+        }
+        if (this.photos.length >= this.maxFiles) {
+          this.errorMessage = `Maximum ${this.maxFiles} photos.`;
+          break;
+        }
+        this.photos.push({
+          file,
+          url: URL.createObjectURL(file),
+          principale: this.photos.length === 0, // la toute première ajoutée devient principale par défaut
+        });
       }
-      if (!PhotoGalleryPickerComponent.VALID_TYPES.includes(file.type)) {
-        this.errorMessage = 'Veuillez sélectionner des images valides (JPEG, PNG, GIF).';
-        continue;
-      }
-      if (file.size > PhotoGalleryPickerComponent.MAX_SIZE) {
-        this.errorMessage = "Une image ne doit pas dépasser 5MB.";
-        continue;
-      }
-      this.photos.push({
-        file,
-        url: URL.createObjectURL(file),
-        principale: this.photos.length === 0, // la toute première ajoutée devient principale par défaut
-      });
+    } finally {
+      this.preparation = false;
     }
     this.emitSelection();
   }

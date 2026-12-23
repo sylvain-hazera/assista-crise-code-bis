@@ -3,6 +3,7 @@ import { HttpClient } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import { environment } from '../../environments/environment';
 import { Mission } from '../shared/models/mission.model';
+import { identifiantUnique } from '../shared/utils/identifiant';
 
 /** Une notification de l'application, telle que le serveur la rend (mes-notifications). */
 export interface NotificationTerrain {
@@ -74,7 +75,7 @@ export class TerrainService {
   static installation(): string {
     let id = localStorage.getItem(TerrainService.INSTALLATION);
     if (!id) {
-      id = crypto.randomUUID().replace(/-/g, '');
+      id = identifiantUnique().replace(/-/g, '');
       localStorage.setItem(TerrainService.INSTALLATION, id);
     }
     return id;

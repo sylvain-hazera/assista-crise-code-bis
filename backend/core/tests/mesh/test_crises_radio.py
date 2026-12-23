@@ -200,6 +200,19 @@ class TestDeclarationRadio:
             _entendu(pont, f"TAB{i}: 🆘 {code} · Essai {i} · Autre · 44.81,-0.58")
         assert Crisis.objects.exclude(declaration_radio="").count() == cr.DECLARATIONS_PAR_HEURE
 
+    def test_le_plafond_d_un_departement_ne_ferme_pas_les_autres(self, pont, talence):
+        """Cinq annonces (vraies ou fausses) en Gironde ne font pas ignorer la déclaration d'un
+        poste de commandement du Finistère (22/12/2026)."""
+        from core.models import Commune
+
+        Commune.objects.update_or_create(code="29027", defaults=dict(
+            nom="Châteauneuf-du-Faou", centre_latitude=48.187, centre_longitude=-3.814, departement_code="29"))
+        for i, code in enumerate(["C-AA22", "C-AA23", "C-AA24", "C-AA25", "C-AA26", "C-AA27"]):
+            _entendu(pont, f"TAB{i}: 🆘 {code} · Essai {i} · Autre · 44.81,-0.58")
+        _entendu(pont, "TAB9: 🆘 C-BB22 · Crue Aulne · Inondation · 48.19,-3.81")
+        assert Crisis.objects.filter(code_radio="C-BB22").exists()
+        assert not Crisis.objects.filter(code_radio="C-AA27").exists()
+
 
 # ══ États sur la radio, Meshtastic, marqueurs ↔ signalements (03/12/2026) ═══════════════════
 

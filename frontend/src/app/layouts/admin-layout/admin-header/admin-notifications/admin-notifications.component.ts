@@ -72,7 +72,6 @@ export class AdminNotificationsComponent implements OnInit, OnDestroy {
           this.chargerNotifications(nouvellesNotifications && typeof document !== 'undefined' && document.hidden);
         }
       },
-      error: () => {},
     });
   }
 

@@ -21,7 +21,7 @@
       @if (!crises().length) { <p class="discret">Aucune crise ouverte.</p> }
       @for (c of crises(); track c.id) {
         <label class="choix">
-          <input type="radio" name="crise" [value]="c.id" [checked]="crise() === c.id" (change)="crise.set(c.id)">
+          <input type="radio" name="crise" [value]="c.id" [checked]="crise() === c.id" (change)="choisirCrise(c.id)">
           {{ c.nom || 'Crise' }}
         </label>
       }

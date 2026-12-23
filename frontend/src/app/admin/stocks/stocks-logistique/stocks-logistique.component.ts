@@ -77,22 +77,25 @@ export class StocksLogistiqueComponent implements OnChanges {
 
   reserver(article: string, depot: string): void {
     const s = this.saisie(article, depot);
-    if (!s.quantite || s.quantite <= 0) return;
+    if (!s.quantite || s.quantite <= 0 || this.envoi) return;
     this.erreur = this.message = '';
+    this.envoi = true;
     this.stocks.reserver({ article, depot, quantite: s.quantite, pour: s.pour }).subscribe({
-      next: (r) => { this.reservations = [r, ...this.reservations]; delete this.aReserver[`${article}|${depot}`];
+      next: (r) => { this.envoi = false; this.reservations = [r, ...this.reservations]; delete this.aReserver[`${article}|${depot}`];
         this.message = `Mis de côté : ${this.nombre(r.quantite)} ${r.unite} de ${r.article_designation}, dans ${r.depot_nom}.`; this.chercher(); this.stockChange.emit(); },
-      error: (e) => this.erreur = this.lire(e, 'Cette réservation n’a pas pu être faite.'),
+      error: (e) => { this.envoi = false; this.erreur = this.lire(e, 'Cette réservation n’a pas pu être faite.'); },
     });
   }
 
   clore(r: ReservationStock, geste: 'servir' | 'liberer'): void {
+    if (this.envoi) return;
     this.erreur = this.message = '';
+    this.envoi = true;
     this.stocks.cloreReservation(r.id, geste).subscribe({
-      next: () => { this.reservations = this.reservations.filter(x => x.id !== r.id);
+      next: () => { this.envoi = false; this.reservations = this.reservations.filter(x => x.id !== r.id);
         this.message = geste === 'servir' ? 'Remis : le stock est sorti du dépôt.' : 'Réservation annulée : le stock est de nouveau libre.';
         if (this.trouve) this.chercher(); this.stockChange.emit(); },
-      error: (e) => this.erreur = this.lire(e, 'Ce geste n’a pas abouti.'),
+      error: (e) => { this.envoi = false; this.erreur = this.lire(e, 'Ce geste n’a pas abouti.'); },
     });
   }
 
@@ -123,10 +126,18 @@ export class StocksLogistiqueComponent implements OnChanges {
 
   gesteLot(l: LotTypeStock, geste: 'sortir' | 'rentrer'): void {
     if (!this.depotLot) { this.erreur = 'Choisissez d’abord le dépôt.'; return; }
+    // Sortir ou rentrer une dotation écrit un mouvement par article, à chaque appel : un
+    // double clic en sortait deux, ou faisait rentrer deux fois un lot qui n'existe qu'une fois.
+    if (this.envoi) return;
+    const depot = this.depots.find(d => d.id === this.depotLot)?.nom ?? 'le dépôt choisi';
+    if (!confirm(geste === 'sortir'
+        ? `Sortir la dotation « ${l.nom} » du dépôt « ${depot} » ?`
+        : `Rentrer la dotation « ${l.nom} » dans le dépôt « ${depot} » ?`)) return;
     this.erreur = this.message = '';
+    this.envoi = true;
     this.stocks.gesteLot(l.id, geste, this.depotLot).subscribe({
-      next: () => { this.verification = null; this.message = geste === 'sortir' ? `Dotation « ${l.nom} » sortie, complète.` : `Dotation « ${l.nom} » rentrée au dépôt.`; this.stockChange.emit(); },
-      error: (e) => this.erreur = this.lire(e, 'Ce geste n’a pas abouti.'),
+      next: () => { this.envoi = false; this.verification = null; this.message = geste === 'sortir' ? `Dotation « ${l.nom} » sortie, complète.` : `Dotation « ${l.nom} » rentrée au dépôt.`; this.stockChange.emit(); },
+      error: (e) => { this.envoi = false; this.erreur = this.lire(e, 'Ce geste n’a pas abouti.'); },
     });
   }
 
@@ -151,9 +162,11 @@ export class StocksLogistiqueComponent implements OnChanges {
   }
 
   controler(a: AppareilStock, conforme: boolean): void {
+    if (this.envoi) return;
+    this.envoi = true;
     this.stocks.controlerAppareil(a.id, conforme).subscribe({
-      next: (maj) => { this.poserAppareil(maj); this.message = `Contrôle noté pour « ${maj.designation} »` + (maj.controle_prochain_le ? ' : la prochaine échéance est repoussée.' : '.'); },
-      error: (e) => this.erreur = this.lire(e, 'Ce contrôle n’a pas pu être noté.'),
+      next: (maj) => { this.envoi = false; this.poserAppareil(maj); this.message = `Contrôle noté pour « ${maj.designation} »` + (maj.controle_prochain_le ? ' : la prochaine échéance est repoussée.' : '.'); },
+      error: (e) => { this.envoi = false; this.erreur = this.lire(e, 'Ce contrôle n’a pas pu être noté.'); },
     });
   }
 

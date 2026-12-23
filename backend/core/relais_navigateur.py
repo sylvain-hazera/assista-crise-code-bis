@@ -75,7 +75,10 @@ SESSIONS_MAX_PAR_COMPAGNON = 1
 
 #: Un pont qui a rapporté CONNECTE depuis moins longtemps que ça tient la radio : un relais
 #: navigateur en parallèle dépilerait la même file et doublerait chaque message.
-SECONDES_PONT_VIVANT = 120
+#: Un battement (BATTEMENT_INTERVALLE_S = 300 s dans les ponts) plus 90 s de marge (23/12/2026) :
+#: à 120 s, une radio tenue par un pont paraissait libre les trois quarts du temps entre deux
+#: battements. Un pont tombé libère la radio au plus 6 min 30 après son dernier battement.
+SECONDES_PONT_VIVANT = 300 + 90
 
 MESHCORE = "MESHCORE"
 MESHTASTIC = "MESHTASTIC"
@@ -180,7 +183,9 @@ def peut_relayer(utilisateur, compagnon):
         return False
     if getattr(utilisateur, "type", None) == UserRole.ADMINISTRATOR:
         return True
-    if _est_mon_noeud(utilisateur, compagnon):
+    # « Mon nœud » ne vaut que pour une radio que personne d'autre n'exploite (22/12/2026) :
+    # déclarer comme sien le numéro d'une passerelle d'institution donnait la main dessus.
+    if compagnon.institution_id is None and _est_mon_noeud(utilisateur, compagnon):
         return True
     if compagnon.institution_id is None:
         # Un companion sans institution n'appartient à personne : on ne devine pas à qui le

@@ -219,4 +219,38 @@ describe('Alertes automatiques (24/11/2026)', () => {
     expect(lignes[0].classList).toContain('ouverte');
     expect(lignes[0].textContent).toContain('Séisme du mois dernier');
   });
+
+  // ── 22/12/2026 : institution changée, échec d'une bascule, coupure générale ──
+  it('la matrice d’une institution quittée entre-temps est ignorée', () => {
+    const fixture = creer();
+    const c = fixture.componentInstance;
+    c.changerInstitution('i2');
+    const lente = http.expectOne(r => r.url === `${api}/` && r.params.get('institution') === 'i2');
+    c.changerInstitution('i3');
+    const rapide = http.expectOne(r => r.url === `${api}/` && r.params.get('institution') === 'i3');
+    rapide.flush({ ...matrice(), institution: { id: 'i3', nom: 'Mairie de Firminy' } });
+    lente.flush({ ...matrice(), institution: { id: 'i2', nom: 'Mairie de Roanne' } });
+    expect(c.institution).toBe('i3');
+    expect(c.matrice?.institution.nom).toBe('Mairie de Firminy');
+  });
+
+  it('une bascule refusée remet l’interrupteur où le serveur l’a laissé', () => {
+    const fixture = creer();
+    (fixture.nativeElement.querySelector('[data-code="SEISME"] .interrupteur') as HTMLButtonElement).click();
+    http.expectOne(`${api}/regle/`).flush('', { status: 502, statusText: 'Bad Gateway' });
+    const seisme = fixture.componentInstance.familles.flatMap(f => f.lignes).find(l => l.phenomene.code === 'SEISME')!;
+    expect(seisme.actif).toBeFalse();
+    expect(fixture.componentInstance.erreur).toBeTruthy();
+  });
+
+  it('« Tout couper » demande confirmation', () => {
+    const fixture = creer();
+    const question = spyOn(window, 'confirm').and.returnValue(false);
+    fixture.componentInstance.tout(false);
+    http.expectNone(`${api}/toutes/`);
+    expect(question.calls.mostRecent().args[0]).toContain('Mairie de Saint-Étienne');
+    question.and.returnValue(true);
+    fixture.componentInstance.tout(false);
+    expect(http.expectOne(`${api}/toutes/`).request.body).toEqual(jasmine.objectContaining({ institution: 'i1', actif: false }));
+  });
 });

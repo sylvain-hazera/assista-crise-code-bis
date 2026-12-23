@@ -283,7 +283,7 @@
                             [title]="estPartielle(code) ? 'Faire entrer toute la commune dans la zone' : 'Ne garder que les zones dessinées de cette commune'">
                       <span class="material-icons" style="font-size: 0.9rem">{{ estPartielle(code) ? 'open_in_full' : 'close_fullscreen' }}</span>
                     </button>
-                    <button type="button" (click)="removeZoneCommune(code)">×</button>
+                    <button type="button" [disabled]="zoneSecteursLoading" (click)="removeZoneCommune(code)">×</button>
                   }
                 </span>
               }
@@ -291,7 +291,7 @@
                 <span class="chip chip-departement">
                   {{ zoneDepartementNoms[code] || code }} <span class="chip-sublabel">({{ code }})</span>
                   @if (selectedCrisis.is_open !== false) {
-                    <button type="button" (click)="removeZoneDepartement(code)">×</button>
+                    <button type="button" [disabled]="zoneSecteursLoading" (click)="removeZoneDepartement(code)">×</button>
                   }
                 </span>
               }

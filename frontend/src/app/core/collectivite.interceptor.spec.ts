@@ -86,4 +86,31 @@ describe('collectiviteInterceptor', () => {
     expect(requete.request.params.get('commune')).toBe('29026');
     requete.flush([]);
   });
+
+  it('oublie une commune que le serveur refuse, et redemande sans elle', () => {
+    // L'accord est tombé avec la crise, ou un autre compte l'avait choisie sur ce poste : sans
+    // cela l'écran restait sur le refus, sans moyen de choisir une autre commune.
+    contexte.choisir('29026');
+    let recu: unknown;
+    http.get('/api/demandes/vue_mairie/').subscribe(r => { recu = r; });
+
+    const refusee = controleur.expectOne(r => r.url === '/api/demandes/vue_mairie/');
+    expect(refusee.request.params.get('commune')).toBe('29026');
+    refusee.flush({ detail: 'Pas de droits sur cette commune.' }, { status: 403, statusText: 'Interdit' });
+
+    const rejouee = controleur.expectOne(r => r.url === '/api/demandes/vue_mairie/');
+    expect(rejouee.request.params.has('commune')).toBeFalse();
+    rejouee.flush({ communes: ['42186'] });
+    expect(recu).toEqual({ communes: ['42186'] });
+    expect(contexte.communeChoisie).toBeNull();
+  });
+
+  it('une autre erreur que le refus ne fait pas oublier la commune', () => {
+    contexte.choisir('29026');
+    let erreur: any;
+    http.get('/api/demandes/vue_mairie/').subscribe({ error: e => { erreur = e; } });
+    controleur.expectOne(r => r.url === '/api/demandes/vue_mairie/').flush({}, { status: 502, statusText: 'Indisponible' });
+    expect(erreur.status).toBe(502);
+    expect(contexte.communeChoisie).toBe('29026');
+  });
 });

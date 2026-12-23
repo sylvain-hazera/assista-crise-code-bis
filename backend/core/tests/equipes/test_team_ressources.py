@@ -304,7 +304,8 @@ class TestRetirerRessource:
         # pas toucher au lien mission de l'offre posé par team_a.
         response = client.post(reverse('team-retirer-ressource', args=[other_team.id]), {'offer_id': str(offer.id)}, format='json')
 
-        assert response.status_code == status.HTTP_200_OK
+        # Refusé depuis le 22/12/2026 : on ne retire d'une équipe que ce qu'elle tient.
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
         offer.refresh_from_db()
         assert offer.mission_id == team_a.mission_active_id
 

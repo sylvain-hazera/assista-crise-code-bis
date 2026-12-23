@@ -62,6 +62,13 @@
           @if (d.date_fin) { — échéance le {{ d.date_fin | date:'dd/MM/yyyy' }} }
           @if (d.a_un_document) { — document joint }
         </p>
+        @if (d.engagee_par_cote === 'ASSOCIATION') {
+          <p class="aide">Engagée par l'association{{ d.engagee_par_nom ? ' (' + d.engagee_par_nom + ')' : '' }}, sans accord enregistré de la collectivité.</p>
+        } @else if (d.engagee_par_cote === 'COLLECTIVITE') {
+          <p class="aide">Engagée par la collectivité{{ d.engagee_par_nom ? ' (' + d.engagee_par_nom + ')' : '' }}.</p>
+        } @else if (d.engagee_par_cote === 'ADMINISTRATEUR') {
+          <p class="aide">Enregistrée par l'administrateur de la plateforme.</p>
+        }
         @if (d.date_retrait) { <p class="aide">Retirée le {{ d.date_retrait | date:'dd/MM/yyyy' }}{{ d.motif_retrait ? ' : ' + d.motif_retrait : '' }}</p> }
 
         <div class="actions">

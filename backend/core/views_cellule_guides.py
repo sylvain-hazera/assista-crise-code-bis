@@ -38,6 +38,7 @@ from .models import (
     RecueilFaits, SituationEnvisageable,
 )
 from .diffusion_pcs import annoncer
+from .heure_locale import heure_pour
 from .models import EvenementPCS
 from .permissions import get_active_environment
 from .views_cellule import _crise, _mc, _nom, institution_de_la_cellule
@@ -305,11 +306,15 @@ class SituationEnvisageableViewSet(viewsets.GenericViewSet):
         s, institution = self._objet(request, pk)
         if s.retenue_le:
             raise ValidationError({"error": "Déjà retenue."})
+        # Contrôlé avant de créer la décision : rien ne s'écrit à moitié.
+        actions = request.data.get("actions") or []
+        if not isinstance(actions, list) or any(not isinstance(a, dict) for a in actions):
+            raise ValidationError({"actions": "Une liste d'actions est attendue."})
         env = get_active_environment(request)
         decision = DecisionCellule.objects.create(
             crise=s.crise, institution=institution, auteur=request.user, environment=env,
             texte=f"Face à : {s.situation} — on retient : {s.idee_manoeuvre or 'la manœuvre envisagée'}")
-        for a in (request.data.get("actions") or []):
+        for a in actions:
             intitule = str(a.get("intitule") or "").strip()[:2000]
             if intitule:
                 ActionCellule.objects.create(
@@ -508,7 +513,8 @@ class DemandeFRAlertViewSet(viewsets.GenericViewSet):
             categorie__in=[CategorieInterlocuteurPCS.PREFECTURE, CategorieInterlocuteurPCS.SOUS_PREFECTURE]) if i.email]
         u = request.user
         return Response({
-            "saisine_le": timezone.localtime().strftime("%d/%m/%Y %H:%M"),
+            # L'heure de la commune qui saisit la préfecture, pas celle du serveur.
+            "saisine_le": heure_pour(timezone.now(), "%d/%m/%Y %H:%M", institution=institution, mention=False),
             "demandeur": _nom(u), "fonction": "", "telephone": u.phone_number or "", "courriel": u.email or "",
             "commune": institution.nom.replace("Mairie de ", "").replace("Commune de ", ""),
             "type_evenement": crise.get_type_display(),
@@ -549,7 +555,7 @@ class DemandeFRAlertViewSet(viewsets.GenericViewSet):
                   commentaire=f"Demande FR-Alert transmise à la préfecture ({institution.nom})")
         entree = _mc(request, institution, crise,
                      f"Demande de déclenchement FR-Alert envoyée par courriel à la préfecture et doublée d'un appel, à "
-                     f"{timezone.localtime(quand):%H:%M}." + (f" Message : {_texte(request, 'message', 700)}" if request.data.get("message") else ""),
+                     f"{heure_pour(quand, '%H:%M', institution=institution, mention=False)}." + (f" Message : {_texte(request, 'message', 700)}" if request.data.get("message") else ""),
                      categorie="ACTION", importance="CRITIQUE", lien=("FRAlert", crise.id))
         return Response({"ok": True, "numero": entree.numero})
 
@@ -570,7 +576,7 @@ def _contenu_pdf(point, institution, edite_par):
     decisions = []
     for d in point.decisions.all().prefetch_related("actions__responsable"):
         decisions.append((d.texte, [(a.intitule, _nom(a.responsable) if a.responsable_id else a.responsable_libre,
-                                     timezone.localtime(a.echeance).strftime("%d/%m %H:%M") if a.echeance else "",
+                                     heure_pour(a.echeance, "%d/%m %H:%M", institution=institution, mention=False),
                                      a.priorite, a.get_statut_display()) for a in d.actions.all()]))
     suivi = [(a.get("intitule", ""), a.get("responsable", ""), a.get("statut", ""), "oui" if a.get("en_retard") else "")
              for a in ((point.instantane or {}).get("suivi_actions") or [])] if isinstance(point.instantane, dict) else []
@@ -618,17 +624,27 @@ class CompteRenduViewSet(viewsets.GenericViewSet):
         contenu = _contenu_pdf(point, institution, _nom(request.user))
         sujet = f"{documents_cellule.titre_compte_rendu(point)} — {institution.nom} — {point.crise.name}"
         corps = (f"Bonjour,\n\nVeuillez trouver ci-joint le {documents_cellule.titre_compte_rendu(point).lower()} de "
-                 f"{institution.nom}, établi le {timezone.localtime(point.diffuse_le):%d/%m/%Y à %H:%M}.\n\n"
+                 f"{institution.nom}, établi le {heure_pour(point.diffuse_le, '%d/%m/%Y à %H:%M', institution=institution)}.\n\n"
                  f"{documents_cellule.message_compte_rendu(point, institution)}\n")
         adresses = [i.email for i in choisis]
+        from .alerte_population import est_exercice
+        exercice = est_exercice(point.crise)
         if get_active_environment(request) == Environment.DEMO:
             # Zone de démonstration : comme send_mail_env_aware, l'envoi revient à l'auteur seul.
             adresses, sujet = [request.user.email], f"[DEMO] {sujet}"
+        elif exercice:
+            # Crise d'essai : rien ne part chez les partenaires, l'auteur reçoit ce qui serait parti.
+            adresses, sujet = [request.user.email], f"[EXERCICE] {sujet}"
+            corps = ("EXERCICE : crise d'essai. Ce compte rendu n'a PAS été envoyé aux partenaires choisis ("
+                     + ", ".join(i.organisme or i.nom for i in choisis) + ").\n\n" + corps)
         send_mail_with_attachment_logged(request, sujet, corps, None, adresses,
                                          f"compte-rendu-{point.numero or 'x'}.pdf", contenu, "application/pdf")
         noms = ", ".join(i.organisme or i.nom for i in choisis)
         audit_log(request=request, action_code="ENVOI_EMAIL", objet_type="PointSituation", objet_id=point.id, crise=point.crise,
                   commentaire=f"Compte rendu n° {point.numero} envoyé à {len(choisis)} partenaire(s)")
-        _mc(request, institution, point.crise, f"Compte rendu d'actions communales n° {point.numero} envoyé à : {noms}.",
+        _mc(request, institution, point.crise,
+            (f"[EXERCICE] Compte rendu d'actions communales n° {point.numero} : envoi retenu (crise d'essai), "
+             f"destinataires prévus : {noms}." if exercice
+             else f"Compte rendu d'actions communales n° {point.numero} envoyé à : {noms}."),
             categorie="ACTION", lien=point)
-        return Response({"envoye_a": noms})
+        return Response({"envoye_a": noms, "exercice": exercice})

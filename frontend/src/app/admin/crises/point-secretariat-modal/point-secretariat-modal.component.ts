@@ -245,7 +245,14 @@ export class PointSecretariatModalComponent implements OnInit {
   }
 
   marquerSortie(entree: RegistrePresence): void {
-    this.registreService.sortie(entree.id).subscribe(() => this.load());
+    // Une sortie ne se défait pas depuis cet écran : on la fait confirmer, en nommant la ligne.
+    const qui = entree.nom?.trim() || entree.type_personne_libelle || 'cette entrée';
+    if (!confirm(`Enregistrer la sortie de ${qui} (${entree.nombre} personne${entree.nombre > 1 ? 's' : ''}) ?`)) return;
+    this.erreur = null;
+    this.registreService.sortie(entree.id).subscribe({
+      next: () => this.load(),
+      error: err => this.erreur = err?.error?.detail || err?.error?.error || "La sortie n'a pas pu être enregistrée. Vérifiez la connexion et réessayez.",
+    });
   }
 
   close(): void {

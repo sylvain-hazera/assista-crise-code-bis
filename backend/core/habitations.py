@@ -13,6 +13,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from .models import Competence, DelegationCompetence, UserRole
+from .revue_droits import zones_valables
 
 NOM_COMPETENCE_EVALUATION_DEGATS = "Évaluation des dégâts"
 
@@ -218,7 +219,7 @@ def institution_accede_commune(request, commune_code: str, crise=None) -> bool:
     doit avoir été explicitement activé (ModuleDegatsCrise.actif=True) par CETTE institution
     POUR CETTE crise -- désactivé par défaut, voir ModuleDegatsCrise.__doc__. ADMINISTRATOR
     reste exempté (il doit pouvoir dépanner même un module non activé)."""
-    from .permissions import get_effective_role
+    from .permissions import get_active_environment, get_effective_role
 
     user = getattr(request, "user", None)
     if not (user and user.is_authenticated):
@@ -245,7 +246,7 @@ def institution_accede_commune(request, commune_code: str, crise=None) -> bool:
     delegations = DelegationCompetence.objects.filter(
         institution_cible=institution,
         competence__nom=NOM_COMPETENCE_EVALUATION_DEGATS,
-        active=True,
+        active=True, environment__in=zones_valables(get_active_environment(request)),
     ).filter(Q(date_fin__isnull=True) | Q(date_fin__gt=timezone.now()))
     return any(_delegation_couvre_commune(d, commune_code) for d in delegations)
 
@@ -277,7 +278,7 @@ def commune_dans_zone_module(commune_code: str, location, module) -> bool:
 def communes_accessibles(request) -> list | None:
     """Liste des codes commune gérables par l'appelant, pour filtrer un queryset Habitation --
     `None` signifie "toutes" (ADMINISTRATOR). Liste vide = aucun accès."""
-    from .permissions import get_effective_role
+    from .permissions import get_active_environment, get_effective_role
 
     user = getattr(request, "user", None)
     if not (user and user.is_authenticated):
@@ -298,7 +299,7 @@ def communes_accessibles(request) -> list | None:
     delegations = DelegationCompetence.objects.filter(
         institution_cible=institution,
         competence__nom=NOM_COMPETENCE_EVALUATION_DEGATS,
-        active=True,
+        active=True, environment__in=zones_valables(get_active_environment(request)),
     ).filter(Q(date_fin__isnull=True) | Q(date_fin__gt=timezone.now()))
     for d in delegations:
         communes.update(d.communes or [])
@@ -313,7 +314,7 @@ def filter_habitations_queryset(request, queryset):
     """Réduit `queryset` (Habitation) aux communes accessibles à l'appelant -- gère aussi les
     délégations posées au niveau département (préfixe de commune_code) sans lister toutes les
     communes du département une par une."""
-    from .permissions import get_effective_role
+    from .permissions import get_active_environment, get_effective_role
 
     user = getattr(request, "user", None)
     if not (user and user.is_authenticated):
@@ -335,7 +336,7 @@ def filter_habitations_queryset(request, queryset):
     delegations = DelegationCompetence.objects.filter(
         institution_cible=institution,
         competence__nom=NOM_COMPETENCE_EVALUATION_DEGATS,
-        active=True,
+        active=True, environment__in=zones_valables(get_active_environment(request)),
     ).filter(Q(date_fin__isnull=True) | Q(date_fin__gt=timezone.now()))
     for d in delegations:
         if not d.communes and not d.departements and d.zone_precise is None:

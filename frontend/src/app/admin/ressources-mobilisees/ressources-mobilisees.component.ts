@@ -33,6 +33,8 @@ interface GroupeEquipe {
 /** Ressources mobilisées (personnes et matériel), groupées par équipe
  * (TeamViewSet.ressources_mobilisees, scopé côté serveur). */
 import { TelephonePipe } from '../../shared/pipes/telephone.pipe';
+import { ligneCsv } from '../../shared/utils/cellule-csv';
+import { jourLocal } from '../../shared/utils/jour-local';
 
 @Component({
   selector: 'app-ressources-mobilisees',
@@ -270,12 +272,12 @@ export class RessourcesMobiliseesComponent implements OnInit {
       r.proprietaire_nom ?? '',
       r.presence_physique == null ? '' : (r.presence_physique ? 'Oui' : 'Non'),
       r.organisation_nom ?? '',
-    ].map(v => `"${String(v).replace(/"/g, '""')}"`).join(','));
+    ]).map(ligne => ligneCsv(ligne));
 
     const csv = [headers.join(','), ...lines].join('\n');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8;' }));
-    a.download = `ressources_mobilisees_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `ressources_mobilisees_${jourLocal()}.csv`;
     a.click();
     URL.revokeObjectURL(a.href);
 

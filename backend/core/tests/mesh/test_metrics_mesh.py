@@ -19,6 +19,58 @@ def familles(collecteur=None):
 
 
 @pytest.mark.django_db
+class TestPasserellesEntendues:
+    """Des fiches cochées « actives » ne disent pas qu'un pont parle (22/12/2026)."""
+
+    def _entendues(self):
+        famille = familles()["assista_mesh_compagnons_entendus"]
+        return {e.labels["environment"]: e.value for e in famille.samples}
+
+    def test_zero_est_publie_quand_aucun_pont_ne_parle(self):
+        CompagnonMeshCore.objects.create(nom="muette", actif=True, dernier_etat="CONNECTE",
+                                         derniere_connexion=timezone.now() - datetime.timedelta(hours=2))
+        assert self._entendues()["PROD"] == 0
+
+    def test_compte_les_deux_protocoles_et_pas_les_navigateurs(self):
+        from core.models import CompagnonMeshtastic
+
+        maintenant = timezone.now()
+        CompagnonMeshCore.objects.create(nom="pont", actif=True, dernier_etat="CONNECTE",
+                                         derniere_connexion=maintenant)
+        CompagnonMeshCore.objects.create(nom="navigateur", actif=True, dernier_etat="CONNECTE",
+                                         derniere_connexion=maintenant, connexion_type="NAVIGATEUR")
+        CompagnonMeshCore.objects.create(nom="en erreur", actif=True, dernier_etat="ERREUR",
+                                         derniere_connexion=maintenant)
+        CompagnonMeshtastic.objects.create(nom="mqtt", node_num=0xE1, actif=True, dernier_etat="CONNECTE",
+                                           derniere_connexion=maintenant)
+        assert self._entendues()["PROD"] == 2
+
+
+class TestFilesDeTaches:
+    def test_la_longueur_de_chaque_file_est_publiee(self, monkeypatch):
+        from core.metrics import FilesCollector
+
+        class FauxRedis:
+            def llen(self, file):
+                return {"celery": 3, "lourd": 7}[file]
+
+        import redis
+        monkeypatch.setattr(redis.Redis, "from_url", classmethod(lambda cls, *a, **k: FauxRedis()))
+        (famille,) = list(FilesCollector().collect())
+        assert {e.labels["file"]: e.value for e in famille.samples} == {"celery": 3, "lourd": 7}
+
+    def test_redis_injoignable_ne_publie_rien(self, monkeypatch):
+        from core.metrics import FilesCollector
+
+        def panne(cls, *a, **k):
+            raise ConnectionError("injoignable")
+
+        import redis
+        monkeypatch.setattr(redis.Redis, "from_url", classmethod(panne))
+        assert list(FilesCollector().collect()) == []
+
+
+@pytest.mark.django_db
 class TestCompagnons:
 
     def test_compte_les_companions_actifs_par_zone(self):

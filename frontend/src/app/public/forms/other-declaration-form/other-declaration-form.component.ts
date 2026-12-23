@@ -1,5 +1,5 @@
 import { RETOUR_STANDARD, SaisieStandard, lireSaisieStandard, marquerSaisieStandard, nouvelleSaisiePourAutrui } from '../../../shared/utils/saisie-standard';
-import { Component, OnInit } from '@angular/core';
+import { Component, HostListener, OnInit } from '@angular/core';
 import { FormBuilder, FormGroup, ReactiveFormsModule, Validators, FormsModule } from '@angular/forms';
 import { CommonModule } from '@angular/common';
 import { InformationService } from '../../../services/information.service';
@@ -27,6 +27,7 @@ enum StateForm {
 
 import { titreDepot } from '../../../shared/utils/titre-depot.util';
 import { MOTIF_TELEPHONE, completerIndicatif } from '../../../shared/utils/motif-telephone';
+import { allegerPhoto, identifiantClient, messageEchecEnvoi } from '../../../shared/utils/envoi-public';
 @Component({
   selector: 'app-other-declaration-form',
   standalone: true,
@@ -41,6 +42,35 @@ export class OtherDeclarationFormComponent implements OnInit {
   fileName: string = 'Select';
   StateForm = StateForm;
   state: StateForm = StateForm.DeclareSafe;
+
+  // --- Envoi ---------------------------------------------------------------------------------
+  /** Vrai dès l'appui sur « Enregistrer » et jusqu'à l'issue : chaque appui de plus créait une
+   * déclaration de plus (et doublait le compte des personnes cherchant un centre). */
+  envoiEnCours = false;
+  /** Ce qui s'est passé quand l'envoi a échoué, affiché au-dessus du bouton. */
+  erreurEnvoi = '';
+  /** Tirés à l'ouverture, renvoyés à chaque essai : le serveur peut y reconnaître une
+   * déclaration ou un signalement déjà reçu. */
+  private readonly identifiantSecurite = identifiantClient();
+  private readonly identifiantSignalement = identifiantClient();
+  private depotTermine = false;
+  /** Remplaçable dans les essais : la vraie réduction décode l'image dans le navigateur. */
+  alleger: (fichier: File) => Promise<File> = fichier => allegerPhoto(fichier);
+
+  /** Recharger ou quitter la page efface toute la saisie : le navigateur demande confirmation
+   * tant qu'un formulaire commencé n'est pas parti. */
+  @HostListener('window:beforeunload', ['$event'])
+  avantDeQuitter(evenement: Event): void {
+    const commence = this.declareSafeForm?.dirty || this.otherInformationForm?.dirty;
+    if (commence && !this.depotTermine) evenement.preventDefault();
+  }
+
+  /** L'échec d'un envoi, dit à la personne : la cause quand elle est passagère, sinon le motif
+   * donné par le serveur. */
+  private echecEnvoi(err: unknown): void {
+    this.envoiEnCours = false;
+    this.erreurEnvoi = messageEchecEnvoi(err) ?? this.extractApiErrorMessage(err);
+  }
 
   latitude: number | null = null;
   longitude: number | null = null;
@@ -179,12 +209,12 @@ export class OtherDeclarationFormComponent implements OnInit {
         crises.forEach(crisis => {
           this.crisisOptions.push({
             value: crisis.id!,
-            label: crisis.name
+            // Une crise d'essai doit se lire comme telle là où l'habitant la choisit.
+            label: (crisis.essai ? '[EXERCICE] ' : '') + crisis.name
           });
         });
         
         this.filteredCrisisOptions = [...this.crisisOptions];
-        console.log('Crises chargées:', this.crisisOptions);
       },
       error: (err) => console.error('Erreur chargement crises:', err)
     });
@@ -224,6 +254,7 @@ export class OtherDeclarationFormComponent implements OnInit {
     this.state = StateForm.DeclareSafe;
     this.fileName = 'Select'; // Reset file selection
     this.formErrors = [];
+    this.erreurEnvoi = '';
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
@@ -231,6 +262,7 @@ export class OtherDeclarationFormComponent implements OnInit {
     this.state = StateForm.OtherDeclaration;
     this.fileName = 'Select'; // Reset file selection
     this.formErrors = [];
+    this.erreurEnvoi = '';
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
@@ -249,9 +281,11 @@ export class OtherDeclarationFormComponent implements OnInit {
         return;
       }
 
-      // Vérifier la taille (max 5MB)
+      // Une photo lourde est réduite plutôt que refusée (un téléphone récent dépasse couramment
+      // 5 Mo) ; elle n'est refusée que si elle reste trop lourde.
+      this.selectedFile = await this.alleger(this.selectedFile);
       if (this.selectedFile.size > 5 * 1024 * 1024) {
-        alert('L\'image ne doit pas dépasser 5MB');
+        alert('Cette image dépasse 5 Mo et n\'a pas pu être réduite : choisissez-en une autre.');
         this.selectedFile = null;
         this.fileName = 'Select';
         return;
@@ -352,6 +386,7 @@ export class OtherDeclarationFormComponent implements OnInit {
   }
 
   onSubmit(): void {
+    if (this.envoiEnCours) return;
     if (this.state === StateForm.DeclareSafe) {
       this.declareSafeForm.markAllAsTouched();
       this.formErrors = this.declareSafeValidationErrors();
@@ -389,6 +424,7 @@ export class OtherDeclarationFormComponent implements OnInit {
       nombre_enfants: typeDeclarant === 'PERSONNE_SEULE' ? 0 : this.declareSafeForm.get('nombreEnfants')?.value,
       commentaire: `Téléphone : ${this.declareSafeForm.get('phoneNumber')?.value}`,
       crise: this.declareSafeForm.get('crisisId')?.value,
+      identifiant_client: this.identifiantSecurite,
     };
 
     if (this.selectedAddressSafe) {
@@ -406,9 +442,11 @@ export class OtherDeclarationFormComponent implements OnInit {
       payload.regime_alimentaire_specifique = this.declareSafeForm.get('regimeAlimentaire')?.value;
     }
 
+    this.envoiEnCours = true;
+    this.erreurEnvoi = '';
     this.declarationSecuriteService.create(payload).subscribe({
-      next: (response) => {
-        console.log('Déclaration de sécurité créée:', response);
+      next: () => {
+        this.depotTermine = true;
         if (situation === 'BESOIN_CENTRE') {
           // Pas de redirection : le popup « trouver un centre » propose d'abord des suggestions.
           this.openCentrePopup();
@@ -416,11 +454,7 @@ export class OtherDeclarationFormComponent implements OnInit {
           this.router.navigate(['/depot-enregistre'], { queryParams: { type: 'securite' } });
         }
       },
-      error: (err) => {
-        console.error('Erreur création déclaration:', err);
-        console.error('Détails erreur:', err.error);
-        alert(this.extractApiErrorMessage(err));
-      }
+      error: (err) => this.echecEnvoi(err)
     });
   }
 
@@ -537,11 +571,13 @@ export class OtherDeclarationFormComponent implements OnInit {
       formData.append('crisis', crisisId);
     }
 
-    console.log('FormData envoyé (OtherInformation):', Array.from(formData.entries()));
+    formData.append('identifiant_client', this.identifiantSignalement);
 
+    this.envoiEnCours = true;
+    this.erreurEnvoi = '';
     this.informationService.create(formData).subscribe({
-      next: (response) => {
-        console.log('Information créée:', response);
+      next: () => {
+        this.depotTermine = true;
         if (this.saisieStandard) {
           alert('Signalement enregistré pour l\'appelant.');
           this.router.navigate([RETOUR_STANDARD]);
@@ -549,11 +585,7 @@ export class OtherDeclarationFormComponent implements OnInit {
           this.router.navigate(['/depot-enregistre'], { queryParams: { type: 'signalement' } });
         }
       },
-      error: (err) => {
-        console.error('Erreur création information:', err);
-        console.error('Détails erreur:', err.error);
-        alert(this.extractApiErrorMessage(err));
-      }
+      error: (err) => this.echecEnvoi(err)
     });
   }
 

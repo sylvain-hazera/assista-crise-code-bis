@@ -87,6 +87,10 @@ class TestMarquerImportant:
         team = Team.objects.create(name="Equipe important 3", leader=chef)
         dossier = _make_dossier(crisis, team, competence=competence)
         regulateur = _make_regulateur(create_user, competence, "imp3")
+        # Le régulateur ne l'est que pour ce que son institution régule (22/12/2026) : ici, une crise où elle est acceptée.
+        from core.models import ImplicationInstitution
+        ImplicationInstitution.objects.create(
+            crise=crisis, institution=regulateur.affectations_roles.get().institution, actif=True)
 
         mail.outbox.clear()
         client = APIClient()

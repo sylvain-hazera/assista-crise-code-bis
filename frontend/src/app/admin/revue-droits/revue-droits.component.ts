@@ -118,12 +118,15 @@ export class RevueDroitsComponent implements OnInit {
 
   exporter(): void {
     if (!this.institutionChoisie) return;
-    this.service.exporter(this.institutionChoisie).subscribe(blob => {
-      const lien = document.createElement('a');
-      lien.href = URL.createObjectURL(blob);
-      lien.download = 'revue-des-droits.csv';
-      lien.click();
-      URL.revokeObjectURL(lien.href);
+    this.service.exporter(this.institutionChoisie).subscribe({
+      next: blob => {
+        const lien = document.createElement('a');
+        lien.href = URL.createObjectURL(blob);
+        lien.download = 'revue-des-droits.csv';
+        lien.click();
+        URL.revokeObjectURL(lien.href);
+      },
+      error: () => { this.message = "L'export de la revue des droits n'a pas pu être produit."; },
     });
   }
 }

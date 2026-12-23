@@ -308,7 +308,7 @@
         <tr>
           <td>{{ c.nom }}</td>
           <td>{{ c.compagnon_nom || 'Tous les brokers' }}</td>
-          <td>{{ c.psk_hex ? 'Oui' : 'Non' }}</td>
+          <td>{{ libelleChiffre(c) }}</td>
           <td>{{ c.principal ? 'Oui' : 'Non' }}</td>
           <td>{{ c.actif ? 'Oui' : 'Non' }}</td>
           <td><button type="button" class="btn-danger-sm" (click)="supprimerCanal(c)">Supprimer</button></td>

@@ -108,7 +108,10 @@ class MachineFactice(agent.Machine):
 
     def sauvegarder_la_base(self, env, commit):
         self.appels.append("sauvegarde")
-        return self.satellite / "sauvegardes" / "essai.sql.gz"
+        fichier = self.satellite / "sauvegardes" / "essai.sql.gz"
+        fichier.parent.mkdir(exist_ok=True)
+        fichier.write_bytes(b"sauvegarde factice")
+        return fichier
 
     def en_bonne_sante(self, env, attente=0, pause=None):
         return self.sante
@@ -240,6 +243,30 @@ class TestQuandCaSePasseMal:
         assert resultat[0] == "ECHOUEE" and "sauvegarde" in resultat[1]
         # Les migrations ont pu passer : on ne remet pas l'ancien code sur la nouvelle base.
         assert machine.commit_installe() == poste["v3"]
+
+    def test_une_mise_a_jour_coupee_pendant_la_construction_est_reprise(self, poste):
+        """23/12/2026 : coupure de courant après l'avancée du code, avant la fin de la
+        construction ; le passage suivant répondait « Déjà sur cette version »."""
+        class Coupure(BaseException):
+            pass
+
+        class MachineCoupee(MachineFactice):
+            def lancer(self, commande, cwd=None, delai=600, entree=None):
+                if str(commande[0]) == "docker" and "build" in [str(c) for c in commande]:
+                    raise Coupure()
+                return super().lancer(commande, cwd, delai, entree)
+
+        with pytest.raises(Coupure):
+            agent.appliquer(poste["ordre"](poste["v3"]), CentralFactice(), MachineCoupee(poste["dossier"]), {}, poste["cle"])
+        assert (poste["dossier"] / agent.FICHIER_MAJ_EN_COURS).exists()
+
+        resultat, _c, machine = _appliquer(poste, poste["ordre"](poste["v3"]))
+        assert resultat[0] == "REUSSIE" and resultat[1] != "Déjà sur cette version."
+        assert "installer.sh demarrer" in machine.appels
+        assert not (poste["dossier"] / agent.FICHIER_MAJ_EN_COURS).exists()
+        # Une fois la reprise faite, le passage suivant n'a plus rien à faire.
+        resultat, _c, machine = _appliquer(poste, poste["ordre"](poste["v3"]))
+        assert resultat[1] == "Déjà sur cette version." and machine.appels == []
 
     def test_un_satellite_qui_ne_repond_plus_apres_coup_est_un_echec(self, poste):
         resultat, _c, _m = _appliquer(
@@ -697,6 +724,28 @@ class TestRevenirALaVersionPrecedente:
         assert machine.commit_installe() == poste["v3"]                # le code n'a pas bougé
         assert (poste["dossier"] / agent.FICHIER_PRECEDENTE).exists()  # on pourra réessayer
 
+    def test_sauvegarde_disparue_rien_n_est_arrete(self, poste):
+        """23/12/2026 : les services étaient arrêtés avant de chercher la sauvegarde."""
+        self._mis_a_jour(poste)
+        (poste["dossier"] / "sauvegardes" / "essai.sql.gz").unlink()
+        machine = MachineBavarde(poste["dossier"])
+        statut, etape, _ = agent.agir({"id": "o", "action": "RESTAURATION"}, CentralFactice(), machine, {})
+        assert statut == "ECHOUEE" and "Rien n'a été modifié" in etape
+        assert "Arrêt des services" not in machine.texte_du_journal()
+        assert machine.commit_installe() == poste["v3"]
+
+    def test_une_restauration_ratee_relance_les_services(self, poste):
+        self._mis_a_jour(poste)
+
+        class BaseCassee(MachineBavarde):
+            def restaurer_la_base(self, env, sauvegarde, horodatage=None):
+                raise agent.Echec("La sauvegarde n'a pas pu être rechargée.")
+
+        machine = BaseCassee(poste["dossier"])
+        statut, _etape, _ = agent.agir({"id": "o", "action": "RESTAURATION"}, CentralFactice(), machine, {})
+        assert statut == "ECHOUEE"
+        assert "relance des services arrêtés" in machine.texte_du_journal()
+
     def test_une_passerelle_revient_sans_base(self, poste):
         self._mis_a_jour(poste)
         (poste["dossier"] / ".profil").write_text("gw", encoding="utf-8")
@@ -813,3 +862,45 @@ class TestLongueConstruction:
         etat = agent.etat_de_la_machine(str(tmp_path))
         assert "charge 7.42" in etat and "200 Mo" in etat and "swap utilisé 1.8 Go sur 2.0" in etat
         assert agent.etat_de_la_machine(str(tmp_path / "absent")) == "état de la machine illisible"
+
+
+class TestLeSiteVuDeLInterieur:
+    """Le port publié peut refuser la machine elle-même (NAS QNAP, 22/12/2026) : la sonde est
+    alors reposée dans le conteneur du proxy."""
+
+    def _machine(self, tmp_path, monkeypatch, script):
+        dossier = tmp_path / "bin"
+        dossier.mkdir()
+        faux = dossier / "docker"
+        faux.write_text("#!/bin/sh\n" + script, encoding="utf-8")
+        faux.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{dossier}:/usr/bin:/bin")
+        satellite = tmp_path / "satellite"
+        satellite.mkdir()
+        (satellite / ".profil").write_text("full", encoding="utf-8")
+        return agent.Machine(satellite)
+
+    def _port_ferme(self):
+        import socket
+        with socket.socket() as prise:
+            prise.bind(("127.0.0.1", 0))
+            return str(prise.getsockname()[1])
+
+    def test_un_port_qui_refuse_la_machine_ne_fait_pas_echouer_la_mise_a_jour(
+            self, tmp_path, monkeypatch):
+        machine = self._machine(tmp_path, monkeypatch, "exit 0\n")
+        ok, explication = machine.site_local_repond({"WEB_PORT": self._port_ferme()})
+        assert ok and "dans le proxy" in explication
+
+    def test_un_refus_403_prouve_que_le_site_repond(self, tmp_path, monkeypatch):
+        machine = self._machine(
+            tmp_path, monkeypatch,
+            'echo "wget: server returned error: HTTP/1.1 403 Forbidden" >&2\nexit 1\n')
+        assert machine.site_local_repond_de_l_interieur()[0]
+
+    def test_une_erreur_502_ou_un_silence_restent_un_echec(self, tmp_path, monkeypatch):
+        machine = self._machine(
+            tmp_path, monkeypatch,
+            'echo "wget: server returned error: HTTP/1.1 502 Bad Gateway" >&2\nexit 1\n')
+        ok, explication = machine.site_local_repond({"WEB_PORT": self._port_ferme()})
+        assert not ok and "502" in explication

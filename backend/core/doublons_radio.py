@@ -58,3 +58,17 @@ def doublon(modele, canal, contenu, empreinte=None, maintenant=None, **memes):
         if message.date_creation >= maintenant - FENETRE_TEXTE and (message.contenu or "").strip() == texte:
             return message
     return None
+
+
+def verrouiller(protocole, canal):
+    """Sérialise « chercher le doublon puis créer » sur un canal (23/12/2026), dans la transaction
+    en cours : deux passerelles qui entendent le même message au même instant l'enregistraient
+    deux fois (chacune cherchait, ne trouvait rien, puis créait). Verrou consultatif PostgreSQL,
+    libéré à la fin de la transaction, comme core/conversations._obtenir. Sans migration."""
+    from django.db import connection
+
+    if canal is None:
+        return
+    with connection.cursor() as curseur:
+        curseur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))",
+                        [f"doublon-radio:{protocole}:{getattr(canal, 'pk', canal)}"])

@@ -4,8 +4,38 @@ import { ReleveGroupeeService } from '../services/releve-groupee.service';
 import { firstValueFrom } from 'rxjs';
 import { environment } from '../../environments/environment';
 import { Crisis } from '../shared/models/crisis.model';
+import { AuthService } from '../auth/services/auth.service';
 
 const CLE_CRISE = 'pilotage-crise';
+
+/**
+ * Ce qu'on dit quand une lecture ou un geste du pilotage échoue. Une session finie ne se répare
+ * pas en « vérifiant le réseau » : on le dit, pour que la personne se reconnecte. Un refus
+ * motivé par le serveur est rendu tel quel.
+ */
+export function motifEchec(erreur: unknown, sessionOuverte: boolean): string {
+  const e = erreur as { status?: number; error?: { detail?: unknown; error?: unknown } | null } | null;
+  const statut = e?.status;
+  // Sans session, un refus du serveur est un refus de session : c'est elle qu'il faut rouvrir.
+  if (!sessionOuverte && (statut === 400 || statut === 401 || statut === 403)) return 'Session expirée : reconnectez-vous.';
+  if (statut !== undefined && statut >= 400 && statut < 500 && statut !== 401 && statut !== 408 && statut !== 429) {
+    const corps = e?.error;
+    if (typeof corps?.detail === 'string' && corps.detail) return corps.detail;
+    if (typeof corps?.error === 'string' && corps.error) return corps.error;
+    return `Le serveur a refusé (erreur ${statut}).`;
+  }
+  if (statut !== undefined && (statut >= 500 || statut === 429 || statut === 401)) {
+    return 'Le serveur est momentanément indisponible. Réessayez dans un instant.';
+  }
+  return 'Serveur injoignable : vérifiez le réseau.';
+}
+
+/** Un refus net du serveur (ce compte n'a pas cette lecture, ou pas pour cette crise) : il n'y a
+ * rien à montrer. Tout autre échec (coupure, serveur indisponible) est passager : on garde ce
+ * qu'on avait lu et on signale que la relève a échoué. */
+function refusNet(statut: number | undefined): boolean {
+  return statut === 403 || statut === 404;
+}
 
 /** Un message de terrain tel que le pilotage le lit (backend/core/views_terrain.py). */
 export interface MessageTerrainPilotage {
@@ -207,8 +237,15 @@ export class PilotageService {
   /** Circuit réflexe feu → points d'eau → binômes → CODIS (24/11/2026), relu avec le terrain. */
   readonly circuitEau = signal<CircuitEau | null>(null);
   readonly pointsEauActifs = computed(() => this.circuitEau()?.actifs ?? 0);
+  /** Vrai quand le serveur refuse à ce compte les messages de terrain de la crise suivie. */
+  readonly terrainRefuse = signal(false);
+  /** L'heure de la dernière relève du terrain qui a abouti, pour la crise suivie. */
+  readonly releveLe = signal<Date | null>(null);
+  /** Pourquoi la dernière relève a échoué ; null quand elle a abouti. Ce qui est affiché date alors de `releveLe`. */
+  readonly releveEnEchec = signal<string | null>(null);
 
   private releve = inject(ReleveGroupeeService);
+  private auth = inject(AuthService);
 
   constructor(private http: HttpClient) {}
 
@@ -216,63 +253,89 @@ export class PilotageService {
     return this.http.get<TableauxSituation>(`${environment.apiUrl}/pilotage/situation/`, { params: { crise } });
   }
 
+  /** Ce qu'il faut dire d'une lecture ou d'un geste en échec (voir `motifEchec`). */
+  motif(erreur: unknown): string { return motifEchec(erreur, this.auth.isLoggedIn()); }
+
   rafraichirTerrain(): void {
     const crise = this.criseId();
-    if (!crise) { this.terrain.set(null); this.pointDu.set(null); this.potCommun.set(null); this.centres.set(null); this.marqueurs.set([]); return; }
+    if (!crise) { this.viderCrise(); return; }
     // Relève groupée (30/11/2026) : les huit lectures partent en une seule requête. Chacune garde
-    // son traitement : réussite -> le signal, refus -> ce qu'on faisait sur erreur.
+    // son traitement : réussite -> le signal ; refus net (403, 404) -> rien à montrer ; échec
+    // passager -> on garde la dernière valeur lue POUR CETTE CRISE et on signale l'échec.
     const c = encodeURIComponent(crise);
     const lectures: [string, (corps: any) => void, () => void][] = [
-      [`pilotage/centres/?crise=${c}`, l => this.centres.set(l), () => { /* on garde la dernière vue */ }],
-      [`marqueurs-terrain/?crise=${c}`, m => this.marqueurs.set(m), () => { /* on garde les derniers */ }],
+      [`pilotage/centres/?crise=${c}`, l => this.centres.set(l), () => this.centres.set(null)],
+      [`marqueurs-terrain/?crise=${c}`, m => this.marqueurs.set(m), () => this.marqueurs.set([])],
       [`circuit-eau/?crise=${c}&candidats=non`, e => this.appliquerCircuitEau(e, false), () => this.circuitEau.set(null)],
       ['points-eau/couverture/', e => this.peiAValider.set(e.a_valider_ma_commune || 0), () => this.peiAValider.set(0)],
       [`conversations/a-trier/?crise=${c}`, p => this.potCommun.set(p), () => this.potCommun.set(null)],
       [`cellule/etat/?crise=${c}`, e => this.posture.set(e), () => this.posture.set(null)],
       [`cellule/points/?crise=${c}`, e => this.pointDu.set({ du: e.du, prochain: e.prochain }), () => this.pointDu.set(null)],
-      [`messages-terrain/crise/?crise=${c}`, v => this.terrain.set(v), () => { /* on garde la dernière vue */ }],
+      [`messages-terrain/crise/?crise=${c}`, v => { this.terrain.set(v); this.terrainRefuse.set(false); },
+        () => { this.terrain.set(null); this.terrainRefuse.set(true); }],
     ];
     this.releve.lire(lectures.map(l => l[0])).subscribe({
-      next: reponses => lectures.forEach(([, reussite, refus], i) => {
-        const r = reponses[i];
-        if (r && r.statut >= 200 && r.statut < 300) reussite(r.corps); else refus();
-      }),
-      // Serveur qui ne connaît pas encore la relève groupée : une lecture par chose, comme avant.
+      next: reponses => {
+        // Une autre crise a été choisie pendant la lecture : cette réponse n'est plus la bonne.
+        if (this.criseId() !== crise) return;
+        let passagers = 0;
+        lectures.forEach(([, reussite, refus], i) => {
+          const r = reponses[i];
+          if (r && r.statut >= 200 && r.statut < 300) reussite(r.corps);
+          else if (refusNet(r?.statut)) refus();
+          else passagers++;
+        });
+        if (passagers) this.releveEnEchec.set('Une partie de la situation n\'a pas pu être relue : le serveur est momentanément indisponible.');
+        else this.releveReussie();
+      },
       error: (e: HttpErrorResponse) => {
+        if (this.criseId() !== crise) return;
+        // Serveur qui ne connaît pas encore la relève groupée : une lecture par chose, comme avant.
         if (e.status === 404 || e.status === 405) this.rafraichirTerrainUnParUn(crise);
-        else lectures.forEach(([, , refus]) => refus());
+        else this.releveEnEchec.set(this.motif(e));
       },
     });
   }
 
+  private releveReussie(): void {
+    this.releveLe.set(new Date());
+    this.releveEnEchec.set(null);
+  }
+
   private rafraichirTerrainUnParUn(crise: string): void {
     this.rafraichirCentres();
-    this.http.get<MarqueurTerrain[]>(`${environment.apiUrl}/marqueurs-terrain/`, { params: { crise } }).subscribe({
-      next: m => this.marqueurs.set(m),
-      error: () => { /* réseau ou droits : on garde les derniers */ },
-    });
     this.rafraichirCircuitEau(false);
-    this.http.get<{ a_valider_ma_commune: number }>(`${environment.apiUrl}/points-eau/couverture/`).subscribe({
-      next: c => this.peiAValider.set(c.a_valider_ma_commune || 0),
-      error: () => this.peiAValider.set(0),
-    });
-    this.http.get<PotCommun>(`${environment.apiUrl}/conversations/a-trier/`, { params: { crise } }).subscribe({
-      next: p => this.potCommun.set(p),
-      error: () => this.potCommun.set(null),   // ni transmissions ni régulation : pas de tri
-    });
-    this.http.get<{ posture: string; posture_libelle: string; dos: string; rappel_prefecture: boolean }>(
-      `${environment.apiUrl}/cellule/etat/`, { params: { crise } }).subscribe({
-      next: e => this.posture.set(e),
-      error: () => this.posture.set(null),
-    });
-    this.http.get<{ du: boolean; prochain: string | null }>(`${environment.apiUrl}/cellule/points/`, { params: { crise } }).subscribe({
-      next: e => this.pointDu.set({ du: e.du, prochain: e.prochain }),
-      error: () => this.pointDu.set(null),   // cellule non tenue par cette institution : pas de rappel
-    });
-    this.http.get<VueTerrain>(`${environment.apiUrl}/messages-terrain/crise/`, { params: { crise } }).subscribe({
-      next: v => this.terrain.set(v),
-      error: () => { /* réseau ou droits : on garde la dernière vue */ },
-    });
+    // Le bilan du passage : réussi si aucune des six lectures n'a échoué pour une raison passagère.
+    let attendues = 6;
+    let passagers = 0;
+    let dernierMotif = '';
+    const fin = (): void => {
+      if (--attendues > 0 || this.criseId() !== crise) return;
+      if (passagers) this.releveEnEchec.set(dernierMotif); else this.releveReussie();
+    };
+    const lire = <T>(chemin: string, avecCrise: boolean, reussite: (corps: T) => void, refus: () => void): void => {
+      this.http.get<T>(`${environment.apiUrl}/${chemin}`, avecCrise ? { params: { crise } } : {}).subscribe({
+        next: corps => { if (this.criseId() === crise) reussite(corps); fin(); },
+        error: (e: HttpErrorResponse) => {
+          if (this.criseId() === crise) {
+            if (refusNet(e?.status)) refus(); else { passagers++; dernierMotif = this.motif(e); }
+          }
+          fin();
+        },
+      });
+    };
+    lire<MarqueurTerrain[]>('marqueurs-terrain/', true, m => this.marqueurs.set(m), () => this.marqueurs.set([]));
+    lire<{ a_valider_ma_commune: number }>('points-eau/couverture/', false,
+      c => this.peiAValider.set(c.a_valider_ma_commune || 0), () => this.peiAValider.set(0));
+    // Ni transmissions ni régulation : pas de tri.
+    lire<PotCommun>('conversations/a-trier/', true, p => this.potCommun.set(p), () => this.potCommun.set(null));
+    lire<{ posture: string; posture_libelle: string; dos: string; rappel_prefecture: boolean }>('cellule/etat/', true,
+      e => this.posture.set(e), () => this.posture.set(null));
+    // Cellule non tenue par cette institution : pas de rappel.
+    lire<{ du: boolean; prochain: string | null }>('cellule/points/', true,
+      e => this.pointDu.set({ du: e.du, prochain: e.prochain }), () => this.pointDu.set(null));
+    lire<VueTerrain>('messages-terrain/crise/', true, v => { this.terrain.set(v); this.terrainRefuse.set(false); },
+      () => { this.terrain.set(null); this.terrainRefuse.set(true); });
   }
 
   /** La régulation décide : pris en compte, ou clos (le marqueur quitte la carte). */
@@ -306,8 +369,9 @@ export class PilotageService {
     const params: Record<string, string> = { crise };
     if (!avecCandidats) params['candidats'] = 'non';
     this.http.get<CircuitEau>(`${environment.apiUrl}/circuit-eau/`, { params }).subscribe({
-      next: c => this.appliquerCircuitEau(c, avecCandidats),
-      error: () => this.circuitEau.set(null),   // hors de la crise : pas de circuit
+      next: c => { if (this.criseId() === crise) this.appliquerCircuitEau(c, avecCandidats); },
+      // Hors de la crise : pas de circuit. Une coupure, elle, laisse le dernier état lu.
+      error: (e: HttpErrorResponse) => { if (this.criseId() === crise && refusNet(e?.status)) this.circuitEau.set(null); },
     });
   }
 
@@ -336,8 +400,9 @@ export class PilotageService {
     const crise = this.criseId();
     if (!crise) { this.centres.set(null); return; }
     this.http.get<ListeCentres>(`${environment.apiUrl}/pilotage/centres/`, { params: { crise } }).subscribe({
-      next: l => this.centres.set(l),
-      error: () => { /* réseau ou droits : on garde la dernière vue */ },
+      next: l => { if (this.criseId() === crise) this.centres.set(l); },
+      // Réseau : on garde la dernière vue de cette crise. Droits : il n'y a rien à montrer.
+      error: (e: HttpErrorResponse) => { if (this.criseId() === crise && refusNet(e?.status)) this.centres.set(null); },
     });
   }
 
@@ -393,10 +458,27 @@ export class PilotageService {
   }
 
   choisir(id: string | null): void {
+    // Rien de la crise quittée ne doit rester à l'écran sous le nom de la nouvelle, même si la
+    // première lecture de celle-ci échoue ou est refusée.
+    if (id !== this.criseId()) this.viderCrise();
     this.criseId.set(id);
     try {
       if (id) localStorage.setItem(CLE_CRISE, id); else localStorage.removeItem(CLE_CRISE);
     } catch { /* stockage indisponible : le choix vaut pour la séance */ }
+  }
+
+  /** Tout ce qui dépend de la crise suivie (pas `peiAValider`, qui suit la commune du compte). */
+  private viderCrise(): void {
+    this.terrain.set(null);
+    this.terrainRefuse.set(false);
+    this.marqueurs.set([]);
+    this.pointDu.set(null);
+    this.posture.set(null);
+    this.potCommun.set(null);
+    this.centres.set(null);
+    this.circuitEau.set(null);
+    this.releveLe.set(null);
+    this.releveEnEchec.set(null);
   }
 
   private static lire(): string | null {

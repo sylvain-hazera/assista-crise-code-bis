@@ -30,6 +30,7 @@ import unicodedata
 from collections import namedtuple
 from dataclasses import dataclass, field
 
+from django.core.cache import cache
 from django.utils import timezone
 
 logger = logging.getLogger(__name__)
@@ -39,6 +40,8 @@ NUIT_DEBUT, NUIT_FIN = 22, 7
 LONGUEUR_RADIO = 180
 #: Au-delà, une collectivité n'a pas de « périmètre » qu'une alerte locale ait du sens à couvrir.
 NIVEAUX_LOCAUX = ("commune", "epci", "departement", "region")
+#: Marge minimale d'une emprise : quelques centaines de mètres autour des centres de communes.
+MARGE_MIN_KM = 0.5
 
 
 @dataclass
@@ -71,6 +74,19 @@ class Evenement:
     #: Ce qui déclenche, en une phrase avec sa valeur et sa source (le signe de violence s'il y
     #: en a un, sinon la mesure qui franchit le seuil).
     cause: str = ""
+    #: Début commun des clés d'un même phénomène (23/12/2026) : la clé porte une date ou une
+    #: heure (elle sert aussi d'anti-doublon aux canaux radio, sans limite de temps), mais
+    #: l'anti-doublon du moteur compare la souche sur toute la mémoire du phénomène. Sans elle,
+    #: une alerte de 23 h (heure de Paris) était redite à 1 h, et la foudre de 14 h 58 à 15 h.
+    souche: str | None = None
+    #: Communes concernées (codes INSEE), gardées dans le tempo : un orage dont la cellule
+    #: change d'identifiant n'est pas réannoncé aux mêmes communes (23/12/2026).
+    communes: list = field(default_factory=list)
+    #: Clé sans lieu (rafales, neige et verglas, foudre, orage de feu : le pire du périmètre) :
+    #: l'anti-doublon se fait par portée (23/12/2026), la règle « département » et la règle
+    #: « secteur » ne parlant pas du même endroit. Un événement identifié (séisme, vigilance
+    #: d'un département…) reste dit une fois par collectivité.
+    par_portee: bool = False
 
 
 @dataclass
@@ -99,7 +115,14 @@ class Perimetre:
 
     def polygone(self, marge_km=0.0):
         from django.contrib.gis.geos import Polygon
-        return Polygon.from_bbox(self.emprise(marge_km))
+        # Jamais un rectangle de surface nulle (23/12/2026) : une commune seule sans marge
+        # (avalanche, crues réglées à 0 km) donnait un polygone invalide, au résultat incertain.
+        return Polygon.from_bbox(self.emprise(max(marge_km or 0.0, MARGE_MIN_KM)))
+
+    def points(self):
+        """Les centres des communes, en une géométrie (recherche par les communes elles-mêmes)."""
+        from django.contrib.gis.geos import MultiPoint, Point
+        return MultiPoint([Point(c[3], c[2], srid=4326) for c in self.communes], srid=4326)
 
     def distance_km(self, latitude, longitude):
         return min(distance_km(latitude, longitude, c[2], c[3]) for c in self.communes)
@@ -154,9 +177,10 @@ def _heure(instant, reference):
 
 def tempo_en_dict(evenement):
     """Gardé avec l'alerte (champ `tempo`) : le tempo, et la cause en une phrase."""
-    if not evenement.nature and not evenement.cause:
+    if not evenement.nature and not evenement.cause and not evenement.communes:
         return {}
     return {"nature": evenement.nature, "ou": evenement.ou or "", "cause": evenement.cause or "",
+            **({"communes": sorted(evenement.communes)} if evenement.communes else {}),
             **{cle: getattr(evenement, cle).isoformat() for cle in ("observe_le", "attendu_le", "jusqu_le")
                if getattr(evenement, cle) is not None}}
 
@@ -363,18 +387,58 @@ def _seismes(perimetre, regle, maintenant, contexte):
                for s in Seisme.objects.filter(date__gte=maintenant - datetime.timedelta(hours=6), nature="earthquake",
                                               location__within=perimetre.polygone(rayon))]
     evenements = []
+    dits = None
     for s in lus:
         d = perimetre.distance_km(s["latitude"], s["longitude"])
         if d > rayon:
             continue
+        if dits is None:
+            dits = _seismes_dits(regle, maintenant)
         evenements.append(Evenement(
-            cle=f"seisme-{s['event_id']}", valeur=round(float(s["magnitude"]), 1),
+            cle=_cle_seisme(s, dits), valeur=round(float(s["magnitude"]), 1),
             titre=f"Séisme de magnitude {float(s['magnitude']):.1f} {_lieu(perimetre, s['latitude'], s['longitude'])}",
             detail="Source : BCSF-Rénass / EMSC.", latitude=s["latitude"], longitude=s["longitude"],
             heure=s.get("date"), nature="observe" if s.get("date") else None, observe_le=s.get("date"),
             # Fort et tout proche : exceptionnel même un demi-degré sous le seuil.
             au_moins=EXCEPTIONNEL if d <= 30 and s["magnitude"] >= regle.seuil(EXCEPTIONNEL) - 0.5 else None))
     return evenements
+
+
+#: Deux lectures du même séisme (comme verifier_alertes_sismiques) : 300 s et 50 km.
+SEISME_MEME_SECONDES, SEISME_MEME_KM = 300, 50
+
+
+def _seismes_dits(regle, maintenant):
+    """[(clé, latitude, longitude, heure)] des séismes déjà annoncés à cette collectivité."""
+    from .models import AlerteNaturelle
+
+    dits = []
+    for cle, lieu, tempo in AlerteNaturelle.objects.filter(
+            institution_id=regle.institution_id, phenomene="SEISME", environment=regle.environment,
+            emise_le__gte=maintenant - datetime.timedelta(hours=PAR_CODE["SEISME"].memoire_h)).exclude(
+            lieu=None).values_list("cle", "lieu", "tempo"):
+        try:
+            heure = datetime.datetime.fromisoformat((tempo or {}).get("observe_le"))
+        except (TypeError, ValueError):
+            continue
+        dits.append((cle, lieu.y, lieu.x, heure))
+    return dits
+
+
+def _cle_seisme(seisme, dits):
+    """La clé d'un séisme : celle d'un séisme déjà annoncé à moins de 300 s et 50 km (23/12/2026),
+    sinon son identifiant. L'identifiant est celui du catalogue qui l'a donné : vu d'abord par
+    EMSC seul, puis par les deux catalogues, le même séisme changeait de clé et était redit."""
+    date = seisme.get("date")
+    if date is not None:
+        for cle, latitude, longitude, heure in dits:
+            try:
+                if (abs((date - heure).total_seconds()) <= SEISME_MEME_SECONDES
+                        and distance_km(seisme["latitude"], seisme["longitude"], latitude, longitude) <= SEISME_MEME_KM):
+                    return cle
+            except TypeError:
+                continue
+    return f"seisme-{seisme['event_id']}"
 
 
 def _volcans(perimetre, regle, maintenant, contexte):
@@ -408,8 +472,11 @@ def _vigilance_meteo(perimetre, regle, maintenant, contexte):
         for phenomene, niveau in meteo_france.niveaux_en_cours(ligne.detail, maintenant).items():
             debut = niveau.get("debut")
             texte = meteo_france.texte_alerte(ligne.departement_code, phenomene, niveau, maintenant)
+            # La couleur dans la clé (23/12/2026) : elle sert aussi aux canaux radio, où rouge
+            # puis violet faisaient deux fois la même clé ; la souche garde l'anti-doublon.
+            souche = f"vigilance-{ligne.departement_code}-{phenomene}-{debut.date() if debut else maintenant.date()}-"
             evenements.append(Evenement(
-                cle=f"vigilance-{ligne.departement_code}-{phenomene}-{debut.date() if debut else maintenant.date()}",
+                cle=f"{souche}{niveau['couleur']}", souche=souche,
                 valeur=niveau["couleur"], titre=texte.split(" - ", 1)[0],
                 detail=texte, nature="prevu", attendu_le=debut, jusqu_le=niveau.get("fin")))
     return evenements
@@ -488,6 +555,7 @@ def _orages(perimetre, regle, maintenant, contexte):
 
     codes = perimetre.codes
     evenements = []
+    dites = _communes_d_orage_dites(regle, maintenant)
     for cellule in CelluleOrage.objects.filter(heure_image__gte=maintenant - datetime.timedelta(minutes=20)):
         touchees = [c for c in cellule.communes_touchees or [] if c.get("code") in codes]
         # Pas encore là, mais sur la trajectoire dans l'heure (18/12/2026, « prévu dans… ») :
@@ -511,19 +579,58 @@ def _orages(perimetre, regle, maintenant, contexte):
                     if cellule.cap_deg is not None and cellule.vitesse_kmh else "") + "Source : radars Météo-France.")
         if touchees:
             noms = ", ".join(nom_commune(c.get("nom"), c["code"]) for c in touchees[:4])
-            evenements.append(Evenement(cle=f"orage-{cellule.identifiant}", titre=f"{cause} : orage sur {noms}, {precis}",
-                                        nature="observe", ou=f"sur {noms} en ce moment", **commun))
+            evenement = Evenement(cle=f"orage-{cellule.identifiant}", titre=f"{cause} : orage sur {noms}, {precis}",
+                                  nature="observe", ou=f"sur {noms} en ce moment",
+                                  communes=[c["code"] for c in touchees], **commun)
+            if not _orage_deja_dit(evenement, regle, dites, ("observe",)):
+                evenements.append(evenement)
         else:
             premiere = atteintes[0]
             dans = premiere.get("dans_min")
             nom = nom_commune(premiere.get("nom"), premiere["code"])
-            evenements.append(Evenement(
+            evenement = Evenement(
                 cle=f"orage-approche-{cellule.identifiant}",
                 titre=f"{cause} : orage en approche de {nom}" + (f", dans ~{dans} min" if dans is not None else "") + f", {precis}",
                 nature="estime", ou=nom,
                 attendu_le=cellule.heure_image + datetime.timedelta(minutes=dans) if dans is not None else None,
-                **commun))
+                communes=[c["code"] for c in atteintes], **commun)
+            if not _orage_deja_dit(evenement, regle, dites, ("observe", "estime")):
+                evenements.append(evenement)
     return evenements
+
+
+_RANG_NIVEAU = {ALERTE: 1, EXCEPTIONNEL: 2}
+
+
+def _communes_d_orage_dites(regle, maintenant):
+    """{(nature, code commune): rang du niveau le plus haut} des orages annoncés à cette règle
+    dans la mémoire du phénomène (23/12/2026)."""
+    from .models import AlerteNaturelle
+
+    dites = {}
+    if getattr(regle, "institution_id", None) is None:
+        return dites
+    for niveau, tempo in AlerteNaturelle.objects.filter(
+            institution_id=regle.institution_id, phenomene="ORAGES", environment=regle.environment,
+            emise_le__gte=maintenant - datetime.timedelta(hours=PAR_CODE["ORAGES"].memoire_h),
+    ).values_list("niveau", "tempo"):
+        tempo = tempo or {}
+        for code in tempo.get("communes") or []:
+            cle = (tempo.get("nature"), code)
+            dites[cle] = max(dites.get(cle, 0), _RANG_NIVEAU.get(niveau, 0))
+    return dites
+
+
+def _orage_deja_dit(evenement, regle, dites, natures):
+    """Vrai si toutes les communes de cet orage ont déjà été annoncées, au même niveau ou plus
+    haut (23/12/2026) : l'identifiant d'une cellule ne survit ni à une image manquée, ni à une
+    fusion, ni à un passage sous le seuil, et le même orage était réannoncé aux mêmes communes."""
+    if not evenement.communes or not dites:
+        return False
+    rang = _RANG_NIVEAU.get(niveau_de(PAR_CODE["ORAGES"], regle, evenement), 0)
+    if not rang:
+        return False
+    return all(max(dites.get((nature, code), 0) for nature in natures) >= rang for code in evenement.communes)
 
 
 def orages_vers(cap):
@@ -550,18 +657,29 @@ def _signe_court(signes):
 
 
 def _foudre(perimetre, regle, maintenant, contexte):
-    from .models import ImpactFoudre
+    from . import foudre
+    from .meteo_france import fuseau_de
+    from .models import ImpactFoudre, ProduitFoudre
 
     rayon = regle.reglage("rayon_km")
-    impacts = [i for i in ImpactFoudre.objects.filter(instant__gte=maintenant - datetime.timedelta(minutes=15),
+    # Les 15 minutes qui finissent avec la dernière tranche reçue (23/12/2026), pas avec
+    # l'horloge : les produits paraissent 10 à 20 minutes après coup, et la fenêtre à l'horloge
+    # ne comptait qu'une partie des éclairs, ou aucun quand le produit avait du retard.
+    dernier = ProduitFoudre.objects.filter(fin__lte=maintenant).order_by("-fin").first()
+    if dernier is None or maintenant - dernier.fin > foudre.FRAICHEUR_MAX:
+        return []
+    fin = dernier.fin
+    impacts = [i for i in ImpactFoudre.objects.filter(instant__gt=fin - datetime.timedelta(minutes=15), instant__lte=fin,
                                                       location__within=perimetre.polygone(rayon)).only("location", "instant")
                if perimetre.distance_km(i.location.y, i.location.x) <= rayon]
     if not impacts:
         return []
-    heure = maintenant.replace(minute=0, second=0, microsecond=0)
-    return [Evenement(cle=f"foudre-{heure:%Y%m%d%H}", valeur=len(impacts),
-                      titre=f"Foudre : {len(impacts)} impact(s) à moins de {rayon:.0f} km en 15 minutes",
-                      detail="Source : EUMETSAT (MTG).",
+    heure = fin.replace(minute=0, second=0, microsecond=0)
+    local = fin.astimezone(fuseau_de(perimetre.departements[0] if perimetre.departements else None))
+    return [Evenement(cle=f"foudre-{heure:%Y%m%d%H}", souche="foudre-", par_portee=True, valeur=len(impacts),
+                      titre=f"Foudre : {len(impacts)} impact(s) à moins de {rayon:.0f} km en 15 minutes "
+                            f"(jusqu'à {local:%H}h{local:%M}, heure locale)",
+                      detail="Source : EUMETSAT (MTG), produits parus 10 à 20 minutes après les éclairs.",
                       latitude=impacts[0].location.y, longitude=impacts[0].location.x,
                       nature="observe", observe_le=max(i.instant for i in impacts))]
 
@@ -606,7 +724,7 @@ def _rafales(perimetre, regle, maintenant, contexte):
                 pire, ou, quand = palier, commune, image.echeance
     if not pire:
         return []
-    return [Evenement(cle=f"rafales-{maintenant:%Y%m%d}", valeur=pire,
+    return [Evenement(cle=f"rafales-{maintenant:%Y%m%d}", souche="rafales-", par_portee=True, valeur=pire,
                       titre=f"Rafales de {pire} km/h ou plus prévues à {_nom(ou)}",
                       detail=f"Vers {timezone.localtime(quand):%H h %M}. Source : Météo-France (prévision immédiate).",
                       latitude=ou[2], longitude=ou[3], nature="prevu", attendu_le=quand, ou=f"à {_nom(ou)}")]
@@ -630,7 +748,7 @@ def _precipitations_hiver(perimetre, regle, maintenant, contexte):
                 pire, famille, ou, quand = GRAVITE_HIVER[cle], cle, commune, image.echeance
     if not pire:
         return []
-    return [Evenement(cle=f"hiver-{famille}-{maintenant:%Y%m%d}", valeur=pire,
+    return [Evenement(cle=f"hiver-{famille}-{maintenant:%Y%m%d}", souche=f"hiver-{famille}-", par_portee=True, valeur=pire,
                       titre=f"{libelles[famille]} prévue à {_nom(ou)}",
                       detail="Dans les six heures. Source : Météo-France (prévision immédiate).",
                       latitude=ou[2], longitude=ou[3], nature="prevu", attendu_le=quand, ou=f"à {_nom(ou)}")]
@@ -651,7 +769,8 @@ def _pluie(perimetre, regle, maintenant, contexte):
     if pire is None or not pire.mm_1h:
         return []
     commune = noms[pire.commune_code]
-    return [Evenement(cle=f"pluie-{pire.commune_code}-{maintenant:%Y%m%d%H}", valeur=round(pire.mm_1h),
+    return [Evenement(cle=f"pluie-{pire.commune_code}-{maintenant:%Y%m%d%H}", souche=f"pluie-{pire.commune_code}-",
+                      valeur=round(pire.mm_1h),
                       titre=f"Pluie intense à {_nom(commune)} : {pire.mm_1h:.0f} mm en 1 h",
                       detail=f"{pire.mm_3h:.0f} mm en 3 h, {pire.mm_24h:.0f} mm en 24 h. Source : radars Météo-France.",
                       latitude=commune[2], longitude=commune[3], nature="observe", observe_le=derniere,
@@ -669,7 +788,7 @@ def _foyers(perimetre, regle, maintenant, contexte):
         return []
     proche = min(foyers, key=lambda f: perimetre.distance_km(f.location.y, f.location.x))
     maille = f"{round(proche.location.y * 20)}-{round(proche.location.x * 20)}"
-    return [Evenement(cle=f"foyers-{maille}-{maintenant:%Y%m%d}", valeur=len(foyers),
+    return [Evenement(cle=f"foyers-{maille}-{maintenant:%Y%m%d}", souche=f"foyers-{maille}-", valeur=len(foyers),
                       titre=f"Feu possible : {len(foyers)} détection(s) satellite {_lieu(perimetre, proche.location.y, proche.location.x)}",
                       detail="Écobuages et brûlages donnent aussi des détections : à vérifier. Source : NASA FIRMS.",
                       latitude=proche.location.y, longitude=proche.location.x,
@@ -681,7 +800,13 @@ def _feu_suivi(perimetre, regle, maintenant, contexte):
 
     rayon = regle.reglage("rayon_km")
     evenements = []
+    from . import feux_mtg
+
     for feu in FeuSuivi.objects.filter(statut="actif", source_fixe=False, centre__within=perimetre.polygone(rayon)):
+        # « Actif » se mesure au dernier fichier lu ; si les fichiers ne paraissent plus, le feu
+        # le restait 48 h (23/12/2026) : il faut l'avoir vu récemment à l'horloge.
+        if not _recent(feu.dernier_vu, maintenant, feux_mtg.FRAICHEUR_MAX):
+            continue
         d = perimetre.distance_km(feu.centre.y, feu.centre.x)
         if d > rayon:
             continue
@@ -698,16 +823,30 @@ def _danger_feu(perimetre, regle, maintenant, contexte):
     from . import meteo_forets
     from .models import DangerFeuForet
 
+    from zoneinfo import ZoneInfo
+
+    paris = ZoneInfo("Europe/Paris")
+    aujourd_hui = maintenant.astimezone(paris).date()
     evenements = []
     for ligne in DangerFeuForet.objects.filter(pk__in=perimetre.departements).exclude(niveau_demain=None):
         if not _recent(ligne.releve_le, maintenant, datetime.timedelta(hours=36)):
             continue
+        # Le jour réellement décrit (23/12/2026) : la carte de 17 h, encore en base le lendemain
+        # matin, était annoncée « demain » alors qu'elle valait pour le jour même. La date est
+        # écrite ; la clé porte ce jour, pas celui du serveur en UTC.
+        jour = meteo_forets.jour_de_validite(ligne.releve_le)
+        if jour < aujourd_hui:
+            continue
+        quand_ = ("aujourd'hui" if jour == aujourd_hui else "demain" if jour == aujourd_hui + datetime.timedelta(days=1)
+                  else "")
+        jour_texte = f"le {jour:%d/%m}" + (f" ({quand_})" if quand_ else "")
+        souche = f"danger-feu-{ligne.departement_code}-"
         evenements.append(Evenement(
-            cle=f"danger-feu-{ligne.departement_code}-{ligne.niveau_demain}-{maintenant:%Y%m%d}", valeur=ligne.niveau_demain,
-            titre=f"Danger de feu de forêt {meteo_forets.NIVEAUX.get(ligne.niveau_demain, '')} demain ({ligne.departement_code})",
+            cle=f"{souche}{ligne.niveau_demain}-{jour:%Y%m%d}", souche=souche, valeur=ligne.niveau_demain,
+            titre=f"Danger de feu de forêt {meteo_forets.NIVEAUX.get(ligne.niveau_demain, '')} {jour_texte} "
+                  f"({ligne.departement_code})",
             detail="Source : Météo-France, météo des forêts.", nature="prevu",
-            attendu_le=timezone.localtime(maintenant).replace(hour=0, minute=0, second=0, microsecond=0)
-            + datetime.timedelta(days=1)))
+            attendu_le=datetime.datetime.combine(jour, datetime.time(0, 0), tzinfo=paris)))
     return evenements
 
 
@@ -726,7 +865,7 @@ def _orage_feu(perimetre, regle, maintenant, contexte):
                 pire, ou, quand = palier, commune, grille.echeance
     if not pire:
         return []
-    return [Evenement(cle=f"orage-feu-{maintenant:%Y%m%d}", valeur=pire,
+    return [Evenement(cle=f"orage-feu-{pire}-{maintenant:%Y%m%d}", souche="orage-feu-", par_portee=True, valeur=pire,
                       titre=f"Potentiel d'orage de feu {orages_de_feu.LIBELLES.get(pire)} vers {_nom(ou)}",
                       detail=f"Échéance {timezone.localtime(quand):%d/%m %H h}. Estimation Assista-Crise (modèle ARPEGE).",
                       latitude=ou[2], longitude=ou[3], nature="prevu", attendu_le=quand, ou=f"vers {_nom(ou)}")]
@@ -753,7 +892,14 @@ def _avalanche(perimetre, regle, maintenant, contexte):
     from .models import RisqueAvalanche
 
     evenements = []
-    for massif in RisqueAvalanche.objects.filter(geometrie__intersects=perimetre.polygone()):
+    # Les massifs qui contiennent une commune du périmètre (23/12/2026) : le rectangle des
+    # centres, sans marge, était réduit à un point pour une commune seule et débordait chez les
+    # voisins pour une interco.
+    for massif in RisqueAvalanche.objects.filter(geometrie__intersects=perimetre.points()):
+        # Bulletin périmé : ni alerte sur un vieil indice, ni silence sur la hausse du jour --
+        # le relevé en panne est signalé par la supervision (23/12/2026).
+        if massif.valide_jusqu_a is not None and massif.valide_jusqu_a < maintenant:
+            continue
         risque = max(massif.risque or 0, massif.risque_demain or 0)
         if not risque:
             continue
@@ -776,7 +922,7 @@ def _qualite_air(perimetre, regle, maintenant, contexte):
         if perimetre.distance_km(point.location.y, point.location.x) > rayon:
             continue
         evenements.append(Evenement(
-            cle=f"air-{point.code}-{maintenant:%Y%m%d}", valeur=point.indice,
+            cle=f"air-{point.code}-{point.indice}-{maintenant:%Y%m%d}", souche=f"air-{point.code}-", valeur=point.indice,
             titre=f"Qualité de l'air {qualite_air.LIBELLES.get(point.indice, '')} à {point.nom}",
             detail=f"Source : {qualite_air.ATTRIBUTION}.",
             latitude=point.location.y, longitude=point.location.x))
@@ -795,7 +941,7 @@ def _radioactivite(perimetre, regle, maintenant, contexte):
             continue
         rapport = round(balise.debit_nsv_h / balise.bruit_de_fond_nsv_h, 1)
         evenements.append(Evenement(
-            cle=f"radio-{balise.station}-{maintenant:%Y%m%d}", valeur=rapport,
+            cle=f"radio-{balise.station}-{maintenant:%Y%m%d}", souche=f"radio-{balise.station}-", valeur=rapport,
             titre=f"Radioactivité ambiante ×{rapport} à la balise {balise.nom}",
             detail=f"{balise.debit_nsv_h:.0f} nSv/h pour un bruit de fond de {balise.bruit_de_fond_nsv_h:.0f}. Source : IRSN, Téléray.",
             latitude=balise.location.y, longitude=balise.location.x))
@@ -982,9 +1128,27 @@ def de_nuit(maintenant, departement=None):
 def _deja_dit(regle, phenomene, evenement, niveau, maintenant):
     from .models import AlerteNaturelle
 
+    # Par zone (22/12/2026) : une règle réglée en démonstration émettait la première, et la
+    # règle réelle de la même collectivité s'entendait répondre « déjà dit » -- sans courriel
+    # ni radio, puisqu'une alerte de démonstration n'en envoie pas.
     connues = AlerteNaturelle.objects.filter(institution_id=regle.institution_id, phenomene=phenomene.code,
-                                             cle=evenement.cle,
+                                             environment=regle.environment,
                                              emise_le__gte=maintenant - datetime.timedelta(hours=phenomene.memoire_h))
+    # Par portée quand la clé ne dit pas où (23/12/2026) : la règle « département » et la règle
+    # « secteur » d'une même collectivité ont leurs seuils, et la première émise faisait taire
+    # l'autre pour un tout autre endroit. Deux alertes plutôt qu'une manquée.
+    if evenement.par_portee:
+        connues = connues.filter(portee=regle.portee)
+    connues = (connues.filter(cle__startswith=evenement.souche[:120]) if evenement.souche
+               else connues.filter(cle=evenement.cle[:120]))
+    # Échelles à plus de deux crans (23/12/2026 : couleurs de vigilance, indices) : un cran de
+    # plus que tout ce qui a été dit est redit -- rouge puis violet, orange puis rouge quand le
+    # seuil exceptionnel est plus haut ; un cran de moins ne l'est pas.
+    if phenomene.echelle and evenement.valeur is not None:
+        from django.db.models import Max
+        plus_haute = connues.aggregate(plus_haute=Max("valeur"))["plus_haute"]
+        if plus_haute is not None and evenement.valeur > plus_haute:
+            return False
     if niveau == ALERTE:
         return connues.exists()
     return connues.filter(niveau=EXCEPTIONNEL).exists()
@@ -1229,6 +1393,108 @@ def accepte(choix, personne, canal, niveau):
     return preference is None or preference.accepte(canal, niveau)
 
 
+#: Une alerte enregistrée dont la prévenance n'a rien rendu au bout de ce délai est reprise ;
+#: passé le second, elle est trop vieille pour être dite.
+REPRISE_APRES = datetime.timedelta(minutes=10)
+REPRISE_JUSQU_A = datetime.timedelta(hours=3)
+#: Marque, dans le bilan, d'une alerte notée pendant le silence de nuit et pas encore dite ;
+#: elle est dite au matin tant qu'elle a moins de `RETENUE_JUSQU_A`.
+RETENUE_NUIT = "nuit"
+RETENUE_JUSQU_A = datetime.timedelta(hours=18)
+PREFIXE_NUIT = "Cette nuit : "
+
+
+def prevenir_alerte(alerte_id, regle_id, heure_evenement=None, maintenant=None) -> bool:
+    """Porte une alerte enregistrée à ses destinataires et note le bilan. Une alerte déjà portée
+    (bilan rempli) n'est pas redite. Rend vrai si la prévenance vient d'être faite."""
+    from .models import AlerteNaturelle, RegleAlerte
+
+    alerte = AlerteNaturelle.objects.select_related("institution").filter(pk=alerte_id).first()
+    regle = RegleAlerte.objects.select_related("institution").filter(pk=regle_id).first()
+    if alerte is None or regle is None or (alerte.bilan and not alerte.bilan.get("retenue")):
+        return False
+    # Une seule prévenance à la fois par alerte : la reprise et la tâche d'origine peuvent se croiser.
+    verrou = f"alerte-naturelle:prevenance:{alerte.pk}"
+    if not cache.add(verrou, 1, 600):
+        return False
+    alerte.heure_evenement = heure_evenement or alerte.emise_le
+    try:
+        alerte.bilan = _prevenir(regle, alerte, maintenant or timezone.now()) or {"personnes": 0}
+        alerte.save(update_fields=["bilan"])
+    except Exception:
+        logger.exception("Alerte naturelle : prévenance en échec (alerte %s).", alerte.id)
+        cache.delete(verrou)
+        return False
+    return True
+
+
+def confier_la_prevenance(alerte, regle, maintenant=None):
+    """La prévenance part en tâche de fond, une par alerte (22/12/2026). Le moteur portait
+    lui-même chaque alerte (carte, courriels, radio), commune après commune, en tenant le verrou
+    des relevés : la quarantième commune d'un orage était servie des minutes après la première,
+    et un relais de courriel muet arrêtait tout. File injoignable : la prévenance se fait ici."""
+    heure = getattr(alerte, "heure_evenement", None)
+    try:
+        from .tasks import prevenir_alerte_naturelle_task
+        prevenir_alerte_naturelle_task.delay(str(alerte.pk), str(regle.pk), heure.isoformat() if heure else None,
+                                             maintenant.isoformat() if maintenant else None)
+    except Exception:
+        logger.exception("Alerte naturelle %s : file de tâches injoignable, prévenance directe.", alerte.pk)
+        prevenir_alerte(alerte.pk, regle.pk, heure, maintenant)
+    # Déjà portée (file injoignable, ou tâche plus rapide que nous) : l'appelant voit le bilan.
+    alerte.refresh_from_db(fields=["bilan"])
+
+
+def _regle_de(alerte):
+    from .models import RegleAlerte
+
+    return RegleAlerte.objects.filter(institution_id=alerte.institution_id, phenomene=alerte.phenomene,
+                                      portee=alerte.portee, environment=alerte.environment, actif=True).first()
+
+
+def dire_les_retenues(maintenant=None) -> list:
+    """Le matin : les alertes notées pendant le silence de nuit sont portées à leurs
+    destinataires, titre précédé de « Cette nuit ». Rend les alertes dites. Une prévenance qui
+    échoue est retentée au passage suivant, tant que l'alerte a moins de `RETENUE_JUSQU_A`."""
+    from .models import AlerteNaturelle
+
+    maintenant = maintenant or timezone.now()
+    dites = []
+    for alerte in AlerteNaturelle.objects.filter(
+            bilan__retenue=RETENUE_NUIT, emise_le__gte=maintenant - RETENUE_JUSQU_A).select_related("institution"):
+        regle = _regle_de(alerte)
+        if regle is None:
+            continue
+        # Encore la nuit : on attend, sauf si la règle ne demande plus le silence.
+        if regle.silence_nuit and de_nuit(maintenant, departement_de(alerte.institution)):
+            continue
+        if not alerte.titre.startswith(PREFIXE_NUIT):
+            alerte.titre = (PREFIXE_NUIT + alerte.titre)[:200]
+            alerte.save(update_fields=["titre"])
+        alerte.heure_evenement = alerte.emise_le
+        confier_la_prevenance(alerte, regle, maintenant)
+        dites.append(alerte)
+    return dites
+
+
+def reprendre_les_prevenances(maintenant=None) -> int:
+    """Les alertes enregistrées que personne n'a portées (tâche tuée par un redéploiement) : elles
+    répondaient « déjà dit » à chaque passage du moteur, et leurs destinataires n'étaient jamais
+    prévenus."""
+    from .models import AlerteNaturelle
+
+    maintenant = maintenant or timezone.now()
+    reprises = 0
+    for alerte in AlerteNaturelle.objects.filter(bilan={}, emise_le__lte=maintenant - REPRISE_APRES,
+                                                 emise_le__gte=maintenant - REPRISE_JUSQU_A):
+        regle = _regle_de(alerte)
+        if regle is None:
+            continue
+        confier_la_prevenance(alerte, regle, maintenant)
+        reprises += 1
+    return reprises
+
+
 def evaluer(phenomenes=None, maintenant=None, contexte=None):
     """Passe les règles actives (des phénomènes donnés, ou toutes) ; rend les alertes émises.
 
@@ -1239,18 +1505,19 @@ def evaluer(phenomenes=None, maintenant=None, contexte=None):
 
     maintenant = maintenant or timezone.now()
     contexte = contexte or {}
+    du_matin = []
+    try:
+        reprendre_les_prevenances(maintenant)
+        du_matin = dire_les_retenues(maintenant)
+    except Exception:
+        logger.exception("Alertes naturelles : reprise des prévenances impossible.")
     regles = RegleAlerte.objects.filter(actif=True).select_related("institution")
     if phenomenes is not None:
         regles = regles.filter(phenomene__in=list(phenomenes))
-    perimetres, perimees, emises = {}, {}, []
+    perimetres, perimees, emises = {}, {}, list(du_matin)
     for regle in regles:
         phenomene = PAR_CODE.get(regle.phenomene)
         if phenomene is None:
-            continue
-        if phenomene.source not in perimees:
-            perimees[phenomene.source] = (phenomene.source in sources_ouvertes.SOURCES
-                                          and sources_ouvertes.est_perime(phenomene.source, maintenant))
-        if perimees[phenomene.source] and not contexte.get("seismes"):
             continue
         cle_perimetre = (regle.institution_id, regle.portee)
         if cle_perimetre not in perimetres:
@@ -1262,6 +1529,14 @@ def evaluer(phenomenes=None, maintenant=None, contexte=None):
         perimetre = perimetres[cle_perimetre]
         if perimetre is None:
             continue
+        # La fraîcheur de la source qui couvre CE périmètre (23/12/2026) : la mosaïque radar de
+        # La Réunion, des Antilles, de la Nouvelle-Calédonie, la vigilance outre-mer -- pas celle
+        # de la métropole.
+        source = source_de(phenomene, perimetre)
+        if source not in perimees:
+            perimees[source] = (source in sources_ouvertes.SOURCES and sources_ouvertes.est_perime(source, maintenant))
+        if perimees[source] and not contexte.get("seismes"):
+            continue
         try:
             evenements = phenomene.detecter(perimetre, regle, maintenant, contexte)
         except Exception:
@@ -1271,8 +1546,11 @@ def evaluer(phenomenes=None, maintenant=None, contexte=None):
             niveau = niveau_de(phenomene, regle, evenement)
             if niveau is None or _deja_dit(regle, phenomene, evenement, niveau, maintenant):
                 continue
-            if niveau == ALERTE and regle.silence_nuit and de_nuit(maintenant, departement_de(regle.institution)):
-                continue
+            # Silence de nuit (22/12/2026) : l'alerte est NOTÉE sans prévenir personne, et dite au
+            # matin (`dire_les_retenues`). Jusque-là elle était sautée sans trace : un orage ou
+            # un séisme passé avant 7 h n'était jamais dit, et l'historique ne le montrait pas.
+            retenue = (niveau == ALERTE and regle.silence_nuit
+                       and de_nuit(maintenant, departement_de(regle.institution)))
             point = None
             if evenement.latitude is not None and evenement.longitude is not None:
                 from django.contrib.gis.geos import Point
@@ -1282,14 +1560,13 @@ def evaluer(phenomenes=None, maintenant=None, contexte=None):
                 valeur=evenement.valeur, titre=evenement.titre[:200], detail=evenement.detail, lieu=point,
                 emise_le=maintenant, environment=regle.environment,
                 declencheurs=list(evenement.declencheurs or []), carte=evenement.carte,
-                tempo=tempo_en_dict(evenement), portee=regle.portee, fin_le=fin_de(evenement, maintenant))
+                tempo=tempo_en_dict(evenement), portee=regle.portee, fin_le=fin_de(evenement, maintenant),
+                bilan={"retenue": RETENUE_NUIT} if retenue else {})
+            if retenue:
+                continue
             # Pas un champ : sert seulement au message radio de cette prévenance (04/12/2026).
             alerte.heure_evenement = evenement.heure or maintenant
-            try:
-                alerte.bilan = _prevenir(regle, alerte, maintenant)
-                alerte.save(update_fields=["bilan"])
-            except Exception:
-                logger.exception("Alerte naturelle : prévenance en échec (alerte %s).", alerte.id)
+            confier_la_prevenance(alerte, regle, maintenant)
             emises.append(alerte)
     if emises:
         _resume_administrateurs(emises)
@@ -1319,6 +1596,28 @@ PHENOMENES_LENTS = [p.code for p in CATALOGUE if not p.rapide]
 
 #: Les sources relevées sous un autre code que celui du catalogue.
 SOURCES_EQUIVALENTES = {"VIGILANCE_OUTRE_MER": "VIGILANCE_METEO"}
+
+#: La mosaïque radar d'un département d'outre-mer (clés de core/orages.ZONES), 23/12/2026.
+ZONE_RADAR_PAR_DEPARTEMENT = {"974": "REUNION", "971": "ANTILLES", "972": "ANTILLES", "988": "CALEDONIE"}
+
+
+def source_de(phenomene, perimetre):
+    """La source dont la fraîcheur compte pour ce phénomène sur ce périmètre (23/12/2026) :
+    hors métropole, les orages et la pluie viennent de la mosaïque du territoire, la vigilance
+    du produit outre-mer. Un périmètre à cheval garde la source du catalogue."""
+    from .meteo_france import TERRITOIRES_OUTRE_MER
+    from .orages import ZONES
+
+    departements = perimetre.departements
+    if not departements:
+        return phenomene.source
+    if phenomene.source == "ORAGES_RADAR":
+        zones = {ZONE_RADAR_PAR_DEPARTEMENT.get(d) for d in departements}
+        if len(zones) == 1 and None not in zones:
+            return ZONES[zones.pop()]["source"]
+    if phenomene.source == "VIGILANCE_METEO" and all(d in TERRITOIRES_OUTRE_MER for d in departements):
+        return "VIGILANCE_OUTRE_MER"
+    return phenomene.source
 
 
 def phenomenes_de_source(code_source):

@@ -64,6 +64,11 @@ export class SatelliteService {
     return this.http.post<Satellite>(`${this.url}/${id}/rallumer/`, {});
   }
 
+  /** L'administrateur de la plateforme confirme un satellite validé par sa seule institution. */
+  confirmer(id: string): Observable<Satellite> {
+    return this.http.post<Satellite>(`${this.url}/${id}/confirmer/`, {});
+  }
+
   // ── Mises à jour ordonnées depuis le central ─────────────────────────────
 
   /** Ordonne la mise à jour vers la dernière version signée. Pendant une crise le serveur

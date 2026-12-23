@@ -423,6 +423,18 @@ class PiloteMeshCore(private val aes: AesEcb? = null, private val horloge: () ->
         return OutilsMeshCore.signer(texte.encodeToByteArray())
     }
 
+    /**
+     * Signe des octets bruts avec la clé de la radio (22/12/2026 : le nonce d'une preuve de
+     * détention). La radio rend une signature Ed25519 de ces octets, vérifiable avec sa clé
+     * publique ; rien ne part sur l'air. `etiquette` : ce qui permettra de reconnaître la réponse
+     * dans `avance.signature`.
+     */
+    fun signerOctets(donnees: ByteArray, etiquette: String): List<ByteArray> {
+        texteASigner = etiquette
+        noter { it.copy(signature = null) }
+        return OutilsMeshCore.signer(donnees)
+    }
+
     fun exporterClePrivee(): ByteArray = OutilsMeshCore.exporterClePrivee()
 
     /** Efface de la mémoire la clé privée affichée. */

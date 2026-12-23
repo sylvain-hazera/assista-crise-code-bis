@@ -161,6 +161,9 @@ export class DelegationsGestionComponent implements OnInit {
 
   /** Pendant une crise ouverte, le serveur demande une confirmation et un motif : on les affiche. */
   retirer(d: DelegationGestion): void {
+    // La case « Je confirme le retrait malgré la crise ouverte » vaut déjà confirmation.
+    if (!this.retraitForce[d.id]
+        && !confirm(`Retirer la délégation de gestion de ${d.collectivite_nom} ? L'association n'aura plus accès à ses données.`)) return;
     this.service.retirer(d.id, this.retrait[d.id] ?? '', !!this.retraitForce[d.id]).subscribe({
       next: () => { this.message = `Délégation de ${d.collectivite_nom} retirée.`; delete this.crisesOuvertes[d.id]; this.charger(); },
       error: e => {

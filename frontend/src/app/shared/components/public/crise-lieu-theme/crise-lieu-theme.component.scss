@@ -41,6 +41,16 @@
 
 .hint { color: var(--ac-text-subtle, #888); font-size: 0.85rem; margin: 0; }
 
+.alerte-exercice {
+  color: var(--ac-orange-text, #92400e);
+  background: var(--ac-amber-bg, #fef3c7);
+  border: 1px solid #f59e0b;
+  border-radius: 6px;
+  padding: 0.6rem 0.8rem;
+  font-size: 0.92rem;
+  margin: 0 0 1rem;
+}
+
 .alerte-bloquante {
   color: var(--ac-orange-text, #92400e);
   background: var(--ac-amber-bg, #fef3c7);

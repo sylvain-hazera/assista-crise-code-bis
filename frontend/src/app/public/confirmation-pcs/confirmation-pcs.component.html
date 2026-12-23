@@ -5,6 +5,11 @@
       <p class="state-message">Chargement…</p>
     } @else if (notFound) {
       <p class="state-message error">Ce lien n'est plus valide.</p>
+    } @else if (injoignable) {
+      <p class="state-message error" role="alert">{{ messageInjoignable }}</p>
+      <div class="actions">
+        <button type="button" class="btn-action primary" (click)="charger()">Réessayer</button>
+      </div>
     } @else if (accuse) {
       <h1>Alerte PCS/PICS</h1>
       <p class="sub">
@@ -48,7 +53,7 @@
         </label>
 
         @if (errorMessage) {
-          <p class="state-message error">{{ errorMessage }}</p>
+          <p class="state-message error" role="alert">{{ errorMessage }}</p>
         }
       }
     }

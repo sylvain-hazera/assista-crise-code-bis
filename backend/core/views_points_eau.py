@@ -122,7 +122,10 @@ class SignalementsPEIView(APIView):
         environment = get_active_environment(request)
         pei = None
         if genre != GenreSignalementPEI.NOUVEAU:
-            pei = points_eau.visibles(environment, True).filter(pk=donnees.get("pei")).first() if donnees.get("pei") else None
+            try:
+                pei = points_eau.visibles(environment, True).filter(pk=donnees.get("pei")).first() if donnees.get("pei") else None
+            except (TypeError, ValueError):
+                pei = None      # identifiant mal formé : même refus qu'un point inconnu
             if pei is None:
                 raise ValidationError({"pei": "Point d'eau visé introuvable : choisissez-le sur la carte."})
         type_pei = str(donnees.get("type_pei") or "")
@@ -136,7 +139,14 @@ class SignalementsPEIView(APIView):
         maintenant = timezone.now()
         if observe_le > maintenant + datetime.timedelta(minutes=10) or observe_le < maintenant - datetime.timedelta(days=30):
             observe_le = maintenant
-        crise = Crisis.objects.filter(pk=donnees.get("crise")).first() if donnees.get("crise") else None
+        # La crise citée est de la zone où l'on travaille ; un identifiant illisible ne bloque
+        # pas le signalement (le téléphone rejouerait sa file sans fin sur une erreur).
+        crise = None
+        if donnees.get("crise"):
+            try:
+                crise = Crisis.objects.filter(pk=uuid.UUID(str(donnees.get("crise"))), environment=environment).first()
+            except (TypeError, ValueError):
+                crise = None
         signalement = SignalementPEI.objects.create(
             id=identifiant, genre=genre, pei=pei, pei_source=pei.source if pei else "", pei_ref=pei.ref_source if pei else "",
             location=Point(lon, lat, srid=4326),
@@ -189,6 +199,14 @@ class PhotoSignalementPEIView(APIView):
         fichier = request.FILES.get("fichier")
         if fichier is None:
             return Response({"error": "fichier manquant."}, status=status.HTTP_400_BAD_REQUEST)
+        # Les contrôles du champ (type, taille) ne jouent pas d'eux-mêmes sur `create`.
+        from django.core.exceptions import ValidationError as FichierRefuse
+        try:
+            for controle in Document._meta.get_field("fichier").validators:
+                controle(fichier)
+        except FichierRefuse as refus:
+            return Response({"error": " ".join(refus.messages)}, status=status.HTTP_400_BAD_REQUEST)
+        fichier.seek(0)
         document = Document.objects.create(fichier=fichier, auteur=request.user, signalement_pei=signalement,
                                            commentaire=" ".join(str(request.data.get("commentaire") or "").split())[:500],
                                            environment=signalement.environment)
@@ -270,11 +288,15 @@ class ImportPEIView(APIView):
 
     def post(self, request):
         from . import points_eau_sdis
-        from .models import UserRole
-        from .permissions import get_effective_role
+        from .models import Environment
+        from .permissions import est_administrateur_reel
 
-        if get_effective_role(request) != UserRole.ADMINISTRATOR:
+        # La base d'un SDIS est commune aux deux zones : l'administrateur réel, hors formation.
+        if not est_administrateur_reel(request):
             raise PermissionDenied("L'import d'une base de SDIS est réservé à l'administrateur.")
+        if get_active_environment(request) != Environment.PROD:
+            raise PermissionDenied("L'import d'une base de SDIS ne se fait pas depuis la zone de formation : "
+                                   "il remplacerait la base réelle.")
         fichier = request.FILES.get("fichier")
         if fichier is None:
             raise ValidationError({"fichier": "Fichier manquant."})

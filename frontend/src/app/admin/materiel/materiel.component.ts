@@ -5,6 +5,7 @@ import { FormsModule } from '@angular/forms';
 import { MaterielCatalogueService } from '../../services/materiel-catalogue.service';
 import { MaterielCatalogue } from '../../shared/models/materiel-catalogue.model';
 import { AuthService } from '../../auth/services/auth.service';
+import { messageErreurServeur } from '../../shared/utils/message-erreur';
 import { TagSearchInputComponent } from '../../shared/components/common/tag-search-input/tag-search-input.component';
 
 /** Administration du catalogue matériel du formulaire public "Proposer mon aide" — même
@@ -24,6 +25,7 @@ export class MaterielComponent implements OnInit {
   readonly peutModifier = inject(AuthService).isAdminPlateforme();
 
   materiels: MaterielCatalogue[] = [];
+  erreur = '';
 
   constructor(private materielCatalogueService: MaterielCatalogueService) {}
 
@@ -47,8 +49,10 @@ export class MaterielComponent implements OnInit {
   }
 
   toggleActif(materiel: MaterielCatalogue): void {
-    this.materielCatalogueService.patch(materiel.id, { actif: !materiel.actif }).subscribe(updated => {
-      this.materiels = this.materiels.map(m => (m.id === updated.id ? updated : m));
+    this.erreur = '';
+    this.materielCatalogueService.patch(materiel.id, { actif: !materiel.actif }).subscribe({
+      next: updated => { this.materiels = this.materiels.map(m => (m.id === updated.id ? updated : m)); },
+      error: err => { this.erreur = messageErreurServeur(err, `« ${materiel.nom} » n'a pas pu être modifié.`); },
     });
   }
 
@@ -60,8 +64,11 @@ export class MaterielComponent implements OnInit {
   }
 
   setParent(materiel: MaterielCatalogue, parentId: string): void {
-    this.materielCatalogueService.patch(materiel.id, { parent: parentId || null }).subscribe(updated => {
-      this.materiels = this.materiels.map(m => (m.id === updated.id ? updated : m));
+    this.erreur = '';
+    this.materielCatalogueService.patch(materiel.id, { parent: parentId || null }).subscribe({
+      next: updated => { this.materiels = this.materiels.map(m => (m.id === updated.id ? updated : m)); },
+      // La liste est relue : le menu revient sur le regroupement réellement enregistré.
+      error: err => { this.erreur = messageErreurServeur(err, `Le regroupement de « ${materiel.nom} » n'a pas été enregistré.`); this.load(); },
     });
   }
 }

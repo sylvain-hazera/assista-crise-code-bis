@@ -41,11 +41,15 @@ radio ne part pas : une diffusion ne se limite pas à une personne.
 et le titre porte `[EXERCICE EXERCICE EXERCICE]`. Relevé en préparant la reprise d'un exercice
 réel : rien ne retenait jusque-là une alerte lancée depuis une crise d'essai.
 """
+import datetime
 import logging
 
 from django.db.models import Q
+from django.utils import timezone
 
-from .models import AbonnementAlerte, AlertePopulation, Environment, GenreNotification, User
+from .models import (
+    AbonnementAlerte, AlertePopulation, Environment, GenreNotification, StatutAlertePopulation, User,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +97,15 @@ def destinataires(institution, crise, environment):
     filtre = Q(abonnements_alerte__institution=institution, abonnements_alerte__actif=True,
                abonnements_alerte__environment=environment)
     if crise is not None:
-        filtre |= Q(affected_crisis=crise)
+        # « Touchées par la crise » : ceux qui y ont déposé une demande d'aide encore ouverte
+        # (23/12/2026). `affected_crisis` n'est renseigné par aucun écran : choisir une crise
+        # ne changeait rien au public, et l'habitant qui avait appelé à l'aide sans s'abonner
+        # ne recevait pas « évacuez ». Comptes seulement : une demande déposée sans compte n'a
+        # pas d'appareil à prévenir.
+        from .models import Request
+        demandeurs = Request.objects.filter(crisis=crise, actif=True, author__isnull=False,
+                                            environment=environment).values("author_id")
+        filtre |= Q(affected_crisis=crise) | Q(pk__in=demandeurs)
     return User.objects.filter(filtre, is_active=True).distinct()
 
 
@@ -290,24 +302,27 @@ def envoyer(request, institution, crise, titre, message, canaux, urgent=True, te
             logger.exception("Alerte aux habitants : échec du canal %s", code)
             bilan[code]["echecs"] += 1
 
-    # En démonstration ou sur une crise d'essai, un seul destinataire réel : l'expéditeur.
-    a_joindre = [request.user] if retenue else personnes
-    for personne in a_joindre:
-        for code in [c for c in actifs if c not in (MESHCORE, MESHTASTIC)]:
+    actions = declencher_sur_le_terrain(request, institution, crise, titre, message, terrain, relayer, environment)
+    par_personne = [c for c in actifs if c not in (MESHCORE, MESHTASTIC)]
+    if retenue:
+        # Démonstration ou crise d'essai, un seul destinataire réel : l'expéditeur, tout de suite.
+        for code in par_personne:
             try:
-                if _envoyer_a(request, institution, personne, code, titre, message, texte, urgent, environment):
+                if _envoyer_a(request, institution, request.user, code, titre, message, texte, urgent, environment):
                     bilan[code]["partis"] += 1
             except Exception:  # noqa: BLE001 -- un canal en panne ne doit pas arrêter l'alerte
                 logger.exception("Alerte aux habitants : échec du canal %s", code)
                 bilan[code]["echecs"] += 1
-    if retenue:
-        for code in [c for c in actifs if c not in (MESHCORE, MESHTASTIC)]:
             bilan[code]["note"] = f"{motif} : envoyé à vous seul, pour constater le fonctionnement."
-
-    actions = declencher_sur_le_terrain(request, institution, crise, titre, message, terrain, relayer, environment)
+    # L'alerte est enregistrée AVANT l'envoi aux personnes (22/12/2026) : parti dans la requête
+    # web, l'envoi était coupé au bout d'une minute sans ligne d'alerte, sans main courante, et
+    # une relance réécrivait aux premiers sans jamais atteindre les derniers.
+    a_suivre = bool(par_personne and personnes and not retenue)
     alerte = AlertePopulation.objects.create(
         institution=institution, crise=crise, titre=titre, message=message, urgent=urgent, canaux=canaux,
         bilan=bilan, destinataires=len(personnes), auteur=request.user, environment=environment, terrain=actions,
+        statut=StatutAlertePopulation.EN_COURS if a_suivre else StatutAlertePopulation.TERMINEE,
+        termine_le=None if a_suivre else timezone.now(),
     )
     if crise is not None and canaux:
         # Le journal de bord de la crise garde aussi l'envoi lui-même, pas seulement le terrain.
@@ -315,8 +330,8 @@ def envoyer(request, institution, crise, titre, message, canaux, urgent=True, te
         ecrire_main_courante(
             institution, crise, request.user,
             (f"Alerte « {titre} » d'exercice : envoyée à son seul auteur, par : " if exercice else
-             f"Alerte « {titre} » envoyée à {len(personnes)} destinataire(s) par : ")
-            + ", ".join(f"{code} ({bilan[code]['partis']})" for code in canaux) + ".",
+             f"Alerte « {titre} » lancée vers {len(personnes)} destinataire(s) par : ")
+            + ", ".join(canaux) + ".",
             categorie="ACTION", importance="IMPORTANTE", origine="Alerter les habitants", lien=alerte,
             environment=environment)
     from .audit import audit_log
@@ -324,9 +339,135 @@ def envoyer(request, institution, crise, titre, message, canaux, urgent=True, te
         request=request, action_code="ENVOI_MASSE", objet_type="AlertePopulation", objet_id=alerte.id, crise=crise,
         # Ni le texte ni les destinataires : le fait, le nombre, les canaux.
         commentaire=f"Alerte aux habitants de « {institution.nom} » : {len(personnes)} destinataire(s), "
-                    + ", ".join(f"{code} {bilan[code]['partis']}" for code in canaux),
+                    + ", ".join(canaux),
     )
+    if a_suivre:
+        lancer(alerte)
+        # File injoignable : l'envoi vient de se faire ici, la réponse le dit.
+        alerte.refresh_from_db()
     return alerte
+
+
+#: Sans nouvelle de la tâche depuis ce délai, l'envoi est repris (worker redémarré, tâche tuée).
+SILENCE_AVANT_REPRISE = 180
+#: Le bilan enregistré est recalculé toutes les N personnes (l'écran, lui, le relit en direct).
+PAS_DU_BILAN = 10
+
+
+def lancer(alerte):
+    """Confie l'envoi aux personnes à une tâche de fond. Un nouveau jeton à chaque lancement :
+    la tâche d'avant, si elle vit encore, s'arrête au prochain battement. File injoignable :
+    l'envoi se fait ici, une alerte ne reste pas en attente d'une file en panne."""
+    import secrets
+
+    jeton = secrets.token_hex(8)
+    AlertePopulation.objects.filter(pk=alerte.pk).update(jeton=jeton, battement=timezone.now())
+    alerte.jeton = jeton
+    try:
+        from .tasks import envoyer_alerte_population_task
+        envoyer_alerte_population_task.delay(str(alerte.pk), jeton)
+    except Exception:  # noqa: BLE001
+        logger.exception("Alerte aux habitants %s : file de tâches injoignable, envoi direct.", alerte.pk)
+        poursuivre(alerte.pk, jeton)
+
+
+def _bilan_des_envois(alerte):
+    """Le bilan par canal, relu dans la table des envois (les canaux radio gardent le leur)."""
+    from django.db.models import Count
+
+    from .models import EnvoiAlertePopulation
+    bilan = dict(alerte.bilan or {})
+    comptes = {(l["canal"], l["parti"], l["echec"]): l["n"] for l in
+               EnvoiAlertePopulation.objects.filter(alerte=alerte).values("canal", "parti", "echec").annotate(n=Count("id"))}
+    for code in alerte.canaux or []:
+        if code in (MESHCORE, MESHTASTIC):
+            continue
+        ligne = dict(bilan.get(code) or {"partis": 0, "echecs": 0, "note": ""})
+        ligne["partis"] = sum(n for (c, parti, _e), n in comptes.items() if c == code and parti)
+        ligne["echecs"] = sum(n for (c, _p, echec), n in comptes.items() if c == code and echec)
+        bilan[code] = ligne
+    return bilan
+
+
+def poursuivre(alerte_id, jeton) -> bool:
+    """Envoie l'alerte à chaque personne qui ne l'a pas encore reçue, canal par canal, en notant
+    chaque envoi. Rend vrai si l'envoi est allé au bout ; faux si une autre tâche a pris le
+    relais (jeton changé) ou si l'alerte est déjà terminée.
+
+    Une ligne par (alerte, personne, canal), posée AVANT l'envoi : deux tâches ne servent jamais
+    la même personne, et une reprise ne réécrit qu'à celle qui était en cours quand la tâche
+    est morte -- une alerte reçue deux fois vaut mieux qu'une alerte perdue."""
+    from django.db import IntegrityError
+
+    from .models import EnvoiAlertePopulation
+
+    alerte = AlertePopulation.objects.select_related("institution", "crise").filter(pk=alerte_id).first()
+    if alerte is None or alerte.statut != StatutAlertePopulation.EN_COURS or alerte.jeton != jeton:
+        return False
+    institution, crise, environment = alerte.institution, alerte.crise, alerte.environment
+    etat = disponibilite(institution, crise, environment)
+    codes = [c for c in (alerte.canaux or []) if c not in (MESHCORE, MESHTASTIC) and etat[c][0]]
+    texte = f"{alerte.titre}\n\n{alerte.message}"
+    conclus = set(EnvoiAlertePopulation.objects.filter(alerte=alerte, parti__isnull=False)
+                  .values_list("utilisateur_id", "canal"))
+    for rang, personne in enumerate(destinataires(institution, crise, environment).order_by("pk")):
+        # Toujours la tâche en titre ? Et le dire à chaque personne : sans battement, l'envoi
+        # serait repris par une autre tâche. Le bilan affiché, lui, avance par paliers.
+        maj = {"battement": timezone.now()}
+        if rang % PAS_DU_BILAN == 0:
+            maj["bilan"] = _bilan_des_envois(alerte)
+        if not AlertePopulation.objects.filter(pk=alerte.pk, jeton=jeton,
+                                               statut=StatutAlertePopulation.EN_COURS).update(**maj):
+            return False
+        for code in codes:
+            if (personne.pk, code) in conclus:
+                continue
+            try:
+                envoi, _cree = EnvoiAlertePopulation.objects.get_or_create(alerte=alerte, utilisateur=personne, canal=code)
+            except IntegrityError:
+                continue
+            if envoi.parti is not None:
+                continue
+            try:
+                envoi.parti = bool(_envoyer_a(None, institution, personne, code, alerte.titre, alerte.message,
+                                              texte, alerte.urgent, environment))
+            except Exception:  # noqa: BLE001 -- un canal en panne ne doit pas arrêter l'alerte
+                logger.exception("Alerte aux habitants : échec du canal %s", code)
+                envoi.parti, envoi.echec = False, True
+            envoi.save(update_fields=["parti", "echec", "date"])
+    termine = AlertePopulation.objects.filter(pk=alerte.pk, jeton=jeton, statut=StatutAlertePopulation.EN_COURS).update(
+        statut=StatutAlertePopulation.TERMINEE, termine_le=timezone.now(), battement=timezone.now(),
+        bilan=_bilan_des_envois(alerte))
+    if termine and crise is not None:
+        try:
+            from .main_courante_cellule import ecrire as ecrire_main_courante
+            bilan = _bilan_des_envois(alerte)
+            ecrire_main_courante(
+                institution, crise, alerte.auteur,
+                f"Alerte « {alerte.titre} » : envoi terminé, "
+                + ", ".join(f"{code} ({bilan[code]['partis']} partis"
+                            + (f", {bilan[code]['echecs']} échecs" if bilan[code]["echecs"] else "") + ")"
+                            for code in codes) + ".",
+                categorie="ACTION", importance="NORMALE", origine="Alerter les habitants", lien=alerte,
+                environment=environment)
+        except Exception:  # noqa: BLE001
+            logger.exception("Alerte aux habitants %s : fin d'envoi non notée en main courante.", alerte.pk)
+    return bool(termine)
+
+
+def reprendre_les_envois_muets(silence=SILENCE_AVANT_REPRISE) -> int:
+    """Relance les alertes dont la tâche ne donne plus signe de vie (worker redémarré pendant
+    l'envoi). Appelée au démarrage du worker et à chaque lecture de la page des alertes."""
+    limite = timezone.now() - datetime.timedelta(seconds=silence)
+    relancees = 0
+    for alerte in AlertePopulation.objects.filter(statut=StatutAlertePopulation.EN_COURS).filter(
+            Q(battement__lt=limite) | Q(battement__isnull=True)):
+        # Une seule relance par alerte muette, même si deux lectures arrivent ensemble.
+        if AlertePopulation.objects.filter(pk=alerte.pk, jeton=alerte.jeton, statut=StatutAlertePopulation.EN_COURS) \
+                .update(battement=timezone.now()):
+            lancer(alerte)
+            relancees += 1
+    return relancees
 
 
 def _diffuser_radio(request, institution, crise, code, titre, message, environment) -> int:

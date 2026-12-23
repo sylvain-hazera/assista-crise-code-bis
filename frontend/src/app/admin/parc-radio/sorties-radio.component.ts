@@ -275,13 +275,17 @@ export class SortiesRadioComponent implements OnChanges {
     });
   }
 
+  /** Une signature est partie et attend sa réponse : elle ne s'enregistre pas deux fois. */
+  private signatureEnCours = false;
+
   signer(sig: { nom: string; image: string }): void {
     const b = this.bon;
-    if (!b || !this.signant) return;
+    if (!b || !this.signant || this.signatureEnCours) return;
     const nature = b.nature === 'retour' ? 'retour' : 'sortie';
+    this.signatureEnCours = true;
     this.service.signer(nature, b.id, this.signant, sig.nom, sig.image).subscribe({
-      next: d => { this.bon = d; this.signant = ''; this.charger(); },
-      error: e => this.erreur = lireErreur(e, 'La signature n’a pas pu être enregistrée.'),
+      next: d => { this.signatureEnCours = false; this.bon = d; this.signant = ''; this.charger(); },
+      error: e => { this.signatureEnCours = false; this.erreur = lireErreur(e, 'La signature n’a pas pu être enregistrée.'); },
     });
   }
 

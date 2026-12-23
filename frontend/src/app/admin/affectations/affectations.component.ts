@@ -12,6 +12,7 @@ import { AffectationCompetence } from '../../shared/models/affectation-competenc
 import { Crisis } from '../../shared/models/crisis.model';
 import { Competence } from '../../shared/models/competence.model';
 import { Team, teamDisplayName } from '../../shared/models/team.model';
+import { messageErreurServeur } from '../../shared/utils/message-erreur';
 
 @Component({
   selector: 'app-affectations',
@@ -102,9 +103,12 @@ export class AffectationsComponent implements OnInit {
   }
 
   delete(affectation: AffectationCompetence): void {
+    if (!confirm(`Supprimer l'affectation « ${affectation.competence_nom} » de l'équipe ${affectation.equipe_nom} `
+      + `(${affectation.crise_nom}) ? Les demandes de ce type ne lui seront plus suggérées.`)) return;
     this.affectationService.delete(affectation.id).subscribe({
       next: () => { this.reload(); this.showSuccess('Affectation supprimée.'); },
-      error: () => this.showError('Erreur lors de la suppression.'),
+      // Le serveur dit pourquoi (affectation d'une autre structure, par exemple).
+      error: (err) => this.showError(messageErreurServeur(err, 'Erreur lors de la suppression.')),
     });
   }
 

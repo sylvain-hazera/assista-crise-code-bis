@@ -2,6 +2,7 @@ import { Component, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
+import { SERVEUR_INJOIGNABLE, lienInvalide, messageEchecEnvoi } from '../../shared/utils/envoi-public';
 
 import { InformationEditionService } from '../../services/information-edition.service';
 import { Information } from '../../shared/models/information.model';
@@ -21,6 +22,9 @@ import { Information } from '../../shared/models/information.model';
 export class InformationEditionComponent implements OnInit {
   loading = true;
   notFound = false;
+  /** Le serveur n'a pas pu être joint : le lien n'est pas en cause, on propose de réessayer. */
+  injoignable = false;
+  readonly messageInjoignable = SERVEUR_INJOIGNABLE;
 
   info: Information | null = null;
 
@@ -42,11 +46,15 @@ export class InformationEditionComponent implements OnInit {
     this.charger();
   }
 
-  private charger(): void {
+  charger(): void {
     this.loading = true;
+    this.injoignable = false;
     this.informationEditionService.getByToken(this.token).subscribe({
       next: (info) => { this.info = info; this.loading = false; },
-      error: () => { this.notFound = true; this.loading = false; },
+      error: (err) => {
+        if (lienInvalide(err)) this.notFound = true; else this.injoignable = true;
+        this.loading = false;
+      },
     });
   }
 
@@ -71,7 +79,10 @@ export class InformationEditionComponent implements OnInit {
         this.editing = false;
         this.saveSuccess = true;
       },
-      error: () => { this.saveError = "Erreur lors de l'enregistrement."; this.saving = false; },
+      error: (err) => {
+        this.saveError = messageEchecEnvoi(err, false) || "Erreur lors de l'enregistrement.";
+        this.saving = false;
+      },
     });
   }
 }

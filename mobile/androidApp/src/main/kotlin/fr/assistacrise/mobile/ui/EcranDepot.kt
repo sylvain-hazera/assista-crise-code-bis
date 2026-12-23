@@ -99,10 +99,11 @@ fun EcranDepot(modele: ModeleApplication, compte: Compte) {
     var enfants by rememberSaveable { mutableStateOf("0") }
     val contexte = LocalContext.current
     var precisions by rememberSaveable { mutableStateOf(mapOf<String, String>()) }
-    var prise by remember { mutableStateOf<java.io.File?>(null) }
+    var prise by rememberSaveable(stateSaver = GardeLaPrise) { mutableStateOf<java.io.File?>(null) }
     val appareil = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { reussie ->
         val fichier = prise
         prise = null
+        if (reussie && fichier == null) modele.photoPerdue()
         if (reussie && fichier != null) modele.joindrePhotoAuDepot(fichier) else fichier?.delete()
     }
     // Les précisions que ce type appelle, comme sur le site : la famille choisie décide.

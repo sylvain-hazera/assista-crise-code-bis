@@ -1,4 +1,4 @@
-import { TestBed } from '@angular/core/testing';
+import { TestBed, fakeAsync, tick } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
@@ -388,6 +388,21 @@ describe('VeilleComponent', () => {
   }
 
   const texte = (fixture: any) => (fixture.nativeElement as HTMLElement).textContent ?? '';
+
+  it('relit la vigilance et les blocs du territoire d’elle-même, page laissée ouverte', fakeAsync(() => {
+    const fixture = demarrer();
+    tick(0);                                   // premier tour des relèves : rien à relire encore
+    http.expectNone(`${api}/vigilance-meteo/`);
+    http.expectNone(r => r.url === `${api}/vigilance-crues/`);
+
+    tick(15 * 60_000);
+
+    expect(http.match(`${api}/vigilance-meteo/`).length).toBe(1);
+    expect(http.match(r => r.url === `${api}/vigilance-crues/`).length).toBe(1);
+    expect(http.match(r => r.url === `${api}/evenements-routiers/`).length).toBe(1);
+    fixture.destroy();
+    http.match(() => true);                    // le reste (orages, autres blocs) n'est pas l'objet
+  }));
 
   it('ne parle qu’à notre serveur', () => {
     const fixture = TestBed.createComponent(VeilleComponent);

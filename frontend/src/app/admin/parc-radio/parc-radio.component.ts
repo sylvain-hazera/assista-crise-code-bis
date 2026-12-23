@@ -129,10 +129,15 @@ export class ParcRadioComponent implements OnInit, OnDestroy {
     }
   }
 
+  /** Un geste d'une ligne est parti et attend sa réponse : le suivant patiente. */
+  private gesteEnCours = false;
+
   programmee(r: MaterielRadio): void {
+    if (this.gesteEnCours) return;
+    this.gesteEnCours = true;
     this.service.programmee(r.id).subscribe({
-      next: () => { this.message = `${r.designation} : programmée avec la version en cours du plan.`; this.charger(); },
-      error: e => this.erreur = lireErreur(e, 'La programmation n’a pas pu être notée.'),
+      next: () => { this.gesteEnCours = false; this.message = `${r.designation} : programmée avec la version en cours du plan.`; this.charger(); },
+      error: e => { this.gesteEnCours = false; this.erreur = lireErreur(e, 'La programmation n’a pas pu être notée.'); },
     });
   }
 
@@ -167,9 +172,11 @@ export class ParcRadioComponent implements OnInit, OnDestroy {
   }
 
   designerReferent(contact: string, referent: boolean): void {
+    if (this.gesteEnCours) { this.charger(); return; }     // la case revient à l'état enregistré
+    this.gesteEnCours = true;
     this.service.referent(contact, referent).subscribe({
-      next: () => { this.message = referent ? 'Référent transmissions désigné.' : 'Référent transmissions retiré.'; this.charger(); },
-      error: e => this.erreur = lireErreur(e, 'Le référent n’a pas pu être enregistré.'),
+      next: () => { this.gesteEnCours = false; this.message = referent ? 'Référent transmissions désigné.' : 'Référent transmissions retiré.'; this.charger(); },
+      error: e => { this.gesteEnCours = false; this.erreur = lireErreur(e, 'Le référent n’a pas pu être enregistré.'); this.charger(); },
     });
   }
 

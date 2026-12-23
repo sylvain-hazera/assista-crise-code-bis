@@ -3,6 +3,9 @@
     <p class="loading">Chargement…</p>
   } @else if (notFound) {
     <p class="error-message">Ce lien n'est plus valide.</p>
+  } @else if (injoignable) {
+    <p class="error-message" role="alert">{{ messageInjoignable }}</p>
+    <p><button type="button" class="btn-primary" (click)="charger()">Réessayer</button></p>
   } @else if (info) {
 
     <h1>Votre signalement</h1>

@@ -52,9 +52,31 @@ describe('StocksLogistiqueComponent', () => {
     expect(composant.erreur).toContain('Choisissez d’abord le dépôt');
 
     composant.depotLot = 'd1';
+    const question = spyOn(window, 'confirm').and.returnValue(true);
     composant.gesteLot(SAC, 'sortir');
+    expect(question.calls.mostRecent().args[0]).toContain('Sac d’intervention');
     http.expectOne(`${api}/lots-types/l1/sortir/`).flush({ detail: 'il manque 1 unité de Lampe frontale' }, { status: 400, statusText: 'Bad Request' });
     expect(composant.erreur).toContain('il manque 1 unité de Lampe frontale');
+  });
+
+  it('un double clic sur « Rentrer » ne fait rentrer la dotation qu’une fois, et un refus de confirmer ne fait rien', () => {
+    ouvrir('dotations');
+    const SAC = { id: 'l1', nom: 'Sac d’intervention', description: '', actif: true, lignes: [] };
+    http.expectOne(`${api}/lots-types/`).flush([SAC]);
+    composant.depotLot = 'd1';
+
+    const question = spyOn(window, 'confirm').and.returnValue(false);
+    composant.gesteLot(SAC, 'rentrer');
+    http.expectNone(`${api}/lots-types/l1/rentrer/`);
+
+    question.and.returnValue(true);
+    composant.gesteLot(SAC, 'rentrer');
+    composant.gesteLot(SAC, 'rentrer');             // second clic avant la réponse
+    const envois = http.match(`${api}/lots-types/l1/rentrer/`);
+    expect(envois.length).toBe(1);
+    expect(composant.envoi).toBeTrue();
+    envois[0].flush({});
+    expect(composant.envoi).toBeFalse();
   });
 
   it('signale un contrôle en retard sans empêcher quoi que ce soit, et le note d’un geste', () => {

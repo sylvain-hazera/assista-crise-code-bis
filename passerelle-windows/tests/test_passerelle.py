@@ -375,6 +375,14 @@ class TestSurveillanceDesPonts:
         assert len(ponts.lances) == 1
 
 
+    def test_les_ponts_gardent_leur_file_dans_les_donnees_de_l_application(self):
+        """Un message entendu pendant que le central ne répond pas attend sur le disque : pas
+        dans le dossier temporaire, que Windows nettoie."""
+        ponts = FauxPonts()
+        ponts.configurer(CENTRAL, "e", "m")
+        assert ponts._commun["PONT_DOSSIER_LOCAL"] == str(dossier_donnees() / "file-radio")
+
+
 class TestLeLanceurMeurtAvecLApplication:
     def test_le_pont_s_arrete_quand_le_tuyau_se_ferme(self, tmp_path):
         """Le vrai lanceur, sur un faux pont qui ne s'arrêterait jamais de lui-même : c'est ce

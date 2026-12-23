@@ -1,4 +1,4 @@
-import { TestBed } from '@angular/core/testing';
+import { TestBed, fakeAsync, tick } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 
@@ -70,6 +70,21 @@ describe('TableauRadioComponent', () => {
     expect(c.noeudsAffiches.map(n => n.nom)).toEqual(['Caserne']);
     f.destroy();
   });
+
+  it('une lecture ratée n’arrête pas la relève : la minute suivante relit le tableau', fakeAsync(() => {
+    const f = TestBed.createComponent(TableauRadioComponent);
+    f.detectChanges();
+    http.expectOne(`${environment.apiUrl}/compagnons-meshtastic/`).flush([{ id: 'gw1', nom: 'Mairie' }]);
+    const tableau = (r: { url: string }) => r.url === `${environment.apiUrl}/compagnons-meshtastic/gw1/tableau/`;
+    http.expectOne(tableau).flush({}, { status: 502, statusText: 'Bad Gateway' });
+    expect(f.componentInstance.erreur).toContain('indisponible pour le moment');
+
+    tick(60_000);
+    http.expectOne(tableau).flush(TABLEAU);
+    expect(f.componentInstance.erreur).toBeNull();
+    expect(f.componentInstance.tableau).toBeTruthy();
+    f.destroy();
+  }));
 
   it('change de fenêtre', () => {
     const f = ouvrir();

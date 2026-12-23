@@ -19,6 +19,7 @@ Demandes de Sylvain du 11/11/2026. Ce que ces tests verrouillent :
 import csv
 import io
 
+from core.tests.outils_droits import connue
 import pytest
 from django.core import mail
 from django.urls import reverse
@@ -71,8 +72,8 @@ def responsable(create_user, institution_a):
 @pytest.fixture
 def demande(responsable, crise, institution_a, create_user):
     client, _ = responsable
-    cible = create_user(username='cible-module@test.fr', email='cible-module@test.fr',
-                        first_name='Jean', last_name='Cible')
+    cible = connue(institution_a, create_user(username='cible-module@test.fr', email='cible-module@test.fr',
+                        first_name='Jean', last_name='Cible'))
     reponse = client.post(reverse('demandemobilisation-list'), {
         'crise': str(crise.id),
         'institution_emettrice': str(institution_a.id),

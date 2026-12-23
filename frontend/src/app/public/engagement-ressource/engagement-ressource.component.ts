@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import { ActivatedRoute } from '@angular/router';
 
 import { EngagementRessourceService, EngagementRessourceStatut } from '../../services/engagement-ressource.service';
+import { SERVEUR_INJOIGNABLE, lienInvalide, messageEchecEnvoi } from '../../shared/utils/envoi-public';
 
 const ACTION_LABELS: Record<string, string> = {
   confirmer: 'Je confirme ma venue',
@@ -26,6 +27,9 @@ export class EngagementRessourceComponent implements OnInit {
   statut: EngagementRessourceStatut | null = null;
   loading = true;
   notFound = false;
+  /** Le serveur n'a pas pu être joint : le lien n'est pas en cause, on propose de réessayer. */
+  injoignable = false;
+  readonly messageInjoignable = SERVEUR_INJOIGNABLE;
   submitting = false;
   errorMessage = '';
 
@@ -41,11 +45,15 @@ export class EngagementRessourceComponent implements OnInit {
     this.charger();
   }
 
-  private charger(): void {
+  charger(): void {
     this.loading = true;
+    this.injoignable = false;
     this.engagementService.getByToken(this.token).subscribe({
       next: (statut) => { this.statut = statut; this.loading = false; },
-      error: () => { this.notFound = true; this.loading = false; },
+      error: (err) => {
+        if (lienInvalide(err)) this.notFound = true; else this.injoignable = true;
+        this.loading = false;
+      },
     });
   }
 
@@ -56,7 +64,8 @@ export class EngagementRessourceComponent implements OnInit {
     this.engagementService.agir(this.token, action).subscribe({
       next: (statut) => { this.statut = statut; this.submitting = false; },
       error: (err) => {
-        this.errorMessage = err?.error?.error || "Cette action n'est plus disponible.";
+        // Une coupure ne veut pas dire que l'action n'existe plus : la personne doit réessayer.
+        this.errorMessage = messageEchecEnvoi(err, false) || err?.error?.error || "Cette action n'est plus disponible.";
         this.submitting = false;
       },
     });

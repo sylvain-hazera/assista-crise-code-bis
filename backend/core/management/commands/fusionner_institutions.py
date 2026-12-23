@@ -28,6 +28,11 @@ from core.models import (
 CHAMPS_IDENTITE = ("email", "telephone", "adresse")
 
 
+#: Ce qui reste sur l'absorbée sans arrêter la fusion : la main courante (archive des faits), sa
+#: zone « Mon territoire » (voir plus bas) et son salon Matrix (Matrix arrêté le 23/11/2026).
+ARCHIVES_LAISSEES = {"AuditLog", "Zone", "SalonMatrixInstitution"}
+
+
 class Command(BaseCommand):
     help = (
         "Fusionne deux institutions désignant la même collectivité : tout ce qui pointe vers "
@@ -46,6 +51,10 @@ class Command(BaseCommand):
             help="Fusionne malgré des codes commune différents. Réservé aux institutions qui ne "
                  "sont pas des communes (association nationale) : le code commune d'un doublon "
                  "créé à l'inscription n'est alors que l'adresse de la personne inscrite.")
+        parser.add_argument(
+            "--laisser-le-reste", action="store_true",
+            help="Fusionne même si d'autres données que la main courante et la zone « Mon "
+                 "territoire » désignent encore l'absorbée (elles deviendront invisibles).")
         parser.add_argument("--a-blanc", action="store_true",
                             help="N'écrit rien : affiche le plan de fusion et s'arrête.")
         parser.add_argument(
@@ -59,6 +68,10 @@ class Command(BaseCommand):
         absorber = self._institution(options["absorber"], "--absorber")
         if garder.pk == absorber.pk:
             raise CommandError("--garder et --absorber désignent la même institution.")
+        # Deux zones différentes ne font pas un doublon (23/12/2026). Le type, lui, peut différer :
+        # le doublon d'une AASC créé à l'inscription est une « association ».
+        if garder.environment != absorber.environment:
+            raise CommandError(f"Zones différentes ({garder.environment} / {absorber.environment}) : refus.")
         if options.get("ignorer_commune") and garder.commune_code:
             raise CommandError(
                 "--ignorer-commune est réservé à une institution gardée SANS commune (association "
@@ -194,6 +207,16 @@ class Command(BaseCommand):
             self.stdout.write(self.style.WARNING("\n  Pointent encore vers l'absorbée :"))
             for modele, champ, n in restants:
                 self.stdout.write(f"    {modele}.{champ} : {n}")
+            # Tout ce qui n'est ni la main courante ni sa zone devient invisible : les comptes sont
+            # partis (dossier PCS, stocks, délégations, registre, radio…). La fusion réelle
+            # s'arrête alors, sauf --laisser-le-reste (23/12/2026).
+            non_classes = [(m, c, n) for m, c, n in restants if m not in ARCHIVES_LAISSEES]
+            if non_classes and not options.get("a_blanc") and not options.get("laisser_le_reste"):
+                raise CommandError(
+                    "D'autres données désignent encore l'absorbée ("
+                    + ", ".join(f"{m}.{c}" for m, c, _ in non_classes)
+                    + ") : elles deviendraient invisibles. Déplacez-les, ou relancez avec "
+                    "--laisser-le-reste en connaissance de cause. Rien n'a été écrit.")
             self.stdout.write(
                 "    (la main courante est une archive : elle doit continuer de désigner "
                 "l'institution telle qu'elle existait au moment des faits. Sa zone « Mon "

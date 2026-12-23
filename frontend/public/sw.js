@@ -5,7 +5,9 @@
  * - la page (index.html) : réseau d'abord, la dernière copie si le réseau manque — l'application
  *   s'ouvre hors ligne, et une version en ligne est toujours la plus récente ;
  * - les fichiers JS/CSS/polices au nom haché : mis en cache à la première lecture (leur nom
- *   change à chaque version) ;
+ *   change à chaque version) ; quand une nouvelle version du site est lue, les JS/CSS de
+ *   l'ancienne sont retirés du cache (ils ne serviront plus, et le cache partage son quota avec
+ *   la file hors ligne et ses photos) ;
  * - RIEN d'autre : ni /api/ (les données hors ligne vivent chiffrées dans IndexedDB, jamais en
  *   clair dans un cache), ni /media/, ni /mobile/, ni /admin-django/.
  *
@@ -35,6 +37,38 @@ function jamaisEnCache(url) {
 }
 
 const HACHE = /-[A-Z0-9]{8,}\.(js|css)$|\.(woff2?|ttf)$/i;
+const MORCEAU = /-[A-Z0-9]{8,}\.(js|css)$/i;
+/* Où le cache retient de quelle version du site viennent ses morceaux. */
+const REPERE = '/__version-des-morceaux__';
+
+/*
+ * Garde la page lue en ligne comme page de secours hors ligne, et fait le ménage quand la
+ * version du site a changé.
+ *
+ * La page de l'application nomme son script principal (main-XXXX.js). Une page qui n'en nomme
+ * pas n'est pas l'application (document servi sous le même nom de domaine) : elle n'est pas
+ * gardée, sinon elle prendrait la place de l'application hors ligne. Si le script principal a
+ * changé depuis la dernière lecture, les morceaux gardés sont ceux d'une version qui n'est plus
+ * servie : on les retire. Fait AVANT de rendre la page, pour ne pas effacer les morceaux que
+ * celle-ci va demander ; borné dans le temps, et sans jamais faire échouer l'ouverture.
+ */
+function garderLaPage(aLire, aGarder) {
+  const travail = aLire.text().then((texte) => {
+    const trouve = /main-[A-Z0-9]{8,}\.js/i.exec(texte);
+    if (!trouve) return undefined;
+    return caches.open(VERSION).then((cache) => cache.match(REPERE)
+      .then((repere) => (repere ? repere.text() : ''))
+      .then((connue) => {
+        if (!connue || connue === trouve[0]) return undefined;
+        return cache.keys().then((requetes) => Promise.all(requetes
+          .filter((requete) => MORCEAU.test(new URL(requete.url).pathname))
+          .map((requete) => cache.delete(requete))));
+      })
+      .then(() => Promise.all([cache.put(REPERE, new Response(trouve[0])), cache.put(PAGE, aGarder)])));
+  }).catch(() => undefined);
+  const delai = new Promise((resolve) => setTimeout(resolve, 2000));
+  return Promise.race([travail, delai]);
+}
 
 self.addEventListener('fetch', (evenement) => {
   const requete = evenement.request;
@@ -46,11 +80,8 @@ self.addEventListener('fetch', (evenement) => {
     evenement.respondWith(
       fetch(requete)
         .then((reponse) => {
-          if (reponse.ok) {
-            const copie = reponse.clone();
-            caches.open(VERSION).then((cache) => cache.put(PAGE, copie));
-          }
-          return reponse;
+          if (!reponse.ok) return reponse;
+          return garderLaPage(reponse.clone(), reponse.clone()).then(() => reponse, () => reponse);
         })
         .catch(() => caches.match(PAGE).then((copie) => copie || Response.error())),
     );

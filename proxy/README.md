@@ -286,6 +286,11 @@ sont ni publiées ni stables, donc impossibles à mettre en liste blanche. Le CA
 impose au moins cinq perspectives distantes sur deux RIR à compter du 2026-12-15. Remettre un
 filtrage « France seulement » sur le port 80 casserait le renouvellement.
 
+« France » s'entend outre-mer compris : depuis le 19/12/2026, la règle d'entrée du pare-feu accepte aussi
+les codes pays NC, RE, GP, MQ, GF, YT, PM, WF, BL, MF (groupe « Groupe-outre-mer »), en plus de FR, TF et
+PF (« Groupe-france »). Un territoire ajouté à l'application doit l'être aussi dans ce groupe. Restent
+dehors, par choix : une liaison satellite ou une itinérance vue sous un code pays étranger.
+
 Garder le 443 restreint à la France ne gêne pas : le chemin `/.well-known/acme-challenge/` est
 servi **en clair sur le port 80, sans redirection** (voir `waf-partenaires-acme.conf`).
 

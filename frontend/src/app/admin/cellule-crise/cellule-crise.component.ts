@@ -112,10 +112,11 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
 
   chargerRenforts(): void {
     if (!this.criseId) return;
-    this.mobilisationService.pool(this.criseId).pipe(catchError(() => of([] as MoyensMobilises[])))
-      .subscribe(r => this.renforts = r);
-    this.pointService.getByCrise(this.criseId).pipe(catchError(() => of([])))
-      .subscribe(pts => this.pointsCrise = pts.map(p => ({ id: p.id!, nom: p.nom })));
+    const crise = this.criseId;
+    this.mobilisationService.pool(crise).pipe(catchError(() => of([] as MoyensMobilises[])))
+      .subscribe(r => { if (crise === this.criseId) this.renforts = r; });
+    this.pointService.getByCrise(crise).pipe(catchError(() => of([])))
+      .subscribe(pts => { if (crise === this.criseId) this.pointsCrise = pts.map(p => ({ id: p.id!, nom: p.nom })); });
   }
 
   private gesteRenfort(appel: ReturnType<MobilisationService['detacher']>, ok: string): void {
@@ -168,6 +169,8 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
   criseId = '';
   cellule: CelluleCrise | null = null;
   chargementCellule = false;
+  /** Le refus du serveur quand l'institution n'intervient pas sur la crise choisie. */
+  erreurCellule = '';
 
   // --- Barre « Messages » de la cellule ---
   messagesOuvert = false;
@@ -295,6 +298,13 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
   // ── Chargement ──────────────────────────────────────────────────────
   onCriseChange(): void {
     if (!this.criseId) return;
+    // Rien de la crise quittée ne reste à l'écran (22/12/2026) : si la nouvelle refuse l'accès,
+    // les compteurs et le fil de l'ancienne restaient sous son titre, et le message écrit
+    // partait dans l'ancienne.
+    this.cellule = null;
+    this.erreurCellule = '';
+    this.messagesUrgents = [];
+    this.dossiersEnAttente = [];
     this.tousLesDossiers = null;
     this.dossiersParEquipe = {};
     this.nouveauxEnAttente = [];
@@ -310,17 +320,25 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
   }
 
   /** Toutes les 60 s quand la page est visible : les compteurs, et les nouvelles arrivées
-   * annoncées sans bouger la liste sous le doigt. */
+   * annoncées sans bouger la liste sous le doigt. La main courante, les institutions à valider
+   * et les renforts sont relus aussi : l'écran reste ouvert des heures, à trois postes. */
   rafraichir(): void {
     if (!this.criseId || this.affectationEnCours) return;
     this.chargerCellule();
-    this.dossierService.parCrise(this.criseId, EN_ATTENTE).subscribe({
+    this.chargerCoordination();
+    this.chargerRenforts();
+    const crise = this.criseId;
+    this.dossierService.parCrise(crise, EN_ATTENTE).subscribe({
       next: (dossiers) => {
+        if (crise !== this.criseId) return;       // réponse d'une crise quittée entre-temps
         const connus = new Set(this.dossiersEnAttente.map(d => d.id));
         const encore = new Set(dossiers.map(d => d.id));
         // Ce qui n'attend plus disparaît tout de suite ; ce qui arrive attend qu'on l'affiche.
         this.dossiersEnAttente = this.dossiersEnAttente.filter(d => encore.has(d.id))
           .map(d => dossiers.find(x => x.id === d.id) ?? d);
+        // Une demande qui n'attend plus (prise par un autre poste) ne reste pas cochée hors de
+        // vue : « Affecter la sélection » ne doit porter que sur ce qui est à l'écran.
+        this.selection = new Set([...this.selection].filter(id => encore.has(id)));
         this.nouveauxEnAttente = dossiers.filter(d => !connus.has(d.id));
       },
       error: () => {},
@@ -334,15 +352,29 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
 
   private chargerCellule(): void {
     this.chargementCellule = true;
-    this.celluleCriseService.get(this.criseId).subscribe({
-      next: (c) => { this.cellule = c; this.chargementCellule = false; this.chargerUrgences(); },
-      error: () => { this.chargementCellule = false; },
+    const crise = this.criseId;
+    this.celluleCriseService.get(crise).subscribe({
+      next: (c) => {
+        if (crise !== this.criseId) return;       // réponse d'une crise quittée entre-temps
+        this.cellule = c; this.erreurCellule = ''; this.chargementCellule = false; this.chargerUrgences();
+      },
+      error: (erreur) => {
+        if (crise !== this.criseId) return;
+        this.chargementCellule = false;
+        // Accès refusé ou crise disparue : on ne garde pas une cellule qui n'est plus la sienne,
+        // et on dit pourquoi la page reste vide.
+        if (erreur?.status === 403 || erreur?.status === 404) {
+          this.cellule = null; this.messagesUrgents = [];
+          this.erreurCellule = this.messageErreur(erreur, "Votre institution n'a pas accès à la cellule de cette crise.");
+        }
+      },
     });
   }
 
   private chargerUrgences(): void {
-    this.celluleCriseService.urgences(this.criseId).pipe(catchError(() => of([] as MessageUrgent[])))
-      .subscribe(m => { this.messagesUrgents = m; });
+    const crise = this.criseId;
+    this.celluleCriseService.urgences(crise).pipe(catchError(() => of([] as MessageUrgent[])))
+      .subscribe(m => { if (crise === this.criseId) this.messagesUrgents = m; });
   }
 
   get nombreUrgences(): number { return this.messagesUrgents.length; }
@@ -350,8 +382,9 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
   private chargerPostesEtEtat(): void {
     // Ces deux lectures demandent que l'institution tienne la cellule de cette crise : en cas
     // de refus, la page reste utilisable sans posture ni postes.
-    this.cellulePilotage.etat(this.criseId).pipe(catchError(() => of(null))).subscribe(e => { this.etat = e; });
-    this.cellulePilotage.postes(this.criseId).pipe(catchError(() => of(null))).subscribe(p => this.appliquerPostes(p));
+    const crise = this.criseId;
+    this.cellulePilotage.etat(crise).pipe(catchError(() => of(null))).subscribe(e => { if (crise === this.criseId) this.etat = e; });
+    this.cellulePilotage.postes(crise).pipe(catchError(() => of(null))).subscribe(p => { if (crise === this.criseId) this.appliquerPostes(p); });
   }
 
   private appliquerPostes(p: EtatPostes | null, garderLeRepli = false): void {
@@ -492,8 +525,10 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
   // ── Dossiers de la crise : une lecture, trois postes ─────────────────
   private chargerDossiers(): void {
     this.chargementRessource = true;
-    this.dossierService.parCrise(this.criseId, EN_ATTENTE).subscribe({
+    const crise = this.criseId;
+    this.dossierService.parCrise(crise, EN_ATTENTE).subscribe({
       next: (dossiers) => {
+        if (crise !== this.criseId) return;       // réponse d'une crise quittée entre-temps
         this.dossiersEnAttente = dossiers;
         const ids = new Set(dossiers.map(d => d.id));
         this.selection = new Set([...this.selection].filter(id => ids.has(id)));
@@ -502,7 +537,10 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
       error: () => { this.chargementRessource = false; },
     });
     this.affectationCompetenceService.getAll().subscribe({
-      next: (affectations) => { this.affectationsCrise = affectations.filter(a => a.crise === this.criseId && a.active); },
+      next: (affectations) => {
+        if (crise !== this.criseId) return;
+        this.affectationsCrise = affectations.filter(a => a.crise === crise && a.active);
+      },
       error: () => {},
     });
   }
@@ -619,7 +657,10 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
   }
 
   affecterSelection(): void {
-    const ids = [...this.selection];
+    // Seulement ce qui est encore à l'écran : une demande déjà prise ailleurs ne se réaffecte
+    // pas par une case restée cochée.
+    const affiches = new Set(this.dossiersEnAttente.map(d => d.id));
+    const ids = [...this.selection].filter(id => affiches.has(id));
     if (!ids.length || !this.equipeLot || this.affectationEnCours) return;
     this.affectationEnCours = true;
     this.dossierService.affecterEquipeBulk(ids, this.equipeLot, true).subscribe({
@@ -723,11 +764,13 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
 
   // ── Logistique : équipes, offres, disponibilités ─────────────────────
   private chargerEquipes(): void {
+    const crise = this.criseId;
     forkJoin({
       teams: this.teamService.getAll(),
       ressources: this.teamService.ressourcesMobilisees().pipe(catchError(() => of([] as RessourceMobilisee[]))),
     }).subscribe(({ teams, ressources }) => {
-      const equipesDeLaCrise = teams.filter(t => t.assigned_crisis_ids?.includes(this.criseId));
+      if (crise !== this.criseId) return;         // réponse d'une crise quittée entre-temps
+      const equipesDeLaCrise = teams.filter(t => t.assigned_crisis_ids?.includes(crise));
       this.equipes = equipesDeLaCrise.map(team => this.construireResume(team, ressources));
     });
   }
@@ -757,7 +800,11 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
     this.equipesDepliees.add(equipeId);
     if (this.tousLesDossiers) { this.repartirParEquipe(); return; }
     // Les dossiers de la crise, tous statuts, une seule fois pour toutes les équipes.
-    this.dossierService.parCrise(this.criseId).subscribe(dossiers => { this.tousLesDossiers = dossiers; this.repartirParEquipe(); });
+    const crise = this.criseId;
+    this.dossierService.parCrise(crise).subscribe(dossiers => {
+      if (crise !== this.criseId) return;
+      this.tousLesDossiers = dossiers; this.repartirParEquipe();
+    });
   }
 
   private repartirParEquipe(): void {
@@ -789,17 +836,20 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
   }
 
   private chargerLogistique(): void {
-    this.offerService.getAll({ crisis: this.criseId, status: 'DISPONIBLE', ...AVEC_COORDONNEES }).subscribe({
+    const crise = this.criseId;
+    this.offerService.getAll({ crisis: crise, status: 'DISPONIBLE', ...AVEC_COORDONNEES }).subscribe({
       next: (offres) => {
+        if (crise !== this.criseId) return;       // réponse d'une crise quittée entre-temps
         this.offresDisponibles = offres;
         this.disponibiliteOffreService.getByOffers(offres.map(o => o.id)).subscribe({
-          next: (dispos) => { this.disponibilites = dispos; },
+          next: (dispos) => { if (crise === this.criseId) this.disponibilites = dispos; },
           error: () => {},
         });
       },
       error: () => {},
     });
-    this.offerService.retoursExternes(this.criseId).subscribe({ next: (offres) => { this.retoursExternes = offres; }, error: () => {} });
+    this.offerService.retoursExternes(crise).subscribe({
+      next: (offres) => { if (crise === this.criseId) this.retoursExternes = offres; }, error: () => {} });
   }
 
   estBenevolat(o: Offer): boolean { return (o.offer_type_nom || '').toLowerCase().startsWith('bénévol'); }
@@ -889,20 +939,31 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
 
   // ── Coordination : institutions, main courante, actions décidées ─────
   private chargerCoordination(): void {
-    this.implicationService.getByCrise(this.criseId).subscribe(implications => {
-      // `peut_valider` et pas seulement le statut : sur une crise à plusieurs communes, une
-      // déclaration acceptée chez la voisine attend toujours la réponse d'ici.
-      this.implicationsEnAttente = implications.filter(
-        i => i.type_implication === 'ACTEUR' && (i.statut === 'EN_ATTENTE' || !!i.peut_valider));
+    const crise = this.criseId;
+    // Relu toutes les minutes : une lecture ratée garde l'affichage précédent.
+    this.implicationService.getByCrise(crise).subscribe({
+      next: (implications) => {
+        if (crise !== this.criseId) return;       // réponse d'une crise quittée entre-temps
+        // `peut_valider` et pas seulement le statut : sur une crise à plusieurs communes, une
+        // déclaration acceptée chez la voisine attend toujours la réponse d'ici.
+        this.implicationsEnAttente = implications.filter(
+          i => i.type_implication === 'ACTEUR' && (i.statut === 'EN_ATTENTE' || !!i.peut_valider));
+      },
+      error: () => {},
     });
     this.chargerJournal();
-    this.cellulePilotage.actions(this.criseId).pipe(catchError(() => of([] as ActionCellule[])))
-      .subscribe(a => { this.actionsCellule = a; });
+    this.cellulePilotage.actions(crise).pipe(catchError(() => of([] as ActionCellule[])))
+      .subscribe(a => { if (crise === this.criseId) this.actionsCellule = a; });
   }
 
   private chargerJournal(): void {
-    this.journalService.getAll(this.criseId).subscribe(entries => {
-      this.journal = [...entries].sort((a, b) => (b.numero ?? 0) - (a.numero ?? 0) || b.date_creation.localeCompare(a.date_creation));
+    const crise = this.criseId;
+    this.journalService.getAll(crise).subscribe({
+      next: (entries) => {
+        if (crise !== this.criseId) return;
+        this.journal = [...entries].sort((a, b) => (b.numero ?? 0) - (a.numero ?? 0) || b.date_creation.localeCompare(a.date_creation));
+      },
+      error: () => {},
     });
   }
 
@@ -933,6 +994,8 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
   onImplicationAcceptee(): void { this.implicationAAccepter = null; this.chargerCoordination(); this.chargerCellule(); }
 
   refuserImplication(implication: ImplicationInstitution): void {
+    const nom = implication.institution_nom || 'cette institution';
+    if (!confirm(`Refuser ${nom} sur cette crise ? Elle en sera prévenue et n'y aura pas accès.`)) return;
     this.implicationService.refuser(implication.id).subscribe({
       next: () => this.chargerCoordination(),
       error: err => alert(this.messageErreur(err, 'Impossible de refuser cette institution.')),

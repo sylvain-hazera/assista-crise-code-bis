@@ -6,6 +6,7 @@ import { StockService } from '../../../services/stock.service';
 import {
   EtatMaterielPrete, EtatStock, LABELS_ETAT_PRETE, LABELS_TYPE_TIERS, PretMateriel, SensPret, TiersStock, TypeTiersStock,
 } from '../../../shared/models/stock.model';
+import { jourLocal } from '../../../shared/utils/jour-local';
 
 interface NouveauPret {
   sens: SensPret; tiers: string; article: string; depot: string; designation: string; identification: string; quantite: number;
@@ -67,7 +68,7 @@ export class StocksPretsComponent implements OnInit {
     this.erreur = this.message = '';
     this.retour = null;
     this.nouveau = { sens, tiers: '', article: '', depot: this.depots.length === 1 ? this.depots[0].id : '', designation: '', identification: '',
-      quantite: 1, date_debut: new Date().toISOString().slice(0, 10), retour_prevu: '', etat_depart: 'BON', constat_depart: '', conditions: '' };
+      quantite: 1, date_debut: jourLocal(), retour_prevu: '', etat_depart: 'BON', constat_depart: '', conditions: '' };
   }
 
   get complet(): boolean {
@@ -86,7 +87,7 @@ export class StocksPretsComponent implements OnInit {
 
   enregistrer(): void {
     const n = this.nouveau;
-    if (!n || !this.complet) return;
+    if (!n || !this.complet || this.envoi) return;
     const corps: Record<string, unknown> = { sens: n.sens, tiers: n.tiers, quantite: n.quantite, date_debut: n.date_debut, etat_depart: n.etat_depart };
     (['article', 'depot', 'designation', 'identification', 'retour_prevu', 'constat_depart', 'conditions'] as const)
       .forEach(c => { if (n[c]) corps[c] = n[c]; });
@@ -112,7 +113,8 @@ export class StocksPretsComponent implements OnInit {
 
   rendre(): void {
     const r = this.retour;
-    if (!r) return;
+    // Un retour enregistré deux fois ferait rentrer le stock deux fois.
+    if (!r || this.envoi) return;
     this.envoi = true;
     this.erreur = '';
     this.stocks.rendrePret(r.pret.id, { etat_retour: r.etat_retour, constat_retour: r.constat_retour, quantite_rendue: r.quantite_rendue }).subscribe({

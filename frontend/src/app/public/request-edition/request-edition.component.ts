@@ -2,6 +2,7 @@ import { Component, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
+import { SERVEUR_INJOIGNABLE, lienInvalide, messageEchecEnvoi } from '../../shared/utils/envoi-public';
 
 import { RequestEditionService } from '../../services/request-edition.service';
 import { Request } from '../../shared/models/request.model';
@@ -21,6 +22,9 @@ import { TYPE_LOGEMENT_LABELS, TYPE_LOYER_LABELS } from '../../pages/hebergement
 export class RequestEditionComponent implements OnInit {
   loading = true;
   notFound = false;
+  /** Le serveur n'a pas pu être joint : le lien n'est pas en cause, on propose de réessayer. */
+  injoignable = false;
+  readonly messageInjoignable = SERVEUR_INJOIGNABLE;
 
   demande: Request | null = null;
 
@@ -45,11 +49,15 @@ export class RequestEditionComponent implements OnInit {
     this.charger();
   }
 
-  private charger(): void {
+  charger(): void {
     this.loading = true;
+    this.injoignable = false;
     this.requestEditionService.getByToken(this.token).subscribe({
       next: (demande) => { this.demande = demande; this.loading = false; },
-      error: () => { this.notFound = true; this.loading = false; },
+      error: (err) => {
+        if (lienInvalide(err)) this.notFound = true; else this.injoignable = true;
+        this.loading = false;
+      },
     });
   }
 
@@ -97,7 +105,10 @@ export class RequestEditionComponent implements OnInit {
         this.editing = false;
         this.saveSuccess = true;
       },
-      error: () => { this.saveError = "Erreur lors de l'enregistrement."; this.saving = false; },
+      error: (err) => {
+        this.saveError = messageEchecEnvoi(err, false) || "Erreur lors de l'enregistrement.";
+        this.saving = false;
+      },
     });
   }
 }

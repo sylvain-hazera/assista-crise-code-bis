@@ -4,7 +4,9 @@ FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f
 ENV npm_config_fetch_retries=8 npm_config_fetch_timeout=600000
 WORKDIR /app
 COPY package*.json ./
-RUN npm install
+# npm ci (22/12/2026) : installe exactement package-lock.json, et échoue s'il ne correspond plus à
+# package.json, au lieu de résoudre de nouvelles versions le jour de la construction.
+RUN npm ci
 COPY . .
 RUN npm run build --configuration=production
 # Variables nginx du referencement (marques, pages publiques, adresses connues du site) :

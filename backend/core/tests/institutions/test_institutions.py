@@ -121,8 +121,10 @@ class TestInstitutionCRUD:
 
         response = client.delete(reverse('institution-detail', args=[institution.id]))
 
+        # Désactivée, pas supprimée (23/12/2026) : la suppression emportait toute son histoire.
         assert response.status_code == status.HTTP_204_NO_CONTENT
-        assert not Institution.objects.filter(id=institution.id).exists()
+        institution.refresh_from_db()
+        assert institution.actif is False
 
     def test_anonymous_cannot_delete_institution(self, api_client):
         institution_type = InstitutionType.objects.create(code="MAIRIE", libelle="Mairie")

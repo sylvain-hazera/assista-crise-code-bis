@@ -5,6 +5,11 @@
       <p class="state-message">Chargement…</p>
     } @else if (notFound) {
       <p class="state-message error">Ce lien n'est plus valide.</p>
+    } @else if (injoignable) {
+      <p class="state-message error" role="alert">{{ messageInjoignable }}</p>
+      <div class="actions">
+        <button type="button" class="btn-action" (click)="charger()">Réessayer</button>
+      </div>
     } @else if (statut) {
       <h1>{{ statut.offer_title }}</h1>
       <p class="sub">
@@ -33,7 +38,7 @@
       }
 
       @if (errorMessage) {
-        <p class="state-message error">{{ errorMessage }}</p>
+        <p class="state-message error" role="alert">{{ errorMessage }}</p>
       }
 
       <p class="hint">Vous pouvez revenir sur cette page à tout moment avec le même lien pour signaler votre départ puis votre arrivée.</p>

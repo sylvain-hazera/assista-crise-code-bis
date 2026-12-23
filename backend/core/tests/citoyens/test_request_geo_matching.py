@@ -238,6 +238,8 @@ class TestRequestAutoAssignmentGeoMatching:
         AffectationRoleOperationnel.objects.create(
             utilisateur=regulateur, institution=institution, competence=competence, role=role, actif=True,
         )
+        # Le régulateur ne l'est que pour ce que son institution régule (22/12/2026) : ici, une crise où elle est acceptée.
+        ImplicationInstitution.objects.create(crise=crisis, institution=institution, actif=True)
 
         client = APIClient()
         response = client.post(

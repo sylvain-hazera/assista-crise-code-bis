@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 
 import { ContactInstitutionService } from '../../services/contact-institution.service';
 import { DispositifService, Dotation, TYPES_DOTATION } from '../../services/dispositif.service';
+import { jourLocal } from '../../shared/utils/jour-local';
 
 /**
  * Ce que chaque membre a reçu (16/12/2026) : EPI, tenue, bip, badge, clé. Le bureau remet et
@@ -102,11 +103,15 @@ export class DotationsComponent implements OnChanges {
     if (!this.institution) { return; }
     this.charger();
     if (this.peutGerer) {
-      this.contacts.getForInstitution(this.institution).subscribe({
-        next: l => this.membres = l.filter(c => c.actif)
-          .map(c => ({ id: c.utilisateur, nom: c.utilisateur_nom || c.utilisateur_email || '' }))
-          .sort((a, b) => a.nom.localeCompare(b.nom, 'fr')),
-        error: () => this.membres = [],
+      const institution = this.institution;
+      this.contacts.getForInstitution(institution).subscribe({
+        next: l => {
+          if (institution !== this.institution) { return; }     // institution changée entre-temps
+          this.membres = l.filter(c => c.actif)
+            .map(c => ({ id: c.utilisateur, nom: c.utilisateur_nom || c.utilisateur_email || '' }))
+            .sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
+        },
+        error: () => { if (institution === this.institution) { this.membres = []; } },
       });
     }
   }
@@ -115,7 +120,11 @@ export class DotationsComponent implements OnChanges {
     const params: Record<string, string> = { institution: this.institution };
     if (!this.avecRendues) { params['en_cours'] = '1'; }
     if (!this.peutGerer) { params['moi'] = '1'; }
-    this.service.dotations(params).subscribe({ next: l => this.dotations = l, error: () => this.erreur = 'Dotations indisponibles.' });
+    const institution = this.institution;
+    this.service.dotations(params).subscribe({
+      next: l => { if (institution === this.institution) { this.dotations = l; } },
+      error: () => { if (institution === this.institution) { this.erreur = 'Dotations indisponibles.'; } },
+    });
   }
 
   get affichees(): Dotation[] {
@@ -151,12 +160,13 @@ export class DotationsComponent implements OnChanges {
   }
 
   reprendre(d: Dotation, motif: string): void {
+    if (!confirm(`Reprendre « ${d.designation} » ? La dotation ne sera plus comptée à cette personne.`)) return;
     this.service.reprendre(d.id, motif).subscribe({ next: () => this.charger(), error: err => this.erreur = err?.error?.error || 'Reprise refusée.' });
   }
 
   vierge(): { id?: string; utilisateur: string; type: string; designation: string; taille: string; numero: string;
                remis_le: string; controle_prochain_le: string } {
     return { utilisateur: '', type: 'EPI', designation: '', taille: '', numero: '',
-             remis_le: new Date().toISOString().slice(0, 10), controle_prochain_le: '' };
+             remis_le: jourLocal(), controle_prochain_le: '' };
   }
 }

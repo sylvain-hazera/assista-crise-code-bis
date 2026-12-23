@@ -18,6 +18,7 @@ import {
   accueilDisponible, depuisJours, TYPES_AVEC_PRE, TYPES_AVEC_BATIMENT, estimationPre,
 } from '../../services/elevage.service';
 import { BadgeAutonomieComponent } from '../../shared/components/common/carte-animaux/badge-autonomie.component';
+import { reponsePerdue } from '../../shared/utils/reponse-perdue';
 
 export type OngletElevage = 'registre' | 'accueils' | 'crise';
 
@@ -508,12 +509,14 @@ export class AnimauxElevageComponent implements OnInit {
   chargerCrise(): void {
     const crise = this.criseId;
     if (!crise) { this.synthese = null; this.ordres = []; this.transferts = []; this.signalements = []; return; }
-    this.service.synthese(crise).subscribe({ next: s => this.synthese = s, error: e => this.erreur = messageErreurElevage(e) });
-    this.service.ordres(crise).subscribe({ next: o => this.ordres = o, error: () => this.ordres = [] });
-    this.service.transferts({ crise }).subscribe({ next: t => this.transferts = t, error: () => this.transferts = [] });
-    this.service.signalements({ ouverts: true, crise }).subscribe({ next: s => this.signalements = s, error: () => this.signalements = [] });
-    this.service.lots({ crise }).subscribe({ next: l => this.lotsCrise = l, error: () => this.lotsCrise = [] });
-    this.service.livraisons({ crise }).subscribe({ next: l => this.livraisons = l, error: () => this.livraisons = [] });
+    // La réponse d'une crise quittée entre-temps ne s'affiche pas sous la crise choisie.
+    const courante = <T>(suite: (valeur: T) => void) => (valeur: T) => { if (crise === this.criseId) suite(valeur); };
+    this.service.synthese(crise).subscribe({ next: courante(s => this.synthese = s), error: courante(e => this.erreur = messageErreurElevage(e)) });
+    this.service.ordres(crise).subscribe({ next: courante(o => this.ordres = o), error: courante(() => this.ordres = []) });
+    this.service.transferts({ crise }).subscribe({ next: courante(t => this.transferts = t), error: courante(() => this.transferts = []) });
+    this.service.signalements({ ouverts: true, crise }).subscribe({ next: courante(s => this.signalements = s), error: courante(() => this.signalements = []) });
+    this.service.lots({ crise }).subscribe({ next: courante(l => this.lotsCrise = l), error: courante(() => this.lotsCrise = []) });
+    this.service.livraisons({ crise }).subscribe({ next: courante(l => this.livraisons = l), error: courante(() => this.livraisons = []) });
   }
 
   emettreOrdre(): void {
@@ -531,7 +534,18 @@ export class AnimauxElevageComponent implements OnInit {
         this.info = `Ordre émis : ${o.bilan.lots} lot(s), ${o.bilan.prevenus} détenteur(s) prévenu(s), ${o.bilan.a_appeler} à appeler.`;
         this.chargerCrise();
       },
-      error: e => { this.enCours = null; this.erreur = messageErreurElevage(e); },
+      error: e => {
+        this.enCours = null;
+        if (reponsePerdue(e)) {
+          // L'ordre a pu être émis et diffusé malgré la réponse perdue : on relit la liste des
+          // ordres plutôt que d'inviter à le renvoyer.
+          this.erreur = "La réponse du serveur n'est pas arrivée : l'ordre a pu être émis quand même. "
+            + 'Vérifiez la liste des ordres avant de recommencer.';
+          this.chargerCrise();
+          return;
+        }
+        this.erreur = messageErreurElevage(e);
+      },
     });
   }
 
@@ -606,6 +620,8 @@ export class AnimauxElevageComponent implements OnInit {
       this.erreur = 'Comptez les têtes.';
       return;
     }
+    if (statut === 'ANNULE' && typeof confirm === 'function'
+        && !confirm(`Annuler ce transfert (${t.lot_resume?.nom || 'lot'}) ? Il ne pourra pas être repris.`)) return;
     this.erreur = null;
     this.enCours = t.id;
     const avecComptage = statut === 'CHARGE' || statut === 'ARRIVE';
@@ -742,6 +758,8 @@ export class AnimauxElevageComponent implements OnInit {
 
   avancerLivraison(l: LivraisonAnimaux, statut: 'EN_ROUTE' | 'LIVREE' | 'ANNULEE'): void {
     const s = this.saisieLivraison(l);
+    if (statut === 'ANNULEE' && typeof confirm === 'function'
+        && !confirm(`Annuler cette livraison (${l.nature_libelle}, ${l.lot_resume?.nom || 'lot'}) ? Elle ne pourra pas être reprise.`)) return;
     this.erreur = null;
     this.enCours = l.id;
     this.service.avancerLivraison(l.id, statut === 'LIVREE' ? { statut, quantite: s.quantite, personne: s.personne.trim() } : { statut })

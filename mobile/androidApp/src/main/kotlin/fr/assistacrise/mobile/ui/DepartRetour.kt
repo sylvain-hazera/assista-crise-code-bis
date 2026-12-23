@@ -154,10 +154,11 @@ private fun FeuilleRetour(modele: ModeleApplication, etat: EtatEngagement, ferme
     var photoStationnement by remember { mutableStateOf<ByteArray?>(null) }
     // Pour quel ticket l'appareil photo est ouvert, et où il écrit.
     var pourQuoi by remember { mutableStateOf("") }
-    var prise by remember { mutableStateOf<File?>(null) }
+    var prise by rememberSaveable(stateSaver = GardeLaPrise) { mutableStateOf<File?>(null) }
     val appareil = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { reussie ->
         val fichier = prise
         prise = null
+        if (reussie && fichier == null) modele.photoPerdue()
         if (reussie && fichier != null) portee.launch {
             // Réduite, sans position : c'est un justificatif, pas un constat.
             Photographe.preparer(fichier, null, "", BuildConfig.VERSION_NAME)?.first?.let {

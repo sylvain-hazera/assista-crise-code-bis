@@ -11,6 +11,7 @@ import { InviterBenevoleAffectation } from '../../../shared/models/affectation-p
 import { Creneau } from '../../../shared/models/disponibilite-offre.model';
 import { Competence } from '../../../shared/models/competence.model';
 import { CandidatBenevole } from '../../../shared/models/candidat-benevole.model';
+import { jourLocal } from '../../../shared/utils/jour-local';
 import { TagSearchInputComponent } from '../../../shared/components/common/tag-search-input/tag-search-input.component';
 
 interface JourCreneaux {
@@ -41,7 +42,7 @@ function buildJours(): JourCreneaux[] {
     const d = new Date();
     d.setDate(d.getDate() + i);
     jours.push({
-      date: d.toISOString().slice(0, 10),
+      date: jourLocal(d),                // même jour que le libellé affiché (heure de l'appareil)
       label: d.toLocaleDateString('fr-FR', { weekday: 'short', day: '2-digit', month: '2-digit' }),
       creneaux: CRENEAUX,
     });

@@ -3,6 +3,7 @@
 
   @if (chargement) { <p>Vérification du lien…</p> }
   @if (erreur) { <p class="erreur" role="alert">{{ erreur }}</p> }
+  @if (injoignable) { <button type="button" class="btn-primary" (click)="charger()">Réessayer</button> }
 
   @if (remise; as r) {
     <dl>

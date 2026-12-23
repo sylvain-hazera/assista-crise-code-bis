@@ -9,6 +9,8 @@ import {
 import { ControleVehiculeComponent } from './controle-vehicule.component';
 import { SchemaVehiculeComponent } from './schema-vehicule.component';
 import { ecrireEtiquetteNfc, nfcDisponible } from '../../../services/etiquette-nfc';
+import { jourLocal } from '../../utils/jour-local';
+import { ouvrirPiece } from '../../utils/ouvrir-piece';
 
 type Volet = 'controles' | 'anomalies' | 'rearmement' | 'renfort' | 'hygiene' | 'bouteilles' | 'carnet' | 'cartes'
   | 'entretien' | 'prets' | 'etiquette';
@@ -540,7 +542,7 @@ export class SuiviVehiculeComponent implements OnChanges, OnDestroy {
   }
 
   preparerEntretien(plan: string, libelle: string): void {
-    this.fait = { ...this.fait, plan, libelle, date: new Date().toISOString().slice(0, 10) };
+    this.fait = { ...this.fait, plan, libelle, date: jourLocal() };
   }
 
   ajouterEntretien(): void {
@@ -556,10 +558,9 @@ export class SuiviVehiculeComponent implements OnChanges, OnDestroy {
       next: b => this.qr = URL.createObjectURL(b), error: () => this.erreur = 'Étiquette indisponible.' });
   }
 
+  /** Un PDF ou une image s'affiche dans un onglet ; tout autre fichier se télécharge. */
   private ouvrirBlob(b: Blob): void {
-    const url = URL.createObjectURL(b);
-    window.open(url, '_blank');
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    ouvrirPiece(b, 'document');
   }
 
   dossierPdf(): void {
@@ -628,7 +629,7 @@ export class SuiviVehiculeComponent implements OnChanges, OnDestroy {
   get pretEnCours(): boolean { return !!this.prets?.prets.some(p => p.statut === 'EN_COURS'); }
 
   private trajetVide() {
-    return { date: new Date().toISOString().slice(0, 10), motif: '', km_depart: null as number | null,
+    return { date: jourLocal(), motif: '', km_depart: null as number | null,
              km_arrivee: null as number | null, litres: '', montant: '', carte: '' };
   }
 
@@ -668,7 +669,7 @@ export class SuiviVehiculeComponent implements OnChanges, OnDestroy {
 
   fiche(p: PretVehicule): void {
     this.service.fichePret(this.vehicule.id, p.id).subscribe({
-      next: b => { const url = URL.createObjectURL(b); window.open(url, '_blank'); setTimeout(() => URL.revokeObjectURL(url), 60_000); },
+      next: b => this.ouvrirBlob(b),
       error: () => this.erreur = 'Fiche indisponible.',
     });
   }

@@ -32,6 +32,8 @@ import fr.assistacrise.mobile.domaine.PointTournee
 import fr.assistacrise.mobile.domaine.SecteurEmbarque
 import fr.assistacrise.mobile.domaine.TypeBien
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpTimeoutConfig
+import io.ktor.client.plugins.timeout
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.forms.MultiPartFormDataContent
 import io.ktor.client.request.forms.formData
@@ -104,6 +106,10 @@ class ClientApi(
 
     /** Prévenu à chaque appel : vrai si le serveur a répondu (même une erreur), faux s'il est injoignable. */
     var surJoignabilite: ((Boolean) -> Unit)? = null
+
+    /** Appelé quand le serveur a accepté une connexion, AVANT que la session s'ouvre : si le
+     * téléphone change de main, ce qui reste du compte précédent est effacé avant tout envoi. */
+    var avantOuverture: (suspend (Compte) -> Unit)? = null
     private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
     private val verrouRafraichissement = Mutex()
 
@@ -233,7 +239,9 @@ class ClientApi(
                 val o = r.valeur.jsonObject
                 val compte = json.decodeFromJsonElement(Compte.serializer(), o.getValue("user"))
                 (o["appareil"] as? JsonPrimitive)?.content?.let { session.retenirAppareil(it) }
+                avantOuverture?.invoke(compte)
                 session.ouvrir(o.texte("access"), o.texte("refresh"), compte)
+                session.retenirDernierCompte(compte.id)
                 Reponse.Ok(compte)
             }
             is Reponse.Refus -> when {
@@ -344,7 +352,7 @@ class ClientApi(
 
     /** Un fichier des cartes du territoire (chemin donné par l'inventaire). */
     suspend fun fichierCartesTerritoire(chemin: String): Reponse<ByteArray> =
-        octets(chemin, "Cette carte n'est plus disponible : relancez le téléchargement.")
+        octets(chemin, "Cette carte n'est plus disponible : relancez le téléchargement.", volumineux = true)
 
     suspend fun moi(): Reponse<Compte> = authentifie(HttpMethod.Get, "me/").transformer {
         json.decodeFromJsonElement(Compte.serializer(), it).also { compte -> session.mettreAJourLeCompte(compte) }
@@ -373,9 +381,13 @@ class ClientApi(
         authentifie(HttpMethod.Get, "teams/$idEquipe/messagerie-unifiee/").transformer(::lireMessages)
 
     /** Le serveur diffuse sur toutes les voies de l'équipe à la fois, et rend le fil à jour. */
-    suspend fun ecrireAEquipe(idEquipe: String, texte: String, dejaEmisParRadio: String? = null): Reponse<List<MessageEquipe>> =
+    suspend fun ecrireAEquipe(idEquipe: String, texte: String, dejaEmisParRadio: String? = null,
+                              identifiant: String? = null): Reponse<List<MessageEquipe>> =
         authentifie(HttpMethod.Post, "teams/$idEquipe/messagerie-unifiee/", buildJsonObject {
             put("texte", texte)
+            // L'identifiant du geste, le même à chaque nouvel essai : un envoi dont la réponse
+            // s'est perdue ne fait pas un second message.
+            if (identifiant != null) put("identifiant", identifiant)
             // Le téléphone l'a déjà émis sur le canal radio de l'équipe pendant la coupure :
             // le serveur ne doit pas le rediffuser sur ce canal une seconde fois.
             // Il dit par quel protocole : l'autre réseau, lui, reste à servir par les ponts.
@@ -398,6 +410,47 @@ class ClientApi(
             put("messages", kotlinx.serialization.json.JsonArray(listOf(objet)))
         }).sansValeur()
     }
+
+    /**
+     * Les messages entendus par la radio, par lot (22/12/2026). Le serveur rend les identifiants
+     * qu'il a rangés (`acceptes`) ; `null` s'il ne le dit pas (tout le lot est alors tenu pour reçu).
+     */
+    suspend fun envoyerEntendus(entrees: List<JsonObject>, appareil: String): Reponse<Set<String>?> =
+        authentifie(HttpMethod.Post, "radio/entendus/", buildJsonObject {
+            put("appareil", appareil)
+            put("messages", JsonArray(entrees))
+        }).transformer { e ->
+            ((e as? JsonObject)?.get("acceptes") as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content }?.toSet()
+        }
+
+    // --- Preuve de détention d'un nœud radio (22/12/2026) -----------------------------------
+    // Le compte prouve qu'il tient le nœud relié au téléphone : par une signature de la clé du
+    // nœud (MeshCore, sans rien émettre), ou par un code que le serveur lui envoie en message
+    // direct radio (« AC-PREUVE <code> ») et que l'application renvoie.
+
+    /** Demande une preuve pour ce nœud : `pubkeyHex` (MeshCore) ou `nodeNum` (Meshtastic). Le
+     * serveur déclare le nœud au nom du compte s'il ne l'est pas. */
+    suspend fun demanderPreuveNoeud(protocole: String, pubkeyHex: String? = null, nodeNum: Long? = null): Reponse<PreuveDemandee> =
+        authentifie(HttpMethod.Post, "preuve-noeud/demander/", buildJsonObject {
+            put("protocole", protocole)
+            if (pubkeyHex != null) put("pubkey_hex", pubkeyHex)
+            if (nodeNum != null) put("node_num", nodeNum)
+        }).transformer { json.decodeFromJsonElement(PreuveDemandee.serializer(), it) }
+
+    /** Confirme par la signature du nonce (MeshCore) ou par le code reçu en message direct.
+     * Rend la méthode retenue par le serveur (`SIGNATURE`, `CODE_RADIO`). */
+    suspend fun confirmerPreuveNoeud(id: String, signatureHex: String? = null, code: String? = null): Reponse<String> =
+        authentifie(HttpMethod.Post, "preuve-noeud/$id/confirmer/", buildJsonObject {
+            if (signatureHex != null) put("signature_hex", signatureHex)
+            if (code != null) put("code", code)
+        }).transformer { e ->
+            val o = e.jsonObject
+            if ((o["prouve"] as? JsonPrimitive)?.booleanOrNull != true) error("preuve non confirmée")
+            (o["methode"] as? JsonPrimitive)?.content.orEmpty()
+        }
+
+    /** Les preuves de mon compte, faites ou en attente. */
+    suspend fun preuvesNoeud(): Reponse<List<PreuveConnue>> = liste("preuve-noeud/", PreuveConnue.serializer())
 
     /** Les canaux radio de mes équipes, avec leurs clés (25/11/2026) : pour la radio du téléphone.
      * Gardés en mémoire seulement, jamais écrits sur le téléphone. */
@@ -659,10 +712,13 @@ class ClientApi(
         octets("frais-deplacement/$idFrais/justificatif/", "Ce justificatif n'est pas accessible.")
 
     /** Octets d'une ressource authentifiée (PDF, image), avec un rafraîchissement du jeton au besoin. */
-    private suspend fun octets(chemin: String, refus: String): Reponse<ByteArray> {
+    private suspend fun octets(chemin: String, refus: String, volumineux: Boolean = false): Reponse<ByteArray> {
         suspend fun lire(jeton: String): Reponse<ByteArray> = try {
             val reponse = http.request("$urlApi/$chemin") {
                 header(HttpHeaders.Authorization, "Bearer $jeton"); header("X-Environment", session.environnement.value)
+                // Un bloc de cartes pèse des dizaines de mégaoctets : pas de durée totale imposée,
+                // seulement un silence maximal entre deux paquets.
+                if (volumineux) timeout { requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS; socketTimeoutMillis = SILENCE_MAX_MS }
             }
             val code = reponse.status.value
             when {
@@ -710,7 +766,7 @@ class ClientApi(
 
     /** Une tuile compressée (gzip). */
     suspend fun tuileItineraire(version: String, chemin: String): Reponse<ByteArray> =
-        octets("itineraire/tuile/$version/$chemin", "Cette carte d'itinéraire n'est plus disponible : relancez le téléchargement.")
+        octets("itineraire/tuile/$version/$chemin", "Cette carte d'itinéraire n'est plus disponible : relancez le téléchargement.", volumineux = true)
 
     /** Les fermetures connues dans un cadre (ouest, sud, est, nord). */
     suspend fun fermeturesItineraire(cadre: List<Double>): Reponse<fr.assistacrise.mobile.domaine.FermeturesItineraire> =
@@ -846,11 +902,13 @@ class ClientApi(
         }
 
     /** Dépose un corps JSON déjà formé (un dépôt citoyen sorti de la file). */
-    suspend fun deposer(chemin: String, corps: String, photo: ByteArray? = null): Reponse<Unit> {
+    suspend fun deposer(chemin: String, corps: String, photo: ByteArray? = null, identifiant: String? = null): Reponse<Unit> {
         val objet = runCatching { json.parseToJsonElement(corps).jsonObject }.getOrNull()
             ?: return Reponse.Refus(400, "Dépôt illisible.")
         // Les clés en « _ » sont des notes de la file (où attend la photo) : elles ne partent pas.
-        val champs = JsonObject(objet.filterKeys { !it.startsWith("_") })
+        // L'identifiant du geste part avec : une demande renvoyée ne fait pas deux dossiers.
+        val champs = JsonObject(objet.filterKeys { !it.startsWith("_") } +
+            (if (identifiant != null && IDENTIFIANT_CLIENT !in objet) mapOf(IDENTIFIANT_CLIENT to JsonPrimitive(identifiant)) else emptyMap()))
         if (photo == null) return authentifie(HttpMethod.Post, chemin, champs).sansValeur()
         // Avec une photo, le serveur attend un formulaire : les mêmes champs, en texte, et le fichier.
         return authentifie(HttpMethod.Post, chemin, formulaire = formData {
@@ -891,9 +949,17 @@ class ClientApi(
         authentifie(HttpMethod.Get, "satellites/acces-local/")
             .transformer { e -> json.decodeFromJsonElement(ListSerializer(SatelliteConnu.serializer()), e.jsonObject["satellites"] ?: JsonArray(emptyList())) }
 
-    /** Un serveur répond-il à cette adresse ? (`/api/sonde/` ; toute réponse HTTP compte.) */
+    /** Un serveur Assista-Crise répond-il à cette adresse ? `/api/sonde/` doit rendre sa réponse
+     * (`{"ok": true}`) : une box, un portail Wi-Fi ou un autre service web qui répond à tout ne
+     * passe pas pour un serveur. */
     suspend fun sonde(urlSite: String): Boolean = try {
-        http.request("${urlSite.trimEnd('/')}/api/sonde/") { method = HttpMethod.Get }.status.value < 500
+        val reponse = http.request("${urlSite.trimEnd('/')}/api/sonde/") {
+            method = HttpMethod.Get
+            header(HttpHeaders.Accept, "application/json")
+        }
+        reponse.status.value in 200..299 &&
+            (runCatching { json.parseToJsonElement(reponse.bodyAsText()) }.getOrNull() as? JsonObject)
+                ?.get("ok")?.let { (it as? JsonPrimitive)?.booleanOrNull } == true
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -1180,8 +1246,13 @@ class ClientApi(
     suspend fun commentaires(idDossier: String): Reponse<List<Commentaire>> =
         liste("dossier-commentaires/?dossier=$idDossier", Commentaire.serializer())
 
-    suspend fun commenter(idDossier: String, texte: String): Reponse<Unit> =
-        authentifie(HttpMethod.Post, "dossier-commentaires/", buildJsonObject { put("dossier", idDossier); put("commentaire", texte) }).sansValeur()
+    /** `identifiant` : celui du geste, le même à chaque nouvel essai, pour que le serveur ne
+     * garde qu'un commentaire si la réponse du premier envoi s'est perdue. */
+    suspend fun commenter(idDossier: String, texte: String, identifiant: String? = null): Reponse<Unit> =
+        authentifie(HttpMethod.Post, "dossier-commentaires/", buildJsonObject {
+            put("dossier", idDossier); put("commentaire", texte)
+            if (identifiant != null) put(IDENTIFIANT_CLIENT, identifiant)
+        }).sansValeur()
 
     suspend fun photos(idDossier: String): Reponse<List<Photo>> = liste("documents/?dossier=$idDossier", Photo.serializer())
 
@@ -1189,10 +1260,11 @@ class ClientApi(
      * Verse une photo au dossier. Le serveur calcule l'empreinte des octets reçus, lit la
      * position inscrite dans la photo, et journalise le dépôt : la réponse porte les deux.
      */
-    suspend fun deposerPhoto(idDossier: String, octets: ByteArray, commentaire: String): Reponse<Photo> =
+    suspend fun deposerPhoto(idDossier: String, octets: ByteArray, commentaire: String, identifiant: String? = null): Reponse<Photo> =
         authentifie(HttpMethod.Post, "documents/", formulaire = formData {
             append("dossier", idDossier)
             append("commentaire", commentaire)
+            if (identifiant != null) append(IDENTIFIANT_CLIENT, identifiant)
             append("fichier", octets, Headers.build {
                 append(HttpHeaders.ContentType, "image/jpeg")
                 append(HttpHeaders.ContentDisposition, "filename=\"photo.jpg\"")
@@ -1234,7 +1306,8 @@ class ClientApi(
         session.jetonRafraichissement?.let { jeton ->
             appeler(HttpMethod.Post, "token/blacklist/", buildJsonObject { put("refresh", jeton) }, jeton = null)
         }
-        session.fermer()
+        // La session de l'autre espace (central ou satellite) part avec celle-ci.
+        session.fermer(partout = true)
     }
 
     // --- Mécanique -----------------------------------------------------------------------
@@ -1274,11 +1347,15 @@ class ClientApi(
                 session.renouveler(acces, (o["refresh"] as? JsonPrimitive)?.content)
                 Reponse.Ok(acces)
             }
-            is Reponse.Refus -> {
+            is Reponse.Refus -> if (r.code == 401 || r.code == 400) {
                 // Le serveur ne veut plus de ce jeton (sept jours passés, ou révoqué) :
                 // seule une nouvelle connexion en donnera un autre.
                 session.fermer()
                 Reponse.Refus(401, SESSION_EXPIREE)
+            } else {
+                // Tout autre refus ne dit rien du jeton (pare-feu, serveur pas à jour) : la
+                // session reste ouverte, l'appel sera retenté.
+                Reponse.Injoignable("Le serveur n'a pas pu renouveler la session pour le moment (erreur ${r.code}).")
             }
             is Reponse.Injoignable -> r
         }
@@ -1298,7 +1375,16 @@ class ClientApi(
                 // Zone de travail, comme le site : PROD, ou DEMO en formation.
                 header("X-Environment", session.environnement.value)
                 corps?.let { poserCorps(it) }
-                formulaire?.let { setBody(MultiPartFormDataContent(it)) }
+                formulaire?.let {
+                    val contenu = MultiPartFormDataContent(it)
+                    setBody(contenu)
+                    // Une photo ne tient pas dans le délai commun sur un réseau faible : la durée
+                    // permise suit la taille, et seul un long silence coupe l'envoi.
+                    timeout {
+                        requestTimeoutMillis = delaiDEnvoi(contenu.contentLength)
+                        socketTimeoutMillis = SILENCE_MAX_MS
+                    }
+                }
             }
             texte = reponse.bodyAsText()
         } catch (e: CancellationException) {
@@ -1311,11 +1397,16 @@ class ClientApi(
         if (signaler) surJoignabilite?.invoke(code < 500)
         val element = runCatching { json.parseToJsonElement(texte) }.getOrNull()
         return when {
+            // Un « oui » qui n'est pas du JSON ne vient pas de notre serveur (portail Wi-Fi,
+            // autre service à cette adresse) : rien n'est tenu pour reçu.
+            code in 200..299 && element == null && texte.isNotBlank() ->
+                Reponse.Injoignable("La réponse reçue n'est pas celle du serveur. Vérifiez votre connexion (portail Wi-Fi ?).")
             code in 200..299 -> Reponse.Ok(element ?: JsonObject(emptyMap()))
             // Une panne du serveur n'est pas un refus : la même demande passera plus tard.
-            // « Trop d'essais » sur un compte est une réponse du serveur, pas une panne : il
-            // dit combien attendre, et c'est ce message qu'il faut montrer.
-            code == 429 && (element as? JsonObject)?.containsKey("detail") == true -> lireRefus(code, element)
+            // « Trop d'essais » à la connexion (appels sans jeton) est une réponse du serveur,
+            // pas une panne : il dit combien attendre, et c'est ce message qu'il faut montrer.
+            // Partout ailleurs, 429 veut dire « plus tard » : l'action reste en file.
+            code == 429 && jeton == null && (element as? JsonObject)?.containsKey("detail") == true -> lireRefus(code, element)
             code >= 500 || code == 408 || code == 429 ->
                 Reponse.Injoignable("Le serveur ne répond pas correctement pour le moment (erreur $code).")
             else -> lireRefus(code, element)
@@ -1375,7 +1466,20 @@ class ClientApi(
         private const val MAX_RETENUS = 120
         private val REESSAI_LOT = 30.minutes
         const val SESSION_EXPIREE = "Votre session a expiré. Reconnectez-vous."
+        /** Silence maximal entre deux paquets d'un envoi ou d'un téléchargement volumineux. */
+        const val SILENCE_MAX_MS = 60_000L
+        /** Débit montant tenu pour le pire utilisable (4 ko/s, de l'EDGE faible). */
+        private const val DEBIT_PLANCHER_OCTETS_S = 4_000L
+        private const val DELAI_ENVOI_MAX_MS = 15 * 60_000L
+
+        /** La durée laissée à un envoi de fichier : 30 s, plus le temps de faire passer ses octets
+         * au débit plancher ; un quart d'heure au plus. Taille inconnue : comptée 2 Mo. */
+        fun delaiDEnvoi(octets: Long?): Long =
+            (30_000L + (octets ?: 2_000_000L) * 1000L / DEBIT_PLANCHER_OCTETS_S).coerceAtMost(DELAI_ENVOI_MAX_MS)
         private val CLES_GENERALES = setOf("detail", "error", "non_field_errors", "message")
         const val SECOND_FACTEUR_A_ACTIVER = "SECOND_FACTEUR_A_ACTIVER"
+        /** Le champ qui porte l'identifiant d'un geste rejoué (commentaire, photo, dépôt), comme
+         * pour les messages de terrain. */
+        const val IDENTIFIANT_CLIENT = "identifiant_client"
     }
 }

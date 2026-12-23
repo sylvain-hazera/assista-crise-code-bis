@@ -78,8 +78,16 @@ def noeuds_personnels(user):
     return meshtastic, meshcore
 
 
-def _possede_un_noeud(user):
+def noeuds_prouves(user):
+    """Les nœuds personnels dont la détention est prouvée (22/12/2026, core/preuve_noeud.py).
+    Une simple déclaration identifie l'expéditeur d'un message ; elle n'ouvre ni le domaine
+    radio, ni le réglage du nœud, ni le relais par le navigateur."""
     meshtastic, meshcore = noeuds_personnels(user)
+    return meshtastic.filter(prouve_le__isnull=False), meshcore.filter(prouve_le__isnull=False)
+
+
+def _possede_un_noeud(user):
+    meshtastic, meshcore = noeuds_prouves(user)
     return meshtastic.exists() or meshcore.exists()
 
 
@@ -275,7 +283,7 @@ def peut_administrer_noeud(user, node_num_cible, compagnon=None):
         institution_id = getattr(compagnon, 'institution_id', None)
         return bool(institution_id and institution_id in ids)
 
-    meshtastic, _ = noeuds_personnels(user)
+    meshtastic, _ = noeuds_prouves(user)
     if meshtastic.filter(node_num=node_num_cible).exists():
         return True
 
@@ -313,13 +321,20 @@ def etat_acces_radio(user):
     if user.type == UserRole.ADMINISTRATOR:
         motifs.append("Administrateur de la plateforme.")
 
-    meshtastic, meshcore = noeuds_personnels(user)
+    meshtastic, meshcore = noeuds_prouves(user)
     nombre_noeuds = meshtastic.count() + meshcore.count()
     if nombre_noeuds:
         motifs.append(
             f"{nombre_noeuds} nœud personnel actif rattaché à ce compte."
             if nombre_noeuds == 1
             else f"{nombre_noeuds} nœuds personnels actifs rattachés à ce compte."
+        )
+    declares = sum(q.count() for q in noeuds_personnels(user)) - nombre_noeuds
+    if declares:
+        motifs.append(
+            f"{declares} nœud déclaré dont la détention reste à prouver, depuis l'application reliée à la radio."
+            if declares == 1
+            else f"{declares} nœuds déclarés dont la détention reste à prouver, depuis l'application reliée à la radio."
         )
 
     ids = institutions_de(user)
@@ -401,3 +416,151 @@ def etat_acces_radio(user):
         "nombre_noeuds_rattaches": nombre_rattachements,
         "demande": derniere,
     }
+
+
+# ══ Réclamer un nœud, choisir la passerelle qui exécute (22/12/2026) ══════════════════════════════
+
+#: Nœuds qu'un compte peut déclarer par jour : chaque déclaration fait émettre un « Bienvenue ».
+RECLAMATIONS_PAR_JOUR = 5
+
+
+def refus_de_reclamer(user, *, node_num=None, pubkey_hex=None):
+    """Le motif pour lequel ce compte ne peut pas déclarer ce nœud comme le sien, sinon None.
+
+    Déclarer un nœud reste une déclaration, sans preuve de détention. Elle ne doit donc jamais
+    porter sur du matériel qui a déjà un responsable : la passerelle d'une institution, ou un
+    répéteur rattaché à une institution ou à un autre compte. Sans ce refus, déclarer le numéro
+    du relais de la commune donnait la main dessus (relais navigateur, tâches d'écriture)."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    if getattr(user, "type", None) == UserRole.ADMINISTRATOR:
+        return None
+    miennes = institutions_de(user)
+    if node_num is not None:
+        passerelles = CompagnonMeshtastic.objects.filter(node_num=node_num)
+        rattachements = RattachementNoeudRadio.objects.filter(node_num=node_num)
+    else:
+        passerelles = CompagnonMeshCore.objects.filter(pubkey_hex__iexact=pubkey_hex)
+        rattachements = RattachementNoeudRadio.objects.filter(pubkey_hex__iexact=pubkey_hex)
+    for passerelle in passerelles:
+        if passerelle.institution_id is None or passerelle.institution_id not in miennes:
+            if _ouverte_par_ce_compte(user, passerelle):
+                continue
+            return ("Ce nœud est la passerelle d'une institution : il ne se déclare pas comme "
+                    "un nœud personnel.")
+    for rattachement in rattachements:
+        if rattachement.utilisateur_id == user.id:
+            continue
+        if rattachement.institution_id and rattachement.institution_id in miennes:
+            continue
+        return "Ce nœud est déjà rattaché à une institution ou à un autre compte."
+    depuis = timezone.now() - timedelta(days=1)
+    recents = (NoeudUtilisateurMeshtastic.objects.filter(utilisateur=user, date_association__gte=depuis).count()
+               + NoeudMeshUtilisateur.objects.filter(utilisateur=user, date_association__gte=depuis).count())
+    if recents >= RECLAMATIONS_PAR_JOUR:
+        return "Trop de nœuds déclarés aujourd'hui. Réessayez demain, ou écrivez-nous."
+    return None
+
+
+def _ouverte_par_ce_compte(user, passerelle) -> bool:
+    """Une radio personnelle promue en passerelle par le relais navigateur de ce même compte :
+    sans institution, de type « navigateur », et dont il a tenu une session."""
+    if passerelle.institution_id is not None or passerelle.connexion_type != "NAVIGATEUR":
+        return False
+    from .models import SessionRelaisNavigateur
+
+    champ = "compagnon_meshtastic" if isinstance(passerelle, CompagnonMeshtastic) else "compagnon"
+    return SessionRelaisNavigateur.objects.filter(utilisateur=user, **{champ: passerelle}).exists()
+
+
+def passerelle_executante_permise(user, compagnon, node_num_cible=None) -> bool:
+    """Ce compte peut-il faire exécuter une ÉCRITURE par cette passerelle ?
+
+    La passerelle signe l'ordre avec SA clé d'administration : c'est elle que le nœud visé
+    reconnaît. Avoir le droit sur un nœud ne donne donc pas celui d'emprunter la passerelle
+    d'une autre institution pour régler n'importe quoi.
+
+    Le porteur garde le CHOIX de la passerelle pour SON nœud (Sylvain, 22/12/2026) : il n'a pas
+    forcément d'institution, et la passerelle la plus proche de lui n'est pas forcément la
+    sienne. Ce choix ne vaut que pour un nœud personnel, que `refus_de_reclamer` interdit de
+    confondre avec le matériel d'une institution."""
+    if niveau_acces_radio(user) == NiveauAccesRadio.ADMINISTRATEUR:
+        return True
+    if compagnon is None:
+        return False
+    meshtastic, _ = noeuds_prouves(user)
+    if node_num_cible is not None and meshtastic.filter(node_num=node_num_cible).exists():
+        return True
+    if compagnon.institution_id is not None:
+        return compagnon.institution_id in institutions_de(user)
+    return (compagnon.connexion_type == "NAVIGATEUR"
+            and meshtastic.filter(node_num=compagnon.node_num).exists())
+
+
+# ══ Le périmètre d'un satellite (22/12/2026) ══════════════════════════════════════════════════════
+
+def satellite_du_compte(user):
+    """Le satellite approuvé dont `user` est le compte de service, sinon None.
+
+    None aussi pour le pont central (`compte_service_pont`) et pour l'administrateur réel : eux
+    tiennent toutes les radios. Un satellite, lui, s'enrôle depuis une institution et vit sur une
+    machine posée chez elle : son compte ne doit ouvrir que ses radios, pas celles des autres."""
+    from .models import Satellite, StatutEnrolementSatellite
+
+    if not getattr(user, "is_authenticated", False):
+        return None
+    if getattr(user, "compte_service_pont", False) or getattr(user, "type", None) == UserRole.ADMINISTRATOR:
+        return None
+    return (Satellite.objects.filter(compte_service=user, statut_enrolement=StatutEnrolementSatellite.APPROUVE)
+            .first())
+
+
+def q_radios_du_satellite(satellite, vers_radio=""):
+    """Les radios d'un satellite : celles branchées sur lui, et celles de son institution.
+    `vers_radio` est le chemin jusqu'à la radio depuis le modèle filtré (« compagnon__ »)."""
+    q = Q(**{f"{vers_radio}satellite": satellite})
+    if satellite.institution_id:
+        q |= Q(**{f"{vers_radio}institution_id": satellite.institution_id})
+    return q
+
+
+def borner_au_satellite(queryset, user, vers_radio=""):
+    """`queryset` réduit aux radios du satellite quand l'appelant en est un ; intact sinon."""
+    satellite = satellite_du_compte(user)
+    if satellite is None:
+        return queryset
+    return queryset.filter(q_radios_du_satellite(satellite, vers_radio))
+
+
+def borner_les_taches(queryset, user):
+    """Le journal des tâches d'administration radio, vu par ce compte (22/12/2026) : les siennes
+    et celles des passerelles de ses institutions. Tout compte du domaine radio lisait jusque-là
+    les tâches de toutes les structures, cibles et réglages compris. L'administrateur et les
+    ponts (qui les exécutent) voient tout ; un satellite reste borné à ses radios."""
+    queryset = borner_au_satellite(queryset, user, "compagnon__")
+    if getattr(user, "type", None) == UserRole.ADMINISTRATOR or getattr(user, "compte_service_pont", False):
+        return queryset
+    if satellite_du_compte(user) is not None:
+        return queryset
+    return queryset.filter(Q(demande_par=user) | Q(compagnon__institution_id__in=institutions_de(user)))
+
+
+def borner_canaux_au_satellite(queryset, user, *, meshcore):
+    """Les canaux qu'un satellite peut lire avec leur clé : ceux de son institution, les canaux
+    sans institution (généralistes), et ceux installés sur ses radios."""
+    satellite = satellite_du_compte(user)
+    if satellite is None:
+        return queryset
+    if meshcore:
+        radios = CompagnonMeshCore.objects.filter(q_radios_du_satellite(satellite))
+        siens = Q(pk__in=queryset.model.objects.filter(provisions__compagnon__in=radios).values("pk"))
+    else:
+        radios = CompagnonMeshtastic.objects.filter(q_radios_du_satellite(satellite))
+        siens = Q(compagnon__in=radios)
+    generalistes = Q(institution__isnull=True) if meshcore else Q(institution__isnull=True, compagnon__isnull=True)
+    q = siens | generalistes
+    if satellite.institution_id:
+        q |= Q(institution_id=satellite.institution_id)
+    return queryset.filter(q)

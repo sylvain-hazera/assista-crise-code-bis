@@ -1,6 +1,7 @@
 """L'alerte de la commune à ses habitants : elle ne part qu'à ceux qui l'ont demandée ou que la
 crise touche, par les canaux retenus, et elle dit ce qu'elle est devenue."""
 from core.tests.outils_chiffre import filtrer_chiffre
+from core.tests.outils_droits import impliquer
 import pytest
 from django.contrib.gis.geos import Point
 from rest_framework.test import APIClient
@@ -69,6 +70,26 @@ class TestQuiRecoit:
         assert set(alerte_population.destinataires(mairie, crise, "PROD")) == {abonne, touche}
         # Hors crise, seuls ceux qui l'ont demandé.
         assert set(alerte_population.destinataires(mairie, None, "PROD")) == {abonne}
+
+    def test_celui_qui_a_demande_de_l_aide_sur_la_crise_recoit_l_alerte(self, mairie, habitant):
+        """Sans s'être abonné : il est touché par la crise, c'est écrit dans sa demande."""
+        from core.models import Request, RequestType
+
+        crise = Crisis.objects.create(name="Crue des demandeurs", type="INONDATION", location=Point(4.2, 45.5))
+        autre = Crisis.objects.create(name="Autre crue", type="INONDATION", location=Point(4.3, 45.6))
+        sinistre, ailleurs, retire = habitant("sinistre-demande"), habitant("ailleurs-demande"), habitant("retire-demande")
+        rt, _ = RequestType.objects.get_or_create(type="Essai alerte")
+
+        def demande(auteur, sur, actif=True):
+            return Request.objects.create(title="Cave inondée", request_type=rt, crisis=sur, author=auteur, actif=actif,
+                                          first_name_request="A", last_name_request="B", email_request="a@test.fr")
+
+        demande(sinistre, crise)
+        demande(ailleurs, autre)
+        demande(retire, crise, actif=False)
+
+        assert set(alerte_population.destinataires(mairie, crise, "PROD")) == {sinistre}
+        assert set(alerte_population.destinataires(mairie, None, "PROD")) == set()
 
     def test_chacun_sabonne_et_se_desabonne_pour_lui_meme(self, mairie, habitant):
         client = APIClient()
@@ -280,8 +301,11 @@ class TestMoyensDeTerrain:
         return {m["type"]: m for m in agent.get(URL).data["apercu"]["terrain"]}
 
     @pytest.fixture
-    def crise(self, db):
-        return Crisis.objects.create(name="Crue du Gier", type="INONDATION", location=Point(4.6, 45.5, srid=4326))
+    def crise(self, mairie):
+        # La crise touche la commune de la mairie : depuis le 22/12/2026, une collectivité
+        # n'alerte que sur une crise où elle intervient ou qui la touche.
+        return impliquer(mairie, Crisis.objects.create(name="Crue du Gier", type="INONDATION",
+                                                       location=Point(4.6, 45.5, srid=4326))).crise
 
     def test_les_moyens_du_plan_sont_proposes_avec_leur_fiche(self, moyens):
         assert set(moyens) == {"SIRENE", "PORTE_A_PORTE", "VEHICULE"}
@@ -343,8 +367,8 @@ class TestCriseDEssai:
 
     @pytest.fixture
     def exercice(self, mairie):
-        return Crisis.objects.create(name="Feu de forêt — exercice", type="INCENDIE", essai=True,
-                                     location=Point(4.51, 45.47, srid=4326))
+        return impliquer(mairie, Crisis.objects.create(name="Feu de forêt — exercice", type="INCENDIE", essai=True,
+                                                       location=Point(4.51, 45.47, srid=4326))).crise
 
     def test_aucun_habitant_ne_recoit_lalerte_dune_crise_dessai(self, agent, mairie, habitant, exercice, envois):
         abonne, touche = habitant("abonne-ex"), habitant("touche-ex")
@@ -366,7 +390,8 @@ class TestCriseDEssai:
         assert envois["sms"] == []
 
     def test_une_vraie_crise_alerte_toujours_les_habitants(self, agent, mairie, habitant, envois):
-        vraie = Crisis.objects.create(name="Feu réel", type="INCENDIE", location=Point(4.51, 45.47, srid=4326))
+        vraie = impliquer(mairie, Crisis.objects.create(name="Feu réel", type="INCENDIE",
+                                                        location=Point(4.51, 45.47, srid=4326))).crise
         abonne = habitant("abonne-reel")
         _abonner(abonne, mairie)
         notifications_application.enregistrer_appareil(abonne, "installation-reel")
@@ -375,3 +400,102 @@ class TestCriseDEssai:
                                    "canaux": ["APPLICATION"]}, format="json")
         assert reponse.status_code == 201, reponse.data
         assert NotificationApplication.objects.get(utilisateur=abonne).titre == "Évacuation"
+
+
+class TestEnvoiEnTacheDeFond:
+    """22/12/2026 : parti dans la requête web, l'envoi était coupé au bout d'une minute sans
+    laisser de trace, et une relance réécrivait aux premiers sans jamais atteindre les derniers."""
+
+    def _alerte_en_cours(self, agent, mairie, habitant, monkeypatch, combien=3):
+        from core import tasks
+        personnes = [habitant(f"suivi-{i}") for i in range(combien)]
+        for personne in personnes:
+            _abonner(personne, mairie)
+            notifications_application.enregistrer_appareil(personne, f"installation-{personne.pk}")
+        confiees = []
+        monkeypatch.setattr(tasks.envoyer_alerte_population_task, "delay", lambda *a: confiees.append(a))
+        reponse = agent.post(URL, {"titre": "Crue", "message": "Montez à l'étage.", "canaux": ["APPLICATION"]}, format="json")
+        assert reponse.status_code == 201, reponse.data
+        return reponse, personnes, confiees
+
+    def test_l_alerte_est_enregistree_avant_l_envoi_et_confiee_a_une_tache(self, agent, mairie, habitant, envois, monkeypatch):
+        from core.models import AlertePopulation
+        reponse, personnes, confiees = self._alerte_en_cours(agent, mairie, habitant, monkeypatch)
+
+        assert reponse.data["statut"] == "EN_COURS" and reponse.data["bilan"]["APPLICATION"]["partis"] == 0
+        alerte = AlertePopulation.objects.get(pk=reponse.data["id"])
+        assert confiees == [(str(alerte.pk), alerte.jeton)]
+        assert NotificationApplication.objects.count() == 0
+
+        assert alerte_population.poursuivre(alerte.pk, alerte.jeton) is True
+        alerte.refresh_from_db()
+        assert alerte.statut == "TERMINEE" and alerte.termine_le is not None
+        assert alerte.bilan["APPLICATION"]["partis"] == 3
+        assert agent.get(URL).data["alertes"][0]["statut"] == "TERMINEE"
+
+    def test_une_reprise_ne_reecrit_pas_a_ceux_qui_ont_deja_recu(self, agent, mairie, habitant, envois, monkeypatch):
+        from core.models import AlertePopulation, EnvoiAlertePopulation
+        reponse, personnes, confiees = self._alerte_en_cours(agent, mairie, habitant, monkeypatch)
+        alerte = AlertePopulation.objects.get(pk=reponse.data["id"])
+        # La première tâche meurt après avoir servi une personne.
+        servie = sorted(personnes, key=lambda p: str(p.pk))[0]
+        EnvoiAlertePopulation.objects.create(alerte=alerte, utilisateur=servie, canal="APPLICATION", parti=True)
+
+        ancien = alerte.jeton
+        AlertePopulation.objects.filter(pk=alerte.pk).update(battement=None)
+        assert alerte_population.reprendre_les_envois_muets() == 1
+        alerte.refresh_from_db()
+        assert alerte.jeton != ancien
+        # L'ancienne tâche, si elle vivait encore, s'arrête ; la nouvelle finit le travail.
+        assert alerte_population.poursuivre(alerte.pk, ancien) is False
+        assert alerte_population.poursuivre(alerte.pk, alerte.jeton) is True
+
+        assert NotificationApplication.objects.filter(utilisateur=servie).count() == 0
+        assert NotificationApplication.objects.count() == 2
+        alerte.refresh_from_db()
+        assert alerte.bilan["APPLICATION"]["partis"] == 3
+
+    def test_une_alerte_qui_avance_n_est_pas_reprise(self, agent, mairie, habitant, envois, monkeypatch):
+        reponse, _personnes, confiees = self._alerte_en_cours(agent, mairie, habitant, monkeypatch)
+        assert alerte_population.reprendre_les_envois_muets() == 0
+        assert len(confiees) == 1
+
+    def test_file_injoignable_l_alerte_part_quand_meme(self, agent, mairie, habitant, envois, monkeypatch):
+        from core import tasks
+        personne = habitant("sans-file")
+        _abonner(personne, mairie)
+        notifications_application.enregistrer_appareil(personne, "installation-sans-file")
+
+        def en_panne(*a):
+            raise ConnectionError("file injoignable")
+        monkeypatch.setattr(tasks.envoyer_alerte_population_task, "delay", en_panne)
+
+        reponse = agent.post(URL, {"titre": "Crue", "message": "Montez.", "canaux": ["APPLICATION"]}, format="json")
+
+        assert reponse.status_code == 201 and reponse.data["statut"] == "TERMINEE"
+        assert reponse.data["bilan"]["APPLICATION"]["partis"] == 1
+
+    def test_le_courriel_d_alerte_ne_passe_pas_par_la_relecture(self, agent, mairie, habitant, envois, monkeypatch):
+        """Une mairie qui relit ses courriers courants : l'alerte, elle, part tout de suite."""
+        vus = []
+        monkeypatch.setattr("core.branding.send_branded_mail",
+                            lambda request, *a, **k: vus.append(request) or 1)
+        monkeypatch.setattr(alerte_population, "disponibilite",
+                            lambda *a, **k: {code: (code == "EMAIL", "") for code in alerte_population.CODES})
+        _abonner(habitant("par-courriel"), mairie)
+
+        reponse = agent.post(URL, {"titre": "Crue", "message": "Montez.", "canaux": ["EMAIL"]}, format="json")
+
+        assert reponse.status_code == 201, reponse.data
+        assert vus == [None]
+
+
+def test_une_commune_n_alerte_pas_sur_la_crise_d_une_autre(agent, mairie, habitant, envois):
+    """22/12/2026 : la crise demandée n'était vérifiée qu'« ouverte » ; ses sinistrés
+    s'ajoutaient aux destinataires de n'importe quelle commune."""
+    ailleurs = Crisis.objects.create(name="Crue ailleurs", type="INONDATION", location=Point(2.35, 48.85, srid=4326))
+
+    assert agent.get(URL, {"crise": str(ailleurs.id)}).status_code == 400
+    reponse = agent.post(URL, {"titre": "Crue", "message": "Montez.", "canaux": ["APPLICATION"],
+                               "crise": str(ailleurs.id)}, format="json")
+    assert reponse.status_code == 400

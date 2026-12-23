@@ -132,6 +132,28 @@ class TestAgirPourLaMairie:
             "utilisateur": str(cadre.id), "qualite_accordant": "MAIRE", "attestation_accordant": True}, format="json")
         assert r.status_code == 403
 
+    def test_le_registre_ne_se_delegue_pas_a_soi_meme_par_une_competence(self, monde):
+        """L'autre chemin (22/12/2026) : agir pour la mairie, puis déléguer la compétence du
+        registre à sa propre association."""
+        from core.models import Competence, DelegationCompetence
+        from core.vulnerabilites import NOM_COMPETENCE_VULNERABILITES, _delegations_actives
+
+        _deleguer(monde)
+        mairie = Institution.objects.get(commune_code="42186")
+        registre, _ = Competence.objects.get_or_create(nom=NOM_COMPETENCE_VULNERABILITES)
+        cadre = monde["cadre"]
+        c = _client(cadre)
+        c.post(reverse("institution_active"), {"institution": str(mairie.id)}, format="json")
+        r = c.post("/api/delegations-competences/", {
+            "institution_source": str(mairie.id), "institution_cible": str(monde["aasc"].id),
+            "competence": str(registre.id), "communes": ["42186"]}, format="json")
+        assert r.status_code == 403, r.data
+        # Une délégation déjà en base ne donne rien non plus à l'association gestionnaire.
+        DelegationCompetence.objects.create(
+            institution_source=mairie, institution_cible=monde["aasc"], competence=registre,
+            communes=["42186"], active=True)
+        assert not _delegations_actives(monde["aasc"]).exists()
+
 
 @pytest.mark.django_db
 class TestRupture:
@@ -212,7 +234,10 @@ class TestConventionDepartementale:
         from core.models import AmorcageDepartement
         self._deleguer_departement(departement)
         amorcage = AmorcageDepartement.objects.get()
-        assert set(amorcage.etapes) == {"referentiel", "annuaire", "repertoires", "adresses", "risques", "sites", "entreprises", "simulations"}
+        # `_principal` : le jeton et le battement de la tâche, posés dès le lancement (23/12/2026).
+        assert set(amorcage.etapes) - {"_principal"} == {"referentiel", "annuaire", "repertoires", "adresses", "risques",
+                                                         "sites", "entreprises", "simulations"}
+        assert amorcage.etapes["_principal"]["jeton"]
 
     def test_l_arborescence_du_departement(self, departement):
         Commune.objects.filter(code__in=["42218", "42186"]).update(epci_code="244200770")

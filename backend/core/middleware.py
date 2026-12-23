@@ -234,7 +234,9 @@ class AuditTraceMiddleware:
         user = getattr(request, 'user', None)
         if user is None or not user.is_authenticated:
             return False
-        return (user.username or '').lower().endswith(self.SERVICE_ACCOUNT_SUFFIXES)
+        # Adresse de service ET drapeau ou satellite (23/12/2026) : voir tracabilite.
+        from .tracabilite import est_compte_systeme
+        return est_compte_systeme(user)
 
     def _trace(self, request, response):
         """Ce que la requête a exposé, d'après la réponse elle-même (voir core/tracabilite.py) :
@@ -376,6 +378,40 @@ class AuditTraceMiddleware:
                 AuditLog.objects.filter(pk=ligne.pk).update(**maj)
         except Exception:
             logger.exception("Échec du complément de main courante (%s %s)", request.method, request.path)
+
+
+class FichiersInertesMiddleware:
+    """Un fichier servi ne repart jamais sous un type que le navigateur exécute (22/12/2026).
+
+    Les vues rendent des `FileResponse` dont Django déduit le type du NOM du fichier, et ce nom
+    garde l'extension choisie par le déposant : une pièce déposée sous `diplome.html` repartait
+    en `text/html`, puis s'ouvrait dans un onglet du site avec la session de celui qui la
+    vérifie. Tout fichier de type actif (HTML, SVG, XML, script, feuille de style) ou sans type
+    part désormais en téléchargement inerte, quelle que soit la vue."""
+
+    TYPES_ACTIFS = frozenset({
+        "text/html", "application/xhtml+xml", "image/svg+xml", "text/xml", "application/xml",
+        "text/javascript", "application/javascript", "application/x-javascript", "text/css",
+        "application/x-shockwave-flash",
+    })
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        from django.http import FileResponse
+
+        response = self.get_response(request)
+        # Un fichier : une `FileResponse`, ou une réponse qui se présente comme un fichier
+        # (Content-Disposition), quelle que soit la classe qui la porte.
+        if isinstance(response, FileResponse) or response.has_header("Content-Disposition"):
+            nature = (response.get("Content-Type") or "").split(";")[0].strip().lower()
+            if not nature or nature in self.TYPES_ACTIFS or nature.endswith(("+xml", "/xml")):
+                response["Content-Type"] = "application/octet-stream"
+                if not (response.get("Content-Disposition") or "").lower().startswith("attachment"):
+                    response["Content-Disposition"] = "attachment"
+            response["X-Content-Type-Options"] = "nosniff"
+        return response
 
 
 class NoCacheApiMiddleware:

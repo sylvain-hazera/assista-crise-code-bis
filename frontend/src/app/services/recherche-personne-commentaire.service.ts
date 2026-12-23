@@ -13,9 +13,11 @@ export class RecherchePersonneCommentaireService {
     private http: HttpClient
   ) {}
 
-  getAll() {
+  /** Les commentaires d'une recherche (ou tous, sans identifiant). */
+  getAll(rechercheId?: string) {
     return this.http.get<any[]>(
-      this.apiUrl
+      this.apiUrl,
+      rechercheId ? { params: { recherche: rechercheId } } : {}
     );
   }
 

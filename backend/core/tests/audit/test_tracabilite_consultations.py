@@ -126,7 +126,7 @@ class TestTraceDesConsultations:
         assert ligne.perimetre == AuditLog.Perimetre.CRISE and ligne.crise_id == crise_a.id
 
     def test_compte_systeme_marque_a_l_ecriture(self, create_user, rf):
-        pont = create_user(username="pont-test@assista-crise.local", email="pont-test@assista-crise.local", type="ADMIN")
+        pont = create_user(username="pont-test@assista-crise.local", email="pont-test@assista-crise.local", type="ADMIN", compte_service_pont=True)
         humain = create_user(username="humain@test.fr", email="humain@test.fr", type="ADMIN")
         AuditAction.objects.get_or_create(code="CREATION", defaults={"libelle": "Création"})
         for compte in (pont, humain):
@@ -289,7 +289,7 @@ class TestOutilsEnquete:
         assert {str(i) for i in ligne.objets_ids} == set(ids)
 
     def test_reprise_de_l_historique(self, create_user):
-        pont = create_user(username="pont-reprise@assista-crise.local", email="pont-reprise@assista-crise.local", type="ADMIN")
+        pont = create_user(username="pont-reprise@assista-crise.local", email="pont-reprise@assista-crise.local", type="ADMIN", compte_service_pont=True)
         crise = _crise()
         offre = _offre(crise=crise)
         fiche = _log(objet_type="Offer", objet_id=offre.id)

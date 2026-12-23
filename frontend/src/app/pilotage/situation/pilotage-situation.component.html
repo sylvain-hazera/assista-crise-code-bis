@@ -5,8 +5,9 @@
     <div>
       <h1>{{ pilotage.crise()!.name }}</h1>
       <p class="discret">
-        @if (misAJourLe()) { Situation relue à {{ misAJourLe() | date:'HH:mm' }}, mise à jour chaque minute. }
-        @else { Chargement de la situation… }
+        @if (misAJourLe()) {
+          Situation relue à {{ misAJourLe() | date:'HH:mm' }}@if (!releveEnEchec() && !perimee()) {, mise à jour chaque minute}.
+        } @else if (!releveEnEchec()) { Chargement de la situation… }
       </p>
     </div>
     <button type="button" class="bascule" [class.actif]="mural()" [attr.aria-pressed]="mural()" (click)="basculerMural()">
@@ -19,6 +20,21 @@
     </button>
   </div>
 
+  @if (perimee()) {
+    <p class="perimee" role="alert">
+      <span class="material-icons" aria-hidden="true">sync_problem</span>
+      <span>Situation non relue depuis {{ ageMinutes() }} min : ces chiffres datent de {{ misAJourLe() | date:'HH:mm' }}.
+        @if (releveEnEchec()) { {{ releveEnEchec() }} } Nouvel essai chaque minute.</span>
+    </p>
+  } @else if (releveEnEchec()) {
+    <p class="erreur" role="alert">
+      @if (misAJourLe()) { La dernière relève a échoué. {{ releveEnEchec() }} Nouvel essai dans une minute. }
+      @else { La situation n'a pas encore pu être lue. {{ releveEnEchec() }} Nouvel essai chaque minute. }
+    </p>
+  }
+  @if (partielle() && !releveEnEchec()) {
+    <p class="erreur" role="status">La cellule, la main courante ou les tableaux n'ont pas pu être relus cette fois : ils gardent leur dernière valeur.</p>
+  }
   @if (erreur()) { <p class="erreur" role="alert">{{ erreur() }}</p> }
 
   @if (pilotage.circuitEau()?.propose && pilotage.circuitEau()?.peut_piloter) {

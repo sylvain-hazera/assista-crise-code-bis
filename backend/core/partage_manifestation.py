@@ -70,7 +70,8 @@ def accorde(partage, element, maintenant=None) -> bool:
 
 def mairie_de(commune_code):
     from .models import Institution
-    return Institution.objects.filter(type__code__iexact="mairie", commune_code=commune_code, actif=True).first()
+    return (Institution.objects.filter(type__code__iexact="mairie", commune_code=commune_code, actif=True)
+            .exclude(environment="DEMO").order_by("date_creation").first())
 
 
 def communes_de(manifestation) -> list:
@@ -178,6 +179,8 @@ def decider(ligne, utilisateur, geste, crise=None):
             raise ErreurPartage("Cette ligne a été retirée.")
         ligne.statut = StatutLignePartage.ACCEPTE if geste == "accepter" else StatutLignePartage.REFUSE
     elif geste == "retirer":
+        if ligne.element == ElementPartage.INTERVENTION_CRISE and ligne.statut == StatutLignePartage.ACCEPTE:
+            desengager(partage, ligne.crise)
         ligne.statut = StatutLignePartage.RETIRE
     else:
         raise ErreurPartage("Geste inconnu.")
@@ -196,8 +199,13 @@ def offrir(partage, utilisateur, element, crise=None):
     if partage.manifestation.statut == StatutManifestation.ANNULEE:
         raise ErreurPartage("Cette manifestation est annulée.")
     if element == ElementPartage.INTERVENTION_CRISE:
-        if crise is None or crise.end_date is not None:
+        if crise is None or crise.end_date is not None or crise.environment != partage.environment:
             raise ErreurPartage("Choisissez une crise ouverte sur votre commune.")
+        # Comme le reste du tableau, l'intervention ne vaut que pendant la manifestation : elle
+        # donne tout de suite accès aux dossiers de la commune, elle ne s'ouvre pas à l'avance.
+        if not en_vigueur(partage.manifestation):
+            raise ErreurPartage("L'intervention sur une crise s'ouvre pendant la manifestation, "
+                                "de la veille de son début au lendemain de sa fin.")
         if partage.commune_code not in (crise.zone_communes or []):
             raise ErreurPartage("Cette crise ne touche pas votre commune.")
         engager(partage, crise, utilisateur)
@@ -226,11 +234,60 @@ def engager(partage, crise, utilisateur):
             statut=StatutImplication.VALIDEE, communes=[partage.commune_code], environment=crise.environment,
             commentaire=f"Engagée par {partage.mairie.nom if partage.mairie else 'la mairie'} depuis la manifestation « {partage.manifestation.titre} »",
         )
+    elif implication.actif and implication.statut == StatutImplication.VALIDEE and not implication.communes:
+        # Déjà acceptée pour toute la crise (liste vide) : y inscrire la seule commune la réduirait.
+        pass
     else:
         communes = list(dict.fromkeys(list(implication.communes or []) + [partage.commune_code]))
         implication.communes, implication.statut, implication.actif = communes, StatutImplication.VALIDEE, True
         implication.save(update_fields=["communes", "statut", "actif"])
     return implication
+
+
+def desengager(partage, crise):
+    """La mairie retire « intervenir sur une crise » (ou la manifestation s'annule, ou sa fenêtre
+    se ferme) : l'association n'est plus acteur de la crise pour cette commune. Elle le reste
+    pour les communes qui l'ont acceptée par ailleurs."""
+    from .models import ImplicationInstitution, StatutImplication, TypeImplication
+    if crise is None:
+        return None
+    association = partage.manifestation.institution
+    # Une autre manifestation de la même association ouvre encore cette commune sur cette crise.
+    if LignePartage.objects.filter(
+            element=ElementPartage.INTERVENTION_CRISE, statut=StatutLignePartage.ACCEPTE, crise=crise,
+            partage__commune_code=partage.commune_code, partage__manifestation__institution=association,
+    ).exclude(partage=partage).exclude(partage__manifestation__statut=StatutManifestation.ANNULEE).exists():
+        return None
+    implication = ImplicationInstitution.objects.filter(crise=crise, institution=association,
+                                                        type_implication=TypeImplication.ACTEUR).first()
+    if implication is None or partage.commune_code not in (implication.communes or []):
+        return implication
+    implication.communes = [c for c in implication.communes if c != partage.commune_code]
+    champs = ["communes"]
+    if not implication.communes:
+        # Une liste vide voudrait dire « toute la crise » : sans commune, plus d'accord.
+        implication.statut = StatutImplication.EN_ATTENTE
+        champs.append("statut")
+    implication.save(update_fields=champs)
+    return implication
+
+
+def retirer_les_interventions_echues(maintenant=None) -> int:
+    """Les interventions sur une crise ouvertes pour une manifestation dont la fenêtre est
+    passée : la ligne est retirée, l'association n'est plus acteur pour la commune. À passer une
+    fois par jour (commande `retirer_interventions_echues`). Rend le nombre de lignes retirées."""
+    maintenant = maintenant or timezone.now()
+    retirees = 0
+    lignes = (LignePartage.objects.filter(element=ElementPartage.INTERVENTION_CRISE, statut=StatutLignePartage.ACCEPTE,
+                                          partage__manifestation__fin__lt=maintenant - datetime.timedelta(days=1))
+              .select_related("partage__manifestation__institution", "crise"))
+    for ligne in lignes:
+        with transaction.atomic():
+            desengager(ligne.partage, ligne.crise)
+            ligne.statut, ligne.decide_le = StatutLignePartage.RETIRE, maintenant
+            ligne.save(update_fields=["statut", "decide_le"])
+        retirees += 1
+    return retirees
 
 
 def _bureau(institution):
@@ -267,11 +324,17 @@ def crise_enregistree(sender, instance, **kwargs):
     commune » → bureau et inscrits prévenus, une seule fois par crise et par commune."""
     if instance.end_date is not None:
         return
+    # Une crise d'essai ne prévient personne d'autre que son auteur.
+    if getattr(instance, "essai", False):
+        return
     communes = set(instance.zone_communes or [])
     if not communes:
         return
     from .notifications_application import prevenir
-    for partage in PartageManifestation.objects.filter(commune_code__in=communes).select_related("manifestation__institution", "mairie"):
+    # Une crise de la zone de formation ne concerne que les manifestations de cette zone.
+    for partage in PartageManifestation.objects.filter(
+            commune_code__in=communes, environment=instance.environment,
+    ).select_related("manifestation__institution", "mairie"):
         if str(instance.id) in (partage.crises_signalees or []) or not accorde(partage, ElementPartage.CRISE_COMMUNE):
             continue
         partage.crises_signalees = list(partage.crises_signalees or []) + [str(instance.id)]
@@ -285,6 +348,10 @@ def crise_enregistree(sender, instance, **kwargs):
 
 def tout_retirer(manifestation):
     """Manifestation annulée : plus rien n'est partagé."""
+    for ligne in (LignePartage.objects.filter(partage__manifestation=manifestation, statut=StatutLignePartage.ACCEPTE,
+                                               element=ElementPartage.INTERVENTION_CRISE)
+                  .select_related("partage__manifestation__institution", "crise")):
+        desengager(ligne.partage, ligne.crise)
     LignePartage.objects.filter(partage__manifestation=manifestation).exclude(statut=StatutLignePartage.RETIRE) \
         .update(statut=StatutLignePartage.RETIRE, decide_le=timezone.now())
 

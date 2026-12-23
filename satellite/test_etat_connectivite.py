@@ -29,12 +29,11 @@ def _client_toujours_hors_ligne():
     return httpx.AsyncClient(transport=httpx.MockTransport(handler))
 
 
-def _client_erreur_5xx():
-    # Une réponse 5xx applicative prouve qu'on a bien atteint assista-crise.fr — ça compte
-    # comme "en ligne" au sens de ce détecteur (voir docstring de verifier_une_fois), seule
-    # une vraie erreur réseau doit compter comme hors-ligne.
+def _client_erreur_5xx(code=500):
+    # Une erreur 500 applicative prouve qu'on a bien atteint le site — "en ligne" au sens de ce
+    # détecteur. 502/503/504 : le proxy répond, le site est absent (23/12/2026) — hors ligne.
     def handler(request):
-        return httpx.Response(503)
+        return httpx.Response(code)
     return httpx.AsyncClient(transport=httpx.MockTransport(handler))
 
 
@@ -54,6 +53,13 @@ async def test_verifier_une_fois_hors_ligne_sur_erreur_reseau():
 async def test_verifier_une_fois_5xx_compte_comme_en_ligne():
     async with _client_erreur_5xx() as client:
         assert await ec.verifier_une_fois(client) is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code", [502, 503, 504])
+async def test_site_absent_derriere_le_proxy_compte_hors_ligne(code):
+    async with _client_erreur_5xx(code) as client:
+        assert await ec.verifier_une_fois(client) is False
 
 
 def test_ecrire_etat_produit_un_json_valide_et_complet(tmp_path):

@@ -101,13 +101,20 @@ async def verifier_une_fois(client: httpx.AsyncClient) -> bool:
     bloque spécifiquement assista-crise.fr doivent compter comme hors-ligne même si le reste
     d'internet fonctionne."""
     try:
-        await client.get(
+        reponse = await client.get(
             f"{CENTRAL_URL}{CHEMIN_VERIFICATION}", timeout=TIMEOUT_VERIFICATION_SECONDES,
             headers={"X-Sonde-Source": f"satellite:{SATELLITE_ID}"} if SATELLITE_ID else None,
         )
-        return True
     except httpx.HTTPError:
         return False
+    # 502, 503, 504 : le proxy répond mais le site est absent (redéploiement, panne). Le compter
+    # en ligne faisait viser le central par les ponts, et les messages entendus se perdaient
+    # (23/12/2026). Une autre erreur (4xx, 500) prouve que le site lui-même a répondu.
+    return getattr(reponse, "status_code", 200) not in CODES_SITE_ABSENT
+
+
+#: Réponses du proxy quand le site derrière lui ne répond pas.
+CODES_SITE_ABSENT = (502, 503, 504)
 
 
 def ecrire_etat(en_ligne: bool, depuis: float, fichier=None):

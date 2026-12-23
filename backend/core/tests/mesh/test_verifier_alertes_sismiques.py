@@ -135,3 +135,73 @@ class TestHeureEtLieu:
 
         assert MessageCanalMeshCore.objects.get().contenu == (
             "Seisme M4.2 le 02/07 a 01h30, Golfe de Gascogne, 45.000N 3.000O.")   # heure d'été
+
+
+@pytest.mark.django_db
+class TestReprises2312:
+    """Relecture du 22/12, reprises du 23/12/2026."""
+
+    def _public(self):
+        return CanalMeshCore.objects.create(nom='Public', cle_partagee_hex=CanalMeshCore.SECRET_PUBLIC_PAR_DEFAUT,
+                                            actif=True)
+
+    def test_la_marque_est_posee_avec_un_lieu_trop_long(self):
+        self._public()
+        evt = {**EVT, "event_id": "x" * 80, "lieu": "L" * 400}
+        assert Command()._diffuser_emcom(evt) is True
+        marque = SeismeDiffuse.objects.get()
+        assert len(marque.event_id) == 64 and len(marque.lieu) == 255
+
+    def test_le_meme_seisme_sous_l_identifiant_de_l_autre_catalogue_ne_repart_pas(self):
+        from core.management.commands.verifier_alertes_sismiques import _deja_diffuse
+
+        self._public()
+        Command()._diffuser_emcom({**EVT, "event_id": "emsc-777"})
+        relu = {**EVT, "event_id": "fr2026xyz", "date": EVT["date"] + timezone.timedelta(seconds=40),
+                "latitude": 44.82, "longitude": -0.61}
+        assert _deja_diffuse(relu) is True
+        assert _deja_diffuse({**relu, "latitude": 47.0}) is False
+
+    def test_une_reponse_emsc_mal_formee_n_arrete_pas_les_phenomenes_rapides(self):
+        from unittest import mock
+
+        from django.core.management import call_command
+
+        def repondre(url, params=None, timeout=None):
+            if "seismicportal" in url:
+                return mock.Mock(status_code=200, content=b"[]", json=lambda: [], raise_for_status=lambda: None)
+            return mock.Mock(status_code=200, text="#entete\n", raise_for_status=lambda: None)
+
+        with mock.patch("core.management.commands.verifier_alertes_sismiques.requests.get", side_effect=repondre), \
+                mock.patch("core.alertes_naturelles.evaluer", return_value=[]) as evaluer, \
+                mock.patch("core.suivi_alertes.suivre", return_value=0):
+            call_command("verifier_alertes_sismiques")
+        evaluer.assert_called_once()
+
+    def test_des_heures_avec_et_sans_fuseau_se_comparent(self):
+        from core.management.commands.verifier_alertes_sismiques import _date, _fusionner_evenements
+
+        fr = {**EVT, "event_id": "fr-1", "date": _date("2026-12-23T10:00:00")}
+        emsc = {**EVT, "event_id": "emsc-1", "date": _date("2026-12-23T10:00:05Z"), "sources": {"EMSC"}}
+        (seul,) = _fusionner_evenements([fr], [emsc])
+        assert seul["event_id"] == "fr-1" and seul["sources"] == {"FR", "EMSC"}
+
+    def test_deux_cycles_ensemble_n_emettent_qu_une_fois(self):
+        """La marque nationale (sans institution) est unique en base : le second cycle qui
+        arrive avec le même séisme est refusé par la base et n'émet rien."""
+        from django.db import IntegrityError, transaction
+
+        from core.models import SeismeDiffuse
+
+        CompagnonMeshtastic.objects.create(nom='Compagnon doublon', node_num=54321)
+        canal = CanalMeshtastic.objects.create(nom='Fr_EMCOM', actif=True)
+        evt = {**EVT, "event_id": "fr-doublon-1"}
+        assert Command()._diffuser_emcom(evt) is True
+        envoyes = MessageCanalMeshtastic.objects.filter(canal=canal).count()
+
+        with pytest.raises(IntegrityError), transaction.atomic():
+            SeismeDiffuse.objects.create(institution=None, event_id="fr-doublon-1", magnitude=4.0, lieu="x",
+                                         latitude=45.0, longitude=4.0, date_evenement=evt["date"])
+        # Le cycle concurrent, qui n'a pas vu la marque de l'autre avant d'écrire la sienne.
+        assert Command()._diffuser_emcom(evt) is False
+        assert MessageCanalMeshtastic.objects.filter(canal=canal).count() == envoyes

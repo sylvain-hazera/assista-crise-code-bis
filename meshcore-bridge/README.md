@@ -21,7 +21,7 @@ volontaire du même companion physique entre les deux sites, pas une fuite de co
 | Variable | Obligatoire | Exemple |
 |---|---|---|
 | `DJANGO_API_URL` | oui | `http://backend:8000/api` |
-| `DJANGO_BRIDGE_EMAIL` | oui | `pont-meshcore@assista-crise.fr` |
+| `DJANGO_BRIDGE_EMAIL` | oui | adresse du compte de service du pont |
 | `DJANGO_BRIDGE_PASSWORD` | oui | — |
 | `COMPAGNON_ID` | oui | l'UUID du `CompagnonMeshCore` créé ci-dessus |
 | `COMPAGNON_NOM` | non | nom de la fiche du compagnon : la retrouve si elle a été supprimée puis recréée (nouvel identifiant) |
@@ -64,6 +64,42 @@ tant que la synchro locale -> centrale (cadrage "Chantier B") n'est pas construi
 bascule évite au pont de rester bloqué sur un central injoignable ; elle ne résout pas encore
 la réconciliation des données écrites pendant la coupure.
 
+## Quand le serveur ou la radio ne répond pas (22/12/2026)
+
+Le réseau radio sert quand il n'y a plus rien d'autre : ce que le pont entend ne doit pas
+dépendre de l'état du serveur au même instant.
+
+- **Messages entendus.** Chaque message reçu est écrit dans un fichier local *avant* le premier
+  essai de remise au serveur, rejoué jusqu'à ce que le serveur l'accepte (toutes les 5 s, puis
+  jusqu'à 60 s d'écart), et retrouvé au redémarrage du pont. Les copies du même message par
+  d'autres relais ne sont pas gardées deux fois. Chaque remise porte `cle_pont` (la même à
+  chaque nouvel essai) et `entendu_le` (l'heure d'écoute).
+- **Messages à émettre.** Un message n'est dit « envoyé » qu'une fois parti. Si le serveur ne
+  reçoit pas ce statut, le pont le lui rend au cycle suivant sans émettre une seconde fois.
+- **Signe de vie.** Le pont touche un fichier `vivant-…` toutes les 30 s ; un pont figé cesse de
+  le faire. Sonde possible pour le conteneur :
+  `python stockage_local.py --verifier 180` (sort en erreur si un pont du dossier n'a plus donné
+  signe de vie depuis 180 s).
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `PONT_DOSSIER_LOCAL` | sous-dossier du dossier temporaire | dossier du fichier des messages en attente et des signes de vie. **Y monter un volume** pour que la file survive à la recréation du conteneur (un simple redémarrage la conserve déjà) ; conteneur en lecture seule : volume ou tmpfs obligatoire |
+| `PONT_FILE_PLAFOND` | `5000` | messages gardés au plus ; au-delà les plus anciens tombent (ligne d'erreur au journal) |
+| `PONT_FILE_AGE_MAX_S` | 7 jours | âge au-delà duquel un message jamais accepté est abandonné (`0` = jamais) |
+| `PONT_SIGNE_DE_VIE_INTERVALLE_S` | `30` | rythme du signe de vie |
+| `BATTEMENT_INTERVALLE_S` | `300` | rythme auquel le pont redit son état au serveur tant que sa liaison tient |
+| `BATTEMENT_ECHECS_AVANT_REPRISE` | `3` | vérifications de la radio restées sans réponse avant de fermer et rouvrir la session |
+
+Le fichier s'appelle `entrants-meshcore-<identifiant du compagnon>.jsonl` (un par radio : le
+superviseur fait tourner un pont par compagnon dans le même conteneur). Il contient le texte des
+messages en clair le temps qu'ils attendent ; il n'est lisible que par le compte du pont et se
+vide dès la remise.
+
+Toutes les `BATTEMENT_INTERVALLE_S`, le pont demande l'heure à la radio (commande locale, rien
+n'est émis sur les ondes). Si elle répond, il redit « connecté » au serveur ; après
+`BATTEMENT_ECHECS_AVANT_REPRISE` vérifications sans réponse, il rapporte l'erreur, ferme la
+session et la rouvre.
+
 ## `proxy.py` — variables d'environnement propres au proxy
 
 Comme `bridge.py`, accepte `MESHCORE_CONNEXION_TYPE` = `TCP` (def., companion sur le LAN) ou
@@ -81,6 +117,8 @@ En plus de `LOG_LEVEL` ci-dessus :
 | `PROXY_LISTEN_PORT` | non (def. `5050`) | port local partagé par plusieurs clients (HA, ce pont, etc.) |
 | `PROXY_REGION_IMPOSEE` | non (def. vide) | région donnée à ce qui partirait sans région (ex. `fr` pour `#fr`) : « envoyer sans région » (SET_FLOOD_SCOPE [54,1]) et l'effacement de la région par défaut sont réécrits ; une région précise choisie par un client est gardée ; à chaque connexion, la région par défaut est posée si la radio n'en a pas |
 | `RECONNECT_DELAY_SECONDS` | non (def. `5`) | délai avant nouvelle tentative si le companion réel se déconnecte |
+| `PROXY_CLIENTS_AUTORISES` | non (def. vide) | adresses ou réseaux admis à se connecter, séparés par des virgules (`172.16.1.124, 172.18.0.0/16`) ; la machine du proxy l'est toujours. **Vide : toute machine qui joint le port parle à la radio** (émettre, lire les clés des canaux, la reconfigurer) — le proxy le rappelle à son démarrage. Penser aux réseaux Docker des ponts qui passent par le proxy |
+| `PROXY_DELAI_ECRITURE_CLIENT_S` | non (def. `2`) | un client qui ne lit plus ce qu'on lui envoie depuis ce délai est déconnecté, pour ne pas retenir les autres |
 | `PROXY_MDNS_ANNONCE` | non (def. `true`) | `false` pour désactiver l'annonce mDNS du proxy sur le LAN |
 | `PROXY_MDNS_NOM` | non (def. hostname du conteneur) | nom d'instance mDNS — à fixer explicitement si le hostname Docker change à chaque recréation |
 

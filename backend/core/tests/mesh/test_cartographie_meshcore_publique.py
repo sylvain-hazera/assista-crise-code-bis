@@ -15,6 +15,7 @@ Trois décisions sont verrouillées ici, et aucune des trois ne se devine à la 
 La pagination est testée sur `has_more`, et non sur `total`, parce que l'instance renvoie dans
 `total` la taille de la PAGE : s'y fier n'importerait que les 200 premiers nœuds, en silence.
 """
+import datetime
 from io import StringIO
 from unittest.mock import patch
 
@@ -29,6 +30,9 @@ from core.cartographie_meshcore import ROLES
 from core.models import (
     Environment, NoeudPublicMeshCore, NoeudUtilisateurMeshtastic,
 )
+
+#: Les nœuds de ces essais sont tenus pour détenus (preuve du 22/12/2026, core/preuve_noeud.py).
+DETENTION_PROUVEE = datetime.datetime(2026, 12, 1, tzinfo=datetime.timezone.utc)
 
 INSTANCE = "https://meshstats.exemple.invalide"
 URL_LISTE = "/api/noeuds-publics-meshcore/"
@@ -209,7 +213,7 @@ def operateur(create_user, db):
     """Un porteur de nœud : le droit radio vient du matériel (voir test_acces_radio.py)."""
     utilisateur = create_user(username="porteur-carto@x.fr", email="porteur-carto@x.fr",
                               type="UTIL_SIMPLE")
-    NoeudUtilisateurMeshtastic.objects.create(utilisateur=utilisateur, node_num=0xCA01)
+    NoeudUtilisateurMeshtastic.objects.create(prouve_le=DETENTION_PROUVEE, utilisateur=utilisateur, node_num=0xCA01)
     return utilisateur
 
 

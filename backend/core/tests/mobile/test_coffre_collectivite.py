@@ -27,13 +27,13 @@ URL = "/api/mon-coffre/"
 
 @pytest.fixture
 def mairie(db):
-    itype, _ = InstitutionType.objects.get_or_create(code="MAIRIE_COFFRE", defaults={"libelle": "Mairie"})
+    itype, _ = InstitutionType.objects.get_or_create(code="MAIRIE", defaults={"libelle": "Mairie"})
     return Institution.objects.create(nom="Mairie du coffre", type=itype, commune_code=COMMUNE)
 
 
 @pytest.fixture
 def autre_mairie(db):
-    itype, _ = InstitutionType.objects.get_or_create(code="MAIRIE_COFFRE", defaults={"libelle": "Mairie"})
+    itype, _ = InstitutionType.objects.get_or_create(code="MAIRIE", defaults={"libelle": "Mairie"})
     return Institution.objects.create(nom="Autre mairie", type=itype, commune_code="38000")
 
 

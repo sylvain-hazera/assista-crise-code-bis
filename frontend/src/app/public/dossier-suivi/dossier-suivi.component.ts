@@ -2,6 +2,7 @@ import { Component, OnDestroy, OnInit } from '@angular/core';
 import { CommonModule, DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
+import { messageEchecEnvoi } from '../../shared/utils/envoi-public';
 
 import { DossierService } from '../../services/dossier.service';
 import { DossierCommentaireService } from '../../services/dossier-commentaire.service';
@@ -59,6 +60,8 @@ export class DossierSuiviComponent implements OnInit, OnDestroy {
   uploadError = '';
   markingImportant = false;
   savingStatut = false;
+  /** Un changement de statut que le serveur n'a pas enregistré : dit à côté de la liste. */
+  statutError = '';
   selectedPhoto: DossierDocument | null = null;
   pointsInteret: MinimapPointInteret[] = [];
 
@@ -170,10 +173,20 @@ export class DossierSuiviComponent implements OnInit, OnDestroy {
 
   onStatutChange(statut: string): void {
     if (!this.dossier || this.savingStatut) return;
+    // La valeur choisie est posée tout de suite, puis remise à l'ancienne si le serveur ne l'a
+    // pas enregistrée : la liste ne reste pas sur un statut qui n'existe que sur cet écran.
+    const avant = this.dossier.statut;
+    this.dossier = { ...this.dossier, statut };
     this.savingStatut = true;
+    this.statutError = '';
     this.dossierService.definirStatut(this.dossierId, statut).subscribe({
       next: dossier => { this.dossier = dossier; this.savingStatut = false; },
-      error: () => { this.savingStatut = false; },
+      error: (err) => {
+        if (this.dossier) this.dossier = { ...this.dossier, statut: avant };
+        this.savingStatut = false;
+        this.statutError = 'Le changement de statut n\'a pas été enregistré. '
+          + (messageEchecEnvoi(err, false) ?? 'Réessayez.');
+      },
     });
   }
 

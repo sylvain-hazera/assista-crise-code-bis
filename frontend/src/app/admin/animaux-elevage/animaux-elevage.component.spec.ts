@@ -2,7 +2,8 @@ import { TestBed } from '@angular/core/testing';
 import { HttpTestingController } from '@angular/common/http/testing';
 import { environment } from '../../../environments/environment';
 import { fournisseursDeTest } from '../../testing/test-providers';
-import { LigneOrdre, OrdreEvacuationAnimaux, SignalementAnimaux } from '../../services/elevage.service';
+import { ElevageService, LigneOrdre, OrdreEvacuationAnimaux, SignalementAnimaux } from '../../services/elevage.service';
+import { throwError } from 'rxjs';
 import { accueilDeTest, fraicheurDeTest, livraisonDeTest, lotDeTest, maintenuDeTest, transfertDeTest } from '../../testing/elevage-de-test';
 import { AnimauxElevageComponent, aAppeler } from './animaux-elevage.component';
 
@@ -280,5 +281,33 @@ describe("Animaux d'élevage — administration (12/12/2026)", () => {
     envoi.flush(lotDeTest({ electricite: 'GROUPE', groupe_puissance_kva: 60, etat: 'MIS_A_L_ABRI' }));
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('groupe 60 kVA');
+  });
+
+  // ── 22/12/2026 : réponse perdue, annulations confirmées ──
+  it('un ordre dont la réponse se perd n\'est pas annoncé comme refusé : la liste est relue', () => {
+    TestBed.configureTestingModule({ providers: fournisseursDeTest() });
+    const service = TestBed.inject(ElevageService);
+    const c = TestBed.createComponent(AnimauxElevageComponent).componentInstance;
+    const relire = spyOn(c, 'chargerCrise');
+    spyOn(window, 'confirm').and.returnValue(true);
+    spyOn(service, 'emettreOrdre').and.returnValue(throwError(() => ({ status: 504 })));
+    c.criseId = 'c1';
+    c.emettreOrdre();
+    expect(c.erreur).toContain('a pu être émis');
+    expect(relire).toHaveBeenCalled();
+  });
+
+  it('annuler un transfert ou une livraison demande confirmation', () => {
+    TestBed.configureTestingModule({ providers: fournisseursDeTest() });
+    const service = TestBed.inject(ElevageService);
+    const c = TestBed.createComponent(AnimauxElevageComponent).componentInstance;
+    const question = spyOn(window, 'confirm').and.returnValue(false);
+    const transfert = spyOn(service, 'avancerTransfert');
+    const livraison = spyOn(service, 'avancerLivraison');
+    c.avancer(transfertDeTest(), 'ANNULE');
+    c.avancerLivraison(livraisonDeTest(), 'ANNULEE');
+    expect(question).toHaveBeenCalledTimes(2);
+    expect(transfert).not.toHaveBeenCalled();
+    expect(livraison).not.toHaveBeenCalled();
   });
 });

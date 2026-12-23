@@ -1,8 +1,8 @@
-import { Component, ElementRef, HostBinding, OnDestroy, OnInit, ViewChild, computed, effect, inject, signal } from '@angular/core';
+import { Component, ElementRef, HostBinding, OnDestroy, OnInit, ViewChild, computed, effect, inject, signal, untracked } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
-import { Subscription, catchError, forkJoin, of } from 'rxjs';
+import { Observable, Subscription, catchError, forkJoin, of } from 'rxjs';
 import { CelluleCriseService } from '../../services/cellule-crise.service';
 import { DossierService } from '../../services/dossier.service';
 import { TeamService } from '../../services/team.service';
@@ -18,9 +18,17 @@ import { PilotageService, TableauxSituation } from '../pilotage.service';
 
 const CLOS = ['RESOLU', 'CLOTURE'];
 const RAFRAICHISSEMENT_MS = 60_000;
+/** Au-delà, les chiffres affichés ne sont plus « à jour » : l'écran le dit en évidence. */
+const AGE_PERIME_MS = 2 * 60_000;
 
 interface VerrouEcran { release(): Promise<void>; addEventListener(type: 'release', f: () => void): void; }
 type NavigateurAvecVerrou = Navigator & { wakeLock?: { request(type: 'screen'): Promise<VerrouEcran> } };
+
+/** Une lecture secondaire de la situation. Refusée par le serveur (ce compte ne l'a pas), elle
+ * vaut `vide` ; en panne passagère, elle vaut `undefined` et l'écran garde ce qu'il affichait. */
+function secondaire<T>(lecture: Observable<T>, vide: T): Observable<T | undefined> {
+  return lecture.pipe(catchError((e: { status?: number }) => of(e?.status === 403 || e?.status === 404 ? vide : undefined)));
+}
 
 /** Ce que la situation doit faire remonter en premier : un dossier urgent ou signalé important. */
 export function dossiersPrioritaires(dossiers: Dossier[], criseId: string): Dossier[] {
@@ -55,7 +63,26 @@ export class PilotageSituationComponent implements OnInit, OnDestroy {
   readonly journal = signal<JournalCollectivite[]>([]);
   readonly chargement = signal(true);
   readonly erreur = signal<string | null>(null);
+  /** L'heure de la dernière relève RÉUSSIE : ce qui est à l'écran date de là. */
   readonly misAJourLe = signal<Date | null>(null);
+  /** Pourquoi la dernière relève a échoué ; null quand elle a abouti. */
+  readonly releveEnEchec = signal<string | null>(null);
+  /** Vrai quand la dernière relève a abouti sans la cellule, la main courante ou les tableaux :
+   * ceux-là gardent leur valeur précédente. */
+  readonly partielle = signal(false);
+  private readonly maintenant = signal(Date.now());
+  private horloge = setInterval(() => this.maintenant.set(Date.now()), 15_000);
+  /** Minutes écoulées depuis la dernière relève réussie. */
+  readonly ageMinutes = computed(() => {
+    const le = this.misAJourLe();
+    return le ? Math.max(0, Math.floor((this.maintenant() - le.getTime()) / 60_000)) : 0;
+  });
+  /** Vrai quand la situation affichée a plus de deux minutes : sur un écran mural, personne ne
+   * « rouvre » la page, il faut que l'ancienneté saute aux yeux. */
+  readonly perimee = computed(() => {
+    const le = this.misAJourLe();
+    return !!le && this.maintenant() - le.getTime() >= AGE_PERIME_MS;
+  });
   readonly ecranAllume = signal(false);
   readonly ecriture = signal(false);
   /** L'écran mural (16/12/2026, d'après StockPulse) : la situation en plein écran, en lecture
@@ -97,7 +124,20 @@ export class PilotageSituationComponent implements OnInit, OnDestroy {
     effect(() => {
       const id = this.pilotage.criseId();
       this.abonnement?.unsubscribe();
-      if (id) this.suivre(id);
+      untracked(() => {
+        // Rien de la crise quittée ne reste sous le nom de la nouvelle, même si sa première
+        // lecture échoue.
+        this.cellule.set(null);
+        this.dossiers.set([]);
+        this.equipes.set([]);
+        this.journal.set([]);
+        this.tableaux.set(null);
+        this.misAJourLe.set(null);
+        this.releveEnEchec.set(null);
+        this.partielle.set(false);
+        this.erreur.set(null);
+        if (id) this.suivre(id);
+      });
     });
   }
 
@@ -107,6 +147,7 @@ export class PilotageSituationComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.abonnement?.unsubscribe();
+    clearInterval(this.horloge);
     document.removeEventListener('visibilitychange', this.reprendreLEcran);
     this.verrou?.release().catch(() => {});
   }
@@ -114,25 +155,32 @@ export class PilotageSituationComponent implements OnInit, OnDestroy {
   private suivre(criseId: string): void {
     this.chargement.set(true);
     this.abonnement = pollWhileVisible(() => forkJoin({
-      cellule: this.cellules.get(criseId).pipe(catchError(() => of(null))),
+      cellule: secondaire<CelluleCrise | null>(this.cellules.get(criseId), null),
       dossiers: this.dossiersService.getAll(),
       equipes: this.equipesService.getAll(),
-      journal: this.journalService.getAll(criseId).pipe(catchError(() => of([] as JournalCollectivite[]))),
-      tableaux: this.pilotage.situation(criseId).pipe(catchError(() => of(null))),
-    }), RAFRAICHISSEMENT_MS).subscribe({
+      journal: secondaire<JournalCollectivite[]>(this.journalService.getAll(criseId), []),
+      tableaux: secondaire<TableauxSituation | null>(this.pilotage.situation(criseId), null),
+    }), RAFRAICHISSEMENT_MS, {
+      // Une relève en échec n'arrête plus la suivante : on garde ce qui est affiché, daté, et on
+      // dit pourquoi ce n'est plus à jour.
+      surErreur: (e) => {
+        this.chargement.set(false);
+        this.maintenant.set(Date.now());
+        this.releveEnEchec.set(this.pilotage.motif(e));
+      },
+    }).subscribe({
       next: ({ cellule, dossiers, equipes, journal, tableaux }) => {
-        this.tableaux.set(tableaux);
-        this.cellule.set(cellule);
+        if (tableaux !== undefined) this.tableaux.set(tableaux);
+        if (cellule !== undefined) this.cellule.set(cellule);
         this.dossiers.set(dossiers);
         this.equipes.set(equipes.filter(e => e.actif !== false && e.assigned_crisis_ids?.includes(criseId)));
-        this.journal.set([...journal].sort((a, b) => b.date_creation.localeCompare(a.date_creation)).slice(0, 8));
+        if (journal !== undefined) this.journal.set([...journal].sort((a, b) => b.date_creation.localeCompare(a.date_creation)).slice(0, 8));
+        this.partielle.set(tableaux === undefined || cellule === undefined || journal === undefined);
         this.misAJourLe.set(new Date());
+        this.maintenant.set(Date.now());
+        this.releveEnEchec.set(null);
         this.erreur.set(null);
         this.chargement.set(false);
-      },
-      error: () => {
-        this.chargement.set(false);
-        this.erreur.set('La situation n\'a pas pu être chargée. Vérifiez le réseau ; elle sera relue à la prochaine ouverture.');
       },
     });
   }

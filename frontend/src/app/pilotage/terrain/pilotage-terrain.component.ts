@@ -20,10 +20,14 @@ import { MiniCarteMarqueursComponent } from './mini-carte-marqueurs.component';
   imports: [DatePipe, FormsModule, MiniCarteMarqueursComponent],
   template: `
     <h1>Terrain</h1>
+    @if (erreur) { <p class="erreur" role="alert">{{ erreur }}</p> }
     @if (!pilotage.criseId()) {
       <p class="vide">Choisissez une crise dans la barre du haut.</p>
+    } @else if (pilotage.terrainRefuse()) {
+      <p class="vide">Les messages de terrain de cette crise ne sont pas ouverts à votre structure.</p>
     } @else if (!pilotage.terrain()) {
-      <p class="vide">Chargement…</p>
+      @if (pilotage.releveEnEchec(); as echec) { <p class="vide">Le terrain de cette crise reste à lire. {{ echec }}</p> }
+      @else { <p class="vide">Chargement…</p> }
     } @else {
       @if (pilotage.terrain()!.alertes.length) {
         <section class="alertes" aria-label="Alertes à prendre en compte">
@@ -164,6 +168,7 @@ import { MiniCarteMarqueursComponent } from './mini-carte-marqueurs.component';
     h2 { margin: 0 0 8px; font-size: 1.05rem; }
     h3 { margin: 10px 0 4px; font-size: .9rem; color: var(--ac-text-muted, #6b7280); }
     .vide { color: var(--ac-text-muted, #6b7280); }
+    .erreur { margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; background: var(--ac-red-bg, #fef2f2); color: var(--ac-red-text, #b91c1c); }
     .alertes { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
     .alerte { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border-radius: 10px;
       background: #fef2f2; border: 1px solid #fecaca; color: #7f1d1d;
@@ -213,6 +218,9 @@ import { MiniCarteMarqueursComponent } from './mini-carte-marqueurs.component';
 export class PilotageTerrainComponent {
   readonly pilotage = inject(PilotageService);
   enCours: string | null = null;
+  /** Pourquoi le dernier geste n'a pas abouti : un bouton qui redevient actif sans rien dire
+   * laissait croire que l'alerte était prise en compte. */
+  erreur: string | null = null;
   readonly genres = GENRES_MARQUEURS;
   readonly etatsRoute = ETATS_ROUTE;
   modePose = false;
@@ -231,25 +239,35 @@ export class PilotageTerrainComponent {
     this.note = '';
   }
 
-  async poser(): Promise<void> {
-    if (!this.endroit) return;
-    this.enCours = 'pose';
+  /** Un geste envoyé au serveur : le bouton est tenu le temps de l'envoi, et un échec se lit à
+   * l'écran. Rend vrai si le geste a abouti. */
+  private async geste(cle: string, quoi: string, faire: () => Promise<unknown>): Promise<boolean> {
+    this.enCours = cle;
+    this.erreur = null;
     try {
-      await this.pilotage.poserMarqueur(this.genre.emoji, this.endroit.latitude, this.endroit.longitude,
-                                        noteDeMarqueur(this.genre.precision, this.note));
-      this.basculerPose();
+      await faire();
+      return true;
+    } catch (e) {
+      this.erreur = `${quoi} : ce n'est pas enregistré. ${this.pilotage.motif(e)}`;
+      return false;
     } finally { this.enCours = null; }
   }
 
+  async poser(): Promise<void> {
+    const endroit = this.endroit;
+    if (!endroit || this.enCours === 'pose') return;
+    const pose = await this.geste('pose', 'Marqueur', () => this.pilotage.poserMarqueur(
+      this.genre.emoji, endroit.latitude, endroit.longitude, noteDeMarqueur(this.genre.precision, this.note)));
+    if (pose) this.basculerPose();
+  }
+
   async decider(m: MarqueurTerrain, decision: 'PRIS_EN_COMPTE' | 'CLOS'): Promise<void> {
-    this.enCours = m.id;
-    try { await this.pilotage.deciderMarqueur(m.id, decision); } finally { this.enCours = null; }
+    await this.geste(m.id, 'Décision sur le marqueur', () => this.pilotage.deciderMarqueur(m.id, decision));
   }
 
   async changerRoute(m: MarqueurTerrain, etat: string): Promise<void> {
     if (etat === m.genre) return;
-    this.enCours = m.id;
-    try { await this.pilotage.etatRoute(m.id, etat); } finally { this.enCours = null; }
+    await this.geste(m.id, 'État de la route', () => this.pilotage.etatRoute(m.id, etat));
   }
 
   /** Les intervenants rangés par équipe. */
@@ -272,18 +290,16 @@ export class PilotageTerrainComponent {
   }
 
   async ranger(m: MessageATrier, cible: { equipe?: string; classer?: boolean }): Promise<void> {
-    this.enCours = m.id;
-    try { await this.pilotage.ranger(m.id, cible); } finally { this.enCours = null; }
+    await this.geste(m.id, 'Rangement du message', () => this.pilotage.ranger(m.id, cible));
   }
 
   async accuser(m: MessageATrier): Promise<void> {
-    if (!m.recu_radio) return;
-    this.enCours = m.id;
-    try { await this.pilotage.accuserRadio(m.recu_radio.message); } finally { this.enCours = null; }
+    const recu = m.recu_radio;
+    if (!recu) return;
+    await this.geste(m.id, 'Accusé « Reçu »', () => this.pilotage.accuserRadio(recu.message));
   }
 
   async prendre(a: MessageTerrainPilotage): Promise<void> {
-    this.enCours = a.id;
-    try { await this.pilotage.prendreEnCompte(a.id); } finally { this.enCours = null; }
+    await this.geste(a.id, 'Prise en compte', () => this.pilotage.prendreEnCompte(a.id));
   }
 }

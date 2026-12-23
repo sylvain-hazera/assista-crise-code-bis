@@ -89,13 +89,20 @@ fun EcranCompte(modele: ModeleApplication, compte: Compte, intervenant: Boolean)
             Spacer(Modifier.height(24.dp))
             Text("En attente d'envoi", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(8.dp))
+            val fileIllisible by modele.fileIllisible.collectAsStateWithLifecycle()
+            if (fileIllisible) {
+                Text("La liste des envois en attente d'un lancement précédent n'a pas pu être relue : ce qui y attendait " +
+                     "n'est pas parti. Vérifiez vos derniers comptes rendus et refaites ceux qui manquent.",
+                     style = MaterialTheme.typography.bodyMedium, color = Refus)
+                TextButton(onClick = modele::fileIllisibleVue) { Text("J'ai compris") }
+            }
             if (file.isEmpty()) {
                 Text("Rien n'attend : tout ce que vous avez déclaré est arrivé au serveur.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth()) {
                     file.forEachIndexed { rang, action ->
                         if (rang > 0) HorizontalDivider()
-                        LigneAction(action) { modele.ecarter(action.id) }
+                        LigneAction(action, surReessai = { modele.reessayer(action.id) }) { modele.ecarter(action.id) }
                     }
                 }
                 if (enAttente > 0) {
@@ -198,19 +205,24 @@ private fun Entree(titre: String, detail: String, attention: Boolean = false, su
 }
 
 @Composable
-private fun LigneAction(action: ActionEnAttente, surEcart: () -> Unit) {
+private fun LigneAction(action: ActionEnAttente, surReessai: () -> Unit, surEcart: () -> Unit) {
     val refusee = action.etat == EtatAction.REFUSEE
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(action.libelle, style = MaterialTheme.typography.bodyLarge)
             Text(
                 if (refusee) "Refusé : ${action.erreur ?: "sans motif"}"
-                else if (action.accuseRadio) "Reçu par le serveur (radio) · la photo partira avec le réseau"
+                else if (action.accuseRadio && fr.assistacrise.mobile.domaine.resteApresAccuseRadio(action)) "Reçu par le serveur (radio) · la photo partira avec le réseau"
+                else if (action.accuseRadio) "Reçu par le serveur (radio) · sera confirmé au retour du réseau"
+                else if (action.parRadio) "Parti par la radio à ${heure(if (action.radioLe > 0) action.radioLe else action.creeLe)}" +
+                    (if (action.emissionsRadio > 1) " (${action.emissionsRadio} émissions)" else "") + " · attend le réseau pour le serveur"
                 else "Déclaré à ${heure(action.creeLe)}" + if (action.tentatives > 0) " · ${action.tentatives} essai(s)" else "",
                 style = MaterialTheme.typography.bodySmall,
                 color = if (refusee) Refus else Attente,
             )
         }
+        // Un refus n'est pas toujours définitif (droit rendu, session rouverte) : on peut le rejouer.
+        if (refusee) TextButton(onClick = surReessai) { Text("Réessayer") }
         TextButton(onClick = surEcart) { Text(if (refusee) "Écarter" else "Annuler") }
     }
 }

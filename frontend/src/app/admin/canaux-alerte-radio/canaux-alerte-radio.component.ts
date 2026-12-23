@@ -43,9 +43,11 @@ export class CanauxAlerteRadioComponent implements OnInit {
 
   charger(): void {
     this.enCours = 'charger';
-    this.service.catalogue(this.region).subscribe({
-      next: (c) => this.appliquer(c),
-      error: () => { this.enCours = null; this.erreur = 'Catalogue illisible.'; },
+    const region = this.region;
+    this.service.catalogue(region).subscribe({
+      // Le catalogue d'une région quittée entre-temps ne s'affiche pas sous la région choisie.
+      next: (c) => { if (region === this.region) { this.appliquer(c); } },
+      error: () => { if (region === this.region) { this.enCours = null; this.erreur = 'Catalogue illisible.'; } },
     });
   }
 
@@ -67,8 +69,12 @@ export class CanauxAlerteRadioComponent implements OnInit {
     this.enCours = quoi;
     this.erreur = null;
     this.message = null;
+    const region = this.region;
     requete().subscribe({
-      next: (c) => { this.appliquer(c); this.message = reussi; apres?.(); },
+      next: (c) => {
+        if (region !== this.region) { this.enCours = null; return; }
+        this.appliquer(c); this.message = reussi; apres?.();
+      },
       error: (e) => {
         this.enCours = null;
         const err = e?.error ?? {};

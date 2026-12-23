@@ -418,6 +418,16 @@ class TestUnPontTientDejaLaRadio:
         assert session is None
         assert "pont" in erreur
 
+    def test_entre_deux_battements_la_radio_reste_tenue(self, membre, compagnon):
+        """23/12/2026 : le pont redit son état toutes les 300 s ; à 4 min, il la tient encore."""
+        compagnon.dernier_etat = "CONNECTE"
+        compagnon.derniere_connexion = timezone.now() - timezone.timedelta(minutes=4)
+        compagnon.save()
+
+        session, erreur = ouvrir(membre, compagnon, "PROD")
+
+        assert session is None and "pont" in erreur
+
     def test_un_pont_silencieux_ne_bloque_plus(self, membre, compagnon):
         compagnon.dernier_etat = "CONNECTE"
         compagnon.derniere_connexion = timezone.now() - timezone.timedelta(minutes=10)

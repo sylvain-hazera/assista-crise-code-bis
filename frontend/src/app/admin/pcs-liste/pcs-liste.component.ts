@@ -17,6 +17,7 @@ import { TeamService } from '../../services/team.service';
 import { Team } from '../../shared/models/team.model';
 import { Zone } from '../../shared/models/zone.model';
 import { ChampListe, Ligne, PARAGRAPHES_EN_LISTE, ParagrapheListe } from './pcs-listes.config';
+import { jourLocal } from '../../shared/utils/jour-local';
 
 /** Nom de la zone créée d'office pour chaque collectivité : ce n'est pas un quartier. */
 const ZONE_AUTOMATIQUE = 'Mon territoire';
@@ -127,7 +128,7 @@ export class PcsListeComponent implements OnInit {
     const vide: Record<string, any> = {};
     for (const champ of this.paragraphe.champs) {
       vide[champ.cle] = champ.type === 'choix' ? champ.options![0].valeur
-        : champ.type === 'date' ? new Date().toISOString().slice(0, 10)
+        : champ.type === 'date' ? jourLocal()
         : this.estUnLien(champ.type) ? null : '';
     }
     return vide;
@@ -197,7 +198,8 @@ export class PcsListeComponent implements OnInit {
    * et rejoint l'équipe de la fonction si elle en a une. */
   inviter(champ: ChampListe): void {
     const email = (this.invitation[champ.cle] || '').trim();
-    if (!email || !this.institutionId) return;
+    // Un second clic pendant l'envoi ferait partir un second courriel d'invitation.
+    if (!email || !this.institutionId || this.messageInvitation[champ.cle] === 'Envoi…') return;
     this.messageInvitation[champ.cle] = 'Envoi…';
     this.contactService.inviter(this.institutionId, email, this.saisie['equipe'] || undefined).subscribe({
       next: () => {

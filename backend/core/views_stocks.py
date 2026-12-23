@@ -2,6 +2,7 @@
 
 Réservée aux acteurs institutionnels. Chacun voit et tient le stock de SON institution ;
 l'administrateur celui de l'institution qu'il regarde (ou tous, en lecture de liste)."""
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import ProtectedError, Sum
 from django.http import HttpResponse
 from rest_framework import mixins, serializers, status, viewsets
@@ -43,6 +44,20 @@ def _du_perimetre(request, queryset, champ="institution_id"):
     queryset = queryset.filter(environment=get_active_environment(request))
     visibles = institutions_visibles(request)
     return queryset if visibles is None else queryset.filter(**{f"{champ}__in": visibles})
+
+
+def objet_de_la_zone(request, modele, identifiant):
+    """Un objet cité par son identifiant (crise, mission, équipe, demande), pris dans la zone où
+    l'on travaille ; None s'il n'y est pas ou si l'identifiant est illisible."""
+    if not identifiant:
+        return None
+    try:
+        objets = modele.objects.filter(pk=identifiant)
+        if any(champ.name == "environment" for champ in modele._meta.get_fields()):
+            objets = objets.filter(environment=get_active_environment(request))
+        return objets.first()
+    except (TypeError, ValueError, DjangoValidationError):
+        return None
 
 
 def _institution_ou_refus(request):
@@ -201,8 +216,8 @@ class MouvementStockViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mi
         return objet
 
     def _lie(self, modele, cle):
-        identifiant = self.request.data.get(cle)
-        return modele.objects.filter(pk=identifiant).first() if identifiant else None
+        """La crise, la mission ou l'équipe citée par le mouvement, dans la zone où l'on travaille."""
+        return objet_de_la_zone(self.request, modele, self.request.data.get(cle))
 
     def create(self, request, *args, **kwargs):
         """POST /api/stocks/mouvements/ {article, depot, type, quantite[, depot_destination, lot,
@@ -362,6 +377,23 @@ class ImportStockView(APIView):
 
 # ── Le stock d'un point d'accueil (core/stocks_points.py) ────────────────────────────────────
 
+def tient_le_stock_du_point(request, point) -> bool:
+    """Qui tient le stock d'un point : son équipe, l'institution qui le tient ou à qui est le
+    lieu, ou celle qui pilote sa crise (22/12/2026 : toute institution modifiait le stock de
+    n'importe quel centre). Y avoir doté du matériel ne suffit pas : on se donnait ainsi la main
+    sur le stock des autres. Une seule règle, pour le stock du point et pour ses transferts."""
+    from . import role_crise
+    if _peut_gerer_stock_point(request, point):
+        return True
+    if get_effective_role(request) not in INSTITUTIONAL_TYPES:
+        return False
+    miennes = role_crise.institutions_de(request)
+    tenante = stocks_points.institution_du_point(point)
+    return ((tenante is not None and tenante.pk in miennes)
+            or (point.lieu_de_stock_id is not None and point.lieu_de_stock.institution_id in miennes)
+            or bool(point.crise_id and role_crise.est_gestionnaire(request, point.crise)))
+
+
 class StockPointView(APIView):
     """`/api/stocks/points/<point>/[doter|recevoir|distribuer|compter|rapatrier]/`.
 
@@ -375,18 +407,9 @@ class StockPointView(APIView):
             pk=point_id, environment=get_active_environment(request)).first()
         if point is None:
             raise ValidationError({"detail": "Point introuvable."})
-        # `tient` : son équipe, l'institution qui le tient ou à qui est le lieu, ou qui pilote sa
-        # crise. Compter et distribuer leur reviennent ; les autres consultent (22/12/2026 : toute
-        # institution modifiait le stock de n'importe quel centre). Y avoir doté du matériel ne
-        # suffit pas : on se donnait ainsi la main sur le stock des autres.
-        from . import role_crise
-        miennes = role_crise.institutions_de(request)
+        # Compter et distribuer reviennent à qui tient le point ; les autres consultent.
         institutionnel = get_effective_role(request) in INSTITUTIONAL_TYPES
-        tenante = stocks_points.institution_du_point(point)
-        tient = _peut_gerer_stock_point(request, point) or (institutionnel and (
-            (tenante is not None and tenante.pk in miennes)
-            or (point.lieu_de_stock_id is not None and point.lieu_de_stock.institution_id in miennes)
-            or bool(point.crise_id and role_crise.est_gestionnaire(request, point.crise))))
+        tient = tient_le_stock_du_point(request, point)
         if not (tient or institutionnel):
             raise PermissionDenied("Le stock d'un point se consulte par son équipe ou par une institution.")
         return point, tient, institutionnel
@@ -770,6 +793,9 @@ class PretMaterielViewSet(_StockViewSet):
             objet = serializer.validated_data.get(cle)
             if objet is not None and not _du_perimetre(self.request, type(objet).objects.filter(pk=objet.pk)).exists():
                 raise ValidationError({cle: "Introuvable dans votre stock."})
+        crise = serializer.validated_data.get("crise")
+        if crise is not None and crise.environment != get_active_environment(self.request):
+            raise ValidationError({"crise": "Cette crise n'appartient pas à la zone où vous travaillez."})
         pret = PretMateriel(institution=_institution_ou_refus(self.request), environment=get_active_environment(self.request),
                             **serializer.validated_data)
         try:

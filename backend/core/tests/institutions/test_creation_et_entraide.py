@@ -69,10 +69,11 @@ def association(db, type_aasc):
     return Institution.objects.create(nom="Association Nationale Test", type=type_aasc, echelon_intervention="NATIONAL")
 
 
-def _membre(create_user, institution, nom, role=UserRole.ORGANIZED_RESCUE):
+def _membre(create_user, institution, nom, role=UserRole.ORGANIZED_RESCUE, bureau=False):
     user = create_user(username=f"{nom.lower()}-crea@test.fr",
                        email=f"{nom.lower()}-crea@test.fr", type=role, last_name=nom)
-    ContactInstitution.objects.create(institution=institution, utilisateur=user, actif=True)
+    ContactInstitution.objects.create(institution=institution, utilisateur=user, actif=True,
+                                      membre_bureau=bureau)
     user.refresh_from_db()
     return user
 
@@ -81,7 +82,7 @@ class TestQuiPeutCreerUneInstitution:
     def test_une_association_cree_une_fille_rattachee_a_elle(
             self, create_user, association, type_aasc):
         """Le cas nommé : une association nationale crée son comité départemental."""
-        membre = _membre(create_user, association, "NATIONAL")
+        membre = _membre(create_user, association, "NATIONAL", bureau=True)
 
         reponse = _client(membre).post(reverse("institution-list"), {
             "nom": "Comité départemental Test", "type": str(type_aasc.id)}, format="json")
@@ -91,6 +92,18 @@ class TestQuiPeutCreerUneInstitution:
         # Rattachée d'office, sans que personne ne l'ait demandé : c'est la seule valeur
         # possible, la proposer dans le formulaire n'aurait fait qu'ouvrir une faille.
         assert fille.institution_parente_id == association.id
+
+    def test_un_simple_membre_ne_cree_pas_d_echelon_agree(
+            self, create_user, association, type_aasc):
+        """L'échelon hérite du statut d'association agréée, qui engage seule une délégation de
+        gestion : c'est au bureau de le créer (22/12/2026)."""
+        membre = _membre(create_user, association, "SIMPLE")
+
+        reponse = _client(membre).post(reverse("institution-list"), {
+            "nom": "Comité du simple membre", "type": str(type_aasc.id)}, format="json")
+
+        assert reponse.status_code == status.HTTP_400_BAD_REQUEST
+        assert not Institution.objects.filter(nom="Comité du simple membre").exists()
 
     def test_une_mairie_cree_son_ccas(self, create_user, mairie, type_ccas):
         agent = _membre(create_user, mairie, "AGENT", role=UserRole.LOCAL_AUTHORITY)
@@ -115,7 +128,7 @@ class TestQuiPeutCreerUneInstitution:
     def test_la_parente_envoyee_par_le_client_est_ignoree(
             self, create_user, association, mairie, type_aasc):
         """Sinon la règle ne vaudrait rien : il suffirait de désigner une autre mère."""
-        membre = _membre(create_user, association, "MALIN")
+        membre = _membre(create_user, association, "MALIN", bureau=True)
 
         _client(membre).post(reverse("institution-list"), {
             "nom": "Fille détournée", "type": str(type_aasc.id),
@@ -353,7 +366,7 @@ class TestLEquipeNaitAvecLInstitutionFille:
         à déplacer qu'une institution sans personne à solliciter."""
         from core.models import Team
 
-        membre = _membre(create_user, association, "SANSEQUIPE")
+        membre = _membre(create_user, association, "SANSEQUIPE", bureau=True)
 
         reponse = _client(membre).post(reverse("institution-list"), {
             "nom": "Comité sans équipe mère", "type": str(type_aasc.id)}, format="json")

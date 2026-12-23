@@ -162,6 +162,16 @@ class Command(jeton_central.CommandeEnBoucle, BaseCommand):
                     logger.exception("Échec application entrante %s %s", nom_modele, item.get("id"))
                     compteurs["erreur"] += 1
 
+        # Crises closes au central (23/12/2026) : closes ici aussi. QuerySet.update : aucun signal,
+        # rien qui reparte vers le central. Les données qu'elles portent restent sur le satellite.
+        from django.utils.dateparse import parse_datetime
+
+        from core.models import Crisis
+        for item in donnees.get("crises_closes", []):
+            fin = parse_datetime(str(item.get("end_date") or ""))
+            if fin is not None:
+                Crisis.objects.filter(pk=item.get("id"), end_date__isnull=True).update(end_date=fin)
+
         # Biens évalués des crises (core/evaluation_terrain.py) : après les crises qu'ils citent,
         # et après le catalogue des types de bien (même identifiant partout, TypeBien.id_de).
         from core.models import TypeBien

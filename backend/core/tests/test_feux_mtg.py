@@ -198,9 +198,42 @@ class TestReleve:
         vieux = self.MAINTENANT - datetime.timedelta(days=8)
         ProduitFeuMTG.objects.create(creneau=vieux, releve_le=vieux)
         DetectionFeuMTG.objects.create(creneau=vieux, instant=vieux, location=Point(0, 45, srid=4326), puissance_mw=5)
-        with mock.patch.object(feux_mtg, "fichiers_disponibles", return_value=[]):
+        with mock.patch.object(feux_mtg, "fichiers_disponibles", return_value=[]), \
+             pytest.raises(RuntimeError):         # rien de récent : panne dite (23/12/2026)
             feux_mtg.relever(self.MAINTENANT)
         assert not DetectionFeuMTG.objects.exists() and not ProduitFeuMTG.objects.exists()
+
+    def test_sans_fichier_nouveau_le_releve_n_est_pas_reussi(self):
+        """23/12/2026 : la page du dossier répond, aucun fichier ne paraît plus."""
+        t1 = self.MAINTENANT - datetime.timedelta(hours=2)
+        ProduitFeuMTG.objects.create(creneau=t1, releve_le=t1)
+        with mock.patch.object(feux_mtg, "fichiers_disponibles", return_value=[]), pytest.raises(RuntimeError):
+            feux_mtg.relever(self.MAINTENANT)
+
+    def test_un_fichier_illisible_ne_bloque_pas_les_suivants(self):
+        """23/12/2026 : tête de file. Le fichier abîmé est sauté, le suivant est lu."""
+        t1 = datetime.datetime(2026, 7, 22, 10, 50, tzinfo=UTC)
+        t2 = datetime.datetime(2026, 7, 22, 11, 0, tzinfo=UTC)
+        disponibles, get = self._serveur({t1: b"pas du gzip", t2: liste([(t2, *SAUMOS, 40.0, 0.9)])})
+        with mock.patch.object(feux_mtg, "fichiers_disponibles", return_value=disponibles), \
+             mock.patch("requests.Session.get", side_effect=get):
+            feux_mtg.relever(self.MAINTENANT)
+        assert list(ProduitFeuMTG.objects.values_list("creneau", flat=True)) == [t2]
+
+    def test_un_fichier_illisible_est_note_vide_au_troisieme_essai(self):
+        from django.core.cache import cache
+
+        t1 = datetime.datetime(2026, 7, 22, 10, 50, tzinfo=UTC)
+        cache.delete(f"feux-mtg:echecs:{t1:%Y%m%d%H%M}")
+        disponibles, get = self._serveur({t1: b"pas du gzip"})
+        with mock.patch.object(feux_mtg, "fichiers_disponibles", return_value=disponibles), \
+             mock.patch("requests.Session.get", side_effect=get):
+            for _essai in range(2):
+                with pytest.raises(RuntimeError):
+                    feux_mtg.relever(self.MAINTENANT)
+            assert not ProduitFeuMTG.objects.exists()
+            feux_mtg.relever(self.MAINTENANT)
+        assert ProduitFeuMTG.objects.get(creneau=t1).detections == 0
 
     def test_le_potentiel_et_la_foudre_entrent_dans_la_fiche(self):
         from core.tests.test_orages_de_feu import SAUMOS_24_JUILLET, grilles

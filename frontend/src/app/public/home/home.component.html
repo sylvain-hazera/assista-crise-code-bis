@@ -120,6 +120,10 @@
                   {{ groupe.crise ? 'warning_amber' : 'home_work' }}
                 </span>
                 <span class="crise-nom">{{ groupe.titre }}</span>
+                @if (groupe.crise?.essai) {
+                  <!-- Crise d'essai d'une collectivité : rien de réel, et il faut que cela se lise. -->
+                  <span class="etiquette etiquette-exercice">EXERCICE — aucune situation réelle</span>
+                }
                 @if (groupe.type) {
                   <span class="etiquette">{{ groupe.type }}</span>
                 }

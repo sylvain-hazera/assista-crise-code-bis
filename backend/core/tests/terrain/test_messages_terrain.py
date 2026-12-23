@@ -185,3 +185,74 @@ def test_le_pilotage_voit_le_terrain_et_prend_en_compte_le_danger(terrain):
     # Un bénévole n'a ni la vue du poste de commandement, ni la prise en compte.
     assert _client(terrain["benevole"]).get(reverse("messageterrain-crise"), {"crise": str(terrain["crise"].id)}).status_code == 403
     assert _client(terrain["benevole"]).post(reverse("messageterrain-prendre-en-compte", args=[alerte])).status_code == 403
+
+
+# --- Corrections du 22/12/2026 ----------------------------------------------------------------
+
+@pytest.mark.django_db
+def test_le_courriel_en_panne_n_empeche_pas_la_notification_urgente(terrain):
+    """« Danger » et « Premiers secours » : l'application d'abord, le courriel ensuite."""
+    prevenus = []
+    with mock.patch("core.notifications_application.prevenir",
+                    side_effect=lambda u, titre, corps="", **k: prevenus.append((u.email, k.get("urgent")))), \
+            mock.patch("core.audit.send_mail_logged", side_effect=OSError("serveur de courriel injoignable")):
+        r = _client(terrain["benevole"]).post(reverse("messageterrain-list"), {
+            "mission": str(terrain["mission"].id), "type": "PREMIERS_SECOURS", "texte": "malaise",
+            "identifiant_client": "d4d4d4"}, format="json")
+    assert r.status_code == 201, r.data
+    assert prevenus == [("chef-t@test.fr", True)]
+
+
+@pytest.mark.django_db
+def test_sans_identifiant_chaque_envoi_est_un_message(terrain):
+    for _ in range(2):
+        with mock.patch("core.notifications_application.prevenir"):
+            r = _client(terrain["benevole"]).post(reverse("messageterrain-list"),
+                                                  {"mission": str(terrain["mission"].id), "type": "ARRIVE"}, format="json")
+        assert r.status_code == 201, r.data
+    assert MessageTerrain.objects.count() == 2
+
+
+@pytest.mark.django_db
+def test_une_horloge_en_avance_ou_une_date_impossible_ne_figent_pas_le_statut(terrain):
+    from django.utils import timezone
+    r = _envoyer(terrain["benevole"], terrain["mission"], "INDISPONIBLE", ident="f0f0f1", emis_le="2031-01-01T10:00:00Z")
+    assert r.status_code == 201, r.data
+    assert MessageTerrain.objects.get().emis_le <= timezone.now()
+    r = _envoyer(terrain["benevole"], terrain["mission"], "DISPONIBLE", ident="f0f0f2", emis_le="2026-13-45T00:00:00Z")
+    assert r.status_code == 201, r.data
+    statuts = _client(terrain["chef"]).get(reverse("messageterrain-statuts"), {"mission": str(terrain["mission"].id)}).data
+    assert statuts[0]["statut"] == "Disponible"
+
+
+@pytest.mark.django_db
+def test_une_mission_etrangere_ne_se_designe_pas_avec_son_dossier(terrain):
+    from core.models import Dossier
+    dossier = Dossier.objects.create(numero="D-50", crise=terrain["crise"], equipe=terrain["equipe"],
+                                     mission=terrain["mission"])
+    ailleurs = Mission.objects.create(titre="Mission d'une autre structure", crise=terrain["crise"], statut="EN_COURS",
+                                      environment="PROD")
+    with mock.patch("core.notifications_application.prevenir") as prevenir:
+        r = _client(terrain["benevole"]).post(reverse("messageterrain-list"), {
+            "dossier": str(dossier.id), "mission": str(ailleurs.id), "type": "DANGER", "identifiant_client": "e5e5e5"},
+            format="json")
+    assert r.status_code == 403
+    assert not MessageTerrain.objects.exists() and not prevenir.called
+
+
+@pytest.mark.django_db
+def test_des_identifiants_mal_formes_sont_refuses_proprement(terrain):
+    c = _client(terrain["benevole"])
+    r = c.post(reverse("messageterrain-list"), {"mission": "pas-un-identifiant", "type": "ARRIVE"}, format="json")
+    assert r.status_code == 400
+    r = c.post(reverse("messageterrain-list"), {"dossier": "pas-un-identifiant", "type": "ARRIVE"}, format="json")
+    assert r.status_code == 400
+    assert c.get(reverse("messageterrain-list"), {"mission": "pas-un-identifiant"}).status_code == 400
+
+
+@pytest.mark.django_db
+def test_par_radio_hors_mission_un_groupe_dossier_ne_fait_pas_perdre_le_message(terrain):
+    benevole = terrain["benevole"]
+    texte = f"⚑DISPO ------.{benevole.id.hex[:6]}.c0c0c0.abcdef Disponible"
+    m = mt.depuis_radio(texte, "MESHCORE")
+    assert m is not None and m.type == "DISPONIBLE" and m.mission is None and m.dossier is None

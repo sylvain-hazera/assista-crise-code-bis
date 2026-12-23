@@ -48,7 +48,22 @@ def institutions_de(request) -> list:
     # appartenance (comptes créés avant les fiches de rattachement).
     if getattr(user, "institution_id", None) and user.institution_id not in ids:
         ids.append(user.institution_id)
-    return ids + [c.id for c in collectivites_deleguees(user) if c.id not in ids]
+    ids += [c.id for c in collectivites_deleguees(user) if c.id not in ids]
+    return _sans_institutions_de_formation(request, ids)
+
+
+def _sans_institutions_de_formation(request, ids: list) -> list:
+    """Une institution de la zone de formation n'existe pas en production (22/12/2026) : on
+    n'agit en son nom que dans la zone de formation. Les vraies institutions, elles, restent
+    utilisables des deux côtés."""
+    from .models import Environment, Institution
+    from .permissions import get_active_environment
+
+    if not ids or (hasattr(request, "META") and get_active_environment(request) == Environment.DEMO):
+        return ids
+    fictives = set(Institution.objects.filter(pk__in=ids, environment=Environment.DEMO)
+                   .values_list("pk", flat=True))
+    return [i for i in ids if i not in fictives] if fictives else ids
 
 
 def _est_administrateur(request) -> bool:
@@ -220,6 +235,112 @@ def _commune_et_point(dossier):
     return (getattr(objet, "commune_code", None) or "").strip() or None, getattr(objet, "location", None)
 
 
+def departements_de(crise) -> set:
+    """Les départements que touche une crise, par ce qu'elle dit de son territoire."""
+    from .habitations import _departement_code
+
+    departements = {d for d in (crise.zone_departements or []) if d}
+    departements |= {_departement_code(c) for c in (crise.zone_communes or []) if c}
+    if not departements:
+        commune, _exacte = commune_du_point_de(crise)
+        if commune is not None and commune.departement_code:
+            departements.add(commune.departement_code)
+    return {d for d in departements if d}
+
+
+def loin_de_la_crise(crise, institution) -> bool:
+    """Cette collectivité est-elle sans rapport de territoire avec la crise : ni chez elle, ni
+    dans son département, ni dans un département voisin ?
+
+    22/12/2026. Une collectivité publique se déclarait sur n'importe quelle crise du pays et en
+    devenait pilote sans l'accord de personne. La déclaration d'office reste acquise à qui est
+    sur place ou voisin (c'est ainsi qu'une crise s'étend à la commune d'à côté) ; au-delà, on
+    vient en renfort, et les communes concernées donnent leur accord. Dans le doute (territoire
+    inconnu d'un côté ou de l'autre), la réponse est non : on ne freine pas sur une donnée absente."""
+    from .habitations import _departement_code
+    from .models import Departement
+
+    niveau = institution.secteur_niveau_effectif or "commune"
+    if niveau == "national":
+        return False
+    touches = departements_de(crise)
+    if not touches:
+        return False
+    if niveau == "region":
+        from .models import Commune
+        if not institution.region_code:
+            return False
+        siens = set(Commune.objects.filter(region_code=institution.region_code)
+                    .values_list("departement_code", flat=True).distinct())
+    else:
+        sien = institution.departement_code or (
+            _departement_code(institution.commune_code) if institution.commune_code else None)
+        if not sien:
+            return False
+        siens = {sien}
+    if siens & touches:
+        return False
+    voisins = set(Departement.objects.filter(limitrophes__code__in=siens).values_list("code", flat=True))
+    return not (voisins & touches)
+
+
+def institution_regule(institution, dossier) -> bool:
+    """Les régulateurs de cette institution sont-ils concernés par ce dossier ?
+
+    22/12/2026. Un régulateur d'un thème l'était pour toute la France et les deux zones : il
+    recevait, lisait et pouvait clore les dossiers de n'importe quelle commune. Sont concernés :
+    l'institution dont le territoire contient la commune du dossier ; l'institution privée
+    acceptée sur sa crise ; et, quand le dossier ne dit pas sa commune, les institutions
+    déclarées sur la crise ou les autorités publiques chez qui elle se trouve."""
+    from .habitations import _institution_couvre_commune
+
+    commune, _point = _commune_et_point(dossier)
+    if commune and _institution_couvre_commune(institution, commune):
+        return True
+    crise = dossier.crise
+    if crise is None:
+        return not commune
+    impliquee = ImplicationInstitution.objects.filter(
+        crise=crise, institution=institution, actif=True, statut=StatutImplication.VALIDEE).exists()
+    if commune:
+        return impliquee and not _publique(institution)
+    if impliquee:
+        return True
+    return _publique(institution) and (
+        _crise_chez(crise, institution)
+        or any(_institution_couvre_commune(institution, c) for c in (crise.zone_communes or []) if c))
+
+
+def regulateurs_de(dossier, equipe=None):
+    """Les régulateurs réellement concernés par ce dossier : ceux du thème du dossier dans les
+    institutions qui le régulent (voir `institution_regule`), dans sa zone ; à défaut de thème,
+    les régulateurs parmi les membres de l'équipe affectée."""
+    from .models import AffectationRoleOperationnel, User
+
+    affectations = AffectationRoleOperationnel.objects.filter(
+        role__code="REGULATEUR", actif=True, environment=dossier.environment)
+    if dossier.competence_id:
+        memo = {}
+        retenus = []
+        for affectation in affectations.filter(competence_id=dossier.competence_id).select_related(
+                "institution__type"):
+            institution = affectation.institution
+            if institution is None:
+                continue
+            if institution.pk not in memo:
+                memo[institution.pk] = institution_regule(institution, dossier)
+            if memo[institution.pk]:
+                retenus.append(affectation.utilisateur_id)
+        return User.objects.filter(pk__in=retenus).distinct()
+    if equipe:
+        affectations = affectations.filter(utilisateur_id__in=equipe.members.values_list("id", flat=True))
+        competences = list(equipe.competences.values_list("id", flat=True))
+        if competences:
+            affectations = affectations.filter(competence_id__in=competences)
+        return User.objects.filter(pk__in=affectations.values_list("utilisateur_id", flat=True)).distinct()
+    return User.objects.none()
+
+
 def _besoin_id(dossier):
     if dossier.besoin_id:
         return dossier.besoin_id
@@ -298,3 +419,35 @@ def peut_voir_dossier(request, dossier, dans_ma_zone) -> bool:
                            ImplicationInstitution.objects.filter(crise_id=dossier.crise_id, institution_id__in=miennes)):
             return True
     return dans_ma_zone()
+
+
+def peut_modifier_mission(request, mission) -> bool:
+    """Sa structure, l'une de ses équipes, ou la crise qu'elle pilote : la règle d'écriture des
+    missions (MissionViewSet), dite aussi à l'écran par le champ `modifiable` pour qu'il ne
+    propose pas un bouton que le serveur refusera."""
+    from .models import UserRole
+    from .permissions import get_effective_role
+
+    if get_effective_role(request) == UserRole.ADMINISTRATOR:
+        return True
+    miennes = set(institutions_de(request))
+    equipes = list(mission.equipes.all())
+    if mission.institution_id is None and not equipes and mission.crise_id is None:
+        return True
+    if mission.institution_id in miennes:
+        return True
+    moi = getattr(request.user, "pk", None)
+    for equipe in equipes:
+        if (equipe.institution_id in miennes or getattr(equipe, "institution_delegataire_id", None) in miennes
+                or moi in (equipe.regulateur_id, equipe.leader_id)):
+            return True
+    return bool(mission.crise_id and est_gestionnaire(request, mission.crise))
+
+
+def peut_lire_mission(request, mission) -> bool:
+    """Qui ouvre la fiche d'une mission, et son rapport (22/12/2026) : qui peut la modifier, et
+    les structures qui interviennent sur sa crise. Avant, tout compte institutionnel qui en
+    connaissait l'identifiant, d'où qu'il soit."""
+    if peut_modifier_mission(request, mission):
+        return True
+    return bool(mission.crise_id and est_membre(request, mission.crise))

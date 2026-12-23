@@ -534,7 +534,7 @@
                       (click)="relancer()">
                 <span class="material-icons">replay</span> Relancer les silencieux
               </button>
-              <button type="button" class="btn-secondary" (click)="cloturer()">Clôturer</button>
+              <button type="button" class="btn-secondary" [disabled]="enCours" (click)="cloturer()">Clôturer</button>
             }
           </div>
         </div>

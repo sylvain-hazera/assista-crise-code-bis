@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import {
   DispositifService, FormulaireControle, MomentControle, PointChecklist, Resultat,
 } from '../../../services/dispositif.service';
+import { jourLocal } from '../../utils/jour-local';
 
 interface Reponse { resultat: Resultat; quantite: number | null; commentaire: string; photo: File | null; scelle: string; peremption: string }
 
@@ -175,7 +176,8 @@ export class ControleVehiculeComponent implements OnChanges {
   moment: MomentControle = 'COURANT';
 
   perimee(date: string): boolean {
-    return !!date && date < new Date().toISOString().slice(0, 10);
+    // Comparée au jour de l'horloge locale (en UTC, le « jour » change à une autre heure).
+    return !!date && date < jourLocal();
   }
   readonly moments: { code: MomentControle; libelle: string }[] = [
     { code: 'COURANT', libelle: 'Contrôle courant' }, { code: 'DEPART', libelle: 'Départ en renfort' },

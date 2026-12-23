@@ -59,7 +59,7 @@ describe('FormulairesTerrainComponent', () => {
 
     await composant.envoyerReponse();
 
-    expect(composant.message).toContain('Pas de réseau');
+    expect(composant.message).toContain('gardée sur cet appareil');
     expect(composant.enAttente).toBe(1);
   });
 

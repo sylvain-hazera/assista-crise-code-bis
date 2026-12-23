@@ -1647,6 +1647,17 @@ class TestRapprochementParSiret:
         # Les coordonnées ne sont pas perdues : elles passent dans le champ chiffré.
         assert site.donnees_personnelles["latitude"] == 48.159
 
+    def test_le_reimport_de_la_source_d_origine_ne_demasque_pas(self, mairie):
+        """23/12/2026 : le troisième passage (Géorisques de nouveau) remettait le point en clair
+        et effaçait les compléments de SIRENE."""
+        enregistrer_proposes(mairie, "PROD", "29027", None, [self._icpe()])
+        enregistrer_proposes(mairie, "PROD", "29027", None, [self._sirene(personne_physique=True)])
+        enregistrer_proposes(mairie, "PROD", "29027", None, [self._icpe()])
+
+        site = SiteSensible.objects.get()
+        assert site.personne_physique is True and site.location is None
+        assert site.attributs["naf"] == "01.46Z" and "SIRENE" in str(site.attributs["sources_liees"])
+
     def test_sans_siret_aucun_rapprochement(self, mairie):
         """Deux sources sans clé commune : on ne devine pas sur le nom, qui ne s'écrit jamais
         pareil (« LE MOAL (GAEC) » contre « EARL LE MOAL »)."""

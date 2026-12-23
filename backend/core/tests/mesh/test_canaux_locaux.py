@@ -181,13 +181,27 @@ class TestMutualisation:
         assert len(_file(pont, gw_moissac)) == 1
         assert _file(pont, gw_moissac) == []
 
-    def test_le_message_passe_envoye_au_premier_emetteur(self, crue, gw_moissac):
+    def test_lire_la_file_ne_vaut_pas_envoi(self, crue, gw_moissac):
+        """23/12/2026 : une simple lecture passait le message ENVOYE pour tout le monde ; c'est le
+        rapport du pont (PATCH) qui le fait. Sans rapport sous deux minutes, il revient."""
+        from core.canaux_locaux import SECONDES_PRISE_NON_CONFIRMEE
+        from core.models import DiffusionCanalMeshtastic
+
         canal, _ = canal_crise(crue, "PROD")
         message = _sortant(canal, "x")
-        _file(_client_pont(), gw_moissac)
-
+        pont = _client_pont()
+        assert _file(pont, gw_moissac) == ["x"]
         message.refresh_from_db()
-        assert message.statut == StatutMessageMesh.ENVOYE
+        assert message.statut == StatutMessageMesh.EN_ATTENTE
+        assert _file(pont, gw_moissac) == []          # pris il y a un instant
+        DiffusionCanalMeshtastic.objects.update(
+            date=timezone.now() - timezone.timedelta(seconds=SECONDES_PRISE_NON_CONFIRMEE + 1))
+        assert _file(pont, gw_moissac) == ["x"]       # réponse perdue : resservi
+        # Confirmé par le pont : plus jamais resservi à cette passerelle.
+        type(message).objects.filter(pk=message.pk).update(statut=StatutMessageMesh.ENVOYE)
+        DiffusionCanalMeshtastic.objects.update(
+            date=timezone.now() - timezone.timedelta(seconds=SECONDES_PRISE_NON_CONFIRMEE + 1))
+        assert _file(pont, gw_moissac) == []
 
 
 class TestNeReemetQueSaCriseEtSaCommune:

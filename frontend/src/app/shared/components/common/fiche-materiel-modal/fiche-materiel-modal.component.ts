@@ -17,6 +17,7 @@ import { DossierDocument } from '../../../models/dossier-document.model';
  * OfferPhotoViewSet, DocumentViewSet, tous déjà génériques) -- pas de nouveau mécanisme
  * d'upload/preview, juste les services déjà là. */
 import { TelephonePipe } from '../../../../shared/pipes/telephone.pipe';
+import { ouvrirPiece } from '../../../utils/ouvrir-piece';
 
 @Component({
   selector: 'app-fiche-materiel-modal',
@@ -165,10 +166,6 @@ export class FicheMaterielModalComponent implements OnChanges, OnDestroy {
   }
 
   telechargerDocument(doc: DossierDocument): void {
-    this.documentService.preview(doc.id).subscribe(blob => {
-      const url = URL.createObjectURL(blob);
-      window.open(url, '_blank');
-      setTimeout(() => URL.revokeObjectURL(url), 30_000);
-    });
+    this.documentService.preview(doc.id).subscribe(blob => ouvrirPiece(blob, 'document'));
   }
 }

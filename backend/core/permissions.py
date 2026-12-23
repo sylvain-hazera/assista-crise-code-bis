@@ -3,7 +3,7 @@ import hashlib
 
 from django.db.models import Q
 from rest_framework.exceptions import PermissionDenied, ValidationError
-from rest_framework.permissions import BasePermission
+from rest_framework.permissions import SAFE_METHODS, BasePermission
 
 from .models import Environment, UserRole
 
@@ -40,7 +40,25 @@ def get_active_environment(request):
     value = request.META.get("HTTP_X_ENVIRONMENT", Environment.PROD)
     if value not in (Environment.PROD, Environment.DEMO):
         raise ValidationError({"environment": "Environnement invalide (PROD ou DEMO attendu)."})
+    if value == Environment.DEMO and _visiteur_anonyme(request):
+        # La formation n'existe que pour un compte à qui elle a été ouverte (22/12/2026). Un
+        # navigateur resté en « formation » après une déconnexion montrait au visiteur suivant
+        # des crises fictives, et rangeait sa demande d'aide là où personne ne la verrait.
+        return Environment.PROD
     return value
+
+
+def _visiteur_anonyme(request) -> bool:
+    """Une requête d'API dont l'appelant n'est pas connecté. Seulement pour une requête DRF :
+    sur une requête Django brute, `user` ne dit rien d'un jeton que DRF n'a pas encore lu."""
+    from rest_framework.request import Request
+
+    if not isinstance(request, Request):
+        return False
+    try:
+        return not getattr(request.user, "is_authenticated", False)
+    except Exception:  # noqa: BLE001 — une authentification en échec est traitée ailleurs
+        return False
 
 
 def send_mail_env_aware(request, subject, message, from_email, recipient_list, **kwargs):
@@ -63,7 +81,19 @@ def send_mail_env_aware(request, subject, message, from_email, recipient_list, *
 def get_effective_role(request):
     """Rôle appliqué pour CETTE requête : `user.type` en PROD, `user.demo_role` en DEMO.
     À utiliser à la place de tout accès direct à `request.user.type` dans les contrôles de
-    permission, pour que la bascule démo/prod soit respectée uniformément partout."""
+    permission, pour que la bascule démo/prod soit respectée uniformément partout.
+
+    Dans une vue d'un domaine fermé à sa structure (accès limité, core/acces_limite.py), un
+    compte institutionnel est traité comme un compte simple : il garde ce que tout le monde a."""
+    role = _role_effectif_brut(request)
+    if (getattr(request, "_acces_ferme", None) and role in INSTITUTIONAL_TYPES
+            and role != UserRole.ADMINISTRATOR):
+        return UserRole.SIMPLE_USER
+    return role
+
+
+def _role_effectif_brut(request):
+    """Le rôle effectif, avant la limite par domaine."""
     if get_active_environment(request) == Environment.DEMO:
         if not request.user.demo_role:
             raise PermissionDenied("Vous n'avez pas accès à la zone de démonstration.")
@@ -117,7 +147,7 @@ def is_regulateur_aut_locale_de_la_crise(request, crise) -> bool:
     # L'administrateur aussi (oubli constaté le 22/10/2026 en démo sur la cellule de crise :
     # bouton Valider refusé en 403 pour un compte ADMIN), comme partout ailleurs dans l'appli.
     if role == UserRole.ADMINISTRATOR:
-        return True
+        return administre(request, crise)
     if role != UserRole.LOCAL_AUTHORITY:
         return False
 
@@ -159,7 +189,7 @@ def institution_agit_sur(request, obj) -> bool:
     from .zone_scoping import object_in_viewer_zone_via_commune
 
     if effective_role_or_none(request) == UserRole.ADMINISTRATOR:
-        return True
+        return administre(request, obj)
     crise = getattr(obj, "crisis", None)
     if crise is None and not getattr(obj, "commune_code", None):
         return True
@@ -306,6 +336,18 @@ def est_administrateur_reel(request) -> bool:
     return bool(utilisateur and utilisateur.is_authenticated and utilisateur.type == UserRole.ADMINISTRATOR)
 
 
+def administre(request, objet=None) -> bool:
+    """Ce compte agit-il en administrateur sur cet objet ? Sur un objet de production (ou sans
+    zone : comptes, institutions réelles montrées dans les deux zones), seul l'administrateur
+    réel ; le rôle « administrateur » prêté pour la formation ne vaut que sur les objets de la
+    zone de formation (22/12/2026)."""
+    if est_administrateur_reel(request):
+        return True
+    if objet is None or getattr(objet, "environment", Environment.PROD) != Environment.DEMO:
+        return False
+    return get_active_environment(request) == Environment.DEMO and get_effective_role(request) == UserRole.ADMINISTRATOR
+
+
 class IsAdministrateurReelOuLecture(BasePermission):
     """Lecture à tout compte connecté, écriture au seul administrateur réel."""
 
@@ -398,6 +440,10 @@ class PeutAgirPourCompagnon(BasePermission):
         `PATCH /messages-meshcore/<id>/ {statut}`, sans répéter son companion. La permission le
         refusait donc toujours, et en situation le navigateur aurait renvoyé le même message à
         chaque cycle, indéfiniment, faute de pouvoir le marquer envoyé."""
+        # Une lecture (les files `a-envoyer`) ne se filtre que par l'URL (23/12/2026) : nommer
+        # sa radio dans le corps et une autre dans `?compagnon=` livrait la file de l'autre.
+        if request.method in SAFE_METHODS:
+            return request.query_params.get("compagnon")
         # L'objet d'abord (22/12/2026) : nommer SA radio dans le corps donnait la main sur le
         # message d'une autre.
         pk = getattr(view, "kwargs", {}).get("pk")
@@ -517,7 +563,7 @@ def _peut_gerer_stock_point(request, point) -> bool:
     PointOperationnelSerializer, afin que les boutons Secrétariat/Stock du frontend reflètent
     exactement les mêmes droits que ceux réellement appliqués par l'API."""
     user = request.user
-    if get_effective_role(request) == UserRole.ADMINISTRATOR:
+    if administre(request, point):
         return True
     if point.responsable_id == user.id:
         return True
@@ -532,7 +578,9 @@ def _peut_gerer_stock_point(request, point) -> bool:
         from .pilotage_centres import institutions_du_point
         if user.institution_id in institutions_du_point(point):
             return True
-    return False
+    # Le prestataire à qui la collectivité a ouvert CE point (22/12/2026, core/acces_limite.py).
+    from .acces_limite import tient_le_point
+    return tient_le_point(request, point)
 
 
 def mask_email(value):

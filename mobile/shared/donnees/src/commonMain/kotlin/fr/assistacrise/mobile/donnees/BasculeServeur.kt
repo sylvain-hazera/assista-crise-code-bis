@@ -13,7 +13,11 @@ import kotlinx.coroutines.flow.StateFlow
  *    raté n'est pas une panne).
  * 2. On cherche : les satellites annoncés en mDNS sur le Wi-Fi ([decouvrir], fourni par la
  *    plateforme), puis les adresses que le central a données quand il répondait, puis
- *    l'adresse saisie la dernière fois. Le premier qui répond à la sonde est retenu.
+ *    l'adresse saisie la dernière fois. Le premier qui répond à la sonde est retenu — s'il est
+ *    **connu** : une adresse donnée par le central, saisie par la personne, ou déjà acceptée
+ *    par elle. Un serveur qui ne fait que s'annoncer sur le réseau n'est jamais adopté seul
+ *    (22/12/2026) : [etat] passe à [Etat.A_CONFIRMER] et l'écran demande l'accord, en montrant
+ *    son nom et son adresse. N'importe quel appareil du Wi-Fi peut s'annoncer « satellite ».
  * 3. Rien trouvé : [etat] passe à [Etat.ADRESSE_DEMANDEE] — l'écran demande l'IP.
  * 4. Sur le satellite, la session est celle du satellite (mêmes identifiants : il en a la
  *    copie) ; le central est resondé régulièrement, et l'on y revient dès qu'il répond.
@@ -24,7 +28,11 @@ class BasculeServeur(
     private val sonde: suspend (String) -> Boolean,
     private val decouvrir: suspend () -> List<Pair<String, String>>,   // (url, nom)
 ) {
-    enum class Etat { CENTRAL, RECHERCHE, ADRESSE_DEMANDEE, SATELLITE }
+    enum class Etat { CENTRAL, RECHERCHE, ADRESSE_DEMANDEE, A_CONFIRMER, SATELLITE }
+
+    /** Le serveur qui s'annonce satellite sans être connu, en attente de l'accord de la personne. */
+    private val _proposition = MutableStateFlow<SatelliteActif?>(null)
+    val proposition: StateFlow<SatelliteActif?> = _proposition
 
     private val _etat = MutableStateFlow(if (serveur.satellite.value != null) Etat.SATELLITE else Etat.CENTRAL)
     val etat: StateFlow<Etat> = _etat
@@ -49,21 +57,44 @@ class BasculeServeur(
         runCatching { decouvrir() }.getOrDefault(emptyList()).forEach { candidats += it }
         serveur.connus().forEach { s -> s.urls.forEach { candidats += it to s.nom } }
         Serveur.adresseLocaleValide(serveur.adresseSaisie())?.let { candidats += it to "Satellite" }
+        val connus = serveur.adressesConnues()
+        var inconnu: SatelliteActif? = null
         for ((url, nom) in candidats.distinctBy { it.first }) {
             val propre = Serveur.adresseLocaleValide(url) ?: continue
-            if (sonde(propre)) {
+            if (propre !in connus && inconnu != null) continue   // un seul inconnu sera proposé
+            if (!sonde(propre)) continue
+            if (propre in connus) {
                 basculer(propre, nom)
                 return nom
             }
+            inconnu = SatelliteActif(propre, nom)
+        }
+        if (inconnu != null) {
+            _proposition.value = inconnu
+            _etat.value = Etat.A_CONFIRMER
+            return null
         }
         _etat.value = Etat.ADRESSE_DEMANDEE
         return null
+    }
+
+    /** La personne reconnaît le serveur proposé comme le satellite de son site : il est retenu
+     * (les prochaines bascules vers lui se feront seules) et l'on s'y connecte. */
+    suspend fun accepterLaProposition(): String? {
+        val s = _proposition.value ?: return null
+        if (_etat.value != Etat.A_CONFIRMER) return null
+        _proposition.value = null
+        if (!sonde(s.url)) { _etat.value = Etat.ADRESSE_DEMANDEE; return null }
+        serveur.retenirAccepte(s.url)
+        basculer(s.url, s.nom)
+        return s.nom
     }
 
     /** L'adresse saisie à la main. Rend un message d'erreur, ou null si la bascule est faite. */
     suspend fun essayerAdresse(saisie: String): String? {
         val url = Serveur.adresseLocaleValide(saisie) ?: return "Adresse IP privée (ex. 192.168.1.20) ou nom en .local."
         if (!sonde(url)) return "Aucun satellite ne répond à cette adresse. Le téléphone est-il sur le Wi-Fi du site ?"
+        _proposition.value = null
         serveur.retenirSaisie(saisie)
         basculer(url, "Satellite")
         return null
@@ -86,12 +117,13 @@ class BasculeServeur(
 
     /** À la main (écran Compte) : se connecter à un satellite en donnant son adresse. */
     fun demanderAdresse() {
-        if (_etat.value == Etat.CENTRAL) _etat.value = Etat.ADRESSE_DEMANDEE
+        if (_etat.value == Etat.CENTRAL || _etat.value == Etat.A_CONFIRMER) { _proposition.value = null; _etat.value = Etat.ADRESSE_DEMANDEE }
     }
 
     /** L'écran a renoncé à chercher (« continuer sans réseau ») : on reste sur le central. */
     fun abandonner() {
-        if (_etat.value == Etat.ADRESSE_DEMANDEE || _etat.value == Etat.RECHERCHE) {
+        if (_etat.value == Etat.ADRESSE_DEMANDEE || _etat.value == Etat.RECHERCHE || _etat.value == Etat.A_CONFIRMER) {
+            _proposition.value = null
             echecs = 0
             _etat.value = Etat.CENTRAL
         }

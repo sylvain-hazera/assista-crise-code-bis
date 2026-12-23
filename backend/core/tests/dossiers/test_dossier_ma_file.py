@@ -39,8 +39,12 @@ def regulateur_setup(db, create_user):
 class TestDossierMaFile:
 
     def test_sees_only_dossier_on_own_competence(self, regulateur_setup, crisis):
-        client, _, competence = regulateur_setup
+        client, regulateur, competence = regulateur_setup
         autre_competence = Competence.objects.create(nom="Autre compétence")
+        # Le régulateur ne l'est que pour ce que son institution régule (22/12/2026) : ici, une crise où elle est acceptée.
+        from core.models import ImplicationInstitution
+        ImplicationInstitution.objects.create(
+            crise=crisis, institution=regulateur.affectations_roles.get().institution, actif=True)
 
         mine = Dossier.objects.create(
             numero="DOS-MAFILE-1", crise=crisis, competence=competence,

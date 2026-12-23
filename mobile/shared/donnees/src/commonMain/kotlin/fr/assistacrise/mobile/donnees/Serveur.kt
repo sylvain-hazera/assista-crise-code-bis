@@ -55,6 +55,29 @@ class Serveur(private val magasin: Magasin, val urlCentral: String) {
     suspend fun connus(): List<SatelliteConnu> = magasin.lire(FICHIER_CONNUS)
         ?.let { runCatching { json.decodeFromString(ListSerializer(SatelliteConnu.serializer()), it) }.getOrNull() }.orEmpty()
 
+    /** Les satellites que la personne a acceptés à la main (annoncés sur le réseau, inconnus du central). */
+    suspend fun acceptes(): List<String> = magasin.lire(FICHIER_ACCEPTES)
+        ?.let { runCatching { json.decodeFromString(ListSerializer(kotlinx.serialization.serializer<String>()), it) }.getOrNull() }.orEmpty()
+
+    suspend fun retenirAccepte(url: String) {
+        val propre = adresseLocaleValide(url) ?: return
+        magasin.ecrire(FICHIER_ACCEPTES, json.encodeToString(ListSerializer(kotlinx.serialization.serializer<String>()), (acceptes() - propre + propre).takeLast(8)))
+    }
+
+    /**
+     * Les adresses vers lesquelles l'application peut basculer sans rien demander : celles que le
+     * central a données pour les satellites de l'institution (URL et adresses IP), celle que la
+     * personne a saisie, celles qu'elle a acceptées. Toutes sous la forme `http://hôte[:port]/`.
+     */
+    suspend fun adressesConnues(): Set<String> = buildSet {
+        connus().forEach { s ->
+            s.urls.forEach { u -> adresseLocaleValide(u)?.let(::add) }
+            s.ips.forEach { ip -> adresseLocaleValide(if (s.portWeb == 80) ip else "$ip:${s.portWeb}")?.let(::add) }
+        }
+        adresseLocaleValide(adresseSaisie())?.let(::add)
+        acceptes().forEach { a -> adresseLocaleValide(a)?.let(::add) }
+    }
+
     suspend fun adresseSaisie(): String = magasin.lire(FICHIER_SAISIE).orEmpty()
     suspend fun retenirSaisie(saisie: String) = magasin.ecrire(FICHIER_SAISIE, saisie.trim())
 
@@ -62,6 +85,7 @@ class Serveur(private val magasin: Magasin, val urlCentral: String) {
         private const val FICHIER_ACTIF = "serveur-satellite"
         private const val FICHIER_CONNUS = "satellites-connus"
         private const val FICHIER_SAISIE = "satellite-adresse-saisie"
+        private const val FICHIER_ACCEPTES = "satellites-acceptes"
 
         private val IP = Regex("""^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(:\d{1,5})?$""")
         private val NOM_LOCAL = Regex("""^[a-z0-9][a-z0-9-]{0,62}\.local(:\d{1,5})?$""")

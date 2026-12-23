@@ -35,6 +35,34 @@ TYPES_RESERVES_AU_REFERENTIEL = {"MAIRIE", "EPCI", "PREFECTURE", "SOUS_PREF", "S
                                  "DSCGR", "HAUT_COMMISSARIAT", "PROVINCE"}
 
 
+#: Une association agréée agit seule pour les collectivités (délégation de gestion) : le statut
+#: ne se prend donc pas tout seul (22/12/2026). L'administrateur l'attribue, ou le bureau d'une
+#: association déjà agréée pour ses propres échelons.
+CODE_AASC = "AASC"
+
+
+def est_association_agreee(institution) -> bool:
+    """Association agréée reconnue : de type AASC et, si elle dépend d'une autre institution,
+    sous une association elle-même agréée (jamais sous une mairie ou une entreprise)."""
+    vues = set()
+    while institution is not None and institution.pk not in vues:
+        vues.add(institution.pk)
+        if (getattr(getattr(institution, "type", None), "code", "") or "").upper() != CODE_AASC:
+            return False
+        institution = institution.institution_parente
+    return bool(vues)
+
+
+def echelon_d_une_association_agreee(utilisateur, mere) -> bool:
+    """`utilisateur` crée-t-il un échelon de `mere`, association agréée dont il tient le bureau ?"""
+    from .models import ContactInstitution
+
+    if mere is None or not est_association_agreee(mere):
+        return False
+    return ContactInstitution.objects.filter(
+        institution=mere, utilisateur=utilisateur, actif=True, membre_bureau=True).exists()
+
+
 class CreationRefusee(Exception):
     """Refus explicite, avec un message destiné à l'utilisateur."""
 
@@ -59,6 +87,13 @@ def verifier_creation(utilisateur, est_admin, type_cible, mere):
         )
 
     code = (getattr(type_cible, "code", "") or "").upper()
+    if code == CODE_AASC and not echelon_d_une_association_agreee(utilisateur, mere):
+        raise CreationRefusee(
+            "Le statut d'association agréée de sécurité civile est attribué par "
+            "l'administrateur de la plateforme, après contrôle de l'agrément. Une association "
+            "déjà agréée crée elle-même ses échelons (comité départemental, antenne) : c'est "
+            "alors à son bureau de le faire."
+        )
     if code in TYPES_RESERVES_AU_REFERENTIEL:
         raise CreationRefusee(
             "Ce type d'institution fait partie du référentiel national et ne peut pas être "

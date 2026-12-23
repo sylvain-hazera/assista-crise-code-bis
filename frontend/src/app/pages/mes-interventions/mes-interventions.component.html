@@ -38,6 +38,10 @@
     </div>
   } @else {
 
+    @if (erreurAction) {
+      <p class="erreur-action" role="alert">{{ erreurAction }}</p>
+    }
+
     <div class="filters">
       <select [(ngModel)]="selectedTeamId" (ngModelChange)="onTeamChange()">
         @for (team of teams; track team.id) {

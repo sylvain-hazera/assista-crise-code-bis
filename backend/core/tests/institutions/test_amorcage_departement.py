@@ -176,10 +176,11 @@ def test_un_amorcage_interrompu_ne_bloque_pas_la_relance(cg):
 def test_les_travaux_lourds_ont_leur_file():
     """Ils ne doivent jamais retarder les alertes et notifications de la file par défaut."""
     from core import tasks
+    # Les imports de sites sensibles en font partie depuis le 22/12/2026 (jusqu'à 30 minutes).
     for tache in (tasks.amorcer_departement_task, tasks.enchainer_amorcage_task,
-                  tasks.charger_adresses_departement_task):
+                  tasks.charger_adresses_departement_task, tasks.importer_sites_sensibles_task):
         assert tache.queue == tasks.FILE_LOURDE == "lourd"
-    for tache in (tasks.pousser_notification_task, tasks.calculer_paliers_task, tasks.importer_sites_sensibles_task):
+    for tache in (tasks.pousser_notification_task, tasks.calculer_paliers_task):
         assert getattr(tache, "queue", None) is None
 
 
@@ -282,9 +283,14 @@ def test_la_tache_principale_coupee_en_route_reprend_ses_etapes_restantes(cg):
 def test_le_worker_lourd_reprend_au_demarrage():
     from types import SimpleNamespace
     from core import tasks
-    with mock.patch("core.tasks.reprendre_amorcages_task.apply_async") as reprise:
+    with mock.patch("core.tasks.reprendre_amorcages_task.apply_async") as reprise, \
+            mock.patch("core.tasks.reprendre_alertes_population_task.apply_async") as alertes, \
+            mock.patch("core.tasks.reprendre_ordres_animaux_task.apply_async") as ordres:
         tasks._reprise_au_demarrage(SimpleNamespace(hostname="celery@abc"))
         reprise.assert_not_called()
+        # Le worker des alertes, lui, reprend ce qui était en cours d'envoi (22/12/2026).
+        alertes.assert_called_once()
+        ordres.assert_called_once()
         tasks._reprise_au_demarrage(SimpleNamespace(hostname="lourd@abc"))
         assert reprise.call_args.kwargs["args"] == [0]
 

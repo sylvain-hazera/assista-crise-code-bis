@@ -289,11 +289,12 @@ private fun Evaluer(modele: ModeleApplication, crise: String, point: PointTourne
     var type by remember { mutableStateOf<String?>(null) }
     var typeLibre by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
-    val photos = remember { mutableStateListOf<File>() }
-    var prise by remember { mutableStateOf<File?>(null) }
+    val photos = rememberSaveable(saver = GardeLesPrises) { mutableStateListOf<File>() }
+    var prise by rememberSaveable(stateSaver = GardeLaPrise) { mutableStateOf<File?>(null) }
     val appareil = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { reussie ->
         val fichier = prise
         prise = null
+        if (reussie && fichier == null) modele.photoPerdue()
         if (reussie && fichier != null) photos += fichier else fichier?.delete()
     }
     val nouveau = point == null

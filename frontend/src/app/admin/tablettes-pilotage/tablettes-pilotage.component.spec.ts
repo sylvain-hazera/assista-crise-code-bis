@@ -48,6 +48,21 @@ describe('TablettesPilotageComponent', () => {
     expect((f.nativeElement as HTMLElement).textContent).toContain('Retrouvée');
   });
 
+  it('ne retire une tablette de la liste qu’après confirmation', () => {
+    const question = spyOn(window, 'confirm').and.returnValue(false);
+    const f = TestBed.createComponent(TablettesPilotageComponent);
+    f.detectChanges();
+    http.expectOne(r => r.url.endsWith('/appareils-collectivite/')).flush([TABLETTE]);
+
+    f.componentInstance.retirer(TABLETTE as any);
+    http.expectNone(r => r.method === 'DELETE');
+
+    question.and.returnValue(true);
+    f.componentInstance.retirer(TABLETTE as any);
+    http.expectOne(r => r.method === 'DELETE' && r.url.endsWith('/appareils-collectivite/t1/')).flush(null);
+    http.expectOne(r => r.url.endsWith('/appareils-collectivite/')).flush([]);
+  });
+
   it('montre les tablettes de pilotage, range les anciennes installations à part et les retire', () => {
     spyOn(window, 'confirm').and.returnValue(true);
     const f = TestBed.createComponent(TablettesPilotageComponent);

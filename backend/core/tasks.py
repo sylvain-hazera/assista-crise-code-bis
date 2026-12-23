@@ -8,6 +8,8 @@ alors que le calcul du relief/niveau d'eau, lui, est toujours borné). La tâche
 propre budget de temps, plus généreux et indépendant de celui des paliers (voir les décorateurs
 ci-dessous) : une grande ville peut légitimement prendre plus longtemps à charger sans que ça
 bloque quoi que ce soit d'autre."""
+import logging
+
 from celery import shared_task
 from django.utils import timezone
 
@@ -45,7 +47,7 @@ def calculer_paliers_task(commune_code: str, environment: str, forcer: bool = Fa
         _marquer_tache(commune_code, environment, TypeTacheInondation.PALIERS, StatutTacheInondation.TERMINEE)
 
 
-@shared_task(acks_late=True, time_limit=1800, soft_time_limit=1750)
+@shared_task(queue=FILE_LOURDE, acks_late=True, time_limit=1800, soft_time_limit=1750)
 def charger_adresses_task(commune_code: str, environment: str, forcer: bool = False):
     """Scan BAN + seuil par adresse -- NON borné en principe (dépend du nombre d'adresses de la
     commune, voir inondation.py:SEUIL_VOIES_MAX pour le garde-fou), budget de temps bien plus
@@ -80,7 +82,7 @@ def calculer_ruissellement_task(commune_code: str, environment: str, forcer: boo
         _marquer_tache(commune_code, environment, TypeTacheInondation.RUISSELLEMENT, StatutTacheInondation.TERMINEE)
 
 
-@shared_task(acks_late=True, time_limit=1800, soft_time_limit=1740)
+@shared_task(queue=FILE_LOURDE, acks_late=True, time_limit=1800, soft_time_limit=1740)
 def importer_sites_sensibles_task(institution_id, source, perimetre, commune_nom=None,
                                   environment=None, options=None):
     """Tout import qui ne tient pas dans une requête HTTP : les deux sources lourdes quel que
@@ -118,7 +120,7 @@ def importer_sites_sensibles_task(institution_id, source, perimetre, commune_nom
         raise
 
 
-@shared_task(acks_late=True, time_limit=1800, soft_time_limit=1740)
+@shared_task(queue=FILE_LOURDE, acks_late=True, time_limit=1800, soft_time_limit=1740)
 def calculer_couverture_radio_task(couverture_id: str):
     """Couverture radio d'un site sur le relief (voir core/relief_radio.py).
 
@@ -145,7 +147,7 @@ def calculer_couverture_radio_task(couverture_id: str):
         raise
 
 
-@shared_task(acks_late=True, time_limit=900, soft_time_limit=840)
+@shared_task(queue=FILE_LOURDE, acks_late=True, time_limit=900, soft_time_limit=840)
 def calibrer_radio_task(environment: str):
     """Compare le modèle de propagation aux liaisons mesurées (voir relief_radio.calibrer).
 
@@ -158,7 +160,7 @@ def calibrer_radio_task(environment: str):
     return calibrer(environment)
 
 
-@shared_task(acks_late=True, time_limit=600, soft_time_limit=570)
+@shared_task(queue=FILE_LOURDE, acks_late=True, time_limit=600, soft_time_limit=570)
 def relever_zonages_officiels_task(commune_code: str, environment: str, forcer: bool = False):
     """Relève les zones inondables officielles d'une commune auprès de Géorisques, une requête
     par scénario, espacées (voir core/zonages_officiels.py). En tâche de fond : cinq requêtes
@@ -188,7 +190,7 @@ def charger_adresses_departement_task(communes: list):
     return charger_communes(restantes) if restantes else {"lues": 0, "creees": 0, "modifiees": 0, "retirees": 0}
 
 
-@shared_task(acks_late=True, time_limit=900, soft_time_limit=870)
+@shared_task(queue=FILE_LOURDE, acks_late=True, time_limit=900, soft_time_limit=870)
 def relever_adresses_commune_task(commune_code: str, environment: str):
     """Rapatrie les adresses d'une commune depuis la Base Adresse Nationale, sans simulation
     (core/rattachement_adresses.py) : pour rattacher les personnes du registre à leur adresse là
@@ -198,7 +200,7 @@ def relever_adresses_commune_task(commune_code: str, environment: str):
     return relever_les_adresses(commune_code, environment)
 
 
-@shared_task(acks_late=True, time_limit=900, soft_time_limit=870)
+@shared_task(queue=FILE_LOURDE, acks_late=True, time_limit=900, soft_time_limit=870)
 def prevenir_le_reseau_des_dons_task(appel_id: str):
     """Prévient les institutions du périmètre d'un appel aux dons qui vient de s'ouvrir ou de
     s'élargir (core/notifications_dons.py). En tâche de fond : un appel national écrit à beaucoup
@@ -210,18 +212,102 @@ def prevenir_le_reseau_des_dons_task(appel_id: str):
     return prevenir_le_reseau(appel) if appel is not None else {"institutions": 0, "personnes": 0}
 
 
-@shared_task(acks_late=True, time_limit=120, soft_time_limit=100)
-def pousser_notification_task(notification_id: str):
+@shared_task(bind=True, acks_late=True, time_limit=1800, soft_time_limit=1740, max_retries=3)
+def envoyer_attestations_mobilisation_task(self, demande_ids: list, auteur_id=None):
+    """Les attestations d'une mobilisation validée, une par bénévole
+    (core/mobilisations.envoyer_attestations). Ce qui n'est pas parti est retenté plus tard ; ce
+    qui est parti ne repart pas."""
+    from .mobilisations import envoyer_attestations
+
+    bilan = envoyer_attestations(demande_ids, auteur_id)
+    if bilan["echecs"] and self.request.retries < self.max_retries:
+        raise self.retry(args=[bilan["echecs"], auteur_id], countdown=120 * (self.request.retries + 1))
+    return bilan
+
+
+#: Attente avant chaque nouvel essai de poussée : le service d'Apple ou de Google qui répond 503
+#: pendant deux minutes ne doit pas laisser un intervenant endormi.
+ATTENTES_POUSSEE = (15, 60, 180, 600)
+
+
+def _pousser_avec_reprise(tache, moteur, notification_id, seulement):
+    acceptes, a_reessayer = moteur(notification_id, seulement=seulement, detail=True)
+    if a_reessayer and tache.request.retries < len(ATTENTES_POUSSEE):
+        raise tache.retry(args=[notification_id], kwargs={"seulement": a_reessayer},
+                          countdown=ATTENTES_POUSSEE[tache.request.retries])
+    return acceptes
+
+
+@shared_task(bind=True, acks_late=True, time_limit=120, soft_time_limit=100, max_retries=len(ATTENTES_POUSSEE))
+def pousser_notification_task(self, notification_id: str, seulement=None):
     """Notification poussée vers les applications web (core/notifications_application.pousser)."""
     from .notifications_application import pousser
-    return pousser(notification_id)
+    return _pousser_avec_reprise(self, pousser, notification_id, seulement)
+
+
+@shared_task(bind=True, acks_late=True, time_limit=120, soft_time_limit=100, max_retries=len(ATTENTES_POUSSEE))
+def pousser_notification_site_task(self, notification_id: str, seulement=None):
+    """Notification de l'administration poussée vers les appareils abonnés (poste de pilotage)."""
+    from .notifications_application import pousser_notification_site
+    return _pousser_avec_reprise(self, pousser_notification_site, notification_id, seulement)
+
+
+@shared_task(bind=True, acks_late=True, time_limit=3600, soft_time_limit=3480)
+def envoyer_alerte_population_task(self, alerte_id: str, jeton: str):
+    """L'alerte aux habitants, personne par personne (core/alerte_population.poursuivre). Sur la
+    file par défaut, celle des alertes. Au bout du temps imparti, elle se relaie elle-même :
+    ce qui est parti est noté, la suite reprend où elle en était."""
+    from celery.exceptions import SoftTimeLimitExceeded
+
+    from .alerte_population import poursuivre
+    try:
+        return poursuivre(alerte_id, jeton)
+    except SoftTimeLimitExceeded:
+        envoyer_alerte_population_task.delay(alerte_id, jeton)
+        return False
+
+
+@shared_task(acks_late=True, time_limit=600, soft_time_limit=570)
+def prevenir_alerte_naturelle_task(alerte_id: str, regle_id: str, heure_evenement=None, maintenant=None):
+    """Une alerte automatique portée à ses destinataires : notification, courriel avec carte,
+    radio (core/alertes_naturelles.prevenir_alerte). Sur la file des alertes."""
+    import datetime
+
+    from .alertes_naturelles import prevenir_alerte
+
+    def lire(texte):
+        return datetime.datetime.fromisoformat(texte) if texte else None
+    return prevenir_alerte(alerte_id, regle_id, lire(heure_evenement), lire(maintenant))
+
+
+@shared_task(acks_late=True, time_limit=1800, soft_time_limit=1740)
+def diffuser_alerte_territoriale_task(alerte_id: str):
+    """Phase cyclonique ou alerte tsunami : prévient les structures du territoire, puis passe le
+    moteur des alertes (core/alertes_territoire.diffuser). Sur la file des alertes."""
+    from .alertes_territoire import diffuser
+    return diffuser(alerte_id)
 
 
 @shared_task(acks_late=True, time_limit=120, soft_time_limit=100)
-def pousser_notification_site_task(notification_id: str):
-    """Notification de l'administration poussée vers les appareils abonnés (poste de pilotage)."""
-    from .notifications_application import pousser_notification_site
-    return pousser_notification_site(notification_id)
+def reprendre_alertes_population_task(silence: int = 0):
+    """Relance les alertes aux habitants restées en cours (worker redémarré pendant l'envoi)."""
+    from .alerte_population import reprendre_les_envois_muets
+    return reprendre_les_envois_muets(silence)
+
+
+@shared_task(acks_late=True, time_limit=1800, soft_time_limit=1740)
+def prevenir_les_eleveurs_task(ordre_id: str):
+    """Ordre d'évacuation des animaux : prévient les détenteurs que l'ordre n'a pas encore
+    atteints (core/elevage.prevenir_les_detenteurs). Rejouable : la reprise ne traite que le reste."""
+    from .elevage import prevenir_les_detenteurs
+    return prevenir_les_detenteurs(ordre_id)
+
+
+@shared_task(acks_late=True, time_limit=120, soft_time_limit=100)
+def reprendre_ordres_animaux_task():
+    """Relance les ordres d'évacuation récents dont l'envoi a été coupé (worker redémarré)."""
+    from .elevage import reprendre_les_ordres_muets
+    return reprendre_les_ordres_muets()
 
 
 @shared_task(time_limit=120, soft_time_limit=100)
@@ -247,7 +333,7 @@ def amorcer_departement_task(amorcage_id: str, etapes=None, jeton=None):
     attendu = ((amorcage.etapes or {}).get("_principal") or {}).get("jeton")
     if attendu and jeton != attendu:
         return
-    executer(amorcage, [e for e in (etapes or ETAPES) if e in ETAPES])
+    executer(amorcage, [e for e in (etapes or ETAPES) if e in ETAPES], jeton=jeton or attendu)
 
 
 @shared_task(queue=FILE_LOURDE, acks_late=True, time_limit=900, soft_time_limit=870)
@@ -292,11 +378,35 @@ def _reprise_au_demarrage(sender=None, **kwargs):
     nom = str(getattr(sender, "hostname", "") or "")
     if nom.startswith("lourd@"):
         reprendre_amorcages_task.apply_async(args=[0], countdown=30)
+    else:
+        # Le worker des alertes repart : une alerte aux habitants coupée en plein envoi reprend
+        # tout de suite, là où elle en était (22/12/2026).
+        reprendre_alertes_population_task.apply_async(args=[0], countdown=20)
+        # De même pour un ordre d'évacuation des animaux dont les éleveurs restent à prévenir.
+        reprendre_ordres_animaux_task.apply_async(countdown=25)
 
 
-from celery.signals import worker_ready  # noqa: E402
+from celery.signals import task_failure, worker_ready  # noqa: E402
 
 worker_ready.connect(_reprise_au_demarrage, weak=False)
+
+
+def _dire_l_echec_d_une_tache(sender=None, task_id=None, exception=None, einfo=None, **kwargs):
+    """Une tâche de fond qui plante pour de bon se dit aux administrateurs (22/12/2026). Les
+    journaux `celery*` sont écartés de la notification (une panne de Redis en produirait une
+    par tentative) : l'échec d'une alerte aux habitants ou d'une diffusion ne se voyait donc
+    nulle part. Le journal `core.taches`, lui, passe par le gestionnaire habituel, qui borne
+    déjà les rafales. Jamais pour la tâche de notification elle-même : ce serait une boucle."""
+    nom = getattr(sender, "name", "") or str(sender)
+    if nom.endswith("alerter_administrateurs_erreur_task"):
+        return
+    logging.getLogger("core.taches").error(
+        "Tâche de fond en échec : %s (%s : %s)", nom.rsplit(".", 1)[-1],
+        type(exception).__name__, str(exception)[:300],
+        exc_info=(type(exception), exception, exception.__traceback__) if exception is not None else None)
+
+
+task_failure.connect(_dire_l_echec_d_une_tache, weak=False)
 
 
 #: Pause entre deux courriels d'une campagne : un SMTP d'institution n'accepte pas 500 messages d'un coup.
@@ -318,13 +428,27 @@ def envoyer_campagne_invitation_task(campagne_id: str, institution_ids: list):
     from .envoi_connecteurs import EchecEnvoi, envoyer
     from .models import CampagneInvitation, Environment, Institution
 
+    from django.core.cache import cache
+
     campagne = CampagneInvitation.objects.select_related("delegation__aasc", "delegation__collectivite", "cree_par").get(pk=campagne_id)
+    # Reprenable (23/12/2026) : un message relivré par Redis (tâche de plus d'une heure, worker
+    # recréé) reprenait à la première collectivité et renvoyait l'invitation. Une campagne
+    # terminée ne repart pas ; une campagne coupée reprend après la dernière collectivité
+    # traitée ; deux exécutions ne tournent jamais ensemble.
+    if campagne.statut == CampagneInvitation.Statut.TERMINEE:
+        return
+    verrou, cle_rang = f"campagne-invitation:{campagne.pk}:verrou", f"campagne-invitation:{campagne.pk}:rang"
+    if not cache.add(verrou, 1, 4 * 3600):
+        return
+    deja = cache.get(cle_rang)
     delegation = campagne.delegation
     permises = [delegation.aasc, delegation.collectivite]
     reply_to = get_mail_branding(delegation.aasc)["reply_to"]
     institutions = {str(i.id): i for i in Institution.objects.filter(id__in=institution_ids, actif=True)}
     erreurs = list(campagne.erreurs or [])
     for rang, inst_id in enumerate(institution_ids):
+        if deja is not None and rang <= deja:
+            continue
         inst = institutions.get(str(inst_id))
         if inst is None:
             continue
@@ -350,19 +474,31 @@ def envoyer_campagne_invitation_task(campagne_id: str, institution_ids: list):
                 time.sleep(PAUSE_CAMPAGNE_S)
         campagne.erreurs = erreurs[-200:]
         campagne.save(update_fields=["envoyees", "echecs", "sans_adresse", "deja_membres", "erreurs"])
+        cache.set(cle_rang, rang, 7 * 24 * 3600)
     campagne.statut, campagne.date_fin = CampagneInvitation.Statut.TERMINEE, timezone.now()
     campagne.save(update_fields=["statut", "date_fin"])
+    cache.delete(verrou)
     audit_log(request=None, action_code="ENVOI_MASSE", objet_type="DelegationGestion", objet_id=delegation.id,
               commentaire=(f"Campagne « Rejoindre votre collectivité » par {campagne.connecteur_libelle} : "
                            f"{campagne.envoyees} envoyée(s), {campagne.echecs} échec(s), "
                            f"{campagne.sans_adresse} sans adresse, {campagne.deja_membres} déjà présente(s)"))
 
 
-@shared_task(acks_late=True, time_limit=600, soft_time_limit=570)
-def diffuser_activation_pcs_task(crise_id, commune_id, evenement, detail, cle, auteur_id=None):
+#: Attente avant de reprendre les envois d'activation de PCS en échec (relais muet trente
+#: secondes, par exemple). Après le dernier essai, la main courante nomme ceux qui manquent.
+ATTENTES_ACTIVATION_PCS = (30, 60, 180, 600)
+
+
+@shared_task(bind=True, acks_late=True, time_limit=600, soft_time_limit=570, max_retries=len(ATTENTES_ACTIVATION_PCS))
+def diffuser_activation_pcs_task(self, crise_id, commune_id, evenement, detail, cle, auteur_id=None):
     """Pré-alerte, activation ou suivi d'un PCS : prévient les partenaires abonnés (core/diffusion_pcs.py)."""
-    from .diffusion_pcs import diffuser
-    return diffuser(crise_id, commune_id, evenement, detail, cle, auteur_id)
+    from . import diffusion_pcs
+    prevenus = diffusion_pcs.diffuser(crise_id, commune_id, evenement, detail, cle, auteur_id)
+    if diffusion_pcs.reste_a_envoyer(crise_id, commune_id, cle):
+        if self.request.retries < len(ATTENTES_ACTIVATION_PCS):
+            raise self.retry(countdown=ATTENTES_ACTIVATION_PCS[self.request.retries])
+        diffusion_pcs.noter_les_echecs(crise_id, commune_id, cle, auteur_id)
+    return prevenus
 
 
 @shared_task(acks_late=True, time_limit=120, soft_time_limit=100)

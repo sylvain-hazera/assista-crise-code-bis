@@ -50,7 +50,9 @@ CHAMPS_PAR_MODELE = {
         "commune_code", "epci_code", "departement_code", "region_code", "centre_accueil_id",
         "regime_alimentaire_specifique", "commentaire", "declare_par_id",
     ],
-    "Mission": ["titre", "description", "crise_id", "statut", "date_cloture", "modele_origine_id"],
+    # `institution_id` (23/12/2026) : une mission hors crise arrivait sans son institution, dans
+    # les deux sens, et restait invisible de qui la porte.
+    "Mission": ["titre", "description", "crise_id", "statut", "date_cloture", "modele_origine_id", "institution_id"],
     "MessageMeshLog": [
         "compagnon_id", "direction", "contact_pubkey_hex", "expediteur_id", "equipe_id",
         "contenu", "statut", "erreur", "date_envoi",
@@ -409,9 +411,17 @@ def appliquer_payload_pull(apps_get_model, ModeleClasse, nom_modele, item):
             apps_get_model, nom_modele_cat, champ_cle, item.get(f"{champ}_cle")
         )
 
-    objet, _cree = ModeleClasse.objects.update_or_create(
-        id=item["id"], defaults={**champs_directs, "environment": item.get("environment", "PROD")},
-    )
+    # Écrit en « synchronisation entrante » (23/12/2026) : `update_or_create` faisait partir les
+    # signaux de création comme pour un dépôt local ; un signalement reçu du central créait ici
+    # un second marqueur et un second message radio, remontés ensuite au central.
+    defaults = {**champs_directs, "environment": item.get("environment", "PROD")}
+    objet = ModeleClasse.objects.filter(id=item["id"]).first()
+    if objet is None:
+        objet = ModeleClasse(id=item["id"])
+    for champ, valeur in defaults.items():
+        setattr(objet, champ, valeur)
+    objet._synchronisation_entrante = True
+    objet.save()
 
     for champ, (nom_modele_cat, champ_cle) in spec["m2m_catalogue"].items():
         ids = [

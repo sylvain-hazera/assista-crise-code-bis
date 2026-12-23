@@ -196,6 +196,13 @@ def declarer(utilisateur, territoire, nature, niveau, nom="", communes=None, mes
         if alerte is None:
             if niveau == LEVEE:
                 raise DeclarationRefusee("Rien à lever : aucune alerte en cours.")
+            # Second envoi de la même déclaration (l'écran a affiché une erreur, on a recliqué) :
+            # c'est la même alerte, elle n'est ni recréée ni rediffusée (22/12/2026).
+            for jumelle in AlerteTerritoriale.objects.filter(
+                    territoire=territoire, nature=nature, niveau=niveau, levee_le__isnull=True,
+                    environment=environment):
+                if sorted(jumelle.communes or []) == sorted(communes):
+                    return jumelle
             alerte = AlerteTerritoriale.objects.create(
                 territoire=territoire, nature=nature, niveau=niveau, nom=(nom or "")[:80], communes=communes,
                 message=message or "", declaree_par=getattr(utilisateur, "institution", None),
@@ -213,7 +220,7 @@ def declarer(utilisateur, territoire, nature, niveau, nom="", communes=None, mes
             if niveau == LEVEE:
                 alerte.levee_le = maintenant
             alerte.save()
-    transaction.on_commit(lambda: diffuser(alerte.pk))
+    transaction.on_commit(lambda: confier_la_diffusion(alerte.pk))
     return alerte
 
 
@@ -245,6 +252,18 @@ def personnes_de(institution):
         personnes = {u.pk: u for u in User.objects.filter(institution=institution, is_active=True,
                                                           type__in=INSTITUTIONAL_TYPES)}
     return list(personnes.values())
+
+
+def confier_la_diffusion(alerte_id):
+    """La diffusion part en tâche de fond (22/12/2026) : faite dans la requête de celui qui
+    déclare, elle était coupée au bout d'une minute et les structures en fin de liste n'avaient
+    ni notification, ni courriel, ni radio. File injoignable : elle se fait ici."""
+    try:
+        from .tasks import diffuser_alerte_territoriale_task
+        diffuser_alerte_territoriale_task.delay(str(alerte_id))
+    except Exception:
+        logger.exception("Alerte territoriale %s : file de tâches injoignable, diffusion directe.", alerte_id)
+        diffuser(alerte_id)
 
 
 def diffuser(alerte_id):

@@ -21,6 +21,9 @@ def test_les_blocs_de_situation_lisent_les_tables_existantes():
                                   location=Point(4.6, 45.5, srid=4326))
     Team.objects.create(name="Equipe radio").assigned_crises.add(crise)
     pc = User.objects.create_user(username="pc-sit@test.fr", email="pc-sit@test.fr", password="x", type="AUT_LOCALE")
+    # Le tableau de situation se lit depuis une institution de la crise (22/12/2026).
+    from core.tests.outils_droits import rendre_gestionnaire
+    rendre_gestionnaire(pc, crise)
     client = APIClient()
     client.force_authenticate(user=pc)
     with mock.patch("core.geo_lookup.commune_code_from_point", return_value="42186"):

@@ -56,8 +56,21 @@ def test_api_injoignable_on_garde_l_identifiant(monkeypatch):
         async def lire_compagnon(self, i):
             raise ConnectionError("hors ligne")
     monkeypatch.setattr(bridge, "COMPAGNON_ID", "7e94")
+    monkeypatch.setattr(bridge, "_DERNIERE_FICHE", {"fiche": None})     # aucune fiche lue avant la panne
     assert asyncio.run(bridge.resoudre_compagnon(EnPanne({}, []))) is None
     assert bridge.COMPAGNON_ID == "7e94"
+
+
+def test_api_injoignable_apres_une_lecture_on_garde_la_derniere_fiche(monkeypatch):
+    """Le pont doit pouvoir rouvrir sa radio pendant une panne du serveur : il continue
+    d'écouter, les messages entendus attendent dans sa file."""
+    class EnPanne(FauxDjango):
+        async def lire_compagnon(self, i):
+            raise ConnectionError("hors ligne")
+    monkeypatch.setattr(bridge, "COMPAGNON_ID", "7e94")
+    monkeypatch.setattr(bridge, "_DERNIERE_FICHE", {"fiche": None})
+    assert asyncio.run(bridge.resoudre_compagnon(FauxDjango({"7e94": FICHE}, []))) == FICHE
+    assert asyncio.run(bridge.resoudre_compagnon(EnPanne({}, []))) == FICHE
 
 
 def test_derriere_un_proxy_le_pont_garde_l_adresse_du_proxy(monkeypatch):

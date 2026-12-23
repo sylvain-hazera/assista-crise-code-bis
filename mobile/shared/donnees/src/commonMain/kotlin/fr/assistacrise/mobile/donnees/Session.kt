@@ -24,11 +24,29 @@ class Session(private val magasin: Magasin) {
     private var fichier = FICHIER
 
     suspend fun basculerEspace(satellite: Boolean) {
+        // Qui travaille sur ce téléphone en ce moment (ou, session tombée, qui s'y est connecté
+        // en dernier) : la session gardée pour l'autre espace n'est reprise que si c'est la sienne.
+        val attendu = courante?.compte?.id ?: dernierCompte()
         fichier = if (satellite) FICHIER_SATELLITE else FICHIER
         courante = null
         _compte.value = null
         restaurer()
+        val retrouve = courante?.compte?.id
+        if (retrouve != null && attendu != null && retrouve != attendu) {
+            // La session d'une autre personne, restée de l'usage précédent du téléphone : elle
+            // est effacée, et la connexion est redemandée.
+            courante = null
+            _compte.value = null
+            magasin.effacer(fichier)
+        }
     }
+
+    /** L'identifiant du dernier compte qui s'est connecté sur ce téléphone, ou null. Survit à la
+     * fermeture de la session : c'est ce qui dit, à la connexion suivante, si le téléphone change
+     * de main (ce qui reste du compte précédent est alors effacé avant tout envoi). */
+    suspend fun dernierCompte(): String? = magasin.lire(FICHIER_DERNIER_COMPTE)?.ifBlank { null }
+
+    suspend fun retenirDernierCompte(id: String) = magasin.ecrire(FICHIER_DERNIER_COMPTE, id)
 
     private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
     private var courante: SessionEnregistree? = null
@@ -84,12 +102,19 @@ class Session(private val magasin: Magasin) {
         enregistrer(s.copy(compte = compte))
     }
 
-    suspend fun fermer() {
+    /** Ferme la session de l'espace courant. `partout` (déconnexion voulue, changement de
+     * compte) : celle de l'autre espace (central ou satellite) part aussi, sinon elle
+     * ressortirait à la bascule suivante, sous le compte de la personne précédente. */
+    suspend fun fermer(partout: Boolean = false) {
         courante = null
         _compte.value = null
         magasin.effacer(fichier)
+        if (partout) { magasin.effacer(FICHIER); magasin.effacer(FICHIER_SATELLITE) }
         changerDEnvironnement(PROD)
     }
+
+    /** Efface la session gardée pour l'autre espace, sans toucher à celle en cours. */
+    suspend fun oublierLAutreEspace() = magasin.effacer(if (fichier == FICHIER) FICHIER_SATELLITE else FICHIER)
 
     /**
      * Ce que ce téléphone présente au serveur pour être reconnu : un appareil déjà connu du
@@ -116,5 +141,6 @@ class Session(private val magasin: Magasin) {
         private const val FICHIER = "session"
         private const val FICHIER_SATELLITE = "session-satellite"
         private const val FICHIER_APPAREIL = "appareil"
+        private const val FICHIER_DERNIER_COMPTE = "dernier-compte"
     }
 }

@@ -174,9 +174,20 @@ def relever(maintenant=None):
     deja = set(ProduitFoudre.objects.values_list("identifiant", flat=True))
     ajoutes = 0
     for identifiant, url, debut, fin in [p for p in produits_depuis(entete, depuis) if p[0] not in deja][:PRODUITS_MAX]:
-        r = requests.get(url, headers=entete, timeout=DELAI_REPONSE_S * 2)
-        r.raise_for_status()
-        eclairs = lire_eclairs(r.content)
+        # Un produit à la fois (23/12/2026) : un fichier abîmé ou une URL en erreur faisait
+        # sortir du relevé, et le même produit, repris en tête au passage suivant, bloquait tous
+        # les autres sans fin. Après `ECHECS_AVANT_ABANDON` essais, il est noté vide et passé.
+        try:
+            r = requests.get(url, headers=entete, timeout=DELAI_REPONSE_S * 2)
+            r.raise_for_status()
+            eclairs = lire_eclairs(r.content)
+        except Exception:
+            if _echec_produit(identifiant) < ECHECS_AVANT_ABANDON:
+                logger.warning("Foudre : produit %s illisible, repris au relevé suivant.", identifiant, exc_info=True)
+                continue
+            logger.error("Foudre : produit %s illisible %s fois, noté vide.", identifiant, ECHECS_AVANT_ABANDON,
+                         exc_info=True)
+            eclairs = []
         # Un produit et ses éclairs d'un seul bloc : jamais l'un sans l'autre.
         with transaction.atomic():
             _produit, cree = ProduitFoudre.objects.get_or_create(identifiant=identifiant, defaults={
@@ -195,6 +206,23 @@ def relever(maintenant=None):
     if not ajoutes and (dernier is None or maintenant - dernier.fin > FRAICHEUR_MAX):
         raise RuntimeError("Aucun produit de foudre récent chez EUMETSAT.")
     return ajoutes
+
+
+#: Essais d'un produit illisible avant de le noter vide pour passer aux suivants.
+ECHECS_AVANT_ABANDON = 3
+
+
+def _echec_produit(identifiant):
+    """Compte les échecs de lecture d'un produit (cache, un jour) ; rend le total."""
+    from django.core.cache import cache
+
+    cle = f"foudre:echecs:{identifiant[:150]}"
+    cache.add(cle, 0, 24 * 3600)
+    try:
+        return cache.incr(cle)
+    except ValueError:
+        cache.set(cle, 1, 24 * 3600)
+        return 1
 
 
 def supprimer_doublons():

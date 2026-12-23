@@ -7,6 +7,10 @@ p { margin: 0; }
 .discret { color: var(--ac-text-muted, #6b7280); font-size: .85rem; }
 .vide { color: var(--ac-text-muted, #6b7280); padding: 24px 0; }
 .erreur { color: var(--ac-red-text, #b91c1c); }
+/* Situation qui n'est plus à jour : en évidence, et lisible de loin sur l'écran mural. */
+.perimee { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 10px;
+  font-weight: 700; background: #b91c1c; color: #fff; }
+:host.mural .perimee { font-size: 1.6rem; padding: 16px 20px; .material-icons { font-size: 2.2rem; } }
 
 .bascule {
   display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; border-radius: 10px;

@@ -6,3 +6,7 @@
 set -euo pipefail
 BACKEND=$(docker ps --format '{{.Names}}' | grep -xE 'ac_backend|backend' | head -1)
 docker exec "$BACKEND" python manage.py annoncer_crises_radio
+
+# Témoin de réussite pour la supervision (voir temoin-tache.sh) : atteint seulement si la
+# commande ci-dessus a réussi.
+"$(dirname "$(readlink -f "$0")")/temoin-tache.sh" annoncer-crises-radio 1800 || true

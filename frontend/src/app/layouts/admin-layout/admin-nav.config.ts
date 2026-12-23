@@ -315,6 +315,8 @@ export const NAV_ITEMS: NavItem[] = [
   // Qui est membre de quelle institution, par la personne.
   { icon: 'switch_account', label: 'Rattachements', route: '/admin/rattachements', groupe: 'administration' },
   { icon: 'rule', label: 'Revue des droits', route: '/admin/revue-droits', groupe: 'administration', visibilite: 'revue-droits' },
+  // Ce qu'une association non agréée ou une entreprise peut faire, et ce qu'on lui a ouvert (22/12/2026).
+  { icon: 'lock_open', label: 'Accès limité', route: '/admin/acces-limite', groupe: 'administration', visibilite: 'institutionnel-ou-bureau' },
   { icon: 'handshake', label: 'Délégations de gestion', route: '/admin/delegations-gestion', groupe: 'administration' },
   { icon: 'query_stats', label: 'Suivi du département', route: '/admin/suivi-departement', groupe: 'administration' },
   { icon: 'group', label: 'Utilisateurs', route: '/admin/utilisateurs', groupe: 'administration', visibilite: 'sysadmin' },

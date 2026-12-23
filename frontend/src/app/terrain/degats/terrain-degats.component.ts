@@ -8,7 +8,8 @@ import { Crisis } from '../../shared/models/crisis.model';
 import { PointPickerComponent } from '../../shared/components/common/point-picker/point-picker.component';
 import { HorsLigneService } from '../hors-ligne.service';
 import { Releve, distanceEntre } from '../position/regles-suivi';
-import { suivrePosition } from '../position/position-du-moment';
+import { recente, suivrePosition } from '../position/position-du-moment';
+import { identifiantUnique } from '../../shared/utils/identifiant';
 import { DegatsService, Tournee } from './degats.service';
 import { Constat, DANGERS, ETATS_BIEN, PointTournee, cleDuPoint, distanceM, libelleEtat, prochainPoint } from './degats';
 
@@ -64,7 +65,7 @@ export class TerrainDegatsComponent implements OnInit, OnDestroy {
   typeLibre = '';
   description = '';
   readonly photos = signal<File[]>([]);
-  private identifiant = crypto.randomUUID();
+  private identifiant = identifiantUnique();
 
   readonly suivant = computed(() => prochainPoint(this.tournee()?.points ?? [], this.dernier()));
   readonly typesSansAdresse = computed(() => this.degats.types().filter(t => !t.a_une_adresse || t.nom === 'Autre'));
@@ -108,6 +109,16 @@ export class TerrainDegatsComponent implements OnInit, OnDestroy {
 
   effacerSecteur(): void { this.degats.effacerSecteur(); }
 
+  /** Changer de crise vide la tournée chargée pour la précédente : ses adresses et leurs états
+   * d'évaluation ne valent pas pour la nouvelle. */
+  choisirCrise(id: string): void {
+    if (this.crise() === id) return;
+    this.crise.set(id);
+    this.tournee.set(null);
+    this.dernier.set(null);
+    this.lueA = null;
+  }
+
   commencer(): void {
     this.message.set(null);
     this.etape.set({ nom: 'tournee' });
@@ -124,7 +135,9 @@ export class TerrainDegatsComponent implements OnInit, OnDestroy {
     if (!crise || !ici) return;
     this.lueA = ici;
     this.tourneeEnCours.set(true);
-    this.tournee.set(await this.degats.tournee(crise, ici));
+    const tournee = await this.degats.tournee(crise, ici);
+    // La crise a pu changer pendant la lecture : cette tournée n'est plus la bonne.
+    if (this.crise() === crise) this.tournee.set(tournee);
     this.tourneeEnCours.set(false);
   }
 
@@ -139,7 +152,14 @@ export class TerrainDegatsComponent implements OnInit, OnDestroy {
   choisirPoint(p: PointTournee): void { this.etape.set({ nom: 'position', point: p }); }
 
   nouveauPoint(): void {
-    const ici = this.position();
+    const ici = recente(this.position());
+    if (!ici) {
+      // Le point serait posé là où le téléphone était, pas là où l'on se tient.
+      this.message.set('Votre position date de plus de deux minutes : attendez qu\'elle se mette à jour avant de poser un point ici.');
+      return;
+    }
+    this.message.set(ici.precision_m > 100
+      ? `Position imprécise (à ${Math.round(ici.precision_m)} m près) : décrivez le lieu dans le commentaire.` : null);
     this.ouvrirEvaluation(null, ici ? { latitude: ici.latitude, longitude: ici.longitude } : null, false);
   }
 
@@ -164,7 +184,7 @@ export class TerrainDegatsComponent implements OnInit, OnDestroy {
     this.commentaire = this.typeLibre = this.description = '';
     this.type = null;
     this.photos.set([]);
-    this.identifiant = crypto.randomUUID();
+    this.identifiant = identifiantUnique();
     this.etape.set({ nom: 'evaluer', point, lieu, replace });
   }
 
@@ -210,8 +230,18 @@ export class TerrainDegatsComponent implements OnInit, OnDestroy {
     };
     const libelle = `Évaluation : ${e.point?.libelle ?? (this.description.trim() || 'point ajouté')}`;
     this.enregistrement.set(true);
-    const illisibles = await this.degats.constater(constat, libelle, this.photos(), this.position());
-    this.enregistrement.set(false);
+    let illisibles = 0;
+    try {
+      illisibles = await this.degats.constater(constat, libelle, this.photos(), this.position());
+    } catch {
+      // Le téléphone a refusé de garder le constat (stockage plein, navigation privée) : la
+      // saisie reste à l'écran, et la personne sait qu'elle n'est pas enregistrée.
+      this.message.set('Ce constat n\'a pas pu être gardé sur ce téléphone (stockage plein ou navigation privée). '
+        + 'Il n\'est pas enregistré : libérez de la place, ou notez-le autrement.');
+      return;
+    } finally {
+      this.enregistrement.set(false);
+    }
     const enAttente = await this.degats.constatEncoreEnFile(constat.id);
     this.message.set([
       enAttente ? 'Constat gardé sur ce téléphone : il partira dès que le réseau reviendra.' : 'Constat envoyé.',

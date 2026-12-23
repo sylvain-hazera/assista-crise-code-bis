@@ -21,4 +21,16 @@ describe('rechargement après une mise en ligne', () => {
     expect(f.location.assign).toHaveBeenCalledWith('/admin/stocks');
     expect(rechargerSiVersionPerimee(e, '/admin/stocks', f)).toBeFalse();
   });
+
+  it('hors ligne : ne recharge pas (la page se viderait), et le dit', () => {
+    const f = fausseFenetre();
+    const messages: string[] = [];
+    const e = new TypeError('Failed to fetch dynamically imported module');
+    expect(rechargerSiVersionPerimee(e, '/terrain/degats', f, false, m => messages.push(m))).toBeFalse();
+    expect(f.location.assign).not.toHaveBeenCalled();
+    expect(messages.length).toBe(1);
+    expect(messages[0]).toContain('hors ligne');
+    // De retour en ligne, le rechargement reprend son rôle.
+    expect(rechargerSiVersionPerimee(e, '/terrain/degats', f, true, m => messages.push(m))).toBeTrue();
+  });
 });

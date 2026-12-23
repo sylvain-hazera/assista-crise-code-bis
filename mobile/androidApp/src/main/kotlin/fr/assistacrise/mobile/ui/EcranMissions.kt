@@ -158,7 +158,8 @@ fun EcranMissions(modele: ModeleApplication, compte: Compte) {
 
     missions.firstOrNull { it.mission.id == ouverte }?.let { m ->
         DetailMission(
-            m, peutPiloter = compte.peutPiloterLesMissions,
+            // La mission d'une autre structure se lit, mais son statut ne se change pas d'ici.
+            m, peutPiloter = compte.peutPiloterLesMissions && m.mission.modifiable,
             surStatut = { statut -> modele.declarerStatut(m.mission, statut); ouverte = null },
             surFermeture = { ouverte = null },
             file = file,

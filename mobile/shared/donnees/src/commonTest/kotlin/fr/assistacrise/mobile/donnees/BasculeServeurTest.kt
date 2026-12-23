@@ -20,7 +20,8 @@ class BasculeServeurTest {
         assertNull(Serveur.adresseLocaleValide("300.1.1.1"))
     }
 
-    @Test fun troisEchecsPuisLeSatelliteAnnonceEnMdnsEtRetourAuCentral() = runTest {
+    /** Un serveur qui ne fait que s'annoncer sur le Wi-Fi n'est jamais adopté seul (22/12/2026). */
+    @Test fun troisEchecsPuisLeSatelliteAnnonceEnMdnsDemandeLAccordEtRetourAuCentral() = runTest {
         val magasin = MagasinEnMemoire()
         val serveur = Serveur(magasin, central)
         val session = Session(magasin)
@@ -30,12 +31,32 @@ class BasculeServeurTest {
             decouvrir = { listOf("http://192.168.1.20/" to "Sat Porge") })
         assertFalse(bascule.noter(false)); assertFalse(bascule.noter(false))
         assertTrue(bascule.noter(false))
-        assertEquals("Sat Porge", bascule.chercherEtBasculer())
+        assertNull(bascule.chercherEtBasculer())
+        assertEquals(BasculeServeur.Etat.A_CONFIRMER, bascule.etat.value)
+        assertEquals("http://192.168.1.20/", bascule.proposition.value?.url)
+        assertEquals("$central/api", serveur.urlApi())                       // rien n'a bougé sans accord
+        assertEquals("Sat Porge", bascule.accepterLaProposition())
         assertEquals(BasculeServeur.Etat.SATELLITE, bascule.etat.value)
         assertEquals("http://192.168.1.20/api", serveur.urlApi())
         assertFalse(bascule.verifierRetour())
         centralRepond = true
         assertTrue(bascule.verifierRetour())
+        assertEquals("$central/api", serveur.urlApi())
+        // Accepté une fois : la bascule suivante vers lui se fait seule.
+        centralRepond = false
+        assertEquals("Sat Porge", bascule.chercherEtBasculer())
+        assertEquals(BasculeServeur.Etat.SATELLITE, bascule.etat.value)
+    }
+
+    @Test fun unSatelliteInconnuRefuseLaisseSurLeCentral() = runTest {
+        val magasin = MagasinEnMemoire()
+        val serveur = Serveur(magasin, central)
+        val bascule = BasculeServeur(serveur, Session(magasin), sonde = { it.startsWith("http://192.168.1.66") },
+            decouvrir = { listOf("http://192.168.1.66/" to "Mairie") })
+        assertNull(bascule.chercherEtBasculer())
+        bascule.abandonner()
+        assertEquals(BasculeServeur.Etat.CENTRAL, bascule.etat.value)
+        assertNull(bascule.proposition.value)
         assertEquals("$central/api", serveur.urlApi())
     }
 

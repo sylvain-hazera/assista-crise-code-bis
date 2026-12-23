@@ -107,6 +107,11 @@ def commune(dossier):
 
 
 def texte_du_dossier(dossier):
+    """L'annonce d'un dossier, position comprise, quel que soit le canal de l'équipe : ouvert
+    (clé déduite du nom) ou à clé privée. Tranché par Sylvain le 22/12/2026 : avec du réseau le
+    dossier arrive de toute façon dans l'application ; l'annonce radio sert quand il n'y en a
+    pas, et sans la position l'équipe ne peut pas se rendre sur place. Rien sur la personne
+    (ni nom, ni téléphone), comme depuis le 26/11."""
     origine = _origine(dossier)
     lieu = origine.location if origine is not None else None
     return ecrire(dossier.numero, nature(dossier), commune(dossier),

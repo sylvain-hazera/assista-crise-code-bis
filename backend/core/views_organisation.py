@@ -10,7 +10,7 @@ from rest_framework.views import APIView
 
 from . import organisation, revue_droits
 from .models import AffectationRoleOperationnel, ContactInstitution, Institution, RevueDroits, UserRole
-from .permissions import INSTITUTIONAL_TYPES, get_effective_role
+from .permissions import INSTITUTIONAL_TYPES, get_active_environment, get_effective_role
 
 
 class OrganisationView(APIView):
@@ -34,13 +34,13 @@ def _institution_demandee(request):
             raise ValidationError({"error": "Institution inconnue."})
     else:
         institution = (institution_regardee(request) if est_administrateur(request) else None) or getattr(request.user, "institution", None)
-        if institution is not None and not revue_droits.peut_revoir(request.user, institution):
-            revisables = revue_droits.institutions_revisables(request.user)
+        if institution is not None and not revue_droits.peut_revoir(request.user, institution, get_active_environment(request)):
+            revisables = revue_droits.institutions_revisables(request.user, get_active_environment(request))
             institution = Institution.objects.filter(id__in=revisables, institution_parente__isnull=True).first() \
                 or Institution.objects.filter(id__in=revisables).first()
     if institution is None:
         raise PermissionDenied("Aucune institution dont vous puissiez faire la revue des droits.")
-    if not revue_droits.peut_revoir(request.user, institution):
+    if not revue_droits.peut_revoir(request.user, institution, get_active_environment(request)):
         raise PermissionDenied("La revue des droits de cette institution revient à son bureau, son contact principal "
                                "ou ses responsables (ou à ceux de l'institution dont elle dépend).")
     return institution
@@ -52,7 +52,7 @@ def _choix(request, courante):
         ids = set(Institution.objects.filter(institution_parente=None, actif=True, institutions_filles__isnull=False)
                   .values_list("id", flat=True)[:300])
     else:
-        ids = revue_droits.institutions_revisables(request.user)
+        ids = revue_droits.institutions_revisables(request.user, get_active_environment(request))
     ids.add(courante.id)
     return [{"id": str(i.id), "nom": i.nom_affichage or i.nom}
             for i in Institution.objects.filter(id__in=ids).order_by("nom")]
@@ -78,7 +78,7 @@ class RevueDroitsDecisionView(APIView):
             "institution", "utilisateur").first()
         if contact is None:
             raise ValidationError({"error": "Fiche de contact inconnue."})
-        if not revue_droits.peut_revoir(request.user, contact.institution):
+        if not revue_droits.peut_revoir(request.user, contact.institution, get_active_environment(request)):
             raise PermissionDenied("Vous ne pouvez pas revoir les droits de cette institution.")
         decision = request.data.get("decision")
         if decision not in RevueDroits.Decision.values:
@@ -113,8 +113,9 @@ class RevueDroitsExportView(APIView):
                     "Type de compte", "Institution de travail", "Rôles", "Équipes", "Encadre", "Habilité registre",
                     "Engagement signé", "Accès formation", "Compte actif", "Dernière connexion", "Dernière revue",
                     "Anomalies"])
+        from .cellules_csv import ligne_sans_formule
         for l in donnees["lignes"]:
-            w.writerow([
+            w.writerow(ligne_sans_formule([
                 l["institution_nom"], l["nom"], l["email"], l["fonction"], _oui(l["actif"]), _oui(l["contact_principal"]),
                 _oui(l["membre_bureau"]), l["type_compte_libelle"], l["institution_travail"],
                 ", ".join(r["libelle"] for r in l["roles"]), ", ".join(l["equipes"]), ", ".join(l["encadre"]),
@@ -123,7 +124,7 @@ class RevueDroitsExportView(APIView):
                 (f'{l["derniere_revue"]["le"][:10]} {l["derniere_revue"]["par"]} ({l["derniere_revue"]["decision"]})'
                  if l["derniere_revue"] else ""),
                 " ; ".join(a["libelle"] for a in l["anomalies"]),
-            ])
+            ]))
         audit_log(request=request, action_code="EXPORT", objet_type="RevueDroits", objet_id=institution.id,
                   commentaire=f"Export de la revue des droits — {institution.nom} ({len(donnees['lignes'])} fiches)")
         return reponse
@@ -168,6 +169,28 @@ class TableauRadioMeshCoreNoeudView(APIView):
         return Response(bilan)
 
 
+def _crise_du_pilotage(request):
+    """La crise demandée, dans la zone où l'on travaille, pour une institution qui y intervient :
+    le tableau de pilotage d'une crise ne se lit pas depuis une collectivité qui lui est étrangère."""
+    import uuid
+
+    from . import role_crise
+    from .models import Crisis
+
+    if get_effective_role(request) not in INSTITUTIONAL_TYPES:
+        raise PermissionDenied("Réservé au poste de commandement.")
+    try:
+        identifiant = uuid.UUID(str(request.query_params.get("crise") or ""))
+    except ValueError:
+        raise ValidationError({"error": "Crise introuvable."})
+    crise = Crisis.objects.filter(pk=identifiant, environment=get_active_environment(request)).first()
+    if crise is None:
+        raise ValidationError({"error": "Crise introuvable."})
+    if not role_crise.est_membre(request, crise):
+        raise PermissionDenied("Le pilotage d'une crise revient aux institutions qui y interviennent.")
+    return crise
+
+
 class CentresPilotageView(APIView):
     """GET /api/pilotage/centres/?crise= : centres d'accueil, de transit et de regroupement des
     moyens de la crise (23/11/2026, core/pilotage_centres.py)."""
@@ -175,14 +198,8 @@ class CentresPilotageView(APIView):
 
     def get(self, request):
         from . import pilotage_centres
-        from .models import Crisis
-        from .permissions import get_active_environment
 
-        if get_effective_role(request) not in INSTITUTIONAL_TYPES:
-            raise PermissionDenied("Réservé au poste de commandement.")
-        crise = Crisis.objects.filter(pk=request.query_params.get("crise") or None).first()
-        if crise is None:
-            raise ValidationError({"error": "Crise introuvable."})
+        crise = _crise_du_pilotage(request)
         return Response(pilotage_centres.liste(crise, request, get_active_environment(request)))
 
 
@@ -251,12 +268,6 @@ class SituationPilotageView(APIView):
 
     def get(self, request):
         from . import pilotage_situation
-        from .models import Crisis
-        from .permissions import get_active_environment
 
-        if get_effective_role(request) not in INSTITUTIONAL_TYPES:
-            raise PermissionDenied("Réservé au poste de commandement.")
-        crise = Crisis.objects.filter(pk=request.query_params.get("crise") or None).first()
-        if crise is None:
-            raise ValidationError({"error": "Crise introuvable."})
+        crise = _crise_du_pilotage(request)
         return Response(pilotage_situation.situation(crise, get_active_environment(request)))

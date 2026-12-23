@@ -64,8 +64,8 @@ def _peut_lire_registre(request, institution):
     """Registre vide : liste vide si l'appelant aurait le droit de le lire, None sinon (mêmes
     conditions que la branche mairie de `filter_personnes_vulnerables_queryset`)."""
     from .models import UserRole
-    from .permissions import get_effective_role
-    from .vulnerabilites import engagement_secret_signe, habilitation_active
+    from .permissions import get_active_environment, get_effective_role
+    from .vulnerabilites import detient_le_registre, engagement_secret_signe, habilitation_active
 
     user = request.user
     if not engagement_secret_signe(user):
@@ -73,9 +73,9 @@ def _peut_lire_registre(request, institution):
     role = get_effective_role(request)
     if role == UserRole.ADMINISTRATOR:
         return True
-    return bool(role == UserRole.LOCAL_AUTHORITY and institution.commune_code
+    return bool(role == UserRole.LOCAL_AUTHORITY and detient_le_registre(institution)
                 and getattr(user, "institution_id", None) == institution.id
-                and habilitation_active(user, institution) is not None)
+                and habilitation_active(user, institution, get_active_environment(request)) is not None)
 
 
 def _iso(valeur):

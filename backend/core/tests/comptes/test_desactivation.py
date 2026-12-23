@@ -147,7 +147,7 @@ class TestOfferDesactivation:
         assert offer.actif is True
 
     def test_delete_offer_view_token_deactivates_without_deleting(self, api_client, offer):
-        response = api_client.get(reverse('delete_offer', args=[offer.deletion_token]))
+        response = api_client.post(reverse('delete_offer', args=[offer.deletion_token]))
 
         assert response.status_code == status.HTTP_200_OK
         assert Offer.objects.filter(id=offer.id).exists()
@@ -179,7 +179,7 @@ class TestRequestDesactivation:
         assert demande.actif is True
 
     def test_delete_request_view_token_deactivates_without_deleting(self, api_client, demande):
-        response = api_client.get(reverse('delete_request', args=[demande.deletion_token]))
+        response = api_client.post(reverse('delete_request', args=[demande.deletion_token]))
 
         assert response.status_code == status.HTTP_200_OK
         assert Request.objects.filter(id=demande.id).exists()
@@ -211,7 +211,7 @@ class TestInformationDesactivation:
         assert information.actif is True
 
     def test_delete_information_view_token_deactivates_without_deleting(self, api_client, information):
-        response = api_client.get(reverse('delete_information', args=[information.deletion_token]))
+        response = api_client.post(reverse('delete_information', args=[information.deletion_token]))
 
         assert response.status_code == status.HTTP_200_OK
         assert Information.objects.filter(id=information.id).exists()

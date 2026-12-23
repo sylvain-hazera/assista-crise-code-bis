@@ -13,6 +13,10 @@
   (itemSelected)="onCreated($event)">
 </app-tag-search-input>
 
+@if (erreur) {
+  <p class="error-message" role="alert">{{ erreur }}</p>
+}
+
 <table>
   <thead>
     <tr>

@@ -5,11 +5,11 @@ import { DepotEnregistreComponent, TEXTES_DEPOT } from './depot-enregistre.compo
 import { fournisseursDeTest } from '../../testing/test-providers';
 import { AuthService } from '../../auth/services/auth.service';
 
-function creer(type: string | null, connecte: boolean) {
+function creer(type: string | null, connecte: boolean, autres: Record<string, string> = {}) {
   TestBed.configureTestingModule({
     providers: [
       ...fournisseursDeTest(),
-      { provide: ActivatedRoute, useValue: { snapshot: { queryParamMap: convertToParamMap(type ? { type } : {}) } } },
+      { provide: ActivatedRoute, useValue: { snapshot: { queryParamMap: convertToParamMap(type ? { type, ...autres } : { ...autres }) } } },
     ],
     imports: [DepotEnregistreComponent],
   });
@@ -36,5 +36,18 @@ describe('DepotEnregistreComponent', () => {
 
   it('un type inconnu retombe sur la demande', () => {
     expect(creer('nimporte', false).componentInstance.texte).toBe(TEXTES_DEPOT.demande);
+  });
+
+  it('dit quand des photos ne sont pas parties', () => {
+    const fixture = creer('demande', false, { photos_manquantes: '2' });
+    expect(fixture.nativeElement.querySelector('.photos-manquantes').textContent).toContain("2 photos n'ont pas pu être envoyées");
+  });
+
+  it('ne dit rien des photos quand tout est parti', () => {
+    expect(creer('demande', false).nativeElement.querySelector('.photos-manquantes')).toBeNull();
+  });
+
+  it('ignore un nombre de photos illisible', () => {
+    expect(creer('demande', false, { photos_manquantes: 'abc' }).nativeElement.querySelector('.photos-manquantes')).toBeNull();
   });
 });

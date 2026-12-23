@@ -1,6 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 
 import { MatrixSalonChatComponent } from './matrix-salon-chat.component';
+import { Subject } from 'rxjs';
 import { MatrixMessage } from '../../../shared/models/team.model';
 
 /**
@@ -45,5 +46,25 @@ describe('MatrixSalonChatComponent — porter un message au journal de bord', ()
     afficher(false);
 
     expect(bouton()).toBeNull();
+  });
+});
+
+describe('MatrixSalonChatComponent — envoi', () => {
+  beforeEach(() => TestBed.configureTestingModule({ imports: [MatrixSalonChatComponent] }));
+
+  it('la touche Entrée deux fois de suite n’envoie le message qu’une fois', () => {
+    const composant = TestBed.createComponent(MatrixSalonChatComponent).componentInstance;
+    const reponse = new Subject<{ messages: MatrixMessage[] }>();
+    let appels = 0;
+    composant.envoyerMessage = () => { appels += 1; return reponse; };
+    composant.nouveauMessage = 'Route coupée au pont.';
+
+    composant.envoyer();
+    composant.envoyer();        // seconde frappe avant la réponse du serveur
+
+    expect(appels).toBe(1);
+    reponse.next({ messages: [] });
+    expect(composant.envoiEnCours).toBeFalse();
+    expect(composant.nouveauMessage).toBe('');
   });
 });

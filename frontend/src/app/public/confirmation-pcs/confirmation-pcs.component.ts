@@ -5,6 +5,7 @@ import { ActivatedRoute } from '@angular/router';
 
 import { AccuserReceptionPCSService, AccuseReceptionPCS } from '../../services/accuser-reception-pcs.service';
 import { ReponseContactPCS } from '../../shared/models/notification-alerte-pcs.model';
+import { SERVEUR_INJOIGNABLE, lienInvalide, messageEchecEnvoi } from '../../shared/utils/envoi-public';
 
 /** Accusé de réception public d'une alerte PCS/PICS (lien du mail,
  * core.alertes_pcs._lien_accuse_reception) : évite un appel de relance. */
@@ -20,6 +21,9 @@ export class ConfirmationPcsComponent implements OnInit {
   accuse: AccuseReceptionPCS | null = null;
   loading = true;
   notFound = false;
+  /** Le serveur n'a pas pu être joint : le lien n'est pas en cause, on propose de réessayer. */
+  injoignable = false;
+  readonly messageInjoignable = SERVEUR_INJOIGNABLE;
   submitting = false;
   errorMessage = '';
 
@@ -37,11 +41,15 @@ export class ConfirmationPcsComponent implements OnInit {
     this.charger();
   }
 
-  private charger(): void {
+  charger(): void {
     this.loading = true;
+    this.injoignable = false;
     this.service.getByToken(this.token).subscribe({
       next: (accuse) => { this.accuse = accuse; this.loading = false; },
-      error: () => { this.notFound = true; this.loading = false; },
+      error: (err) => {
+        if (lienInvalide(err)) this.notFound = true; else this.injoignable = true;
+        this.loading = false;
+      },
     });
   }
 
@@ -52,7 +60,7 @@ export class ConfirmationPcsComponent implements OnInit {
     this.service.repondre(this.token, reponse, this.commentaire.trim()).subscribe({
       next: (accuse) => { this.accuse = accuse; this.submitting = false; },
       error: (err) => {
-        this.errorMessage = err?.error?.detail || "Impossible d'enregistrer votre réponse.";
+        this.errorMessage = messageEchecEnvoi(err, false) || err?.error?.detail || "Impossible d'enregistrer votre réponse.";
         this.submitting = false;
       },
     });

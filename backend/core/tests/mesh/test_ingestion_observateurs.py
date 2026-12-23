@@ -8,6 +8,7 @@ fait CoreScope (`cmd/ingestor/db.go:2546` : `raw`, `SNR`, `RSSI`, `origin`, `tim
 Les trames sont construites ici, octet par octet, avec de vraies signatures Ed25519 : c'est le
 seul moyen de savoir ce que l'ingestion devrait en tirer.
 """
+import datetime
 import struct
 
 import pytest
@@ -16,6 +17,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from core.ingestion_observateurs_meshcore import ingerer_paquet, lire_message, lire_topic
 from core.models import LiaisonMeshCore, SourceLiaisonMeshtastic
+
+#: Les nœuds de ces essais sont tenus pour détenus (preuve du 22/12/2026, core/preuve_noeud.py).
+DETENTION_PROUVEE = datetime.datetime(2026, 12, 1, tzinfo=datetime.timezone.utc)
 
 OBSERVATEUR = "ab" * 32
 
@@ -238,7 +242,7 @@ class TestSourcesObservateurs:
         from core.models import NoeudUtilisateurMeshtastic, SourceObservateurMeshCore
 
         porteur = _utilisateur_mc(create_user, "porteur-obs@x.fr")
-        NoeudUtilisateurMeshtastic.objects.create(utilisateur=porteur, node_num=0xB100)
+        NoeudUtilisateurMeshtastic.objects.create(prouve_le=DETENTION_PROUVEE, utilisateur=porteur, node_num=0xB100)
         SourceObservateurMeshCore.objects.create(
             nom="Existante", broker_host="exemple.invalide", filtre_topic="meshcore/#",
         )

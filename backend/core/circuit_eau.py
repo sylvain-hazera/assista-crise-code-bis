@@ -38,6 +38,8 @@ TRANSITIONS = {
     "FERME": {"ACTIF"},
     "ANNULE": set(),
 }
+#: En tête de ce qu'une crise d'essai produit : jamais pris pour du réel.
+MARQUE_ESSAI = "[EXERCICE]"
 LIBELLES_ETAT = {"EN_ROUTE": "binôme en route", "ACTIF": "actif, remplissage possible", "FERME": "fermé",
                  "ANNULE": "annulé"}
 
@@ -185,16 +187,26 @@ def activer(crise, affectations, request):
     from .models import ActivationPointEau, JalonCrise, Mission, Team
 
     institution = institution_de(request.user, crise)
+    # On n'envoie que les équipes que l'écran propose : celles de la crise et celles de son
+    # institution. L'équipe d'une autre structure ne se mobilise pas à sa place.
+    mobilisables = {e["id"] for e in equipes_mobilisables(crise, request.user)}
     crees = []
     for affectation in affectations:
+        if not isinstance(affectation, dict):
+            raise ValueError("Chaque point d'eau va avec son équipe.")
         point = points_eau.visibles(crise.environment, True).filter(pk=affectation.get("pei")).first()
-        equipe = Team.objects.filter(pk=affectation.get("equipe")).first() if affectation.get("equipe") else None
+        demandee = str(affectation.get("equipe") or "")
+        if demandee and demandee not in mobilisables:
+            raise ValueError("Cette équipe n'est ni engagée sur la crise, ni de votre institution.")
+        equipe = Team.objects.filter(pk=demandee).first() if demandee else None
         if point is None:
             raise ValueError("Point d'eau introuvable.")
         if equipe is None:
             raise ValueError(f"Choisissez l'équipe envoyée au point « {nom_du_point(point)} ».")
         existante = crise.activations_point_eau.filter(pei=point).first()
-        if existante is not None and existante.statut != "ANNULE":
+        # Un point FERMÉ se rouvre comme un point annulé (23/12/2026) : rendu tel quel, personne
+        # n'était appelé, la mission restait close et la chronologie disait « activé ».
+        if existante is not None and existante.statut not in ("ANNULE", "FERME"):
             if existante.equipe_id != equipe.id:
                 existante.equipe = equipe
                 existante.save(update_fields=["equipe"])
@@ -212,10 +224,12 @@ def activer(crise, affectations, request):
             crise=crise, statut=Mission.Statut.EN_COURS, environment=crise.environment, institution=institution,
         )
         mission.equipes.add(equipe)
-        if existante is not None:   # annulée auparavant : on la rouvre
+        if existante is not None:   # annulée ou fermée auparavant : on la rouvre
             activation = existante
             activation.equipe, activation.mission, activation.statut = equipe, mission, "DEMANDE"
             activation.en_route_le = activation.actif_le = activation.ferme_le = None
+            activation.codis_prevenu_le = activation.action_codis = None
+            activation.demande_par = request.user
             activation.save()
         else:
             activation = ActivationPointEau.objects.create(
@@ -257,8 +271,13 @@ def _appeler_equipe(activation, request):
 
 def changer_etat(activation, nouvel_etat, request, observe_le=None):
     """Applique un état ; rejouable (un état déjà atteint ne refait rien). Rend True si l'état
-    a changé."""
+    a changé.
+
+    Seule exception au « rien à refaire » : l'annonce au CODIS qui n'est pas allée au bout (la
+    requête du téléphone a été coupée pendant l'envoi). Le renvoi de l'application la termine."""
     if nouvel_etat == activation.statut:
+        if nouvel_etat in ("ACTIF", "FERME") and activation.codis_prevenu_le is None:
+            prevenir(activation, request, reprise=True)
         return False
     if nouvel_etat not in TRANSITIONS.get(activation.statut, set()):
         raise ValueError(f"Passage impossible de « {activation.get_statut_display()} » à « {nouvel_etat} ».")
@@ -269,6 +288,11 @@ def changer_etat(activation, nouvel_etat, request, observe_le=None):
     champ = {"EN_ROUTE": "en_route_le", "ACTIF": "actif_le", "FERME": "ferme_le"}.get(nouvel_etat)
     if champ:
         setattr(activation, champ, observe_le)
+    if nouvel_etat in ("ACTIF", "FERME"):
+        # L'annonce de CET état reste à faire : la date n'est reposée qu'une fois le CODIS servi.
+        activation.codis_prevenu_le = None
+        if nouvel_etat == "ACTIF":
+            activation.action_codis = None
     activation.save()
     if nouvel_etat in ("ACTIF", "FERME"):
         prevenir(activation, request)
@@ -299,33 +323,51 @@ def _dire_a_la_cellule(activation, texte, urgent=False):
         logger.exception("Message de cellule du circuit points d'eau")
 
 
-def prevenir(activation, request):
-    """Au passage ACTIF ou FERME : la cellule (conversation, chronologie) puis le CODIS (email
-    avec accusé, lien de la carte, tâche d'appel)."""
+def prevenir(activation, request, reprise=False):
+    """Au passage ACTIF ou FERME : la cellule (conversation, chronologie, tâche d'appel) puis le
+    CODIS (email avec accusé, lien de la carte). La tâche « appeler le CODIS » est créée AVANT
+    les envois : si le serveur de courriel traîne et que la requête est coupée, la cellule l'a.
+
+    `reprise` : l'annonce d'un état déjà enregistré n'était pas allée au bout. La cellule n'est
+    pas redite si elle a déjà sa tâche d'appel, et le CODIS ne reçoit que ce qui lui manque."""
+    from .alerte_population import est_exercice
+    from .heure_locale import heure_pour
     from .models import ActionCellule, JalonCrise
 
-    heure = timezone.localtime(activation.actif_le if activation.statut == "ACTIF" else activation.ferme_le or timezone.now())
-    if activation.statut == "ACTIF":
-        texte = (f"Point d'eau {activation.nom} ACTIF depuis {heure:%H h %M} ({_equipe(activation)}) : "
-                 "les pompiers peuvent venir remplir.")
-    else:
-        texte = f"Point d'eau {activation.nom} FERMÉ à {heure:%H h %M} ({_equipe(activation)})."
-    _dire_a_la_cellule(activation, texte, urgent=activation.statut == "ACTIF")
+    exercice = est_exercice(activation.crise)
     institution = activation.institution or institution_de(request.user, activation.crise)
-    if institution is not None:
-        JalonCrise.objects.create(crise=activation.crise, institution=institution, auteur=request.user, libelle=texte[:500],
-                                  environment=activation.environment)
+    ouvert = activation.statut == "ACTIF"
+    if not reprise or (ouvert and activation.action_codis_id is None):
+        # L'heure du point, lue par la cellule de la commune : dans son fuseau.
+        heure = heure_pour(activation.actif_le if ouvert else activation.ferme_le or timezone.now(), "%H h %M",
+                           institution=institution, mention=False)
+        if ouvert:
+            texte = (f"Point d'eau {activation.nom} ACTIF depuis {heure} ({_equipe(activation)}) : "
+                     "les pompiers peuvent venir remplir.")
+        else:
+            texte = f"Point d'eau {activation.nom} FERMÉ à {heure} ({_equipe(activation)})."
+        _dire_a_la_cellule(activation, texte, urgent=ouvert)
+        if institution is not None:
+            JalonCrise.objects.create(crise=activation.crise, institution=institution, auteur=request.user,
+                                      libelle=texte[:500], environment=activation.environment)
+        if ouvert and institution is not None:
+            telephones = ", ".join(t for t in (i.telephone for i in _interlocuteurs_codis(institution)) if t) or "numéro à trouver dans l'annuaire"
+            activation.action_codis = ActionCellule.objects.create(
+                crise=activation.crise, institution=institution,
+                intitule=(f"{MARQUE_ESSAI} Ne pas appeler le CODIS (crise d'essai) : point d'eau {activation.nom} actif"
+                          if exercice else f"Appeler le CODIS : point d'eau {activation.nom} actif")[:255],
+                responsable_libre="CODIS", commentaire=f"Téléphone : {telephones}.",
+                echeance=timezone.now() + datetime.timedelta(minutes=10), cree_par=request.user, environment=activation.environment,
+            )
+            activation.save(update_fields=["action_codis"])
     lien = lien_actif(activation.crise) or creer_lien(activation.crise, request.user)
-    envoyes = envoyer_codis(activation, institution, lien, request)
-    if activation.statut == "ACTIF" and institution is not None:
-        telephones = ", ".join(t for t in (i.telephone for i in _interlocuteurs_codis(institution)) if t) or "numéro à trouver dans l'annuaire"
-        activation.action_codis = ActionCellule.objects.create(
-            crise=activation.crise, institution=institution, intitule=f"Appeler le CODIS : point d'eau {activation.nom} actif",
-            responsable_libre="CODIS", commentaire=f"Téléphone : {telephones}. Email envoyé à {envoyes} contact(s) SDIS.",
-            echeance=timezone.now() + datetime.timedelta(minutes=10), cree_par=request.user, environment=activation.environment,
-        )
+    envoyes = envoyer_codis(activation, institution, lien, request, reprise=reprise)
+    action = activation.action_codis if ouvert else None
+    if action is not None and envoyes and "Email envoyé" not in (action.commentaire or ""):
+        action.commentaire = f"{action.commentaire} Email envoyé à {envoyes} contact(s) SDIS.".strip()
+        action.save(update_fields=["commentaire"])
     activation.codis_prevenu_le = timezone.now()
-    activation.save(update_fields=["codis_prevenu_le", "action_codis"])
+    activation.save(update_fields=["codis_prevenu_le"])
 
 
 def _interlocuteurs_codis(institution):
@@ -337,25 +379,43 @@ def _interlocuteurs_codis(institution):
                                                       categorie=CategorieInterlocuteurPCS.SDIS))
 
 
-def envoyer_codis(activation, institution, lien, request):
+def envoyer_codis(activation, institution, lien, request, reprise=False):
     """Un email à chaque interlocuteur SDIS de l'annuaire de l'institution, avec le lien
-    d'accusé de réception existant et celui de la carte en direct. Rend le nombre d'envois."""
+    d'accusé de réception existant et celui de la carte en direct. Rend le nombre d'envois.
+
+    Crise d'essai : rien n'est écrit au CODIS. Le message revient à celui qui déclare, marqué
+    comme exercice, pour qu'il voie ce qui serait parti (règle des crises d'essai, 13/12/2026).
+
+    `reprise` : un interlocuteur déjà servi pour cet état n'est pas réécrit."""
+    from .alerte_population import est_exercice
     from .alertes_pcs import _lien_accuse_reception
     from .models import ModeAlertePCS, NotificationAlertePCS, StatutNotificationPCS
     from .permissions import send_mail_env_aware
 
     envoyes = 0
     ouvert = activation.statut == "ACTIF"
+    exercice = est_exercice(activation.crise)
+    entete = "OUVERT" if ouvert else "FERMÉ"
     for interlocuteur in _interlocuteurs_codis(institution):
+        if reprise:
+            derniere = (NotificationAlertePCS.objects.filter(activation=activation, interlocuteur=interlocuteur, motif="POINT_EAU")
+                        .order_by("-date_creation").first())
+            # Le texte est chiffré en base : on le compare ici, pas en SQL.
+            if derniere is not None and (derniere.message_envoye or "").startswith(entete) \
+                    and derniere.statut != StatutNotificationPCS.ECHEC_AUTO:
+                envoyes += 1
+                continue
         notification = NotificationAlertePCS.objects.create(
             crise=activation.crise, interlocuteur=interlocuteur, nom_snapshot=interlocuteur.nom,
             organisme_snapshot=interlocuteur.organisme, categorie_snapshot=interlocuteur.categorie,
             institution_nom_snapshot=institution.nom, canal_tente=ModeAlertePCS.EMAIL,
             token_confirmation=secrets.token_urlsafe(32), environment=activation.environment, motif="POINT_EAU",
             activation=activation, point_nom_snapshot=activation.nom[:255], preselectionne=True,
+            # Posé dès maintenant : une reprise sait ainsi que cet interlocuteur est en cours.
+            message_envoye=entete,
         )
         message = (
-            f"{'OUVERT' if ouvert else 'FERMÉ'} — point d'eau {activation.nom}, crise « {activation.crise.name} ».\n"
+            f"{entete} — point d'eau {activation.nom}, crise « {activation.crise.name} ».\n"
             f"Position GPS : {activation.location.y:.5f}, {activation.location.x:.5f}"
             f" — {_nom_projection(activation.location)} : X {_lambert93(activation.location)[0]} Y {_lambert93(activation.location)[1]}"
             f" (https://www.openstreetmap.org/?mlat={activation.location.y:.5f}&mlon={activation.location.x:.5f}#map=17/"
@@ -370,11 +430,20 @@ def envoyer_codis(activation, institution, lien, request):
             notification.statut = StatutNotificationPCS.ECHEC_AUTO
             notification.detail_erreur = "Aucune adresse email : à appeler."
         else:
+            sujet = f"[Point d'eau {entete}] {activation.nom} — {activation.crise.name}"
+            corps = message + f"\nAccuser réception : {_lien_accuse_reception(notification)}\n"
+            destinataires = [interlocuteur.email]
+            if exercice:
+                sujet = f"{MARQUE_ESSAI} {sujet}"
+                corps = (f"EXERCICE : crise d'essai. Ce message n'a PAS été envoyé à {interlocuteur.organisme or interlocuteur.nom} ; "
+                         "voici ce qui serait parti.\n\n" + corps)
+                destinataires = [request.user.email] if getattr(request.user, "email", "") else []
             try:
+                if not destinataires:
+                    raise ValueError("Crise d'essai : aucune adresse pour l'auteur de l'essai.")
                 send_mail_env_aware(
-                    request, subject=f"[Point d'eau {'OUVERT' if ouvert else 'FERMÉ'}] {activation.nom} — {activation.crise.name}",
-                    message=message + f"\nAccuser réception : {_lien_accuse_reception(notification)}\n",
-                    from_email=None, recipient_list=[interlocuteur.email], fail_silently=False,
+                    request, subject=sujet, message=corps,
+                    from_email=None, recipient_list=destinataires, fail_silently=False,
                 )
                 notification.statut = StatutNotificationPCS.ENVOYE_AUTO
                 envoyes += 1

@@ -36,11 +36,13 @@ from .delegation_gestion import (
     agit_pour, crise_touche, est_en_vigueur, personnes_qui_agissent,
 )
 from .models import (
-    Commune, ContactInstitution, Crisis, DelegationGestion, Institution, InstitutionType, User,
-    UserRole,
+    Commune, ContactInstitution, Crisis, DelegationGestion, Environment, Institution, InstitutionType,
+    User, UserRole,
 )
 from .institution_attachment import est_type_associatif
-from .permissions import INSTITUTIONAL_TYPES, get_active_environment, get_effective_role
+from .permissions import (
+    INSTITUTIONAL_TYPES, est_administrateur_reel, get_active_environment, get_effective_role,
+)
 
 CODES_COLLECTIVITE = {"mairie", "epci", "cg"}
 CODE_AASC = "aasc"
@@ -71,6 +73,12 @@ def _dans_le_departement(inst, dep) -> bool:
     return _code_type(inst) in ("mairie", "epci") and bool(dep) and departement == dep
 
 
+def _de_la_zone(inst, delegation) -> bool:
+    """Une délégation n'atteint que les collectivités de sa zone : une délégation de formation
+    n'écrit pas aux vraies mairies et ne retouche pas leur fiche, et inversement."""
+    return inst.environment == delegation.collectivite.environment
+
+
 def _cellule(valeur) -> str:
     """Une cellule de tableur sans formule déguisée (=, +, -, @ en tête)."""
     texte = "" if valeur is None else str(valeur)
@@ -79,6 +87,15 @@ def _cellule(valeur) -> str:
 
 def _code_type(institution):
     return ((institution.type.code if institution and institution.type_id else "") or "").lower()
+
+
+def _administre(request, collectivite=None):
+    """Administrateur pour cette collectivité (22/12/2026). Une collectivité réelle ne se confie,
+    ne s'exporte et ne s'amorce que par le vrai administrateur : le rôle de démonstration ne vaut
+    que pour les institutions de démonstration."""
+    if getattr(collectivite, "environment", Environment.PROD) == Environment.PROD:
+        return est_administrateur_reel(request)
+    return get_effective_role(request) == UserRole.ADMINISTRATOR
 
 
 def _membre(user, institution, bureau=False):
@@ -91,6 +108,7 @@ def _membre(user, institution, bureau=False):
 class DelegationGestionSerializer(serializers.ModelSerializer):
     collectivite_nom = serializers.CharField(source="collectivite.nom", read_only=True)
     aasc_nom = serializers.SerializerMethodField()
+    engagee_par_nom = serializers.SerializerMethodField()
     en_vigueur = serializers.SerializerMethodField()
     a_un_document = serializers.SerializerMethodField()
     departementale = serializers.SerializerMethodField()
@@ -104,8 +122,9 @@ class DelegationGestionSerializer(serializers.ModelSerializer):
             "en_vigueur", "convention_reference", "convention_signee_le", "convention_signataire",
             "convention_signataire_qualite", "date_fin", "convention_document", "a_un_document",
             "date_creation", "date_retrait", "motif_retrait", "commune_code", "departement_code", "departementale",
+            "engagee_par_cote", "engagee_par_nom",
         ]
-        read_only_fields = ["statut", "date_creation", "date_retrait", "motif_retrait"]
+        read_only_fields = ["statut", "date_creation", "date_retrait", "motif_retrait", "engagee_par_cote"]
         # La contrainte « une délégation active par couple » est tenue en base et rattrapée en
         # erreur lisible dans perform_create ; le validateur que DRF en déduirait rendrait
         # `collectivite` obligatoire alors qu'elle peut être créée à partir de la commune.
@@ -118,6 +137,14 @@ class DelegationGestionSerializer(serializers.ModelSerializer):
 
     def get_aasc_nom(self, obj):
         return obj.aasc.nom_affichage or obj.aasc.nom
+
+    def get_engagee_par_nom(self, obj):
+        """Qui a enregistré la délégation : la collectivité le voit, puisqu'une association
+        agréée engage seule (22/12/2026)."""
+        auteur = obj.creee_par
+        if auteur is None:
+            return ""
+        return (f"{auteur.first_name or ''} {auteur.last_name or ''}".strip()) or auteur.email or ""
 
     def get_en_vigueur(self, obj):
         return est_en_vigueur(obj)
@@ -136,7 +163,7 @@ def _mairie_de_la_commune(commune_code, aasc, request):
     référentiel par l'AASC, qui lui fournit alors l'accès (« si elle n'existe pas, la Réserve
     crée l'institution »). Jamais par simple saisie d'un nom (cf. le doublon du 21/11/2026)."""
     existante = (Institution.objects.filter(commune_code=commune_code, type__code__iexact="mairie")
-                 .order_by("date_creation").first())
+                 .exclude(environment="DEMO").order_by("date_creation").first())
     if existante is not None:
         return existante, False
     commune = Commune.objects.filter(code=commune_code).first()
@@ -203,7 +230,7 @@ class DelegationGestionViewSet(viewsets.ModelViewSet):
     http_method_names = ["get", "post", "patch", "head", "options"]
 
     def get_queryset(self):
-        qs = DelegationGestion.objects.select_related("collectivite", "aasc").filter(
+        qs = DelegationGestion.objects.select_related("collectivite", "aasc", "creee_par").filter(
             environment=get_active_environment(self.request))
         if get_effective_role(self.request) == UserRole.ADMINISTRATOR:
             # 14/12/2026 : l'administrateur qui « regarde » une institution (sélecteur du haut)
@@ -225,7 +252,7 @@ class DelegationGestionViewSet(viewsets.ModelViewSet):
         """Bureau de l'AASC, ou cadre d'une de ses coordinations couvrant le territoire (ou
         l'administrateur de la plateforme)."""
         user = self.request.user
-        if get_effective_role(self.request) == UserRole.ADMINISTRATOR or _membre(user, aasc, bureau=True):
+        if _administre(self.request, collectivite) or _membre(user, aasc, bureau=True):
             return True
         fictive = DelegationGestion(aasc=aasc, communes=communes or [], collectivite=collectivite,
                                     statut=DelegationGestion.Statut.ACTIVE)
@@ -241,9 +268,17 @@ class DelegationGestionViewSet(viewsets.ModelViewSet):
         d = serializer.validated_data
         request = self.request
         user = request.user
+        from .creation_institution import est_association_agreee
+
         aasc = d.get("aasc") or _aasc_du_contexte(request)
         if aasc is None or _code_type(aasc) != CODE_AASC:
             raise ValidationError({"aasc": "Précisez l'association agréée de sécurité civile qui exploite la plateforme."})
+        # Une association agréée engage seule : encore faut-il qu'elle le soit (22/12/2026).
+        # Le type seul ne prouve rien pour une institution créée sous une mairie ou une
+        # entreprise, et une association de démonstration ne prend pas une collectivité réelle.
+        if not est_association_agreee(aasc):
+            raise ValidationError({"aasc": "Cette institution n'est pas reconnue comme association agréée de "
+                                           "sécurité civile : le statut est attribué par l'administrateur."})
         if not d.get("convention_signee_le"):
             raise ValidationError({"convention_signee_le": "Indiquez la date de signature de la convention."})
 
@@ -276,6 +311,15 @@ class DelegationGestionViewSet(viewsets.ModelViewSet):
             if not (self._cote_aasc_autorise(aasc, collectivite, communes) or self._cote_mairie_autorise(collectivite)):
                 raise PermissionDenied("Il faut être de la collectivité (autorité locale) ou agir pour "
                                        "l'association sur ce territoire.")
+        if collectivite.environment == Environment.PROD and aasc.environment != Environment.PROD:
+            raise ValidationError({"aasc": "Une association de démonstration n'exploite pas une collectivité réelle."})
+        # De quel côté la délégation est engagée : gardé sur la fiche, le journal étant purgé.
+        if _administre(request, collectivite):
+            cote = DelegationGestion.Cote.ADMINISTRATEUR
+        elif not cree and self._cote_mairie_autorise(collectivite):
+            cote = DelegationGestion.Cote.COLLECTIVITE
+        else:
+            cote = DelegationGestion.Cote.ASSOCIATION
 
         hors = [c for c in communes if not _institution_couvre_commune(collectivite, c)]
         if hors:
@@ -295,14 +339,17 @@ class DelegationGestionViewSet(viewsets.ModelViewSet):
                 # depuis la zone de démonstration ; la délégation, réelle, y était invisible
                 # pour la production et le suivi du département montrait la Gironde.
                 delegation = serializer.save(collectivite=collectivite, aasc=aasc, creee_par=user,
+                                             engagee_par_cote=cote,
                                              environment=collectivite.environment)
         except IntegrityError:
             raise ValidationError({"collectivite": "Une délégation est déjà en vigueur entre ces deux institutions."})
         audit_log(request=request, action_code="CREATION", objet_type="DelegationGestion",
                   objet_id=delegation.id,
+                  institution=collectivite,
                   commentaire=(f"Délégation de gestion {collectivite.nom} → {aasc.nom}, convention "
                                f"{delegation.convention_reference or 'sans référence'} signée le "
-                               f"{delegation.convention_signee_le}"))
+                               f"{delegation.convention_signee_le}, engagée par "
+                               f"{delegation.get_engagee_par_cote_display().lower()}"))
         # Délégation départementale : l'amorçage part aussitôt (« ça devrait lancer l'amorçage
         # aussitôt », 21/11/2026) — répertoires, adresses, risques, sites sensibles.
         if (collectivite.secteur_niveau_effectif or "") == "departement" and collectivite.departement_code:
@@ -332,7 +379,7 @@ class DelegationGestionViewSet(viewsets.ModelViewSet):
             return Response({"error": "Cette délégation n'est plus active."}, status=status.HTTP_400_BAD_REQUEST)
         if not (self._cote_mairie_autorise(delegation.collectivite)
                 or _membre(request.user, delegation.aasc, bureau=True)
-                or get_effective_role(request) == UserRole.ADMINISTRATOR):
+                or _administre(request, delegation.collectivite)):
             raise PermissionDenied("Seuls la collectivité ou le bureau de l'association mettent fin à la délégation.")
         ouvertes = [c.name for c in Crisis.objects.filter(end_date__isnull=True) if crise_touche(delegation, c)]
         motif = (request.data.get("motif") or "").strip()
@@ -373,7 +420,7 @@ class DelegationGestionViewSet(viewsets.ModelViewSet):
         from .models import InterlocuteurAlertePCS
 
         delegation = self.get_object()
-        if not agit_pour(request.user, delegation) and get_effective_role(request) != UserRole.ADMINISTRATOR:
+        if not agit_pour(request.user, delegation) and not _administre(request, delegation.collectivite):
             raise PermissionDenied("Réservé à ceux qui agissent pour l'association sur ce territoire.")
         dep = delegation.collectivite.departement_code
         if (delegation.collectivite.secteur_niveau_effectif or "") != "departement" or not dep:
@@ -421,11 +468,19 @@ class DelegationGestionViewSet(viewsets.ModelViewSet):
         from .models import AmorcageDepartement
         from .tasks import amorcer_departement_task
 
+        from django.utils import timezone
+
+        from .amorcage_departement import _nouveau_jeton
+
         etapes = [e for e in (etapes or ETAPES) if e in ETAPES] or list(ETAPES)
+        # Jeton et battement dès le lancement (23/12/2026) : un affichage de l'écran arrivé avant
+        # le départ de la tâche la croyait morte et en programmait une seconde.
+        jeton = _nouveau_jeton()
         amorcage = AmorcageDepartement.objects.create(
             delegation=delegation, lance_par=self.request.user, environment=delegation.environment,
-            etapes={e: {"statut": "EN_ATTENTE"} for e in etapes})
-        transaction.on_commit(lambda: amorcer_departement_task.delay(str(amorcage.id), etapes))
+            etapes={**{e: {"statut": "EN_ATTENTE"} for e in etapes},
+                    "_principal": {"jeton": jeton, "battement": timezone.now().isoformat()}})
+        transaction.on_commit(lambda: amorcer_departement_task.delay(str(amorcage.id), etapes, jeton))
         audit_log(request=self.request, action_code="IMPORT_LISTE", objet_type="DelegationGestion",
                   objet_id=delegation.id,
                   commentaire=(f"Amorçage du département {delegation.collectivite.departement_code} "
@@ -447,7 +502,7 @@ class DelegationGestionViewSet(viewsets.ModelViewSet):
         cibles = Institution.objects.filter(id__in=ids, actif=True)
         resultat = {"envoyees": 0, "sans_email": [], "deja_membres": 0, "hors_territoire": 0}
         for inst in cibles:
-            if not _dans_le_departement(inst, dep):
+            if not _dans_le_departement(inst, dep) or not _de_la_zone(inst, delegation):
                 resultat["hors_territoire"] += 1
                 continue
             etat = inviter(inst, delegation, request)
@@ -468,7 +523,7 @@ class DelegationGestionViewSet(viewsets.ModelViewSet):
         ids = [str(i) for i in (request.data.get("institutions") or []) if i][:limite]
         rang = {ident: n for n, ident in enumerate(ids)}
         cibles = [i for i in Institution.objects.filter(id__in=ids, actif=True).select_related("type")
-                  if _dans_le_departement(i, dep)]
+                  if _dans_le_departement(i, dep) and _de_la_zone(i, delegation)]
         return sorted(cibles, key=lambda i: rang.get(str(i.id), 0))  # l'ordre de la sélection
 
     @action(detail=True, methods=["post"], url_path="preparer-invitation")
@@ -525,8 +580,14 @@ class DelegationGestionViewSet(viewsets.ModelViewSet):
 
         apercu = request.data.get("apercu")
         if apercu:
-            inst = Institution.objects.filter(pk=apercu, actif=True).first()
-            if inst is None:
+            # L'aperçu rend le destinataire : seulement pour une collectivité du territoire délégué.
+            from .delegation_gestion import zones_de
+            dep = next((code for niveau, code in zones_de(delegation) if niveau == "departement"), None)
+            try:
+                inst = Institution.objects.filter(pk=uuid.UUID(str(apercu)), actif=True).select_related("type").first()
+            except (TypeError, ValueError, AttributeError):
+                inst = None
+            if inst is None or not _dans_le_departement(inst, dep) or not _de_la_zone(inst, delegation):
                 return Response({"error": "Collectivité introuvable."}, status=status.HTTP_400_BAD_REQUEST)
             p = ic.preparer(inst)
             if p["etat"] != "prete":
@@ -576,7 +637,7 @@ class DelegationGestionViewSet(viewsets.ModelViewSet):
         dep = next((code for niveau, code in zones_de(delegation) if niveau == "departement"), None)
         ids = [i for i in (request.data.get("institutions") or []) if i][:2000]
         cibles = [i for i in Institution.objects.filter(id__in=ids, actif=True).select_related("type")
-                  if _dans_le_departement(i, dep)]
+                  if _dans_le_departement(i, dep) and _de_la_zone(i, delegation)]
         cibles.sort(key=lambda i: (_code_type(i) != "epci", i.commune_code or "", i.nom))
         noms_communes = dict(Commune.objects.filter(departement_code=dep).values_list("code", "nom")) if dep else {}
         epci_par_commune = dict(Commune.objects.filter(departement_code=dep).values_list("code", "epci_code")) if dep else {}
@@ -623,26 +684,51 @@ class DelegationGestionViewSet(viewsets.ModelViewSet):
         delegation = self.get_object()
         if not self._peut_agir(request, delegation):
             raise PermissionDenied("Réservé à ceux qui agissent pour l'association sur ce territoire.")
-        inst = Institution.objects.filter(pk=request.data.get("institution"), actif=True).first()
+        try:
+            inst = Institution.objects.filter(pk=uuid.UUID(str(request.data.get("institution"))), actif=True).first()
+        except (TypeError, ValueError, AttributeError):
+            inst = None
         dep = next((code for niveau, code in zones_de(delegation) if niveau == "departement"), None)
         departement = (inst.departement_code or departement_de_commune(inst.commune_code)) if inst else None
-        if inst is None or _code_type(inst) not in ("mairie", "epci") or not dep or departement != dep:
+        if inst is None or _code_type(inst) not in ("mairie", "epci") or not dep or departement != dep \
+                or not _de_la_zone(inst, delegation):
             return Response({"error": "Collectivité hors du territoire délégué."}, status=status.HTTP_400_BAD_REQUEST)
 
         officiel = request.data.get("officiel") or {}
-        modifies = []
-        for champ in ("email", "telephone", "adresse"):
-            if champ in officiel:
-                setattr(inst, champ, (officiel.get(champ) or "").strip() or None)
-                modifies.append(champ)
+        if not isinstance(officiel, dict):
+            return Response({"error": "Coordonnées officielles mal formées."}, status=status.HTTP_400_BAD_REQUEST)
+        nouvelles = {champ: (str(officiel.get(champ) or "").strip() or None)
+                     for champ in ("email", "telephone", "adresse") if champ in officiel}
+        if "email" in nouvelles:
+            nouvelles["email"] = (nouvelles["email"] or "").lower() or None
+        modifies = list(nouvelles)
+        # Tout est contrôlé avant d'écrire.
+        if nouvelles.get("email") != ((inst.email or "").strip().lower() or None) and "email" in nouvelles:
+            # Une collectivité qui a ses propres comptes tient elle-même son adresse officielle :
+            # c'est là qu'on la prévient de ce qui se fait en son nom.
+            if ContactInstitution.objects.filter(institution=inst, actif=True).exists():
+                return Response({"error": "Cette collectivité a ses propres comptes : elle tient elle-même son "
+                                          "adresse officielle. Indiquez plutôt une personne référente."},
+                                status=status.HTTP_400_BAD_REQUEST)
+            if nouvelles["email"]:
+                from django.core.exceptions import ValidationError as AdresseInvalide
+                from django.core.validators import validate_email
+                try:
+                    validate_email(nouvelles["email"])
+                except AdresseInvalide:
+                    return Response({"error": "Adresse officielle invalide."}, status=status.HTTP_400_BAD_REQUEST)
+        r = request.data.get("referent")
+        if r is not None and not isinstance(r, dict):
+            return Response({"error": "Référent mal formé."}, status=status.HTTP_400_BAD_REQUEST)
+        if r is not None and (r.get("email") or "").strip() and "@" not in (r.get("email") or ""):
+            return Response({"error": "Adresse du référent invalide."}, status=status.HTTP_400_BAD_REQUEST)
         if modifies:
+            for champ in modifies:
+                setattr(inst, champ, nouvelles[champ])
             inst.save(update_fields=modifies)
 
-        r = request.data.get("referent")
         if r is not None:
             nom, email = (r.get("nom") or "").strip(), (r.get("email") or "").strip().lower()
-            if email and "@" not in email:
-                return Response({"error": "Adresse du référent invalide."}, status=status.HTTP_400_BAD_REQUEST)
             if not nom and not email and not (r.get("telephone") or "").strip():
                 ReferentCollectivite.objects.filter(institution=inst).delete()
             else:
@@ -669,7 +755,10 @@ class DelegationGestionViewSet(viewsets.ModelViewSet):
         if not self._peut_agir(request, delegation):
             raise PermissionDenied("Réservé à ceux qui agissent pour l'association sur ce territoire.")
         dep = next((code for niveau, code in zones_de(delegation) if niveau == "departement"), None)
-        territoire = [i.id for i in Institution.objects.filter(actif=True).only("id", "commune_code", "departement_code", "type")
+        # Le tri fin se fait en Python, mais sur les seules institutions du département.
+        territoire = [i.id for i in Institution.objects.filter(actif=True)
+                      .filter(Q(departement_code=dep) | Q(commune_code__startswith=dep))
+                      .only("id", "commune_code", "departement_code", "type")
                       .select_related("type") if _dans_le_departement(i, dep)] if dep else [delegation.collectivite_id]
         evenements = []
         lignes = (AuditLog.objects.select_related("action", "utilisateur")
@@ -761,7 +850,7 @@ class DelegationGestionViewSet(viewsets.ModelViewSet):
         from .geo_reference import DEPARTEMENTS
 
         delegation = self.get_object()
-        if not agit_pour(request.user, delegation) and get_effective_role(request) != UserRole.ADMINISTRATOR \
+        if not agit_pour(request.user, delegation) and not _administre(request, delegation.collectivite) \
                 and not _membre(request.user, delegation.collectivite):
             raise PermissionDenied("Réservé à ceux qui agissent pour ce territoire.")
         cg = delegation.collectivite
@@ -773,7 +862,8 @@ class DelegationGestionViewSet(viewsets.ModelViewSet):
                         .values("code", "nom", "population", "epci_code"))
         codes = [c["code"] for c in communes]
         mairies = {}
-        for m in Institution.objects.filter(commune_code__in=codes, type__code__iexact="mairie").order_by("date_creation"):
+        for m in (Institution.objects.filter(commune_code__in=codes, type__code__iexact="mairie")
+                  .exclude(environment="DEMO").order_by("date_creation")):
             mairies.setdefault(m.commune_code, m)
         epci_codes = sorted({c["epci_code"] for c in communes if c["epci_code"]})
         epcis = {e.epci_code: e for e in Institution.objects.filter(type__code__iexact="epci", epci_code__in=epci_codes)}
@@ -836,7 +926,7 @@ class DelegationGestionViewSet(viewsets.ModelViewSet):
     def _peut_agir(request, delegation) -> bool:
         """Ceux qui agissent pour l'AASC sur ce territoire, et l'administrateur de la plateforme
         (22/11/2026 : il pouvait engager une délégation, mais pas relancer son amorçage)."""
-        return get_effective_role(request) == UserRole.ADMINISTRATOR or agit_pour(request.user, delegation)
+        return _administre(request, delegation.collectivite) or agit_pour(request.user, delegation)
 
     def _etat_amorcage(self, amorcage):
         from .amorcage_departement import avancement_risques, est_interrompu
@@ -864,9 +954,18 @@ class DelegationGestionViewSet(viewsets.ModelViewSet):
         delegation = self.get_object()
         if not self._peut_agir(request, delegation):
             raise PermissionDenied("Seuls ceux qui agissent pour l'association invitent la mairie.")
-        emails = [e.strip().lower() for e in (request.data.get("emails") or []) if e and "@" in e]
+        # Les comptes sont communs aux deux zones : la formation n'en crée pas et n'écrit à personne.
+        if delegation.environment != Environment.PROD or get_active_environment(request) != Environment.PROD:
+            raise PermissionDenied("La zone de formation ne crée pas de compte : l'invitation se fait en production.")
+        recus = request.data.get("emails") or []
+        emails = [e.strip().lower() for e in (recus if isinstance(recus, list) else []) if isinstance(e, str) and "@" in e]
         if not emails:
             return Response({"error": "Indiquez au moins une adresse."}, status=status.HTTP_400_BAD_REQUEST)
+        if len(emails) > 50:
+            return Response({"error": "Cinquante adresses au plus par invitation."}, status=status.HTTP_400_BAD_REQUEST)
+        # Ceux qui étaient déjà de la collectivité avant cette invitation : ils en seront prévenus.
+        deja_membres = list(User.objects.filter(institutions__institution=delegation.collectivite, institutions__actif=True,
+                                                is_active=True).distinct()[:50])
         fonction = (request.data.get("fonction") or "Mairie").strip()[:120]
         mairie, aasc = delegation.collectivite, delegation.aasc
         nom_aasc = branding_for_institution(aasc).nom_affichage
@@ -895,8 +994,38 @@ class DelegationGestionViewSet(viewsets.ModelViewSet):
                               message=message, recipient_list=[email], fail_silently=True)
             invites.append(email)
         audit_log(request=request, action_code="CREATION", objet_type="DelegationGestion",
-                  objet_id=delegation.id, commentaire=f"{len(invites)} invitation(s) envoyée(s) à {mairie.nom}")
+                  objet_id=delegation.id, institution=mairie,
+                  commentaire=f"{len(invites)} invitation(s) envoyée(s) à {mairie.nom}")
+        self._signaler_les_invitations(request, delegation, invites, deja_membres)
         return Response({"invites": len(invites)})
+
+    @staticmethod
+    def _signaler_les_invitations(request, delegation, invites, deja_membres):
+        """Un compte rattaché à la collectivité vient d'être ouvert par l'association : la
+        collectivité l'apprend, à son adresse officielle et par ceux qui en étaient déjà membres.
+        Elle seule sait si la personne invitée est bien des siennes."""
+        from .branding import branding_for_institution, send_branded_mail
+        from .notifications_application import prevenir
+
+        mairie, aasc = delegation.collectivite, delegation.aasc
+        nom_aasc = branding_for_institution(aasc).nom_affichage
+        qui = (f"{request.user.first_name or ''} {request.user.last_name or ''}".strip()) or "Un membre"
+        liste = ", ".join(invites)
+        officielle = (mairie.email or "").strip().lower()
+        if officielle and any(e != officielle for e in invites):
+            send_branded_mail(
+                request, aasc, subject=f"Comptes ouverts pour {mairie.nom}",
+                message=(f"Bonjour,\n\n{qui} ({nom_aasc}), qui exploite la plateforme pour {mairie.nom}, vient "
+                         f"d'inviter à y ouvrir un compte rattaché à votre collectivité : {liste}.\n\n"
+                         "Si l'une de ces adresses n'est pas celle d'une personne de votre collectivité, "
+                         "signalez-le en répondant à ce message.\n\n{signature}"),
+                recipient_list=[officielle], fail_silently=True)
+        for membre in deja_membres:
+            if (membre.email or "").lower() in invites or membre.id == request.user.id:
+                continue
+            prevenir(membre, f"Comptes ouverts pour {mairie.nom}"[:200],
+                     f"{qui} ({nom_aasc}) a invité à rejoindre {mairie.nom} : {liste}.",
+                     institution=mairie, environment=mairie.environment)
 
 
 # -- Export de réversibilité ---------------------------------------------------------------

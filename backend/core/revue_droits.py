@@ -48,7 +48,13 @@ def _environnements(request):
     return [Environment.PROD, Environment.DEMO] if get_active_environment(request) == Environment.DEMO else [Environment.PROD]
 
 
-def peut_revoir(user, institution) -> bool:
+def zones_valables(environment=None) -> list:
+    """Les zones dont une affectation de rôle compte : un rôle donné en zone de formation ne
+    vaut pas en production (22/12/2026) ; l'inverse est admis (le vrai responsable s'exerce)."""
+    return ["PROD"] if (environment or "PROD") == "PROD" else ["PROD", "DEMO"]
+
+
+def peut_revoir(user, institution, environment=None) -> bool:
     from .models import AffectationRoleOperationnel, ContactInstitution, UserRole
 
     if not getattr(user, "is_authenticated", False) or institution is None:
@@ -61,10 +67,11 @@ def peut_revoir(user, institution) -> bool:
             institution_id__in=cibles, utilisateur=user, actif=True, contact_principal=True).exists():
         return True
     return AffectationRoleOperationnel.objects.filter(
-        institution_id__in=cibles, utilisateur=user, actif=True, role__code__in=ROLES_RESPONSABLES).exists()
+        institution_id__in=cibles, utilisateur=user, actif=True, role__code__in=ROLES_RESPONSABLES,
+        environment__in=zones_valables(environment)).exists()
 
 
-def institutions_revisables(user):
+def institutions_revisables(user, environment=None):
     """Les institutions dont ce compte peut faire la revue (hors administrateur : toutes)."""
     from .models import AffectationRoleOperationnel, ContactInstitution
     from .perimetre_admin import institutions_descendantes
@@ -73,7 +80,8 @@ def institutions_revisables(user):
         membre_bureau=True).values_list("institution_id", flat=True))
     meres |= set(ContactInstitution.objects.filter(utilisateur=user, actif=True, contact_principal=True)
                  .values_list("institution_id", flat=True))
-    meres |= set(AffectationRoleOperationnel.objects.filter(utilisateur=user, actif=True, role__code__in=ROLES_RESPONSABLES)
+    meres |= set(AffectationRoleOperationnel.objects.filter(utilisateur=user, actif=True, role__code__in=ROLES_RESPONSABLES,
+                                                            environment__in=zones_valables(environment))
                  .values_list("institution_id", flat=True))
     return institutions_descendantes(meres)
 

@@ -190,4 +190,32 @@ describe('RelectureEnvoiComponent', () => {
     expect(composant.brouillon()).toBeNull();
     expect(service.aRelire()).toEqual([]);
   });
+
+  it('ouvre le lot DU message annonce, pas le premier lot en attente', () => {
+    // Le serveur rend un representant par lot (le plus ancien) : le message ne de l'action
+    // n'est pas forcement celui-la. La fenetre retrouve son lot ; elle n'ouvre jamais celui
+    // d'une autre action.
+    const AUTRE: BrouillonEnvoi = { ...BROUILLON, id: 'autre', lot: 'invitations', effectif: 200, sujet: 'Invitation' };
+    const SIEN: BrouillonEnvoi = { ...BROUILLON, id: 'rep', lot: 'l1', effectif: 2, sujet: 'Compte valide' };
+    service.signaler(['annonce']);
+    fixture.detectChanges();
+    http.expectOne(`${api}/brouillons-envoi/lots-a-relire/`).flush([AUTRE, SIEN]);
+    http.expectOne(`${api}/brouillons-envoi/annonce/`).flush({ ...BROUILLON, id: 'annonce', lot: 'l1' });
+    fixture.detectChanges();
+
+    expect(composant.brouillon()?.id).toBe('rep');
+    expect(service.aRelire()).toEqual([]);
+  });
+
+  it('n\'ouvre rien quand le message annonce n\'est plus a relire, meme si d\'autres lots attendent', () => {
+    const AUTRE: BrouillonEnvoi = { ...BROUILLON, id: 'autre', lot: 'invitations', effectif: 200 };
+    service.signaler(['traite']);
+    fixture.detectChanges();
+    http.expectOne(`${api}/brouillons-envoi/lots-a-relire/`).flush([AUTRE]);
+    http.expectOne(`${api}/brouillons-envoi/traite/`).flush({ ...BROUILLON, id: 'traite', statut: 'ENVOYE', lot: 'l9' });
+    fixture.detectChanges();
+
+    expect(composant.brouillon()).toBeNull();
+    expect(service.aRelire()).toEqual([]);
+  });
 });

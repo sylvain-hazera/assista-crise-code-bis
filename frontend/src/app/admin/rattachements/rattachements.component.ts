@@ -138,6 +138,8 @@ export class RattachementsComponent implements OnInit {
    * l'historique. `actif=false` retire les droits sans effacer le passé. */
   retirerLesDroits(ligne: ContactInstitution): void {
     if (!ligne.id) { return; }
+    if (!confirm(`Retirer les droits de ${ligne.utilisateur_nom || 'cette personne'}`
+        + ` dans ${ligne.institution_nom || 'cette institution'} ?\nL'historique reste, le rattachement est désactivé.`)) { return; }
     this.service.basculerActif(ligne.id, false).subscribe({
       next: (maj) => {
         this.rattachements = this.rattachements.map(l => (l.id === maj.id ? maj : l));
@@ -154,7 +156,13 @@ export class RattachementsComponent implements OnInit {
     this.service.basculerActif(ligne.id, true).subscribe({
       next: (maj) => {
         this.rattachements = this.rattachements.map(l => (l.id === maj.id ? maj : l));
-        this.message = 'Rattachement réactivé.';
+        // Le serveur a le dernier mot : un membre au statut « Sorti » reste désactivé.
+        if (maj.actif) {
+          this.message = 'Rattachement réactivé.';
+        } else {
+          this.message = '';
+          this.erreur = "Le rattachement est resté désactivé : le membre est noté « Sorti » dans l'annuaire de son institution. Remettez-le « Actif » depuis cet annuaire.";
+        }
       },
       error: (err) => this.erreur = err?.error?.error
         || 'Impossible de modifier ce rattachement.',

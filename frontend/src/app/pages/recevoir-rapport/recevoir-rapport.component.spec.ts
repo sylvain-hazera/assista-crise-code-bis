@@ -49,4 +49,23 @@ describe('RecevoirRapportComponent', () => {
     expect(texte()).toContain('la crise est close');
     expect(fixture.nativeElement.querySelector('button')).toBeNull();
   });
+
+  it('ne dit pas le lien mort quand le serveur est injoignable, et propose de réessayer', () => {
+    http.expectOne(url).error(new ProgressEvent('error'));
+    fixture.detectChanges();
+    expect(texte()).not.toContain('plus valable');
+    expect(texte()).toContain('Votre lien n\'est pas en cause');
+
+    (fixture.nativeElement.querySelector('button') as HTMLButtonElement).click();
+    http.expectOne(url).flush(REMISE);
+    fixture.detectChanges();
+    expect(texte()).toContain('Dossier DOS-2026-014');
+    expect(texte()).not.toContain('Votre lien n\'est pas en cause');
+  });
+
+  it('un serveur en redémarrage (502) n\'est pas un lien mort', () => {
+    http.expectOne(url).flush('Bad Gateway', { status: 502, statusText: 'Bad Gateway' });
+    fixture.detectChanges();
+    expect(texte()).toContain('Impossible de joindre le serveur');
+  });
 });

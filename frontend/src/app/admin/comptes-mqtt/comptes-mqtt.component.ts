@@ -120,6 +120,8 @@ export class ComptesMqttComponent implements OnInit {
   }
 
   basculerActif(compte: CompteMqtt): void {
+    // Désactiver coupe aussitôt l'appareil qui se connecte avec ce compte.
+    if (compte.actif && !confirm(`Désactiver le compte « ${compte.nom} » ? L'appareil qui l'utilise (passerelle, pont) ne pourra plus se connecter.`)) { return; }
     this.service.update(compte.id, { actif: !compte.actif }).subscribe({
       next: () => this.charger(),
       error: () => { this.erreur = 'Modification impossible.'; },
@@ -127,6 +129,7 @@ export class ComptesMqttComponent implements OnInit {
   }
 
   supprimer(compte: CompteMqtt): void {
+    if (!confirm(`Supprimer le compte « ${compte.nom} » ? L'appareil qui l'utilise ne remontera plus rien tant qu'il n'aura pas été reprogrammé avec un nouveau compte.`)) { return; }
     this.service.delete(compte.id).subscribe({
       next: () => this.charger(),
       error: (e: HttpErrorResponse) => {

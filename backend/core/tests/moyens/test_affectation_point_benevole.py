@@ -254,7 +254,7 @@ class TestConfirmationLien:
         )
         client = APIClient()
 
-        response = client.get(reverse('confirmer_affectation_benevole', args=["token-oui-test", "oui"]))
+        response = client.post(reverse('confirmer_affectation_benevole', args=["token-oui-test", "oui"]))
 
         assert response.status_code == status.HTTP_200_OK
         affectation.refresh_from_db()
@@ -274,7 +274,7 @@ class TestConfirmationLien:
         )
         client = APIClient()
 
-        response = client.get(reverse('confirmer_affectation_benevole', args=["token-non-test", "non"]))
+        response = client.post(reverse('confirmer_affectation_benevole', args=["token-non-test", "non"]))
 
         assert response.status_code == status.HTTP_200_OK
         affectation.refresh_from_db()
@@ -288,11 +288,11 @@ class TestConfirmationLien:
             date_attendue=timezone.now(), token_confirmation="token-twice-test",
         )
         client = APIClient()
-        client.get(reverse('confirmer_affectation_benevole', args=["token-twice-test", "oui"]))
+        client.post(reverse('confirmer_affectation_benevole', args=["token-twice-test", "oui"]))
         affectation.refresh_from_db()
         premiere_reponse = affectation.date_reponse
 
-        client.get(reverse('confirmer_affectation_benevole', args=["token-twice-test", "non"]))
+        client.post(reverse('confirmer_affectation_benevole', args=["token-twice-test", "non"]))
 
         affectation.refresh_from_db()
         assert affectation.statut == "EN_VALIDATION"
@@ -300,7 +300,7 @@ class TestConfirmationLien:
 
     def test_confirm_invalid_token_404(self):
         client = APIClient()
-        response = client.get(reverse('confirmer_affectation_benevole', args=["token-inexistant", "oui"]))
+        response = client.post(reverse('confirmer_affectation_benevole', args=["token-inexistant", "oui"]))
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
 

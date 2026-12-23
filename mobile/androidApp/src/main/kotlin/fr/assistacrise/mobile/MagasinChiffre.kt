@@ -63,6 +63,13 @@ class MagasinChiffre(private val dossier: File) : Magasin {
         withContext(Dispatchers.IO) { File(dossier, nom).delete() }
     }
 
+    /** Efface tous les fichiers du magasin, sauf ceux que [garder] retient (par leur nom). */
+    suspend fun effacerSauf(garder: (String) -> Boolean) {
+        withContext(Dispatchers.IO) {
+            dossier.listFiles()?.forEach { f -> if (f.isFile && !garder(f.name.removeSuffix(".tmp"))) f.delete() }
+        }
+    }
+
     private fun cle(): SecretKey {
         val coffre = KeyStore.getInstance(KEYSTORE).apply { load(null) }
         (coffre.getKey(ALIAS, null) as? SecretKey)?.let { return it }

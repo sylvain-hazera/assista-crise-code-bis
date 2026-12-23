@@ -374,11 +374,19 @@ class PluiePrevueView(APIView):
         })
 
 
+def _instant_demande(texte):
+    """L'instant passé en paramètre, ou None s'il est absent, illisible ou impossible (un mois 13
+    fait lever `parse_datetime` au lieu de rendre None)."""
+    from django.utils.dateparse import parse_datetime
+    try:
+        return parse_datetime(str(texte or ""))
+    except ValueError:
+        return None
+
+
 def _image_d_une_echeance(modele, request):
     """Réponse PNG de l'image d'une série (pluie, rafales) pour `?echeance=…`, ou 404."""
-    from django.utils.dateparse import parse_datetime
-
-    echeance = parse_datetime(request.query_params.get("echeance") or "")
+    echeance = _instant_demande(request.query_params.get("echeance"))
     image = modele.objects.filter(pk=echeance).first() if echeance else None
     if image is None:
         return HttpResponseNotFound()
@@ -692,8 +700,6 @@ class ImagePluieRadarView(APIView):
     authentication_classes = []
 
     def get(self, request):
-        from django.utils.dateparse import parse_datetime
-
         from . import carte_radar, orages
         from .models import ImageRadarEstimee, ImageRadarOrage
         zone = (request.query_params.get("zone") or orages.ZONE_PAR_DEFAUT).upper()
@@ -712,7 +718,7 @@ class ImagePluieRadarView(APIView):
             # Remplacée à chaque nouvelle image observée (cinq minutes).
             reponse["Cache-Control"] = "no-cache"
             return reponse
-        heure = parse_datetime(request.query_params.get("heure") or "")
+        heure = _instant_demande(request.query_params.get("heure"))
         image = ImageRadarOrage.objects.filter(zone=zone, heure=heure).first() if heure else None
         if image is None:
             return HttpResponseNotFound()
@@ -787,7 +793,6 @@ class VentPrevuView(APIView):
 
     def get(self, request):
         import base64
-        from django.utils.dateparse import parse_datetime
 
         champs = list(ChampVent.objects.order_by("echeance").defer("donnees"))
         reponse = {
@@ -796,7 +801,7 @@ class VentPrevuView(APIView):
             "echeances": [champ.echeance for champ in champs],
             "champ": None,
         }
-        demande = parse_datetime(request.query_params.get("echeance") or "")
+        demande = _instant_demande(request.query_params.get("echeance"))
         champ = ChampVent.objects.filter(pk=demande).first() if demande else None
         if champ is not None:
             reponse["champ"] = {
@@ -1463,13 +1468,32 @@ class ConfigurationAlerteVigilanceViewSet(EnvironmentScopedViewSetMixin, viewset
         return qs.filter(institution_id__in=institutions_visibles(self.request))
 
     def perform_create(self, serializer):
-        institution_id = self.request.data.get('institution')
-        institution = Institution.objects.filter(pk=institution_id).first() if institution_id else None
-        if institution is None:
-            institution = _resolve_institution_or_400(self.request)
+        institution = _institution_du_reglage(self.request)
         if ConfigurationAlerteVigilance.objects.filter(institution=institution).exists():
             raise ValidationError("Un réglage d'alerte de vigilance existe déjà pour cette institution.")
         serializer.save(institution=institution, environment=get_active_environment(self.request))
+
+
+def _institution_du_reglage(request):
+    """L'institution dont on crée le réglage d'annonce : la sienne, ou l'une de celles qu'on
+    administre. L'annonce part au nom de l'institution, vers sa population : on ne la règle pas
+    pour une autre (même garde que les alertes sismiques)."""
+    from django.core.exceptions import ValidationError as DjangoValidationError
+    from rest_framework.exceptions import PermissionDenied
+
+    from .perimetre_admin import institutions_visibles
+
+    institution_id = request.data.get('institution')
+    try:
+        institution = Institution.objects.filter(pk=institution_id).first() if institution_id else None
+    except (TypeError, ValueError, DjangoValidationError):
+        institution = None
+    if institution is None:
+        institution = _resolve_institution_or_400(request)
+    visibles = institutions_visibles(request)
+    if visibles is not None and institution.pk not in set(visibles):
+        raise PermissionDenied("Vous ne pouvez configurer les alertes que de votre institution.")
+    return institution
 
 
 class ConfigurationAlerteFeuViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
@@ -1497,10 +1521,7 @@ class ConfigurationAlerteFeuViewSet(EnvironmentScopedViewSetMixin, viewsets.Mode
         return qs.filter(institution_id__in=institutions_visibles(self.request))
 
     def perform_create(self, serializer):
-        institution_id = self.request.data.get('institution')
-        institution = Institution.objects.filter(pk=institution_id).first() if institution_id else None
-        if institution is None:
-            institution = _resolve_institution_or_400(self.request)
+        institution = _institution_du_reglage(self.request)
         if ConfigurationAlerteFeu.objects.filter(institution=institution).exists():
             raise ValidationError("Un réglage d'alerte de feu existe déjà pour cette institution.")
         serializer.save(institution=institution, environment=get_active_environment(self.request))

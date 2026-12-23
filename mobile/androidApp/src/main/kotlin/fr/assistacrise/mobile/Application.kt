@@ -38,7 +38,7 @@ private const val FICHIER_DISTANCE = "distance-depart"
 class Application : android.app.Application() {
     val magasin by lazy { MagasinChiffre(File(filesDir, "magasin")) }
     val session by lazy { Session(magasin) }
-    val file by lazy { FileAttente(magasin) { System.currentTimeMillis() } }
+    val file by lazy { FileAttente(magasin, proprietaire = { session.compte.value?.id }) { System.currentTimeMillis() } }
     val http by lazy {
         HttpClient(OkHttp) {
             // Garde-fou (23/11/2026) : la configuration réseau permet le http en clair pour joindre
@@ -65,6 +65,7 @@ class Application : android.app.Application() {
     val api: ClientApi by lazy {
         ClientApi(http, { serveur.urlApi() }, session).also { client ->
             client.surJoignabilite = { repondu -> if (bascule.noter(repondu)) lancerLaRecherche() }
+            client.avantOuverture = { compte -> accueillir(compte) }
         }
     }
     /** Couches météo de la carte (27/11/2026), lues sur notre serveur quand Internet répond. */
@@ -213,7 +214,17 @@ class Application : android.app.Application() {
     /** Animaux d'élevage (12/12/2026) : signalements et transferts de mon équipe. */
     val animaux by lazy { fr.assistacrise.mobile.donnees.DepotAnimaux(api, magasin, file, { session.compte.value?.id }) { UUID.randomUUID().toString() } }
     val cartes by lazy { CartesHorsLigne(this) }
-    val synchro by lazy { Synchronisation(api, file, depot, equipes, dossiers, radio, degats, terrain, "Android ${android.os.Build.MODEL}", pointsEau, animaux) }
+    /** Ce que la radio a entendu, gardé pour le serveur à part de la file (22/12/2026). */
+    val entendus by lazy { fr.assistacrise.mobile.donnees.DepotEntendus(api, magasin, "Android ${android.os.Build.MODEL}") }
+    /** Preuve de détention du nœud radio relié (22/12/2026). */
+    val preuves by lazy {
+        fr.assistacrise.mobile.donnees.DepotPreuveNoeud(api, magasin, { System.currentTimeMillis() },
+            { runCatching { java.time.OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull() })
+    }
+    val synchro by lazy {
+        Synchronisation(api, file, depot, equipes, dossiers, radio, degats, terrain, "Android ${android.os.Build.MODEL}", pointsEau, animaux,
+            entendus) { System.currentTimeMillis() }
+    }
     val lien by lazy { IndicateurLien() }
     val reseau by lazy { ObservateurReseau(this) }
     val notifications by lazy { DepotNotifications(api, magasin) { UUID.randomUUID().toString() } }
@@ -271,7 +282,9 @@ class Application : android.app.Application() {
     @Volatile var equipeAffichee: String? = null
 
     private val verrouRestauration = Mutex()
-    private var restaure = false
+    @Volatile private var restaure = false
+    /** L'état a-t-il déjà été relu du disque dans ce processus ? (Faux dans un processus neuf.) */
+    val estRestaure: Boolean get() = restaure
 
     /**
      * Relit du disque ce que le lancement précédent a laissé. Une seule fois par processus,
@@ -285,6 +298,16 @@ class Application : android.app.Application() {
         if (serveur.satellite.value != null) session.basculerEspace(satellite = true) else session.restaurer()
         bascule.reprendre()
         file.restaurer()
+        // Les actions écrites avant que le compte soit noté sont à la personne connectée.
+        session.compte.value?.id?.let { id ->
+            if (session.dernierCompte() == null) session.retenirDernierCompte(id)
+            file.adopter(id)
+        }
+        // Les messages entendus par la radio ne sont plus dans la file : ceux qu'une version
+        // précédente y a laissés passent dans leur dépôt.
+        entendus.restaurer()
+        file.extraire(fr.assistacrise.mobile.domaine.ActionEnAttente.GENRE_ENTENDU_RADIO).forEach { entendus.noter(it.charge) }
+        preuves.restaurer()
         depot.restaurer()
         equipes.restaurer()
         suivi.restaurer()
@@ -306,6 +329,56 @@ class Application : android.app.Application() {
             notifications.quandEffacer = { depotCoffre.effacerSurOrdre() }
         }
         restaure = true
+    }
+
+    /**
+     * Une connexion vient d'être acceptée par le serveur, la session n'est pas encore ouverte. Si
+     * ce n'est pas le compte qui s'était connecté en dernier sur ce téléphone (session précédente
+     * tombée sans déconnexion, téléphone de service repris par un collègue), tout ce qui reste du
+     * précédent est effacé d'abord : ses envois en attente ne partent pas sous le nouveau compte,
+     * et ses dossiers, messages et journaux ne s'affichent pas.
+     */
+    private suspend fun accueillir(compte: fr.assistacrise.mobile.domaine.Compte) {
+        restaurer()
+        val precedent = session.dernierCompte()
+        val restes = file.actions.value.any { it.compte != null && it.compte != compte.id }
+        if ((precedent != null && precedent != compte.id) || restes) {
+            if (Poste.pilotage) depotCoffre.toutEffacer()
+            effacerLesDonneesLocales()
+            session.oublierLAutreEspace()
+        }
+        file.adopter(compte.id)
+    }
+
+    /**
+     * Efface du téléphone tout ce qui appartient au compte : à la déconnexion, et quand un autre
+     * compte se connecte. Chaque dépôt vide sa mémoire et ses fichiers ; puis le magasin est
+     * nettoyé de tout ce qui n'est pas propre au téléphone, pour que rien n'y reste par oubli
+     * (photos en attente, plans d'urgence et sauvegardes de radio avec leurs clés, copies de la
+     * situation du poste, fils d'équipes quittées).
+     */
+    suspend fun effacerLesDonneesLocales() {
+        radio.toutDeconnecter()
+        depot.toutEffacer()
+        equipes.toutEffacer()
+        suivi.toutEffacer()
+        terrain.toutEffacer()
+        points.toutEffacer(); pointsEau.toutEffacer(); carteTerrain.toutEffacer()
+        animaux.toutEffacer(file.actions.value)
+        messagerieRadio.toutEffacer()
+        itineraire.oublier()
+        citoyen.toutEffacer()
+        alertes.toutRetirer()
+        veille.toutEffacer()
+        dossiers.toutEffacer(file.actions.value)
+        benevole.toutEffacer()
+        degats.effacerSecteur()
+        posteHorsLigne.toutEffacer()
+        entendus.toutEffacer()
+        preuves.toutEffacer()
+        file.toutEffacer()
+        file.oublierLIllisible()
+        magasin.effacerSauf { nom -> nom in GARDES_A_LA_DECONNEXION || nom.startsWith("session") || nom.startsWith("radio-m") }
     }
 
     /**
@@ -331,6 +404,11 @@ class Application : android.app.Application() {
 
     companion object Plantage {
         const val FICHIER_PLANTAGE = "dernier-plantage.txt"
+        /** Ce qui est au téléphone et non au compte : son jeton d'appareil et son identifiant
+         * d'installation, le dernier compte connecté, le serveur du moment et l'adresse du
+         * satellite saisie ou acceptée, la mise à jour reportée, l'état du coffre (géré à part). */
+        private val GARDES_A_LA_DECONNEXION = setOf("appareil", "installation", "dernier-compte", "zone", "serveur-satellite",
+            "satellite-adresse-saisie", "satellites-acceptes", "mise-a-jour-reportee", "coffre-etat.json")
     }
 }
 

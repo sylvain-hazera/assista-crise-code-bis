@@ -5,10 +5,13 @@ import zipfile
 
 
 def _write_csv(zf, filename, header, rows):
+    # Commentaires, noms de points, textes de la main courante (dont ceux d'un visiteur) : jamais
+    # une formule à l'ouverture (23/12/2026, core/cellules_csv.py).
+    from .cellules_csv import ligne_sans_formule
     buffer = io.StringIO()
     writer = csv.writer(buffer)
     writer.writerow(header)
-    writer.writerows(rows)
+    writer.writerows(ligne_sans_formule(r) for r in rows)
     zf.writestr(filename, buffer.getvalue())
 
 

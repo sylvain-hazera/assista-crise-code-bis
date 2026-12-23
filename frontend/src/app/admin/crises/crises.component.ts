@@ -537,9 +537,19 @@ export class CrisesComponent implements OnInit {
     });
   }
 
+  /** Un enregistrement de zone à la fois : chaque geste repart de la liste connue du serveur,
+   * et un second lancé avant la réponse du premier l'écraserait (la première commune ajoutée
+   * disparaissait de la zone, donc des droits et des alertes). */
+  private zoneOccupee(): boolean {
+    if (!this.zoneSecteursLoading) return false;
+    this.showError("La zone est en cours d'enregistrement : refaites ce geste dans un instant.");
+    return true;
+  }
+
   addZoneCommune(commune: Commune): void {
     const crisis = this.selectedCrisis;
     if (!crisis || (crisis.zone_communes ?? []).includes(commune.code)) return;
+    if (this.zoneOccupee()) return;
     this.zoneCommuneNoms[commune.code] = commune.name;
     if (commune.codePostal) this.zoneCommunePostaux[commune.code] = commune.codePostal;
     const zone_communes = [...(crisis.zone_communes ?? []), commune.code];
@@ -548,7 +558,7 @@ export class CrisesComponent implements OnInit {
 
   removeZoneCommune(code: string): void {
     const crisis = this.selectedCrisis;
-    if (!crisis) return;
+    if (!crisis || this.zoneOccupee()) return;
     const zone_communes = (crisis.zone_communes ?? []).filter(c => c !== code);
     this.recomputeAndSaveZoneSecteurs(zone_communes, crisis.zone_departements ?? []);
   }
@@ -556,6 +566,7 @@ export class CrisesComponent implements OnInit {
   addZoneDepartement(dept: { code: string; name: string }): void {
     const crisis = this.selectedCrisis;
     if (!crisis || (crisis.zone_departements ?? []).includes(dept.code)) return;
+    if (this.zoneOccupee()) return;
     this.zoneDepartementNoms[dept.code] = dept.name;
     const zone_departements = [...(crisis.zone_departements ?? []), dept.code];
     this.recomputeAndSaveZoneSecteurs(crisis.zone_communes ?? [], zone_departements);
@@ -563,7 +574,7 @@ export class CrisesComponent implements OnInit {
 
   removeZoneDepartement(code: string): void {
     const crisis = this.selectedCrisis;
-    if (!crisis) return;
+    if (!crisis || this.zoneOccupee()) return;
     const zone_departements = (crisis.zone_departements ?? []).filter(c => c !== code);
     this.recomputeAndSaveZoneSecteurs(crisis.zone_communes ?? [], zone_departements);
   }
@@ -591,7 +602,8 @@ export class CrisesComponent implements OnInit {
           zone_secteurs: composed ? toMultiPolygonWkt(composed) : null,
         }).subscribe({
           next: (updated) => {
-            this.selectedCrisis = updated;
+            // La réponse d'une crise quittée entre-temps ne remplace pas celle qui est ouverte.
+            if (this.selectedCrisis?.id === updated.id) this.selectedCrisis = updated;
             const idx = this.crises.findIndex(c => c.id === updated.id);
             if (idx !== -1) this.crises[idx] = updated;
             this.zoneSecteursLoading = false;
@@ -952,6 +964,8 @@ export class CrisesComponent implements OnInit {
   }
 
   retirerImplication(implication: ImplicationInstitution): void {
+    const nom = implication.institution_nom || 'cette institution';
+    if (!confirm(`Retirer la déclaration de ${nom} sur cette crise ? Elle n'y interviendra plus.`)) return;
     this.implicationService.delete(implication.id).subscribe({
       next: () => { this.reloadImplications(); this.showSuccess('Déclaration retirée.'); },
       error: () => this.showError('Erreur lors du retrait.'),
@@ -988,6 +1002,8 @@ export class CrisesComponent implements OnInit {
   }
 
   refuserImplication(implication: ImplicationInstitution): void {
+    const nom = implication.institution_nom || 'cette institution';
+    if (!confirm(`Refuser la déclaration de ${nom} pour votre territoire ?`)) return;
     this.implicationService.refuser(implication.id).subscribe({
       next: () => { this.reloadImplications(); this.showSuccess(`Déclaration de ${implication.institution_nom} refusée pour votre territoire.`); },
       error: () => this.showError('Impossible de refuser cette déclaration.'),
@@ -1056,6 +1072,9 @@ export class CrisesComponent implements OnInit {
   }
 
   retirerPoint(point: PointOperationnel): void {
+    // La suppression emporte tout ce qui est rattaché au point, sans retour possible.
+    if (!confirm(`Supprimer le point « ${point.nom} » ?\n\nSon inventaire, son registre des présences, `
+      + "les disponibilités et les affectations de son équipe seront supprimés avec lui. Ce geste est définitif.")) return;
     this.pointService.delete(point.id).subscribe({
       next: () => { this.reloadPoints(); this.showSuccess('Point opérationnel retiré.'); },
       error: () => this.showError('Erreur lors du retrait.'),

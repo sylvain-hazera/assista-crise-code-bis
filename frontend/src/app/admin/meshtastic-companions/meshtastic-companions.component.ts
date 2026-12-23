@@ -25,6 +25,7 @@ import { RattachementNoeudRadio } from '../../shared/models/rattachement-noeud-r
 import { TableTriFiltre } from '../../shared/utils/table-tri-filtre';
 import { ThFiltreComponent, ThTriComponent } from '../../shared/components/common/table-tri/table-tri.components';
 import { estMetropole, territoireActif } from '../../shared/utils/territoire';
+import { messageErreurServeur } from '../../shared/utils/message-erreur';
 
 /** Page de paramétrage Meshtastic : déclarer une identité de nœud logicielle (companion, sans
  * matériel — voir meshtastic-bridge/README.md), des canaux (PSK partagée), et associer les
@@ -132,7 +133,9 @@ export class MeshtasticCompanionsComponent implements OnInit, OnDestroy {
   triCanaux = new TableTriFiltre<CanalMeshtastic>({
     nom: { valeur: c => c.nom },
     broker: { valeur: c => c.compagnon_nom || 'Tous les brokers' },
-    chiffre: { valeur: c => !!c.psk_hex, texte: c => c.psk_hex ? 'Oui' : 'Non' },
+    // La clé n'est jamais servie (`psk_hex` est en écriture seule) : on lit `cle_publique`, que le
+    // serveur calcule. Lire `psk_hex` annonçait « Non » pour tous les canaux, chiffrés compris.
+    chiffre: { valeur: c => c.cle_publique === false, texte: c => this.libelleChiffre(c) },
     principal: { valeur: c => !!c.principal, texte: c => c.principal ? 'Oui' : 'Non' },
     actif: { valeur: c => !!c.actif, texte: c => c.actif ? 'Oui' : 'Non' },
   }, 'nom');
@@ -161,6 +164,12 @@ export class MeshtasticCompanionsComponent implements OnInit, OnDestroy {
     node_num: { valeur: n => n.node_num, texte: n => this.nodeNumHex(n.node_num) },
     actif: { valeur: n => !!n.actif, texte: n => n.actif ? 'Oui' : 'Non' },
   }, 'utilisateur');
+
+  /** « Chiffré » d'un canal, d'après ce que le serveur en dit (la clé elle-même n'est pas lue). */
+  libelleChiffre(c: CanalMeshtastic): string {
+    if (c.cle_publique === undefined) return '—';
+    return c.cle_publique ? 'Non (clé connue de tous)' : 'Oui';
+  }
 
   constructor(
     private service: CompagnonMeshtasticService,
@@ -454,8 +463,9 @@ export class MeshtasticCompanionsComponent implements OnInit, OnDestroy {
 
   supprimer(companion: CompagnonMeshtastic): void {
     if (!confirm(`Supprimer le companion « ${companion.nom} » ?`)) return;
-    this.service.delete(companion.id).subscribe(() => {
-      this.companions = this.companions.filter(c => c.id !== companion.id);
+    this.service.delete(companion.id).subscribe({
+      next: () => { this.companions = this.companions.filter(c => c.id !== companion.id); },
+      error: (e) => { this.errorMessage = messageErreurServeur(e, 'Ce companion n’a pas pu être supprimé.'); },
     });
   }
 
@@ -587,8 +597,9 @@ export class MeshtasticCompanionsComponent implements OnInit, OnDestroy {
 
   supprimerNoeud(noeud: NoeudUtilisateurMeshtastic): void {
     if (!confirm(`Retirer le nœud de « ${noeud.utilisateur_nom} » ?`)) return;
-    this.noeudService.delete(noeud.id).subscribe(() => {
-      this.noeuds = this.noeuds.filter(n => n.id !== noeud.id);
+    this.noeudService.delete(noeud.id).subscribe({
+      next: () => { this.noeuds = this.noeuds.filter(n => n.id !== noeud.id); },
+      error: (e) => { this.errorMessage = messageErreurServeur(e, 'Ce nœud n’a pas pu être retiré.'); },
     });
   }
 

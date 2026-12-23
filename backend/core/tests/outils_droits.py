@@ -52,3 +52,14 @@ def rendre_acteur(user, crise, nom="Association acceptée (essai)"):
     rattacher(user, institution)
     impliquer(institution, crise, user, type_implication=TypeImplication.ACTEUR)
     return institution
+
+
+def connue(institution, personne):
+    """Rend `personne` connue de `institution` : membre d'une de ses équipes. Depuis le
+    22/12/2026, une structure ne mobilise ni ne loge quelqu'un qu'elle ne voit pas déjà."""
+    from core.models import Team
+
+    equipe, _ = Team.objects.get_or_create(name=f"Équipe de {institution.nom}"[:100], institution=institution,
+                                           environment=institution.environment)
+    equipe.members.add(personne)
+    return personne

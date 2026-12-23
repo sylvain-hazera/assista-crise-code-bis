@@ -20,6 +20,8 @@
     </div>
   </div>
 
+  <p *ngIf="erreurListe" class="erreur-publication" role="alert">{{ erreurListe }}</p>
+
   <div class="selection-toolbar" *ngIf="selection.size > 0">
     <span>{{ selection.size }} dossier(s) sélectionné(s)</span>
     <select [(ngModel)]="bulkEquipeId">
@@ -248,11 +250,14 @@
 
         <button
           class="publish-btn"
+          [disabled]="publicationEnCours"
           (click)="publierMiseAJour()">
 
-          Publier
+          {{ publicationEnCours ? 'Publication…' : 'Publier' }}
 
         </button>
+
+        <p *ngIf="erreurPublication" class="erreur-publication" role="alert">{{ erreurPublication }}</p>
 
       </div>
 

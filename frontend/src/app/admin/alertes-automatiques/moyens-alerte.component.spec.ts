@@ -156,6 +156,8 @@ describe('Moyens d’alerte radio (18/12/2026)', () => {
     req.flush(moyens());
     fixture.detectChanges();
 
+    // Sans espion, la vraie boîte de confirmation fige le navigateur de test.
+    spyOn(window, 'confirm').and.returnValue(true);
     (Array.from(ligne(page, '#landes').querySelectorAll('button')) as HTMLButtonElement[])
       .find(b => b.textContent?.includes('Essai'))!.click();
     req = http.expectOne(`${api}/essai/`);
@@ -192,6 +194,8 @@ describe('Moyens d’alerte radio (18/12/2026)', () => {
 
   it('ajoute une de nos radios en secours de la région, et peut la retirer', () => {
     const { fixture, page } = monter();
+    // Sans espion, la vraie boîte de confirmation fige le navigateur de test.
+    const question = spyOn(window, 'confirm').and.returnValue(true);
     const choix = page.querySelector('[data-protocole="MESHCORE"] .region .ajout select') as HTMLSelectElement;
     choix.value = 'c10';
     choix.dispatchEvent(new Event('change'));
@@ -207,5 +211,41 @@ describe('Moyens d’alerte radio (18/12/2026)', () => {
     (retirer[0] as HTMLButtonElement).click();
     const del = http.expectOne(r => r.url === `${api}/passerelle/` && r.method === 'DELETE');
     expect(del.request.params.get('id')).toBe('p2');
+    expect(question.calls.mostRecent().args[0]).toContain('Radio de Lanton');
+  });
+
+  // ── 22/12/2026 : un essai est une vraie émission ; les cases en attente ne se perdent pas ──
+  it('un essai demande confirmation, et sans elle rien ne part', () => {
+    const { page } = monter();
+    const question = spyOn(window, 'confirm').and.returnValue(false);
+    (Array.from(ligne(page, '#gironde').querySelectorAll('button')) as HTMLButtonElement[])
+      .find(b => b.textContent?.includes('Essai'))!.click();
+    http.expectNone(`${api}/essai/`);
+    expect(question.calls.mostRecent().args[0]).toContain('#gironde');
+  });
+
+  it('avec des cases en attente : l’essai général est refusé, l’essai d’un canal les garde cochées', () => {
+    const { fixture, page } = monter();
+    spyOn(window, 'confirm').and.returnValue(true);
+    (ligne(page, '#landes').querySelector('input') as HTMLInputElement).click();
+    fixture.detectChanges();
+    const c = fixture.componentInstance;
+    c.essayer();
+    http.expectNone(`${api}/essai/`);
+    expect(c.erreur).toContain('Enregistrez');
+    c.essayer({ canal: 'k2' });
+    http.expectOne(`${api}/essai/`).flush({ ...moyens(), essai: [] });
+    expect(c.coches.has('k3')).toBeTrue();
+    expect(c.choixModifie()).toBeTrue();
+  });
+
+  it('retirer un canal ou une radio de secours demande confirmation', () => {
+    const { fixture } = monter();
+    spyOn(window, 'confirm').and.returnValue(false);
+    const c = fixture.componentInstance;
+    c.retirerCanal(c.moyens!.canaux.MESHCORE[4]);
+    c.retirerPasserelle('p2', 'Radio de Lanton');
+    http.expectNone(() => true);
+    expect((window.confirm as jasmine.Spy).calls.count()).toBe(2);
   });
 });

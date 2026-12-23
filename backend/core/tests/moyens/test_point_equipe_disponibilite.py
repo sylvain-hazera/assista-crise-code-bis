@@ -175,5 +175,7 @@ class TestDisponibilitePointEquipe:
 
         response = client.delete(reverse('disponibilitepointequipe-detail', args=[dispo.id]))
 
-        assert response.status_code == status.HTTP_403_FORBIDDEN
+        # 404 depuis le 22/12/2026 : qui n'est ni de l'équipe ni d'une structure de la crise ne
+        # voit plus ces lignes du tout.
+        assert response.status_code == status.HTTP_404_NOT_FOUND
         assert DisponibilitePointEquipe.objects.filter(id=dispo.id).exists()

@@ -33,6 +33,8 @@ export interface AlerteHabitants {
   canaux: string[]; bilan: Record<string, BilanCanal>; destinataires: number;
   terrain?: ActionTerrain[];
   auteur: string; date: string;
+  /** L'envoi aux personnes se fait en tâche de fond : EN_COURS tant qu'il n'est pas allé au bout. */
+  statut?: 'EN_COURS' | 'TERMINEE'; termine_le?: string | null;
 }
 
 export interface EtatAlertes {

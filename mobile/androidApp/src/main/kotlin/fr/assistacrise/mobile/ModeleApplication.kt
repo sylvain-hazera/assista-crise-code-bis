@@ -546,6 +546,8 @@ class ModeleApplication(private val app: Application) : ViewModel() {
         viewModelScope.launch {
             connexion = when (val r = app.api.connecter(email, motDePasse, jetonEtape)) {
                 is Reponse.Ok -> {
+                    // Ce que l'écran gardait en mémoire pour le compte précédent ne sert plus.
+                    vignettes.clear(); nonVues = 0; positions = emptyList()
                     jetonEtape = ""
                     etapeConnexion = EtapeConnexion.ADRESSE
                     ouvrir()
@@ -699,23 +701,9 @@ class ModeleApplication(private val app: Application) : ViewModel() {
             app.notifications.toutEffacer()
             app.api.deconnecter()
             ServiceTerrain.actualiser(app)
-            app.radio.toutDeconnecter()
-            app.depot.toutEffacer()
-            app.equipes.toutEffacer()
-            app.suivi.toutEffacer()
-            app.terrain.toutEffacer()
-            app.points.toutEffacer(); app.pointsEau.toutEffacer(); app.carteTerrain.toutEffacer()
-            app.animaux.toutEffacer(app.file.actions.value)
-            app.messagerieRadio.toutEffacer()
-            app.itineraire.oublier()
-            app.citoyen.toutEffacer()
-            app.alertes.toutRetirer()
-            app.veille.toutEffacer()
-            app.dossiers.toutEffacer(file.value)
+            app.effacerLesDonneesLocales()
             vignettes.clear()
-            app.benevole.toutEffacer()
             nonVues = 0
-            app.file.toutEffacer()
             positions = emptyList()
             aller(Ecran.CONNEXION)
         }
@@ -742,6 +730,10 @@ class ModeleApplication(private val app: Application) : ViewModel() {
     fun chercherLeSatellite() = app.lancerLaRecherche()
 
     fun continuerSansReseau() = app.bascule.abandonner()
+
+    /** Un serveur qui s'annonce satellite sans être connu du central : la personne tranche. */
+    val satellitePropose = app.bascule.proposition
+    fun accepterLeSatellite() { viewModelScope.launch { app.bascule.accepterLaProposition() } }
 
     fun seConnecterAUnSatellite() = app.bascule.demanderAdresse()
 
@@ -1591,12 +1583,15 @@ class ModeleApplication(private val app: Application) : ViewModel() {
             // L'équipe du dossier porte le message par radio ; à défaut, la première de mes équipes.
             val equipe = dossier?.equipe?.let { id -> equipes.value.firstOrNull { it.id == id } } ?: equipes.value.firstOrNull()
             val position = dernierePosition()
-            try {
+            val envoye = try {
                 app.terrain.envoyer(type, dossier?.mission, equipe?.id, texte, nombre, position?.first, position?.second, dossier?.id)
             } catch (e: IllegalArgumentException) {
                 message = e.message; return@launch
             }
             message = if (type.prioritaire) "${type.libelle} : envoyé en priorité." else "${type.libelle} : envoyé."
+            // Le premier essai n'attend ni la relève en cours ni le reste de la file : au serveur
+            // s'il répond, sinon tout de suite sur le canal radio de l'équipe.
+            runCatching { app.synchro.envoyerEnPriorite(envoye.action) }
             verrouSynchro.withLock { app.synchro.envoyerLaFile(force = true) }
         }
     }
@@ -1656,10 +1651,28 @@ class ModeleApplication(private val app: Application) : ViewModel() {
     fun ecarter(idAction: String) {
         viewModelScope.launch {
             // Une photo écartée ne laisse pas ses octets derrière elle.
-            file.value.firstOrNull { it.id == idAction }?.let { app.dossiers.oublierLesOctets(it) }
+            file.value.firstOrNull { it.id == idAction }?.let {
+                app.dossiers.oublierLesOctets(it); app.degats.oublierLesOctets(it)
+                app.pointsEau.oublierLesOctets(it); app.animaux.oublierLesOctets(it)
+            }
             app.file.retirer(idAction)
         }
     }
+
+    /** L'appareil photo a rendu la main, mais le fichier de la prise n'est plus connu de l'écran. */
+    fun photoPerdue() { message = Photographe.PRISE_PERDUE }
+
+    /** Une action refusée repart (après une reconnexion, ou une fois corrigé ce qui manquait). */
+    fun reessayer(idAction: String) {
+        viewModelScope.launch {
+            app.file.reessayer(idAction)
+            synchroniser(force = true, bavard = true)
+        }
+    }
+
+    /** La file d'un lancement précédent n'a pas pu être relue : la personne l'a lu. */
+    val fileIllisible = app.file.illisible
+    fun fileIllisibleVue() { viewModelScope.launch { app.file.oublierLIllisible() } }
 
     /**
      * Envoie la file puis relit les missions. `bavard` : dire le résultat à la personne
@@ -1707,6 +1720,8 @@ class ModeleApplication(private val app: Application) : ViewModel() {
                     veiller()
                     synchroniserLeCoffre(force = false)
                     radioParInternet()
+                    // Un code de preuve reçu par radio hors réseau part maintenant.
+                    runCatching { app.preuves.reprendre() }
                 }
                 is Reponse.Refus -> if (r.code == 401) {
                     // Session refusée (compte désactivé, tablette déclarée perdue) : le plan gardé
@@ -2995,6 +3010,62 @@ class ModeleApplication(private val app: Application) : ViewModel() {
     }
 
     private fun String.hexEnOctets(): ByteArray = chunked(2).mapNotNull { it.toIntOrNull(16)?.toByte() }.toByteArray()
+
+    // --- Rattacher le nœud relié à mon compte (22/12/2026) -------------------------------------
+    // Prouver au serveur que ce compte tient bien la radio reliée au téléphone, sans rien saisir :
+    // l'application lit l'identité du nœud sur la liaison. MeshCore : la radio signe un nonce avec
+    // sa clé (rien n'est émis). Meshtastic, ou MeshCore qui ne signe pas : le serveur envoie un
+    // code au nœud par radio, l'application le renvoie à sa réception (voir MessagerieRadio).
+
+    val rattachementsNoeud = app.preuves.rattachements
+    var rattachementEnCours by mutableStateOf<fr.assistacrise.mobile.lien.Protocole?>(null); private set
+
+    /** L'identité du nœud relié pour ce protocole (clé publique ou numéro de nœud), ou null. */
+    fun identiteDuNoeud(protocole: fr.assistacrise.mobile.lien.Protocole): String? =
+        piloteDe(protocole)?.let { app.messagerieRadio.identiteDuNoeud(it) }
+
+    fun rattacherLeNoeud(protocole: fr.assistacrise.mobile.lien.Protocole) {
+        if (rattachementEnCours != null) return
+        val liaison = app.radio.pour(protocole)
+        val pilote = liaison.piloteCourant?.takeIf { it.prete } ?: run { message = "La radio n'est pas prête."; return }
+        val identite = app.messagerieRadio.identiteDuNoeud(pilote)
+            ?: run { message = "La radio n'a pas encore donné son identité. Réessayez dans un instant."; return }
+        val meshcore = protocole == fr.assistacrise.mobile.lien.Protocole.MESHCORE
+        rattachementEnCours = protocole
+        viewModelScope.launch {
+            try {
+                val demande = when (val r = if (meshcore) app.preuves.demander(protocole.name, pubkeyHex = identite)
+                                            else app.preuves.demander(protocole.name, nodeNum = identite.toLongOrNull())) {
+                    is Reponse.Ok -> r.valeur
+                    is Reponse.Refus -> {
+                        message = if (r.code == 404) "Le serveur ne sait pas encore vérifier une radio : réessayez après sa prochaine mise à jour."
+                                  else r.message
+                        return@launch
+                    }
+                    is Reponse.Injoignable -> { message = "Pas de réseau : le rattachement se fera quand le serveur répondra."; return@launch }
+                }
+                val suite = if (demande.codeParRadio)
+                    "Un code de vérification lui est envoyé par radio : dès qu'il arrive, l'application le renvoie toute seule."
+                else "Preuve en attente : aucune passerelle ne peut joindre ce nœud par radio pour l'instant. Rien n'est bloqué."
+                if (meshcore) {
+                    // Le nonce est signé tel quel (ses octets, pas son écriture hexadécimale).
+                    val nonce = demande.nonceHex.takeIf { it.length % 2 == 0 && it.isNotEmpty() && it.all { c -> c.isDigit() || c.lowercaseChar() in 'a'..'f' } }
+                        ?.hexEnOctets()
+                    val signature = nonce?.let { liaison.signerParLeNoeud(it, "preuve:${demande.preuve}") }
+                    if (signature != null) {
+                        when (val c = app.preuves.confirmerParSignature(demande.preuve, signature.joinToString("") { "%02x".format(it) })) {
+                            is Reponse.Ok -> { message = "Radio rattachée à votre compte : le serveur a vérifié sa signature."; return@launch }
+                            is Reponse.Refus -> { message = "Le serveur n'a pas retenu la signature de la radio (${c.message}). $suite"; return@launch }
+                            is Reponse.Injoignable -> { message = "Le réseau a manqué pendant la vérification : recommencez dans un instant."; return@launch }
+                        }
+                    }
+                }
+                message = "Nœud déclaré à votre nom. $suite"
+            } finally {
+                rattachementEnCours = null
+            }
+        }
+    }
 
     // --- Mode citoyen ---------------------------------------------------------------------
 

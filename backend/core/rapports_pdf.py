@@ -429,12 +429,17 @@ def _annexe_photos(photos: list[dict], plafond: int | None, titre="Annexe — Ph
             illisibles += 1
             continue
         rang += 1
-        legende = f"Photo {rang} — {photo['legende']}" + (f" — {photo['date']}" if photo["date"] else "")
+        # Le commentaire d'une pièce est un texte libre : échappé, jamais du balisage (23/12/2026).
+        legende = escape(f"Photo {rang} — {photo['legende']}" + (f" — {photo['date']}" if photo["date"] else ""))
         if photo.get("dossier"):
-            legende += f" — dossier {photo['dossier']}"
+            legende += escape(f" — dossier {photo['dossier']}")
         if photo["empreinte"]:
-            legende += f"<br/>Empreinte SHA-256 : {photo['empreinte'][:32]}…"
-        cellules.append([image, Paragraph(legende, _LEGENDE)])
+            legende += f"<br/>Empreinte SHA-256 : {escape(str(photo['empreinte'])[:32])}…"
+        try:
+            paragraphe = Paragraph(legende, _LEGENDE)
+        except Exception:   # une légende illisible ne bloque pas le rapport
+            paragraphe = _p(f"Photo {rang}", _LEGENDE)
+        cellules.append([image, paragraphe])
     for debut in range(0, len(cellules), 2):
         paire = cellules[debut:debut + 2]
         ligne = Table([[paire[0], paire[1] if len(paire) > 1 else ""]], colWidths=[90 * mm, 90 * mm])

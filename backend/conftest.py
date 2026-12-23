@@ -46,6 +46,41 @@ def _main_courante_sans_dedoublonnage(settings):
 
 
 @pytest.fixture(autouse=True)
+def _alerte_d_erreur_sans_file(monkeypatch):
+    """Une erreur journalisée part aux administrateurs par une tâche (core/logging_handlers.py).
+    Sans file de tâches dans les essais, la confier faisait attendre la connexion au serveur de
+    la file (vingt essais), et chaque essai raté, journalisé à son tour, ajoutait un courriel
+    aux administrateurs dans la boîte des essais. Ici, rien n'est confié ; les essais du
+    gestionnaire lui-même remplacent la tâche à leur tour."""
+    from core import tasks
+
+    monkeypatch.setattr(tasks.alerter_administrateurs_erreur_task, "apply_async", lambda *a, **k: None)
+
+
+@pytest.fixture(autouse=True)
+def _alerte_aux_habitants_sans_file(monkeypatch):
+    """L'alerte aux habitants part en tâche de fond (22/12/2026). Sans file de tâches dans les
+    essais, la tâche s'exécute sur place : le bilan est complet dès la réponse."""
+    from core import alerte_population, tasks
+
+    monkeypatch.setattr(tasks.envoyer_alerte_population_task, "delay",
+                        lambda alerte_id, jeton: alerte_population.poursuivre(alerte_id, jeton))
+    # Même chose pour la phase cyclonique : diffusée sur place.
+    from core import alertes_territoire
+    monkeypatch.setattr(tasks.diffuser_alerte_territoriale_task, "delay",
+                        lambda alerte_id: alertes_territoire.diffuser(alerte_id))
+    # Et pour les alertes automatiques : portées sur place, bilan complet au retour du moteur.
+    import datetime
+
+    from core import alertes_naturelles
+    def lire(texte):
+        return datetime.datetime.fromisoformat(texte) if texte else None
+    monkeypatch.setattr(tasks.prevenir_alerte_naturelle_task, "delay",
+                        lambda alerte_id, regle_id, heure=None, maintenant=None: alertes_naturelles.prevenir_alerte(
+                            alerte_id, regle_id, lire(heure), lire(maintenant)))
+
+
+@pytest.fixture(autouse=True)
 def _coffre_local_neuf():
     """Sous pytest le coffre tourne en mémoire (core/coffre.py, clé tirée par config/settings.py)
     et compte les fiches ouvertes par heure. Chaque test repart d'un coffre neuf : sinon les

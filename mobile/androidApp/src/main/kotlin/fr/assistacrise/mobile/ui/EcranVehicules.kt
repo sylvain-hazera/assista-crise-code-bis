@@ -165,10 +165,11 @@ private fun FicheVehicule(modele: ModeleApplication, v: VehiculeParc) {
     var montant by rememberSaveable { mutableStateOf("") }
     val contexte = LocalContext.current
     val portee = rememberCoroutineScope()
-    var prise by remember { mutableStateOf<File?>(null) }
+    var prise by rememberSaveable(stateSaver = GardeLaPrise) { mutableStateOf<File?>(null) }
     val appareil = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { reussie ->
         val fichier = prise
         prise = null
+        if (reussie && fichier == null) modele.photoPerdue()
         if (reussie && fichier != null) portee.launch {
             Photographe.preparer(fichier, null, "", BuildConfig.VERSION_NAME)?.first?.let { photo = it }
         } else fichier?.delete()
@@ -264,12 +265,13 @@ private fun Controle(modele: ModeleApplication, v: VehiculeParc) {
     var remarque by rememberSaveable { mutableStateOf("") }
     val contexte = LocalContext.current
     val portee = rememberCoroutineScope()
-    var pourPoint by remember { mutableStateOf<String?>(null) }
-    var prise by remember { mutableStateOf<File?>(null) }
+    var pourPoint by rememberSaveable { mutableStateOf<String?>(null) }
+    var prise by rememberSaveable(stateSaver = GardeLaPrise) { mutableStateOf<File?>(null) }
     val appareil = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { reussie ->
         val fichier = prise
         val point = pourPoint
         prise = null
+        if (reussie && fichier == null) modele.photoPerdue()
         if (reussie && fichier != null && point != null) portee.launch {
             Photographe.preparer(fichier, null, "", BuildConfig.VERSION_NAME)?.first?.let { octets ->
                 reponses[point]?.let { modele.repondre(point, it.copy(photo = octets)) }

@@ -343,21 +343,37 @@ def messages_a_diffuser(compagnon, canal_id=None):
         Q(compagnon=compagnon)
         | (Q(compagnon__isnull=True) & Q(canal__in=canaux_du_perimetre(compagnon)))
         | Q(pk__in=annonces_fr_emcom_a_diffuser(compagnon, limite))
-    ).exclude(diffusions__compagnon=compagnon)
+    ).exclude(pk__in=_deja_pris(compagnon))
     if canal_id:
         qs = qs.filter(canal_id=canal_id)
     return qs.select_related("canal__institution", "expediteur").order_by("date_creation")
 
 
-def noter_diffusion(message, compagnon, environnement):
-    """Note que CETTE passerelle a émis ce message. Le premier émetteur fait aussi passer le
-    statut global à ENVOYE — l'interface doit pouvoir dire « parti sur la radio »."""
+#: Une prise que personne n'a confirmée (PATCH du pont : statut ENVOYE) dans ce délai redevient
+#: disponible pour cette passerelle (23/12/2026).
+SECONDES_PRISE_NON_CONFIRMEE = 120
+
+
+def _deja_pris(compagnon):
+    """Les messages que cette passerelle a déjà pris, sauf une prise non confirmée de plus de
+    SECONDES_PRISE_NON_CONFIRMEE : réponse perdue (502), pont tombé, radio qui refuse."""
     from .models import DiffusionCanalMeshtastic, StatutMessageMesh
 
-    _, cree = DiffusionCanalMeshtastic.objects.get_or_create(
+    perimee = timezone.now() - timezone.timedelta(seconds=SECONDES_PRISE_NON_CONFIRMEE)
+    return DiffusionCanalMeshtastic.objects.filter(compagnon=compagnon).exclude(
+        date__lt=perimee, message__statut=StatutMessageMesh.EN_ATTENTE).values("message_id")
+
+
+def noter_diffusion(message, compagnon, environnement):
+    """Note que CETTE passerelle a PRIS ce message (23/12/2026). Le statut global n'est plus mis à
+    ENVOYE ici : une simple lecture de la file le faisait, et un message dont la réponse se
+    perdait n'était plus jamais servi à personne. C'est le rapport d'envoi du pont (PATCH) qui le
+    passe à ENVOYE ; sans lui sous deux minutes, le message est servi à nouveau."""
+    from .models import DiffusionCanalMeshtastic
+
+    diffusion, cree = DiffusionCanalMeshtastic.objects.get_or_create(
         message=message, compagnon=compagnon, defaults={"environment": environnement},
     )
-    if message.statut == StatutMessageMesh.EN_ATTENTE:
-        message.statut = StatutMessageMesh.ENVOYE
-        message.save(update_fields=["statut"])
+    if not cree:
+        DiffusionCanalMeshtastic.objects.filter(pk=diffusion.pk).update(date=timezone.now())
     return cree

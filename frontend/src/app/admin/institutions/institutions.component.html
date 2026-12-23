@@ -222,14 +222,21 @@
           <label>Nom
             <input type="text" formControlName="nom" placeholder="Nom de l'institution"/>
           </label>
-          <label>Type
-            <select formControlName="type">
-              <option [ngValue]="null">— Sélectionner un type —</option>
-              @for (type of types; track type.id) {
-                <option [ngValue]="type.id">{{ type.libelle }}</option>
-              }
-            </select>
-          </label>
+          @if (champsReserves) {
+            <label>Type
+              <input type="text" [value]="typeLibelleSaisi" disabled/>
+            </label>
+            <p class="hint">Le type, la commune et l'état d'une institution sont modifiés par un administrateur de la plateforme.</p>
+          } @else {
+            <label>Type
+              <select formControlName="type">
+                <option [ngValue]="null">— Sélectionner un type —</option>
+                @for (type of types; track type.id) {
+                  <option [ngValue]="type.id">{{ type.libelle }}</option>
+                }
+              </select>
+            </label>
+          }
           <label>Description
             <textarea formControlName="description" rows="2"></textarea>
           </label>
@@ -250,8 +257,10 @@
               @if (institutionForm.value.commune_code_postal) {
                 <span class="chip-sublabel">({{ institutionForm.value.commune_code_postal }})</span>
               }
-              <button type="button" (click)="clearCommune()">×</button>
+              @if (!champsReserves) { <button type="button" (click)="clearCommune()">×</button> }
             </span>
+          } @else if (champsReserves) {
+            <span class="chip-empty">Aucune commune renseignée.</span>
           } @else {
             <app-tag-search-input
               placeholder="Chercher une commune (nom, code postal ou code INSEE)…"
@@ -282,9 +291,11 @@
             }
           }
 
-          <label class="checkbox-row">
-            <input type="checkbox" formControlName="actif"/> Institution active
-          </label>
+          @if (!champsReserves) {
+            <label class="checkbox-row">
+              <input type="checkbox" formControlName="actif"/> Institution active
+            </label>
+          }
         </form>
         <div class="modal-footer">
           <button class="btn-secondary" (click)="closeModal()">Annuler</button>
@@ -550,9 +561,11 @@
                     <td>{{ domaine.domaine }}</td>
                     <td>{{ domaine.valide ? 'Oui' : 'Non' }}</td>
                     <td class="actions">
-                      <button class="icon-btn danger" (click)="deleteDomaine(domaine)" title="Supprimer">
-                        <span class="material-icons">delete_outline</span>
-                      </button>
+                      @if (peutModifierReferentiels) {
+                        <button class="icon-btn danger" (click)="deleteDomaine(domaine)" title="Supprimer">
+                          <span class="material-icons">delete_outline</span>
+                        </button>
+                      }
                     </td>
                   </tr>
                 } @empty {
@@ -561,7 +574,9 @@
               </tbody>
             </table>
 
-            @if (!showDomaineForm) {
+            @if (!peutModifierReferentiels) {
+              <p class="hint">Les domaines email d'une institution sont ajoutés et retirés par un administrateur de la plateforme.</p>
+            } @else if (!showDomaineForm) {
               <button class="btn-secondary sm" (click)="showDomaineForm = true">
                 <span class="material-icons">add_link</span> Ajouter un domaine
               </button>

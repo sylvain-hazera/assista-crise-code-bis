@@ -2,6 +2,7 @@ import { Component, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
+import { SERVEUR_INJOIGNABLE, lienInvalide, messageEchecEnvoi } from '../../shared/utils/envoi-public';
 
 import { OfferReponseService } from '../../services/offer-reponse.service';
 import { Offer } from '../../shared/models/offer.model';
@@ -21,6 +22,9 @@ import { TYPE_LOGEMENT_LABELS, TYPE_LOYER_LABELS } from '../../pages/hebergement
 export class OfferReponseComponent implements OnInit {
   loading = true;
   notFound = false;
+  /** Le serveur n'a pas pu être joint : le lien n'est pas en cause, on propose de réessayer. */
+  injoignable = false;
+  readonly messageInjoignable = SERVEUR_INJOIGNABLE;
 
   offer: Offer | null = null;
   messages: OfferMessage[] = [];
@@ -50,15 +54,19 @@ export class OfferReponseComponent implements OnInit {
     this.charger();
   }
 
-  private charger(): void {
+  charger(): void {
     this.loading = true;
+    this.injoignable = false;
     this.offerReponseService.getByToken(this.token).subscribe({
       next: ({ offer, messages }) => {
         this.offer = offer;
         this.messages = messages;
         this.loading = false;
       },
-      error: () => { this.notFound = true; this.loading = false; },
+      error: (err) => {
+        if (lienInvalide(err)) this.notFound = true; else this.injoignable = true;
+        this.loading = false;
+      },
     });
   }
 
@@ -97,7 +105,10 @@ export class OfferReponseComponent implements OnInit {
         this.editing = false;
         this.saveSuccess = true;
       },
-      error: () => { this.saveError = "Erreur lors de l'enregistrement."; this.saving = false; },
+      error: (err) => {
+        this.saveError = messageEchecEnvoi(err, false) || "Erreur lors de l'enregistrement.";
+        this.saving = false;
+      },
     });
   }
 
@@ -111,7 +122,10 @@ export class OfferReponseComponent implements OnInit {
         this.newMessageContenu = '';
         this.sendingMessage = false;
       },
-      error: () => { this.messageError = "Erreur lors de l'envoi."; this.sendingMessage = false; },
+      error: (err) => {
+        this.messageError = messageEchecEnvoi(err, false) || "Erreur lors de l'envoi.";
+        this.sendingMessage = false;
+      },
     });
   }
 }

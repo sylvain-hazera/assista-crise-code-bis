@@ -63,6 +63,15 @@ class FonctionsAvanceesRadioTest {
         p.recevoir(byteArrayOf(20) + ByteArray(64) { 7 })
         assertEquals("Je suis bien Léa", p.avance.signature!!.first)
         assertEquals(64, p.avance.signature!!.second.size)
+        // Des octets bruts (le nonce d'une preuve de détention) : signés tels quels, en une trame
+        // de données, et la réponse porte l'étiquette donnée.
+        val nonce = ByteArray(32) { it.toByte() }
+        val pourLeNonce = p.signerOctets(nonce, "preuve:abc")
+        assertNull(p.avance.signature)
+        assertEquals(listOf(33, 34, 35), pourLeNonce.map { it[0].toInt() })
+        assertContentEquals(nonce, pourLeNonce[1].copyOfRange(1, 33))
+        p.recevoir(byteArrayOf(20) + ByteArray(64) { 5 })
+        assertEquals("preuve:abc", p.avance.signature!!.first)
         // Clé privée : affichée puis effacée de la mémoire.
         p.recevoir(byteArrayOf(14) + ByteArray(64) { 9 })
         val cle = p.avance.clePrivee!!

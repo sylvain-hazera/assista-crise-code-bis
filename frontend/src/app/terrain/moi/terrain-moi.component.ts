@@ -1,4 +1,4 @@
-import { Component, inject } from '@angular/core';
+import { Component, inject, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { AuthService } from '../../auth/services/auth.service';
 import { ApplicationInstallableService } from '../../services/application-installable.service';
@@ -9,6 +9,9 @@ import { SuiviTerrainService } from '../position/suivi-terrain.service';
 import { DegatsService } from '../degats/degats.service';
 
 import { PreferencesAlertesComponent } from '../../shared/components/common/preferences-alertes/preferences-alertes.component';
+
+/** Temps laissé au dernier envoi avant de demander s'il faut vraiment se déconnecter. */
+const DERNIER_ENVOI_MS = 15_000;
 
 /** Mon compte, côté terrain : ma fiche, mes réglages, l'installation, la déconnexion. */
 @Component({
@@ -48,7 +51,19 @@ import { PreferencesAlertesComponent } from '../../shared/components/common/pref
            Sur Android : menu du navigateur, puis <strong>« Installer l'application »</strong>.</p>
       </section>
     }
-    <button type="button" class="deconnexion" (click)="deconnecter()">Se déconnecter</button>
+    @if (resteAEnvoyer(); as n) {
+      <section class="perte" role="alertdialog" aria-labelledby="titre-perte">
+        <h2 id="titre-perte">{{ titreDeLaPerte(n) }}</h2>
+        <p>Constats, photos ou changements de statut saisis ici attendent encore le réseau. Se déconnecter
+           maintenant les efface de ce téléphone : ils ne parviendront à personne.</p>
+        <button type="button" class="secondaire" (click)="rester()">Rester connecté et réessayer plus tard</button>
+        <button type="button" class="deconnexion" (click)="confirmerLaPerte()">Se déconnecter et perdre {{ n > 1 ? 'ces envois' : 'cet envoi' }}</button>
+      </section>
+    } @else {
+      <button type="button" class="deconnexion" [disabled]="sortieEnCours()" (click)="deconnecter()">
+        {{ sortieEnCours() ? 'Derniers envois en cours…' : 'Se déconnecter' }}
+      </button>
+    }
   `,
   styles: [`
     h1 { font-size: 1.25rem; margin: 4px 0 12px; }
@@ -68,6 +83,11 @@ import { PreferencesAlertesComponent } from '../../shared/components/common/pref
     .partage p { margin: 0 0 8px; font-size: .9rem; }
     .secondaire { width: 100%; min-height: 44px; border-radius: 10px; font: inherit; font-weight: 600; cursor: pointer;
                   border: 1px solid var(--ac-border, #d1d5db); background: var(--ac-surface, #fff); color: var(--ac-text, #1f2937); }
+    .perte { margin-top: 20px; padding: 12px 14px; border-radius: 12px; background: var(--ac-red-bg, #fee2e2);
+             color: var(--ac-red-text, #b91c1c); }
+    .perte h2 { font-size: 1rem; margin: 0 0 4px; }
+    .perte p { margin: 0 0 10px; font-size: .9rem; }
+    .perte .deconnexion { margin-top: 8px; }
     .deconnexion { margin-top: 20px; width: 100%; padding: 12px; border-radius: 10px; font: inherit; cursor: pointer;
                    border: 1px solid var(--ac-border, #d1d5db); background: var(--ac-surface, #fff); color: var(--ac-red-text, #b91c1c); }
   `],
@@ -84,7 +104,37 @@ export class TerrainMoiComponent {
 
   prenom(): string { return this.auth.getCurrentUser()?.first_name || 'Mon compte'; }
 
-  deconnecter(): void {
+  /** Envois encore en file au moment de se déconnecter : la question est posée avant d'effacer. */
+  readonly resteAEnvoyer = signal<number | null>(null);
+  readonly sortieEnCours = signal(false);
+
+  /** Se déconnecter efface tout ce que la personne a laissé sur le téléphone, file comprise :
+   * on tente d'abord un dernier envoi, et s'il reste quelque chose, on le dit avant d'effacer. */
+  async deconnecter(): Promise<void> {
+    if (this.sortieEnCours()) return;
+    this.sortieEnCours.set(true);
+    try {
+      // Un réseau très lent ne doit pas retenir la personne : au-delà, on lui pose la question.
+      await Promise.race([this.horsLigne.envoyer(), new Promise(resolve => setTimeout(resolve, DERNIER_ENVOI_MS))]);
+    } catch { /* l'envoi a échoué : ce qui reste est compté ci-dessous */ }
+    const reste = this.horsLigne.enAttente() + this.horsLigne.enAttenteAutreZone();
+    this.sortieEnCours.set(false);
+    if (reste > 0) { this.resteAEnvoyer.set(reste); return; }
+    this.quitter();
+  }
+
+  titreDeLaPerte(n: number): string {
+    return n > 1 ? `${n} envois ne sont pas partis` : 'Un envoi n\'est pas parti';
+  }
+
+  rester(): void { this.resteAEnvoyer.set(null); }
+
+  confirmerLaPerte(): void {
+    this.resteAEnvoyer.set(null);
+    this.quitter();
+  }
+
+  private quitter(): void {
     // Ce téléphone ne joint plus cette personne : comme à la déconnexion sur Android.
     this.notifications.desactiver().finally(() => this.terrain.oublierLAppareil().subscribe({
       complete: () => this.fin(), error: () => this.fin(),

@@ -73,8 +73,9 @@ export class CouvertureRadioComponent implements OnInit, OnDestroy {
     // donc changer de page puis revenir ne perd rien.
     this.polling = pollWhileVisible(() => this.service.couvertures(), INTERVALLE_POLLING_MS)
       .subscribe({
+        // Une lecture ratée est simplement sautée : la page reste utilisable, le bilan de
+        // liaison ne dépend pas de ça.
         next: (couvertures) => { this.couvertures = couvertures; },
-        error: () => { /* la page reste utilisable : le bilan de liaison ne dépend pas de ça */ },
       });
   }
 

@@ -246,8 +246,14 @@ class AnimauxTest {
         assertTrue(etiquette.endsWith("DV·EQ 3 48.19000,-3.98000 Près du pont"), etiquette)
         val action = banc.file.actions.value.single()
         assertTrue(action.parRadio)                                          // reste en file pour les données
-        // Le serveur l'a entendu : « ✓ A-ident » le retire, sans attendre le réseau.
+        // Le serveur l'a entendu : « ✓ A-ident » le marque accusé ; il reste en file jusqu'à la
+        // réponse du serveur par les données (22/12/2026 : un accusé radio n'a pas d'émetteur vérifiable).
         assertEquals(1, banc.synchro.accuseDuServeur(ident))
+        assertTrue(banc.file.actions.value.single().accuseRadio)
+        banc.synchro.envoyerLaFile(force = true)
+        assertEquals(1, banc.radio.size)                                     // et ne repart pas sur l'air
+        banc.panne = false
+        banc.synchro.envoyerLaFile(force = true)
         assertTrue(banc.file.actions.value.isEmpty())
     }
 

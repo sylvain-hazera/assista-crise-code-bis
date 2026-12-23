@@ -2,7 +2,7 @@ import { Component, OnInit, OnDestroy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
-import { catchError, forkJoin, map, Observable, of, Subject, switchMap, takeUntil } from 'rxjs';
+import { catchError, finalize, forkJoin, map, Observable, of, Subject, switchMap, takeUntil } from 'rxjs';
 
 import { CrisisService }  from '../../services/crisis.service';
 import { OfferService }   from '../../services/offer.service';
@@ -97,6 +97,8 @@ const ORDERING_FIELD_MAP: Partial<Record<SortField, string>> = {
 };
 
 import { TelephonePipe } from '../../shared/pipes/telephone.pipe';
+import { ligneCsv } from '../../shared/utils/cellule-csv';
+import { jourLocal } from '../../shared/utils/jour-local';
 
 @Component({
   selector: 'app-reporting',
@@ -131,6 +133,12 @@ export class ReportingComponent implements OnInit, OnDestroy {
   // ── UI state ───────────────────────────────────────────────
   isLoading      = true;
   isSaving       = false;
+  /** Un geste d'affectation ou de retrait est parti et n'a pas encore sa réponse : les boutons
+   * concernés sont inactifs et un second clic ne part pas (mission, équipe ou invitation en
+   * double sur une liaison lente). */
+  gesteEnCours   = false;
+  /** Offres dont l'ajout à l'équipe est en cours (bouton de ligne du mode « choisir »). */
+  private ajoutsEnCours = new Set<string>();
   errorMessage   = '';
   successMessage = '';
 
@@ -336,8 +344,11 @@ export class ReportingComponent implements OnInit, OnDestroy {
    * tableau pour en ajouter plusieurs. */
   ajouterCommeRessource(offerId: string, e?: Event): void {
     e?.stopPropagation();
-    if (!this.pickForTeamId) return;
-    this.teamService.assignerRessource(this.pickForTeamId, offerId).subscribe({
+    if (!this.pickForTeamId || this.ajoutsEnCours.has(offerId)) return;
+    this.ajoutsEnCours.add(offerId);
+    this.teamService.assignerRessource(this.pickForTeamId, offerId).pipe(
+      finalize(() => this.ajoutsEnCours.delete(offerId)),
+    ).subscribe({
       next: () => this.showSuccess('Ressource ajoutée à l\'équipe.'),
       error: (err) => this.showError(err?.error?.error || "Impossible d'ajouter cette ressource."),
     });
@@ -754,12 +765,15 @@ export class ReportingComponent implements OnInit, OnDestroy {
 
     const dispoSet = new Set(this.selectedOfferDispos.map(d => `${d.date}_${d.creneau}`));
     const dates = [...new Set(this.selectedOfferDispos.map(d => d.date))].sort();
-    const minDate = new Date(dates[0]);
-    const maxDate = new Date(dates[dates.length - 1]);
+    // Dates seules lues à minuit de l'appareil, et clé du jour lue de même : `new Date('AAAA-MM-JJ')`
+    // (minuit UTC) et `toISOString()` décalaient le libellé d'un jour outre-mer et après le
+    // passage à l'heure d'été.
+    const minDate = new Date(`${dates[0]}T00:00:00`);
+    const maxDate = new Date(`${dates[dates.length - 1]}T00:00:00`);
 
     const jours: { label: string; creneaux: { creneau: string; label: string; disponible: boolean }[] }[] = [];
     for (let d = new Date(minDate); d <= maxDate; d.setDate(d.getDate() + 1)) {
-      const dateStr = d.toISOString().slice(0, 10);
+      const dateStr = jourLocal(d);
       jours.push({
         label: d.toLocaleDateString('fr-FR', { weekday: 'short', day: '2-digit', month: '2-digit' }),
         creneaux: this.CRENEAUX.map(c => ({
@@ -782,8 +796,11 @@ export class ReportingComponent implements OnInit, OnDestroy {
   submitAssignTeam(): void {
     if (!this.selectedRow || !this.assignTeamId) return;
     const team = this.teams.find(t => t.id === this.assignTeamId);
-    if (!team) return;
-    this.teamService.assignerRessource(team.id!, this.selectedRow.id).subscribe({
+    if (!team || this.gesteEnCours) return;
+    this.gesteEnCours = true;
+    this.teamService.assignerRessource(team.id!, this.selectedRow.id).pipe(
+      finalize(() => this.gesteEnCours = false),
+    ).subscribe({
       next: (updated) => {
         const idx = this.teams.findIndex(t => t.id === updated.id);
         if (idx !== -1) this.teams[idx] = updated;
@@ -799,9 +816,12 @@ export class ReportingComponent implements OnInit, OnDestroy {
   submitAssignTeamRequest(): void {
     if (!this.selectedRow || !this.assignTeamId) return;
     const team = this.teams.find(t => t.id === this.assignTeamId);
-    if (!team) return;
+    if (!team || this.gesteEnCours) return;
 
-    this.requestService.assignTeam(this.selectedRow.id, team.id!).subscribe({
+    this.gesteEnCours = true;
+    this.requestService.assignTeam(this.selectedRow.id, team.id!).pipe(
+      finalize(() => this.gesteEnCours = false),
+    ).subscribe({
       next: (res) => {
         if (res.already_assigned) {
           this.showSuccess('Cette demande était déjà affectée à cette équipe.');
@@ -945,8 +965,11 @@ export class ReportingComponent implements OnInit, OnDestroy {
   }
 
   submitBulkInformationTeam(): void {
-    if (!this.bulkInformationTeamId || this.selectedInformationIds.size === 0) return;
-    this.informationService.bulkAssignTeam([...this.selectedInformationIds], this.bulkInformationTeamId).subscribe({
+    if (!this.bulkInformationTeamId || this.selectedInformationIds.size === 0 || this.gesteEnCours) return;
+    this.gesteEnCours = true;
+    this.informationService.bulkAssignTeam([...this.selectedInformationIds], this.bulkInformationTeamId).pipe(
+      finalize(() => this.gesteEnCours = false),
+    ).subscribe({
       next: (result) => {
         let message = `${result.dossiers_created.length} signalement(s) affecté(s) à l'équipe « ${teamDisplayName(result.team)} » (dossier créé pour chacun).`;
         if (result.already_assigned.length > 0) {
@@ -1055,13 +1078,17 @@ export class ReportingComponent implements OnInit, OnDestroy {
 
   submitBulkOfferExistingTeam(): void {
     const team = this.bulkOfferTeam;
-    if (!team?.id || this.selectedOfferIds.size === 0) return;
+    if (!team?.id || this.selectedOfferIds.size === 0 || this.gesteEnCours) return;
+    this.gesteEnCours = true;
     const offerIds = [...this.selectedOfferIds];
     const titre = team.mission_active ? '' : this.bulkMissionTitre.trim();
     // Mission saisie au passage pour une équipe qui n'en a pas : définie d'abord, pour que les
     // offres y soient rattachées directement.
     const avantAffectation: Observable<unknown> = titre ? this.teamService.definirMission(team.id, titre) : of(null);
-    avantAffectation.pipe(switchMap(() => this.teamService.assignerRessources(team.id!, offerIds))).subscribe({
+    avantAffectation.pipe(
+      switchMap(() => this.teamService.assignerRessources(team.id!, offerIds)),
+      finalize(() => this.gesteEnCours = false),
+    ).subscribe({
       next: ({ team: updated, ajoutees, deja_affectees }) => {
         const idx = this.teams.findIndex(t => t.id === updated.id);
         if (idx !== -1) this.teams[idx] = updated;
@@ -1079,8 +1106,11 @@ export class ReportingComponent implements OnInit, OnDestroy {
   }
 
   submitBulkOfferTeam(): void {
-    if (!this.bulkTeamName.trim() || this.selectedOfferIds.size === 0) return;
-    this.offerService.bulkCreateTeam([...this.selectedOfferIds], this.bulkTeamName.trim(), this.bulkRegulateurId, this.bulkMissionTitre.trim()).subscribe({
+    if (!this.bulkTeamName.trim() || this.selectedOfferIds.size === 0 || this.gesteEnCours) return;
+    this.gesteEnCours = true;
+    this.offerService.bulkCreateTeam([...this.selectedOfferIds], this.bulkTeamName.trim(), this.bulkRegulateurId, this.bulkMissionTitre.trim()).pipe(
+      finalize(() => this.gesteEnCours = false),
+    ).subscribe({
       next: (team) => {
         this.teams.push(team);
         this.showSuccess(`Équipe « ${team.name} » créée avec ${this.selectedOfferIds.size} offre(s).`);
@@ -1126,12 +1156,16 @@ export class ReportingComponent implements OnInit, OnDestroy {
   }
 
   submitBulkRequestMission(): void {
-    if (!this.bulkTeamIdForRequests || !this.bulkRequestsShareCrisis) return;
+    if (!this.bulkTeamIdForRequests || !this.bulkRequestsShareCrisis || this.gesteEnCours) return;
     const missionArg = this.bulkMissionMode === 'existing' && this.bulkMissionId
       ? { missionId: this.bulkMissionId }
       : { newMission: { titre: this.bulkNewMissionTitre.trim() || 'Mission sans titre' } };
 
-    this.requestService.bulkAssignMission([...this.selectedRequestIds], this.bulkTeamIdForRequests, missionArg).subscribe({
+    // « Nouvelle mission » crée la mission à chaque appel : un double clic en créait deux.
+    this.gesteEnCours = true;
+    this.requestService.bulkAssignMission([...this.selectedRequestIds], this.bulkTeamIdForRequests, missionArg).pipe(
+      finalize(() => this.gesteEnCours = false),
+    ).subscribe({
       next: (res) => {
         const extra = res.already_assigned.length ? `, ${res.already_assigned.length} déjà affectée(s)` : '';
         this.showSuccess(`${res.dossiers_created.length} dossier(s) créé(s)${extra}.`);
@@ -1178,8 +1212,9 @@ export class ReportingComponent implements OnInit, OnDestroy {
     if (!this.selectedRow) return;
     const isCrisis = this.selectedRow.kind === 'Crisis';
     const obs = this.getDeleteObservable(this.selectedRow.kind, this.selectedRow.id);
-    if (!obs) return;
-    obs.subscribe({
+    if (!obs || this.gesteEnCours) return;
+    this.gesteEnCours = true;
+    obs.pipe(finalize(() => this.gesteEnCours = false)).subscribe({
       next: () => {
         this.showSuccess(isCrisis ? 'Supprimé.' : 'Désactivé.');
         this.showDeleteModal = false;
@@ -1262,18 +1297,20 @@ export class ReportingComponent implements OnInit, OnDestroy {
 
   private ecrireCSV(rows: ReportRow[]): void {
     const headers = ['ID','Type','Titre','Contact','Email','Téléphone','Statut','Date','Date expiration','Latitude','Longitude','Crise','Auteur'];
+    // Titre, nom, courriel et téléphone viennent des formulaires publics : chaque cellule passe
+    // par `ligneCsv` (guillemets doublés, formules neutralisées).
     const lines = rows.map(r => [
       r.id, r.kind, r.title, r.contact, r.email,
       r.telephone ?? '', r.status,
       this.fmtDate(r.date), r.dateExp ? this.fmtDate(r.dateExp) : '',
       r.latitude ?? '', r.longitude ?? '',
       r.crisis ?? '', r.author ?? '',
-    ].map(v => `"${String(v).replace(/"/g, '""')}"`).join(','));
+    ]).map(ligne => ligneCsv(ligne));
 
     const csv = [headers.join(','), ...lines].join('\n');
     const a   = document.createElement('a');
     a.href    = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8;' }));
-    a.download= `signalements_${new Date().toISOString().slice(0,10)}.csv`;
+    a.download= `signalements_${jourLocal()}.csv`;
     a.click();
     URL.revokeObjectURL(a.href);
   }
@@ -1288,7 +1325,7 @@ export class ReportingComponent implements OnInit, OnDestroy {
     const values  = [row.id, row.kind, row.title, row.contact, row.email,
                      row.telephone ?? '', row.status, this.fmtDate(row.date),
                      row.latitude ?? '', row.longitude ?? ''];
-    const csv = [headers.join(','), values.map(v => `"${v}"`).join(',')].join('\n');
+    const csv = [headers.join(','), ligneCsv(values)].join('\n');
     const a   = document.createElement('a');
     a.href    = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8;' }));
     a.download= `${row.kind}_${row.id.slice(0,8)}.csv`;

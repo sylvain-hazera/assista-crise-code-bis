@@ -89,20 +89,39 @@ export class RelectureEnvoiComponent {
     // On demande les LOTS et non le brouillon seul : un import de deux cents bénévoles
     // produit deux cents messages identiques à un nom près, et les relire un par un serait
     // une corvée que personne ne ferait. Le lot qui contient l'identifiant annoncé est celui
-    // qu'on ouvre — s'il n'y est plus (déjà traité par un collègue), on passe au suivant.
+    // qu'on ouvre — s'il n'y est plus (déjà traité par un collègue), on n'ouvre rien : jamais
+    // le lot d'une AUTRE action, que le relecteur corrigerait et enverrait en croyant relire
+    // le message né de son geste.
     this.service.lotsARelire().subscribe({
       next: (lots) => {
-        this.chargement.set(false);
-        const voulu = lots.find(l => l.id === id)
-          // L'identifiant annoncé peut ne pas être le REPRÉSENTANT de son lot : le serveur
-          // choisit le plus ancien. On retombe alors sur n'importe quel lot en attente.
-          || lots.find(l => l.lot && this.service.aRelire().includes(l.id))
-          || lots[0];
-        if (!voulu) { this.service.retirer(id); return; }
-        this.ouvrir(voulu);
-        // Les autres messages du même lot n'ont plus à être signalés séparément : ils
-        // partiront avec celui-ci.
-        if (voulu.id !== id) this.service.retirer(id);
+        const direct = lots.find(l => l.id === id);
+        if (direct) {
+          this.chargement.set(false);
+          this.ouvrir(direct);
+          return;
+        }
+        if (!lots.length) {
+          this.chargement.set(false);
+          this.service.retirer(id);
+          return;
+        }
+        // L'identifiant annoncé peut ne pas être le REPRÉSENTANT de son lot : le serveur
+        // choisit le plus ancien. On demande alors à quel lot il appartient.
+        this.service.get(id).subscribe({
+          next: (annonce) => {
+            this.chargement.set(false);
+            const sien = annonce.statut === 'A_RELIRE' && annonce.lot
+              ? lots.find(l => l.lot === annonce.lot) : undefined;
+            // Les autres messages du même lot n'ont plus à être signalés séparément : ils
+            // partiront avec celui-ci. Et s'il n'y a plus rien à relire, on passe au suivant.
+            this.service.retirer(id);
+            if (sien) this.ouvrir(sien);
+          },
+          error: () => {
+            this.chargement.set(false);
+            this.service.retirer(id);
+          },
+        });
       },
       error: () => {
         this.chargement.set(false);

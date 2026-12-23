@@ -11,6 +11,7 @@ import {
 } from '../../shared/models/appel-dons.model';
 import { Crisis } from '../../shared/models/crisis.model';
 import { DepotStock } from '../../shared/models/stock.model';
+import { jourLocal } from '../../shared/utils/jour-local';
 
 type Onglet = 'autres' | 'miens' | 'foyers';
 type BrouillonFoyer = { id?: string; nom: string; contact: string; adresse: string; commentaire: string; crise: string; personnes: PersonneFoyer[]; besoins: LigneDon[] };
@@ -122,9 +123,12 @@ export class AppelsDonsComponent implements OnInit {
       () => this.promesses[besoin.id] = null);
   }
 
-  renoncer(engagement: string): void { this.geste('annuler-engagement', { engagement }, 'Engagement annulé : la part est rendue aux autres.'); }
+  renoncer(engagement: string): void {
+    if (!confirm('Renoncer à cet engagement ? La part promise est rendue aux autres donateurs.')) return;
+    this.geste('annuler-engagement', { engagement }, 'Engagement annulé : la part est rendue aux autres.');
+  }
 
-  preparerAnnonce(): void { this.annonce = { date_expedition: new Date().toISOString().slice(0, 10), arrivee_prevue: '', transporteur: '', contact: '' }; }
+  preparerAnnonce(): void { this.annonce = { date_expedition: jourLocal(), arrivee_prevue: '', transporteur: '', contact: '' }; }
 
   annoncer(): void {
     if (!this.annonce) return;

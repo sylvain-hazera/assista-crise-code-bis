@@ -72,9 +72,12 @@ class DepotTerrain(
         val maj = _journal.value.map { e ->
             val a = actions[e.action]
             when {
-                e.etat == RECU || e.etat == REFUSE || e.etat == RECU_RADIO -> e
+                e.etat == RECU || e.etat == REFUSE -> e
                 a == null -> e.copy(etat = RECU)
                 a.etat == EtatAction.REFUSEE -> e.copy(etat = REFUSE, erreur = a.erreur)
+                // Accusé par radio : l'action reste en file jusqu'à la réponse du serveur par les
+                // données (ci-dessus), qui seule la dit reçue pour de bon, ou refusée.
+                e.etat == RECU_RADIO -> e
                 a.parRadio -> e.copy(etat = RADIO, protocole = a.radio)
                 else -> e
             }

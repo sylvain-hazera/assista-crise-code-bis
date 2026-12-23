@@ -225,7 +225,14 @@ export class PilotageAnimauxComponent {
   constructor() {
     effect(() => {
       const crise = this.pilotage.criseId();
-      untracked(() => this.charger(crise));
+      untracked(() => {
+        // Rien de la crise quittée ne reste à l'écran sous le nom de la nouvelle, même si la
+        // lecture de celle-ci est refusée ou échoue.
+        this.synthese.set(null); this.ordre.set(null); this.transferts.set([]); this.livraisons.set([]);
+        this.quantites = {}; this.recusPar = {}; this.tetes = {}; this.personnes = {};
+        this.erreur.set(null);
+        this.charger(crise);
+      });
     });
   }
 
@@ -272,16 +279,18 @@ export class PilotageAnimauxComponent {
 
   charger(crise: string | null = this.pilotage.criseId()): void {
     if (!crise) { this.synthese.set(null); this.ordre.set(null); this.transferts.set([]); this.livraisons.set([]); return; }
+    // Une réponse arrivée après un changement de crise n'est plus la bonne : elle est ignorée.
+    const suivie = () => this.pilotage.criseId() === crise;
     this.service.synthese(crise).subscribe({
-      next: s => { this.synthese.set(s); this.erreur.set(null); },
-      error: e => this.erreur.set(messageErreurElevage(e, 'Les chiffres des animaux n\'ont pas pu être lus.')),
+      next: s => { if (!suivie()) return; this.synthese.set(s); this.erreur.set(null); },
+      error: e => { if (suivie()) this.erreur.set(messageErreurElevage(e, 'Les chiffres des animaux n\'ont pas pu être lus.')); },
     });
     this.service.ordres(crise).subscribe({
-      next: o => this.ordre.set([...o].sort((a, b) => b.date_emission.localeCompare(a.date_emission))[0] ?? null),
-      error: () => this.ordre.set(null),
+      next: o => { if (suivie()) this.ordre.set([...o].sort((a, b) => b.date_emission.localeCompare(a.date_emission))[0] ?? null); },
+      error: () => { if (suivie()) this.ordre.set(null); },
     });
-    this.service.transferts({ crise }).subscribe({ next: t => this.transferts.set(t), error: () => {} });
-    this.service.livraisons({ crise, en_cours: true }).subscribe({ next: l => this.livraisons.set(l), error: () => {} });
+    this.service.transferts({ crise }).subscribe({ next: t => { if (suivie()) this.transferts.set(t); }, error: () => {} });
+    this.service.livraisons({ crise, en_cours: true }).subscribe({ next: l => { if (suivie()) this.livraisons.set(l); }, error: () => {} });
   }
 
   avancer(t: TransfertAnimaux, statut: 'CHARGE' | 'EN_ROUTE' | 'ARRIVE'): void {

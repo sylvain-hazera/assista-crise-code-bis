@@ -15,8 +15,29 @@ const CLE_ID = '__cle__';
 
 export interface EntreeCoffre<T> { identifiant: string; valeur: T; }
 
+/**
+ * Vrai si ce navigateur sait chiffrer et garder (page servie en https, IndexedDB présent).
+ *
+ * Le site d'un satellite est servi en http sur le réseau local : `crypto.subtle` n'y existe pas.
+ * Plutôt que de perdre la saisie sur une exception, le coffre garde alors son contenu EN MÉMOIRE,
+ * le temps de la page : rien n'est écrit en clair sur l'appareil, mais rien ne survit non plus à
+ * la fermeture de l'onglet. L'écran doit le dire (voir `HorsLigneService.gardeDurable`).
+ */
+export function coffreDurable(): boolean {
+  return typeof crypto !== 'undefined' && !!crypto.subtle && typeof indexedDB !== 'undefined';
+}
+
+/** Le contenu des coffres quand rien ne peut être chiffré : une table par base, en mémoire. */
+const EN_MEMOIRE = new Map<string, Map<string, string>>();
+
 export class CoffreChiffre {
   constructor(private readonly base: string) {}
+
+  private memoire(): Map<string, string> {
+    let table = EN_MEMOIRE.get(this.base);
+    if (!table) { table = new Map(); EN_MEMOIRE.set(this.base, table); }
+    return table;
+  }
 
   private ouvrir(): Promise<IDBDatabase> {
     return new Promise((resolve, reject) => {
@@ -45,6 +66,7 @@ export class CoffreChiffre {
 
   /** Range `valeur` sous `identifiant`, chiffrée (remplace l'ancienne). */
   async deposer(identifiant: string, valeur: unknown): Promise<void> {
+    if (!coffreDurable()) { this.memoire().set(identifiant, JSON.stringify(valeur)); return; }
     const base = await this.ouvrir();
     try {
       const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -58,6 +80,10 @@ export class CoffreChiffre {
 
   /** La valeur rangée sous `identifiant`, déchiffrée ; null si absente ou illisible. */
   async lire<T>(identifiant: string): Promise<T | null> {
+    if (!coffreDurable()) {
+      const texte = this.memoire().get(identifiant);
+      return texte === undefined ? null : JSON.parse(texte) as T;
+    }
     const base = await this.ouvrir();
     try {
       const entree = await this.requete<{ iv: Uint8Array<ArrayBuffer>; chiffre: ArrayBuffer } | undefined>(
@@ -74,6 +100,9 @@ export class CoffreChiffre {
 
   /** Tout le contenu, déchiffré. Une entrée illisible est ignorée, jamais fatale. */
   async tout<T>(): Promise<EntreeCoffre<T>[]> {
+    if (!coffreDurable()) {
+      return [...this.memoire()].map(([identifiant, texte]) => ({ identifiant, valeur: JSON.parse(texte) as T }));
+    }
     const base = await this.ouvrir();
     const identifiants = (await this.requete<IDBValidKey[]>(base, 'readonly', m => m.getAllKeys()))
       .map(String).filter(i => i !== CLE_ID);
@@ -87,6 +116,7 @@ export class CoffreChiffre {
   }
 
   async retirer(identifiant: string): Promise<void> {
+    if (!coffreDurable()) { this.memoire().delete(identifiant); return; }
     const base = await this.ouvrir();
     try {
       await this.requete(base, 'readwrite', m => m.delete(identifiant));
@@ -97,6 +127,8 @@ export class CoffreChiffre {
 
   /** Efface tout, clé comprise : à la déconnexion, rien ne reste pour la personne suivante. */
   vider(): Promise<void> {
+    EN_MEMOIRE.delete(this.base);
+    if (typeof indexedDB === 'undefined') return Promise.resolve();
     return new Promise((resolve) => {
       const demande = indexedDB.deleteDatabase(this.base);
       demande.onsuccess = demande.onerror = demande.onblocked = () => resolve();

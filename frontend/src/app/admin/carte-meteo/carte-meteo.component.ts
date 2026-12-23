@@ -64,7 +64,7 @@ export class CarteMeteoComponent implements OnInit, OnDestroy {
   private charger(): void {
     this.suivi?.unsubscribe();
     const lecture = () => this.perimetre === 'france' ? this.service.oragesFrance() : this.service.orages();
-    this.suivi = pollWhileVisible(lecture, 120_000).subscribe({
+    this.suivi = pollWhileVisible(lecture, 120_000, { surErreur: () => { this.erreur = true; } }).subscribe({
       next: (orages) => {
         // Pas de commune connue pour l'institution : le territoire n'a pas de sens, on montre le pays.
         if (this.perimetre === 'territoire' && !orages.centre) {
@@ -78,7 +78,6 @@ export class CarteMeteoComponent implements OnInit, OnDestroy {
           this.carte?.centrerSur(orages.centre.longitude, orages.centre.latitude, 8);
         }
       },
-      error: () => { this.erreur = true; },
     });
     this.chargerFeux();
   }
@@ -92,9 +91,10 @@ export class CarteMeteoComponent implements OnInit, OnDestroy {
     const france = this.perimetre === 'france';
     this.suiviFeux = pollWhileVisible(
       () => this.service.feuxSuivis(france ? 'france' : { rayon_km: CarteMeteoComponent.RAYON_FEUX_KM }), 120_000,
-    ).subscribe({ next: (feux) => { this.feux = feux; }, error: () => { this.feux = null; } });
-    this.suiviPotentiel = pollWhileVisible(() => this.service.potentielOrageFeu(), 3_600_000)
-      .subscribe({ next: (potentiel) => { this.potentiel = potentiel; }, error: () => { this.potentiel = null; } });
+      { surErreur: () => { this.feux = null; } },
+    ).subscribe({ next: (feux) => { this.feux = feux; } });
+    this.suiviPotentiel = pollWhileVisible(() => this.service.potentielOrageFeu(), 3_600_000, { surErreur: () => { this.potentiel = null; } })
+      .subscribe({ next: (potentiel) => { this.potentiel = potentiel; } });
   }
 
   /** Les heures où le potentiel n'est pas nul : autour du territoire, ou en France. */

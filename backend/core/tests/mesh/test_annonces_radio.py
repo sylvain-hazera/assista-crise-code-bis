@@ -210,6 +210,37 @@ class TestAnnonces:
             assert (lu["numero"], lu["nature"], lu["latitude"]) == ("D-0042", "Danger imminent", 44.85)
             assert "Durand" not in texte and "0611" not in texte
 
+    def test_sur_un_canal_ouvert_l_annonce_garde_la_position(self, scene, equipe_radio):
+        """Canal à clé déduite du nom ou canal à clé privée : même annonce, position comprise
+        (Sylvain, 22/12/2026). Sans réseau, c'est elle qui dit à l'équipe où aller."""
+        from core.radio_equipe import cle_tiree_du_nom, est_ouvert
+
+        mc = equipe_radio["mc"]
+        mc.nom = "#ac-33-alph"
+        mc.cle_partagee_hex = cle_tiree_du_nom(mc.nom)
+        mc.save()
+        assert est_ouvert(mc)
+        assert ar.annoncer(equipe_radio["dossier"], equipe_radio["alpha"]) == 2
+        (ouvert,) = _sortants(mc)
+        (prive,) = _sortants(equipe_radio["mt"])
+        assert ouvert == prive
+        lu = ar.lire(ouvert)
+        assert (lu["numero"], lu["latitude"], lu["longitude"]) == ("D-0042", 44.85, -0.57)
+        assert "Durand" not in ouvert and "0611" not in ouvert
+
+    def test_un_message_de_formation_porte_demo_meme_ecrit_par_le_serveur(self, scene, equipe_radio):
+        mc = equipe_radio["mc"]
+        CanalMeshCore.objects.filter(pk=mc.pk).update(environment="DEMO")
+        mc.refresh_from_db()
+        ar._emettre(mc, "📋 D-0042 · Médical · Talence")
+        (texte,) = _sortants(mc)
+        assert texte.startswith("[démo] ")
+        # Un message de production n'est pas touché, un message déjà marqué ne l'est pas deux fois.
+        ar._emettre(equipe_radio["mt"], "📋 D-0043 · Médical · Talence")
+        assert _sortants(equipe_radio["mt"]) == ["📋 D-0043 · Médical · Talence"]
+        ar._emettre(mc, "[démo] déjà dit")
+        assert _sortants(mc)[-1] == "[démo] déjà dit"
+
     def test_dossier_clos_pas_annonce(self, scene, equipe_radio):
         d = equipe_radio["dossier"]
         d.statut = "CLOTURE"

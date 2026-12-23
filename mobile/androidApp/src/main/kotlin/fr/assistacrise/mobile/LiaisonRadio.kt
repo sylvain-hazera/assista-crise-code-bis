@@ -12,7 +12,6 @@ import android.bluetooth.BluetoothProfile
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
-import fr.assistacrise.mobile.domaine.ActionEnAttente
 import fr.assistacrise.mobile.domaine.Alerte
 import fr.assistacrise.mobile.domaine.PlanRadio
 import fr.assistacrise.mobile.domaine.Equipe
@@ -34,6 +33,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -685,8 +685,28 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole, val
         val contenu = if (parCrise != null && cc != null) cc.adresser(texte) else texte
         val trames = p.envoyerSurCanal(canal.index, app.radio.texteSelonLaZone(contenu), System.currentTimeMillis() / 1000)
         val fin = CompletableDeferred<Boolean>()
-        if (operations.trySend { fin.complete(ecrireToutesOuRien(p, trames)) }.isFailure) return null
-        return if (withTimeoutOrNull(20_000) { fin.await() } == true) p.protocole.name else null
+        // 0 : en attente de la radio ; 1 : écriture commencée ; 2 : abandonnée.
+        val etape = java.util.concurrent.atomic.AtomicInteger(0)
+        if (operations.trySend { if (etape.compareAndSet(0, 1)) fin.complete(ecrireToutesOuRien(p, trames)) }.isFailure) return null
+        val parti = withTimeoutOrNull(20_000) { fin.await() }
+            // La radio n'a pas eu la main à temps. Si l'écriture n'a pas commencé, elle est
+            // annulée : sinon le message partirait plus tard sans être noté « parti », puis une
+            // seconde fois au passage suivant. Si elle a commencé, on attend qu'elle finisse.
+            ?: if (etape.compareAndSet(0, 2)) false else withTimeoutOrNull(30_000) { fin.await() } ?: false
+        return if (parti) p.protocole.name else null
+    }
+
+    /**
+     * Fait signer des octets par la clé du nœud MeshCore relié (preuve de détention, 22/12/2026).
+     * C'est une commande du protocole compagnon : la radio répond au téléphone, rien n'est émis.
+     * Rend la signature (64 octets), ou null si la radio n'est pas une MeshCore prête, ne connaît
+     * pas la commande (firmware ancien) ou ne répond pas à temps.
+     */
+    suspend fun signerParLeNoeud(donnees: ByteArray, etiquette: String): ByteArray? {
+        val p = (pilote as? PiloteMeshCore)?.takeIf { it.prete } ?: return null
+        if (!envoyerAdmin(p.signerOctets(donnees, etiquette))) return null
+        return withTimeoutOrNull(8_000) { avance.first { it.signature?.first == etiquette } }
+            ?.signature?.second?.takeIf { it.size == 64 }
     }
 
     /** Le canal par lequel on parle à cette équipe sur la radio connectée : celui de la crise,
@@ -695,20 +715,26 @@ class LiaisonRadio(private val app: Application, val emplacement: Protocole, val
         equipe.canalCrise?.let { p.canalNomme(it.nomPour(p.protocole == Protocole.MESHCORE)) } ?: p.canalNomme(canalDe(equipe, p.protocole))
     }
 
-    /** Met en file, pour le serveur, un message entendu par cette radio. */
-    private suspend fun remonter(protocole: Protocole, canal: String, auteur: String?, texte: String) {
+    /**
+     * Garde, pour le serveur, un message entendu par cette radio. Rien n'attend ici : la
+     * coroutine de la radio ne doit jamais être retenue par une écriture sur disque, encore
+     * moins par un envoi en cours.
+     */
+    private fun remonter(protocole: Protocole, canal: String, auteur: String?, texte: String) {
         val maintenant = System.currentTimeMillis()
-        val identifiant = "${protocole.name}-${canal.hashCode().toUInt().toString(16)}-${texte.hashCode().toUInt().toString(16)}-${maintenant / 60_000}"
-        if (app.file.actions.value.any { it.genre == ActionEnAttente.GENRE_ENTENDU_RADIO && it.cible == identifiant }) return
+        val minute = maintenant / 60_000
+        fun identifiant(m: Long) = "${protocole.name}-${canal.hashCode().toUInt().toString(16)}-${texte.hashCode().toUInt().toString(16)}-$m"
+        // La même trame remise deux fois, y compris à cheval sur deux minutes, ne remonte qu'une fois.
+        if (app.entendus.connu(identifiant(minute)) || app.entendus.connu(identifiant(minute - 1))) return
         val charge = kotlinx.serialization.json.buildJsonObject {
-            put("identifiant", kotlinx.serialization.json.JsonPrimitive(identifiant))
+            put("identifiant", kotlinx.serialization.json.JsonPrimitive(identifiant(minute)))
             put("protocole", kotlinx.serialization.json.JsonPrimitive(protocole.name))
             put("canal", kotlinx.serialization.json.JsonPrimitive(canal))
             if (auteur != null) put("auteur", kotlinx.serialization.json.JsonPrimitive(auteur))
             put("texte", kotlinx.serialization.json.JsonPrimitive(texte))
             put("entendu_le", kotlinx.serialization.json.JsonPrimitive(java.time.Instant.ofEpochMilli(maintenant).toString()))
-        }.toString()
-        runCatching { app.file.ajouter(ActionEnAttente.GENRE_ENTENDU_RADIO, identifiant, charge, "Message radio entendu ($canal)") }
+        }
+        portee.launch { runCatching { app.entendus.noter(charge) } }
     }
 
     fun canalDe(equipe: Equipe, protocole: Protocole = emplacement): String? =

@@ -183,6 +183,9 @@ tests:
     input_series:
       - series: 'probe_ssl_earliest_cert_expiry{job="blackbox-https", instance="https://assista-crise.fr"}'
         values: '864000x120'   # expiry timestamp = 10 days after the test's time 0
+      # Le certificat d'un domaine partenaire (tâche blackbox-domaines, 22/12/2026) : mêmes règles.
+      - series: 'probe_ssl_earliest_cert_expiry{job="blackbox-domaines", instance="https://app.reserve-resilience.org"}'
+        values: '864000x120'
     alert_rule_test:
       - eval_time: 2h
         alertname: TLSCertExpiringSoon
@@ -191,8 +194,34 @@ tests:
             exp_annotations:
               summary: "TLS certificate of https://assista-crise.fr expires in 9d 22h 0m 0s"
               description: "Automatic renewal has probably failed. Check certbot on the VM."
+          - exp_labels: { severity: warning, job: blackbox-domaines, instance: "https://app.reserve-resilience.org" }
+            exp_annotations:
+              summary: "TLS certificate of https://app.reserve-resilience.org expires in 9d 22h 0m 0s"
+              description: "Automatic renewal has probably failed. Check certbot on the VM."
       - eval_time: 2h
         alertname: TLSCertExpiringCritical
+        exp_alerts: []
+
+  - name: a partner site goes down, the main one stays up (22/12/2026)
+    interval: 1m
+    input_series:
+      - series: 'probe_success{job="blackbox-domaines", instance="https://platexco.fr"}'
+        values: '1 1 0x10'
+      - series: 'probe_success{job="blackbox-https", instance="https://www.assista-crise.fr"}'
+        values: '1x12'
+    alert_rule_test:
+      - eval_time: 5m             # down for 3 min: « for: 5m » not reached
+        alertname: PartnerSiteDown
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: PartnerSiteDown
+        exp_alerts:
+          - exp_labels: { severity: critical, job: blackbox-domaines, instance: "https://platexco.fr" }
+            exp_annotations:
+              summary: "https://platexco.fr is unreachable"
+              description: "The HTTPS probe of https://platexco.fr has failed for 5 minutes: the site is down for its users, or its certificate is no longer accepted."
+      - eval_time: 8m             # SiteDown would silence every warning: it must stay quiet
+        alertname: SiteDown
         exp_alerts: []
 
   - name: the watchdog is always firing
@@ -232,6 +261,8 @@ tests:
     input_series:
       - series: 'assista_mesh_compagnons_actifs{environment="PROD"}'
         values: '2 2 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0'
+      - series: 'up{job="django", instance="backend:8000"}'
+        values: '1x20'
     alert_rule_test:
       - eval_time: 5m             # à zéro depuis 3 min, « for: 15m » pas atteint
         alertname: MeshPlusAucunCompagnon
@@ -243,6 +274,55 @@ tests:
             exp_annotations:
               summary: "No active mesh companion left"
               description: "The platform is cut off from the radio network: no companion is active."
+
+  # 22/12/2026 : sans fiche active la métrique n'a aucune série ; la règle ne sonnait jamais.
+  - name: no active companion record at all, the metric has no series
+    interval: 1m
+    input_series:
+      - series: 'up{job="django", instance="backend:8000"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: MeshPlusAucunCompagnon
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "No active mesh companion left"
+              description: "The platform is cut off from the radio network: no companion is active."
+
+  - name: backend down, the missing mesh metric is not a radio outage
+    interval: 1m
+    input_series:
+      - series: 'up{job="django", instance="backend:8000"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: MeshPlusAucunCompagnon
+        exp_alerts: []
+
+  - name: companions are marked active but no bridge talks any more (22/12/2026)
+    interval: 1m
+    input_series:
+      - series: 'assista_mesh_compagnons_actifs{environment="PROD"}'
+        values: '3x30'
+      - series: 'assista_mesh_compagnons_entendus{environment="PROD"}'
+        values: '2 2 0x28'
+      - series: 'up{job="django", instance="backend:8000"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 10m            # silent for 8 min: « for: 15m » not reached
+        alertname: MeshAucunCompagnonEntendu
+        exp_alerts: []
+      - eval_time: 19m
+        alertname: MeshAucunCompagnonEntendu
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "No mesh gateway has reported for 15 minutes"
+              description: "Companions are marked active but no bridge is talking: radio messages no longer reach the platform and alerts are no longer sent on the channels. Check: docker logs --tail 50 ac_meshcore_ponts, ac_meshtastic_bridge, then /admin/meshcore-companions."
+      - eval_time: 19m            # the records are still there: the other rule stays quiet
+        alertname: MeshPlusAucunCompagnon
+        exp_alerts: []
 
   - name: a heard repeater runs low on battery
     interval: 1m
@@ -463,36 +543,131 @@ tests:
             exp_annotations:
               summary: "The container probe no longer sees any container"
               description: "cAdvisor answers but names no container: every container alert is blind. Check: docker logs ac_cadvisor (an incompatibility after a Docker upgrade is the usual cause)."
+      - eval_time: 15m            # one alert says it, not one per container of the list
+        alertname: ContainerDown
+        exp_alerts: []
 
-  - name: a container disappears and does not come back
+  # Toute la pile de docker-compose.114.yml tourne (la liste nommée de ContainerDown : un
+  # conteneur absent de ces séries sonnerait). Quatre conteneurs s'arrêtent à la 3e minute :
+  #  - ac_celery_worker, de la liste : l'alerte dure tant qu'il manque (22/12/2026 : elle se
+  #    résolvait seule au bout de six heures, conteneur toujours arrêté) ;
+  #  - ac_essai_hors_liste, inconnu de la liste : six heures d'alerte, puis plus rien ;
+  #  - ac_test_referencement_<pid> (scripts/tester-referencement.sh, supprimé à la fin : fausse
+  #    alerte de six heures le 19/11/2026) et ac_mig_db (base des essais) : jamais d'alerte.
+  - name: a container of the stack stops and stays stopped
     interval: 1m
     input_series:
+      - series: 'container_last_seen{name="ac_waf"}'
+        values: '1x600'
+      - series: 'container_last_seen{name="ac_proxy"}'
+        values: '1x600'
+      - series: 'container_last_seen{name="ac_fail2ban"}'
+        values: '1x600'
+      - series: 'container_last_seen{name="ac_frontend"}'
+        values: '1x600'
+      - series: 'container_last_seen{name="ac_platexco"}'
+        values: '1x600'
       - series: 'container_last_seen{name="ac_backend"}'
+        values: '1x600'
+      - series: 'container_last_seen{name="ac_coffre_fort"}'
+        values: '1x600'
+      - series: 'container_last_seen{name="ac_sonnette"}'
+        values: '1x600'
+      - series: 'container_last_seen{name="ac_celery_worker"}'
         values: '1 1 1 stale'
+      - series: 'container_last_seen{name="ac_celery_worker_lourd"}'
+        values: '1x600'
+      - series: 'container_last_seen{name="ac_observateurs_meshcore"}'
+        values: '1x600'
+      - series: 'container_last_seen{name="ac_orages"}'
+        values: '1x600'
+      - series: 'container_last_seen{name="ac_blitzortung"}'
+        values: '1x600'
+      - series: 'container_last_seen{name="ac_redis"}'
+        values: '1x600'
       - series: 'container_last_seen{name="ac_db"}'
-        values: '1x20'
+        values: '1x600'
+      - series: 'container_last_seen{name="ac_meshcore_ponts"}'
+        values: '1x600'
+      - series: 'container_last_seen{name="ac_meshcore_proxy"}'
+        values: '1x600'
+      - series: 'container_last_seen{name="ac_meshtastic_bridge"}'
+        values: '1x600'
+      - series: 'container_last_seen{name="ac_meshtastic_proxy"}'
+        values: '1x600'
+      - series: 'container_last_seen{name="ac_rotation_journaux"}'
+        values: '1x600'
+      - series: 'container_last_seen{name="ac_mqtt"}'
+        values: '1x600'
+      - series: 'container_last_seen{name="ac_prometheus"}'
+        values: '1x600'
+      - series: 'container_last_seen{name="ac_alertmanager"}'
+        values: '1x600'
+      - series: 'container_last_seen{name="ac_grafana"}'
+        values: '1x600'
+      - series: 'container_last_seen{name="ac_loki"}'
+        values: '1x600'
+      - series: 'container_last_seen{name="ac_alloy"}'
+        values: '1x600'
+      - series: 'container_last_seen{name="ac_postgres_exporter"}'
+        values: '1x600'
+      - series: 'container_last_seen{name="ac_nginx_exporter"}'
+        values: '1x600'
+      - series: 'container_last_seen{name="ac_mosquitto_exporter"}'
+        values: '1x600'
+      - series: 'container_last_seen{name="ac_cadvisor"}'
+        values: '1x600'
+      - series: 'container_last_seen{name="ac_node_exporter"}'
+        values: '1x600'
+      - series: 'container_last_seen{name="ac_blackbox_exporter"}'
+        values: '1x600'
+      - series: 'container_last_seen{name="ac_essai_hors_liste"}'
+        values: '1 1 1 stale'
+      - series: 'container_last_seen{name="ac_test_referencement_2530934"}'
+        values: '1 1 1 stale'
+      - series: 'container_last_seen{name="ac_mig_db"}'
+        values: '1 1 1 stale'
     alert_rule_test:
+      - eval_time: 6m             # gone for 3 min: « for: 5m » not reached
+        alertname: ContainerDown
+        exp_alerts: []
       - eval_time: 12m
         alertname: ContainerDown
         exp_alerts:
-          - exp_labels: { severity: "critical", name: "ac_backend" }
+          - exp_labels: { severity: "critical", name: "ac_celery_worker" }
             exp_annotations:
-              summary: "Container ac_backend is no longer running"
-              description: "It was running in the last 6 hours and has been gone for 5 minutes. Check: docker ps -a --filter name=ac_backend then docker logs ac_backend."
+              summary: "Container ac_celery_worker is no longer running"
+              description: "It belongs to the production stack (or was running in the last 6 hours) and has been gone for 5 minutes. Check: docker ps -a --filter name=ac_celery_worker then docker logs ac_celery_worker."
+          - exp_labels: { severity: "critical", name: "ac_essai_hors_liste" }
+            exp_annotations:
+              summary: "Container ac_essai_hors_liste is no longer running"
+              description: "It belongs to the production stack (or was running in the last 6 hours) and has been gone for 5 minutes. Check: docker ps -a --filter name=ac_essai_hors_liste then docker logs ac_essai_hors_liste."
+      - eval_time: 8h             # past the 6 hours: the listed container still fires
+        alertname: ContainerDown
+        exp_alerts:
+          - exp_labels: { severity: "critical", name: "ac_celery_worker" }
+            exp_annotations:
+              summary: "Container ac_celery_worker is no longer running"
+              description: "It belongs to the production stack (or was running in the last 6 hours) and has been gone for 5 minutes. Check: docker ps -a --filter name=ac_celery_worker then docker logs ac_celery_worker."
 
-  - name: a throwaway test container that goes away is not an outage
+  - name: a worker is up but fails its health check (22/12/2026)
     interval: 1m
     input_series:
-      # scripts/tester-referencement.sh : ac_test_referencement_<pid>, supprimé à la fin (vu le
-      # 19/11/2026 : fausse alerte ContainerDown pendant six heures).
-      - series: 'container_last_seen{name="ac_test_referencement_2530934"}'
-        values: '1 1 1 stale'
-      - series: 'container_last_seen{name="ac_db"}'
-        values: '1x20'
+      - series: 'assista_conteneur_sain{name="ac_celery_worker"}'
+        values: '1 1 0x10'
+      - series: 'assista_conteneur_sain{name="ac_db"}'
+        values: '1x12'
     alert_rule_test:
-      - eval_time: 12m
-        alertname: ContainerDown
+      - eval_time: 5m             # unhealthy for 3 min: a restart in progress, not an alert
+        alertname: ContainerUnhealthy
         exp_alerts: []
+      - eval_time: 8m
+        alertname: ContainerUnhealthy
+        exp_alerts:
+          - exp_labels: { severity: critical, name: ac_celery_worker }
+            exp_annotations:
+              summary: "Container ac_celery_worker fails its health check"
+              description: "It is running but has not answered its own health probe for 5 minutes (a worker cut off from Redis, a frozen server...). Check: docker ps --filter name=ac_celery_worker, docker logs --tail 50 ac_celery_worker; restarting it is usually enough."
 
   - name: a container is killed for lack of memory
     interval: 1m
@@ -561,10 +736,28 @@ tests:
       - eval_time: 35m
         alertname: BackupMetricsMissing
         exp_alerts:
-          - exp_labels: { severity: "warning" }
+          - exp_labels: { severity: "warning", type: "base" }
             exp_annotations:
               summary: "Backups are not being measured"
-              description: "scripts/114/mesurer-sauvegardes.sh is not running (cron), or node-exporter does not read its file: nobody would notice a backup that stops."
+              description: "scripts/114/mesurer-sauvegardes.sh is not running (cron), node-exporter does not read its file, or ~/backups/assista-db/backup.log holds no successful dump: nobody would notice a backup that stops."
+
+  # 22/12/2026 : les copies continues vont bien, mais le journal du dump ne porte aucune réussite
+  # (rien n'est alors publié pour la base) : les autres types ne doivent pas le masquer.
+  - name: media and WAL are measured but no successful dump is known
+    interval: 1m
+    input_series:
+      - series: 'assista_sauvegarde_age_secondes{type="media"}'
+        values: '60x40'
+      - series: 'assista_sauvegarde_age_secondes{type="wal"}'
+        values: '60x40'
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: BackupMetricsMissing
+        exp_alerts:
+          - exp_labels: { severity: "warning", type: "base" }
+            exp_annotations:
+              summary: "Backups are not being measured"
+              description: "scripts/114/mesurer-sauvegardes.sh is not running (cron), node-exporter does not read its file, or ~/backups/assista-db/backup.log holds no successful dump: nobody would notice a backup that stops."
 
   - name: last night's dump is missing
     interval: 1m
@@ -593,6 +786,64 @@ tests:
             exp_annotations:
               summary: "The last database backup is only 2kiB"
               description: "A dump this small is empty or truncated: it would not restore anything."
+
+  - name: a dump a quarter smaller than the largest of the week (22/12/2026)
+    interval: 1m
+    input_series:
+      - series: 'assista_sauvegarde_octets{type="base"}'
+        values: '1400000000x120 1000000000x30'
+    alert_rule_test:
+      - eval_time: 125m           # smaller for 4 min: « for: 10m » not reached
+        alertname: BackupDatabaseShrunk
+        exp_alerts: []
+      - eval_time: 140m
+        alertname: BackupDatabaseShrunk
+        exp_alerts:
+          - exp_labels: { severity: "warning", type: "base" }
+            exp_annotations:
+              summary: "The last database backup is only 953.7MiB, over 20% less than the largest of the week"
+              description: "Compare the dumps in ~/backups/assista-db. Normal after a large purge; otherwise the dump is incomplete."
+
+  - name: a dump a few percent smaller is the normal life of the database
+    interval: 1m
+    input_series:
+      - series: 'assista_sauvegarde_octets{type="base"}'
+        values: '1400000000x120 1330000000x30'
+    alert_rule_test:
+      - eval_time: 140m
+        alertname: BackupDatabaseShrunk
+        exp_alerts: []
+
+  - name: the copy of secrets and configuration to the NAS stopped (22/12/2026)
+    interval: 1m
+    input_series:
+      - series: 'assista_sauvegarde_age_secondes{type="config"}'
+        values: '14400x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: BackupContinuousTooOld
+        exp_alerts:
+          - exp_labels: { severity: "warning", type: "config" }
+            exp_annotations:
+              summary: "The config backup has not succeeded for 4h 0m 0s"
+              description: "It runs every 15 minutes. Check ~/scripts/backup-snapshot.log."
+
+  - name: the weekly full copy of the database was skipped (22/12/2026)
+    interval: 1m
+    input_series:
+      - series: 'assista_sauvegarde_age_secondes{type="basebackup"}'
+        values: '800000x90'
+    alert_rule_test:
+      - eval_time: 30m            # « for: 1h » not reached
+        alertname: BackupFullCopyTooOld
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: BackupFullCopyTooOld
+        exp_alerts:
+          - exp_labels: { severity: "warning", type: "basebackup" }
+            exp_annotations:
+              summary: "The weekly full copy of the database to the NAS is 9d 6h 13m 20s old"
+              description: "backup-assista-basebackup.sh (Sunday 02:00) did not log a success. Check ~/scripts/backup-snapshot.log, lines [basebackup]."
 
   - name: WAL shipping stopped
     interval: 1m
@@ -623,6 +874,93 @@ tests:
             exp_annotations:
               summary: "Docker build cache uses 81.96GiB"
               description: "It filled the disk to 95% on 17/11/2026. Free it: docker builder prune -f --filter until=72h"
+
+  # ---- tâches planifiées (groupe « scheduled-tasks », 22/12/2026) ----
+  # Le temps des tests part de 0 : une dernière réussite à 0 vieillit d'une seconde par seconde.
+  - name: an hourly task misses two runs, a daily one is on time
+    interval: 1m
+    input_series:
+      - series: 'assista_tache_planifiee_derniere_reussite_secondes{tache="cloturer-crises-proposees"}'
+        values: '0x160'
+      - series: 'assista_tache_planifiee_periode_secondes{tache="cloturer-crises-proposees"}'
+        values: '3600x160'
+      - series: 'assista_tache_planifiee_derniere_reussite_secondes{tache="alerter-stocks"}'
+        values: '0x160'
+      - series: 'assista_tache_planifiee_periode_secondes{tache="alerter-stocks"}'
+        values: '86400x160'
+    alert_rule_test:
+      - eval_time: 130m           # one run missed: it happens
+        alertname: ScheduledTaskStale
+        exp_alerts: []
+      - eval_time: 145m
+        alertname: ScheduledTaskStale
+        exp_alerts:
+          - exp_labels: { severity: warning, tache: cloturer-crises-proposees }
+            exp_annotations:
+              summary: "Scheduled task cloturer-crises-proposees has not succeeded for 2h 25m 0s"
+              description: "It missed two runs in a row: cron stopped, ac_backend absent when it ran, or the command fails. Check crontab -l and the task's log (~/scripts/cloturer-crises-proposees.log or ~/logs/cloturer-crises-proposees.log)."
+
+  - name: the data purge never reported a success
+    interval: 1m
+    input_series:
+      - series: 'assista_tache_planifiee_derniere_reussite_secondes{tache="alerter-stocks"}'
+        values: '0x1700'
+    alert_rule_test:
+      - eval_time: 20h            # its first run may still be to come
+        alertname: DataPurgeNeverRan
+        exp_alerts: []
+      - eval_time: 27h
+        alertname: DataPurgeNeverRan
+        exp_alerts:
+          - exp_labels: { severity: warning, tache: purger-crises-closes }
+            exp_annotations:
+              summary: "The nightly purge of closed crises has left no trace of success"
+              description: "scripts/114/purger-crises-closes.sh (cron, 03:41) never reported a success: the copy in ~/scripts is older than 22/12/2026 (no temoin-tache.sh call), or the purge fails. Check ~/scripts/purger-crises-closes.log."
+
+  # ---- tâches de fond (groupe « celery », 22/12/2026) ----
+  - name: tasks pile up on the default queue and nothing takes them
+    interval: 1m
+    input_series:
+      - series: 'assista_celery_file_longueur{file="celery", environment="prod"}'
+        values: '0 0 3x40'
+    alert_rule_test:
+      - eval_time: 12m            # waiting for 10 min: not yet
+        alertname: CeleryQueueNotDraining
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: CeleryQueueNotDraining
+        exp_alerts:
+          - exp_labels: { severity: critical, file: celery, environment: prod }
+            exp_annotations:
+              summary: "Background tasks have been waiting for more than 15 minutes (at least 3 queued)"
+              description: "Notifications, alert broadcasts and e-mails are waiting: the worker is stopped, held by long tasks, or cut off from Redis. Check: docker logs --tail 50 ac_celery_worker."
+
+  - name: a broadcast fills the queue and the worker drains it
+    interval: 1m
+    input_series:
+      - series: 'assista_celery_file_longueur{file="celery"}'
+        values: '0 0 400 300 200 100 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: CeleryQueueNotDraining
+        exp_alerts: []
+
+  - name: heavy jobs queued for more than six hours
+    interval: 1m
+    input_series:
+      - series: 'assista_celery_file_longueur{file="lourd"}'
+        values: '0x10 2x400'
+    alert_rule_test:
+      - eval_time: 5h             # a department bootstrap queues jobs for hours: normal
+        alertname: CeleryHeavyQueueStuck
+        exp_alerts: []
+      - eval_time: 6h30m
+        alertname: CeleryHeavyQueueStuck
+        exp_alerts:
+          - exp_labels: { severity: warning, file: lourd }
+            exp_annotations:
+              summary: "Heavy background jobs have been queued for more than 6 hours (at least 2 waiting)"
+              description: "Imports, department bootstraps and simulations are not progressing. Check: docker logs --tail 50 ac_celery_worker_lourd."
 
   - name: a satellite went silent
     interval: 1m

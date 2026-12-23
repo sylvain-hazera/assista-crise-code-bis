@@ -125,5 +125,24 @@ describe('MonitoringComponent', () => {
     http.expectOne(URL_JETON).flush({}, { status: 502, statusText: 'Bad Gateway' });
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.erreur').textContent).toContain('ssh -L 3000:localhost:3000');
+    component.ngOnDestroy();      // annule le nouvel essai programmé
   });
+
+  it('après une coupure, redemande un jeton seul et le tableau revient', fakeAsync(() => {
+    creer();
+    http.expectOne(URL_JETON).flush({}, { status: 502, statusText: 'Bad Gateway' });
+    tick(30_000);
+    http.expectOne(URL_JETON).flush({ token: 'revenu', expires_in: 3600 });
+    fixture.detectChanges();
+    expect(iframeSrc()).toContain('auth_token=revenu');
+    component.ngOnDestroy();
+  }));
+
+  it('un refus ne se redemande pas', fakeAsync(() => {
+    creer();
+    http.expectOne(URL_JETON).flush({}, { status: 403, statusText: 'Forbidden' });
+    tick(120_000);
+    http.expectNone(URL_JETON);
+    component.ngOnDestroy();
+  }));
 });

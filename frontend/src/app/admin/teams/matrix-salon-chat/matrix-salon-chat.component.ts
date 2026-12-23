@@ -117,7 +117,9 @@ export class MatrixSalonChatComponent implements OnChanges, OnDestroy {
 
   envoyer(): void {
     const texte = this.nouveauMessage.trim();
-    if (!texte) return;
+    // La touche Entrée ne passe pas par le bouton (désactivé pendant l'envoi) : sans ce test,
+    // deux appuis envoyaient deux fois le même message, radio comprise.
+    if (!texte || this.envoiEnCours) return;
     this.envoiEnCours = true;
     this.envoyerMessage(texte, this.urgent).subscribe({
       next: (reponse) => {

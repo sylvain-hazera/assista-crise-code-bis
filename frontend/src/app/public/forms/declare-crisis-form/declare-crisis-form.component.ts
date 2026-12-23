@@ -10,6 +10,7 @@ import { CrisisPayload } from '../../../shared/models/crisis.model';
 import { forkJoin } from 'rxjs';
 import { AuthService } from '../../../auth/services/auth.service';
 import { ZoneMapComponent } from '../../../shared/components/common/zone-map/zone-map.component';
+import { identifiantClient, messageEchecEnvoi } from '../../../shared/utils/envoi-public';
 import { AddressPickerComponent } from '../../../shared/components/common/address-picker/address-picker.component';
 import { ContactInstitutionService } from '../../../services/contact-institution.service';
 import { InstitutionService } from '../../../services/institution.service';
@@ -262,7 +263,15 @@ export class DeclareCrisisFormComponent implements OnInit{
     return errors;
   }
 
+  /** Vrai dès l'appui sur le bouton et jusqu'à l'issue : un second appui déclarait la crise
+   * une seconde fois. */
+  envoiEnCours = false;
+  /** Tiré à l'ouverture, renvoyé à chaque essai : le serveur peut y reconnaître une crise déjà
+   * déclarée. */
+  private readonly identifiantDepot = identifiantClient();
+
   onSubmit(): void {
+    if (this.envoiEnCours) return;
     this.crisisForm.markAllAsTouched();
     this.formErrors = this.validationErrors();
     if (this.formErrors.length === 0) {
@@ -284,9 +293,11 @@ export class DeclareCrisisFormComponent implements OnInit{
         this.selectedFile!
       );
 
+      formData.append('identifiant_client', this.identifiantDepot);
+
+      this.envoiEnCours = true;
       this.crisisService.create(formData).subscribe({
         next: (response: any) => {
-          console.log('Crisis créée:', response);
           this.declareInstitutionImplication(response.id);
           if (this.alerteSource) {
             this.alertesService.relierCrise(this.alerteSource, response.id).subscribe({ error: () => {} });
@@ -304,9 +315,11 @@ export class DeclareCrisisFormComponent implements OnInit{
           }
         },
         error: (err) => {
-          console.error('Erreur création crise:', err);
+          this.envoiEnCours = false;
+          console.error('Erreur création crise:', err?.status);
 
-          let errorMessage = 'Erreur lors de l\'enregistrement. Veuillez réessayer.';
+          let errorMessage = messageEchecEnvoi(err, false)
+            ?? 'Erreur lors de l\'enregistrement. Veuillez réessayer.';
 
           if (err.status === 401) {
             errorMessage = 'Vous devez être connecté en tant qu\'administrateur ou autorité locale pour déclarer une crise.';

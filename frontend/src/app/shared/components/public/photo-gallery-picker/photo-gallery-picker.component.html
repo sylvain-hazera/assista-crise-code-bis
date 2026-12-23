@@ -13,8 +13,11 @@
     Ajouter des photos ({{ photos.length }}/{{ maxFiles }})
   </label>
 
+  @if (preparation) {
+    <p class="hint" role="status">Préparation des photos…</p>
+  }
   @if (errorMessage) {
-    <p class="error-message">{{ errorMessage }}</p>
+    <p class="error-message" role="alert">{{ errorMessage }}</p>
   }
 
   @if (photos.length > 0) {

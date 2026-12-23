@@ -3,7 +3,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule, ReactiveFormsModule, FormBuilder, FormGroup, Validators } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { forkJoin, Observable, of, map } from 'rxjs';
-import { catchError } from 'rxjs/operators';
+import { catchError, switchMap } from 'rxjs/operators';
 import type { Feature, FeatureCollection, MultiPolygon, Polygon } from 'geojson';
 
 import { TeamService }       from '../../services/team.service';
@@ -59,6 +59,7 @@ type SavoirFaire = (Competence | Besoin) & { sorte?: string; estSpecialite?: boo
 
 import { TelephonePipe } from '../../shared/pipes/telephone.pipe';
 import { centreParDefaut } from '../../shared/utils/territoire';
+import { messageErreurServeur } from '../../shared/utils/message-erreur';
 
 @Component({
   selector: 'app-teams',
@@ -559,20 +560,26 @@ export class TeamsComponent implements OnInit {
     if (!team?.id || (team.communes ?? []).includes(commune.code)) return;
     this.communeNoms[commune.code] = commune.name;
     if (commune.codePostal) this.communePostaux[commune.code] = commune.codePostal;
-    this.teamService.patch(team.id, { communes: [...(team.communes ?? []), commune.code] }).subscribe(updated => {
-      this.selectedTeam = { ...updated, missions: this.selectedTeam!.missions };
-      this.syncZoneMapCommunes(this.selectedTeam);
-      this.reloadTeams();
+    this.teamService.patch(team.id, { communes: [...(team.communes ?? []), commune.code] }).subscribe({
+      next: updated => {
+        this.selectedTeam = { ...updated, missions: this.selectedTeam!.missions };
+        this.syncZoneMapCommunes(this.selectedTeam);
+        this.reloadTeams();
+      },
+      error: err => this.refusDuServeur(err),
     });
   }
 
   removeZoneCommune(code: string): void {
     const team = this.selectedTeam;
     if (!team?.id) return;
-    this.teamService.patch(team.id, { communes: (team.communes ?? []).filter(c => c !== code) }).subscribe(updated => {
-      this.selectedTeam = { ...updated, missions: this.selectedTeam!.missions };
-      this.syncZoneMapCommunes(this.selectedTeam);
-      this.reloadTeams();
+    this.teamService.patch(team.id, { communes: (team.communes ?? []).filter(c => c !== code) }).subscribe({
+      next: updated => {
+        this.selectedTeam = { ...updated, missions: this.selectedTeam!.missions };
+        this.syncZoneMapCommunes(this.selectedTeam);
+        this.reloadTeams();
+      },
+      error: err => this.refusDuServeur(err),
     });
   }
 
@@ -580,18 +587,24 @@ export class TeamsComponent implements OnInit {
     const team = this.selectedTeam;
     if (!team?.id || (team.departements ?? []).includes(dept.code)) return;
     this.departementNoms[dept.code] = dept.name;
-    this.teamService.patch(team.id, { departements: [...(team.departements ?? []), dept.code] }).subscribe(updated => {
-      this.selectedTeam = { ...updated, missions: this.selectedTeam!.missions };
-      this.reloadTeams();
+    this.teamService.patch(team.id, { departements: [...(team.departements ?? []), dept.code] }).subscribe({
+      next: updated => {
+        this.selectedTeam = { ...updated, missions: this.selectedTeam!.missions };
+        this.reloadTeams();
+      },
+      error: err => this.refusDuServeur(err),
     });
   }
 
   removeZoneDepartement(code: string): void {
     const team = this.selectedTeam;
     if (!team?.id) return;
-    this.teamService.patch(team.id, { departements: (team.departements ?? []).filter(c => c !== code) }).subscribe(updated => {
-      this.selectedTeam = { ...updated, missions: this.selectedTeam!.missions };
-      this.reloadTeams();
+    this.teamService.patch(team.id, { departements: (team.departements ?? []).filter(c => c !== code) }).subscribe({
+      next: updated => {
+        this.selectedTeam = { ...updated, missions: this.selectedTeam!.missions };
+        this.reloadTeams();
+      },
+      error: err => this.refusDuServeur(err),
     });
   }
 
@@ -601,10 +614,13 @@ export class TeamsComponent implements OnInit {
 
   saveZonePrecise(): void {
     if (!this.selectedTeam?.id) return;
-    this.teamService.patch(this.selectedTeam.id, { zone_precise: this.pendingZoneWkt }).subscribe(updated => {
-      this.selectedTeam = { ...updated, missions: this.selectedTeam!.missions };
-      this.reloadTeams();
-      this.showSuccess('Zone précise enregistrée.');
+    this.teamService.patch(this.selectedTeam.id, { zone_precise: this.pendingZoneWkt }).subscribe({
+      next: updated => {
+        this.selectedTeam = { ...updated, missions: this.selectedTeam!.missions };
+        this.reloadTeams();
+        this.showSuccess('Zone précise enregistrée.');
+      },
+      error: err => this.refusDuServeur(err),
     });
   }
 
@@ -680,11 +696,32 @@ export class TeamsComponent implements OnInit {
   // ── MEMBERS ───────────────────────────────────────────────────
   toggleMember(userId: string): void {
     if (!this.selectedTeam) return;
-    const ids = this.selectedTeam.member_ids ?? [];
-    const newIds = ids.includes(userId) ? ids.filter(id => id !== userId) : [...ids, userId];
-    this.teamService.patch(this.selectedTeam.id!, { member_ids: newIds }).subscribe(updated => {
-      this.selectedTeam = { ...updated, missions: this.selectedTeam!.missions };
+    const equipe = this.selectedTeam;
+    const appliquer = (updated: Team) => {
+      const ouverte = this.selectedTeam;
+      if (!ouverte || ouverte.id !== equipe.id) return;
+      this.selectedTeam = { ...updated, missions: ouverte.missions };
       this.reloadTeams();
+    };
+    // Retrait : l'action unitaire du serveur, qui ne touche que cette personne.
+    if ((equipe.member_ids ?? []).includes(userId)) {
+      this.teamService.retirerMembres(equipe.id!, [userId]).subscribe({
+        next: appliquer,
+        error: err => this.refusDuServeur(err),
+      });
+      return;
+    }
+    // Ajout : `ajouter-membres` n'accepte que les personnes rattachées à l'institution de
+    // l'équipe, alors que cette fiche ajoute aussi des bénévoles sans structure. On relit donc
+    // la liste du serveur juste avant de la compléter, pour ne pas renvoyer celle que ce
+    // navigateur connaissait à l'ouverture de la fiche (elle effaçait les ajouts d'un collègue).
+    this.teamService.getById(equipe.id!).pipe(
+      switchMap(fraiche => this.teamService.patch(equipe.id!, {
+        member_ids: [...new Set([...(fraiche.member_ids ?? []), userId])],
+      })),
+    ).subscribe({
+      next: appliquer,
+      error: err => this.refusDuServeur(err),
     });
   }
 
@@ -716,14 +753,18 @@ export class TeamsComponent implements OnInit {
       this.affectationRoleService.update(existing.id, {
         utilisateur: userId, institution: institutionId,
         role: roleId || existing.role, actif: !!roleId,
-      }).subscribe(updated => {
-        this.affectationsRoles = this.affectationsRoles.map(a => a.id === updated.id ? updated : a);
+      }).subscribe({
+        next: updated => {
+          this.affectationsRoles = this.affectationsRoles.map(a => a.id === updated.id ? updated : a);
+        },
+        error: err => this.refusDuServeur(err),
       });
     } else if (roleId) {
       this.affectationRoleService.create({
         utilisateur: userId, institution: institutionId, role: roleId, actif: true,
-      }).subscribe(created => {
-        this.affectationsRoles = [...this.affectationsRoles, created];
+      }).subscribe({
+        next: created => { this.affectationsRoles = [...this.affectationsRoles, created]; },
+        error: err => this.refusDuServeur(err),
       });
     }
   }
@@ -770,9 +811,12 @@ export class TeamsComponent implements OnInit {
     if (!this.selectedTeam) return;
     const ids = this.selectedTeam.competence_ids ?? [];
     const newIds = ids.includes(competenceId) ? ids.filter(id => id !== competenceId) : [...ids, competenceId];
-    this.teamService.patch(this.selectedTeam.id!, { competence_ids: newIds }).subscribe(updated => {
-      this.selectedTeam = { ...updated, missions: this.selectedTeam!.missions };
-      this.reloadTeams();
+    this.teamService.patch(this.selectedTeam.id!, { competence_ids: newIds }).subscribe({
+      next: updated => {
+        this.selectedTeam = { ...updated, missions: this.selectedTeam!.missions };
+        this.reloadTeams();
+      },
+      error: err => this.refusDuServeur(err),
     });
   }
 
@@ -810,9 +854,12 @@ export class TeamsComponent implements OnInit {
       if (tout) current.delete(id);
       else current.add(id);
     }
-    this.teamService.patch(this.selectedTeam.id!, { competence_ids: Array.from(current) }).subscribe(updated => {
-      this.selectedTeam = { ...updated, missions: this.selectedTeam!.missions };
-      this.reloadTeams();
+    this.teamService.patch(this.selectedTeam.id!, { competence_ids: Array.from(current) }).subscribe({
+      next: updated => {
+        this.selectedTeam = { ...updated, missions: this.selectedTeam!.missions };
+        this.reloadTeams();
+      },
+      error: err => this.refusDuServeur(err),
     });
   }
 
@@ -863,9 +910,12 @@ export class TeamsComponent implements OnInit {
     if (!this.selectedTeam) return;
     const ids = this.selectedTeam.theme_ids ?? [];
     const newIds = ids.includes(themeId) ? ids.filter(id => id !== themeId) : [...ids, themeId];
-    this.teamService.patch(this.selectedTeam.id!, { theme_ids: newIds }).subscribe(updated => {
-      this.selectedTeam = { ...updated, missions: this.selectedTeam!.missions };
-      this.reloadTeams();
+    this.teamService.patch(this.selectedTeam.id!, { theme_ids: newIds }).subscribe({
+      next: updated => {
+        this.selectedTeam = { ...updated, missions: this.selectedTeam!.missions };
+        this.reloadTeams();
+      },
+      error: err => this.refusDuServeur(err),
     });
   }
 
@@ -887,7 +937,10 @@ export class TeamsComponent implements OnInit {
     this.selectedTeam = team;
     this.modal        = 'assign';
     // Sélection locale initialisée sur l'état réellement assigné.
-    this.stagedRequestIds = new Set(team.missions.filter(m => m.kind === 'Request').map(m => m.id));
+    // Les identifiants bruts du serveur, pas la projection `missions` : celle-ci ne contient
+    // que les demandes que cet écran a su charger (zone du lecteur, page encore en cours de
+    // lecture), et valider en repartant d'elle retirait les autres de l'équipe.
+    this.stagedRequestIds = new Set(team.assigned_request_ids ?? []);
   }
 
   // Sélection en attente : aucun appel réseau avant « Valider la sélection » (voir DOCUMENTATION.md, § 6.2).
@@ -905,36 +958,25 @@ export class TeamsComponent implements OnInit {
 
   get stagedSelectionChanged(): boolean {
     if (!this.selectedTeam) return false;
-    const current = new Set(this.selectedTeam.missions.filter(m => m.kind === 'Request').map(m => m.id));
+    const current = new Set(this.selectedTeam.assigned_request_ids ?? []);
     if (current.size !== this.stagedRequestIds.size) return true;
     for (const id of current) if (!this.stagedRequestIds.has(id)) return true;
     return false;
   }
 
   /** Applique la sélection en un appel : c'est ici que se font la création de dossier, les
-   * notifications et l'email au demandeur. Crises et offres sont renvoyées inchangées. */
+   * notifications et l'email au demandeur. Seule la liste des demandes est envoyée : crises et
+   * ressources de l'équipe ne sont pas du ressort de ce geste, et les renvoyer telles que cet
+   * écran les voit (listes filtrées par zone et par type) en retirait de l'équipe. */
   validerSelectionDemandes(): void {
     if (!this.selectedTeam || this.savingSelection) return;
     const team = this.selectedTeam;
-    const crisisIds = team.missions.filter(m => m.kind === 'Crisis').map(m => m.id);
-    const offerIds  = team.missions.filter(m => m.kind === 'Offer').map(m => m.id);
     const requestIds = Array.from(this.stagedRequestIds);
 
     this.savingSelection = true;
-    this.teamService.patch(team.id!, {
-      assigned_crisis_ids:  crisisIds,
-      assigned_offer_ids:   offerIds,
-      assigned_request_ids: requestIds,
-    }).subscribe({
+    this.teamService.patch(team.id!, { assigned_request_ids: requestIds }).subscribe({
       next: (updated) => {
-        const missions = [
-          ...team.missions.filter(m => m.kind !== 'Request'),
-          ...requestIds.map(id => {
-            const r = this.requests.find(r => r.id === id);
-            return { id, kind: 'Request' as const, titre: r?.title ?? '', statut: r?.status, date: r?.created_at };
-          }),
-        ];
-        this.selectedTeam = { ...updated, missions };
+        this.selectedTeam = { ...updated, missions: this.buildMissions(updated) };
         this.savingSelection = false;
         this.reloadTeams();
         this.showSuccess(
@@ -943,7 +985,7 @@ export class TeamsComponent implements OnInit {
             : 'Sélection mise à jour : aucune demande affectée.'
         );
       },
-      error: () => { this.savingSelection = false; },
+      error: (err) => { this.savingSelection = false; this.refusDuServeur(err); },
     });
   }
 
@@ -955,20 +997,22 @@ export class TeamsComponent implements OnInit {
       ? team.missions.filter(m => !(m.id === id && m.kind === kind))
       : [...team.missions, { id, kind, titre, statut, date }];
 
-    // Mettre à jour les listes d'IDs selon le kind
-    const crisisIds  = missions.filter(m => m.kind === 'Crisis').map(m => m.id);
-    const offerIds   = missions.filter(m => m.kind === 'Offer').map(m => m.id);
-    const requestIds = missions.filter(m => m.kind === 'Request').map(m => m.id);
+    // Une seule liste part, celle du type touché, recalculée sur les identifiants du serveur
+    // (et non sur `missions`, qui ignore ce que cet écran n'a pas pu charger) : les deux autres
+    // listes de l'équipe restent ce qu'elles sont.
+    const bascule = (ids: string[] | undefined) =>
+      exists ? (ids ?? []).filter(i => i !== id) : [...new Set([...(ids ?? []), id])];
+    const corps: Partial<Team> =
+      kind === 'Crisis' ? { assigned_crisis_ids: bascule(team.assigned_crisis_ids) }
+      : kind === 'Offer' ? { assigned_offer_ids: bascule(team.assigned_offer_ids) }
+      : { assigned_request_ids: bascule(team.assigned_request_ids) };
 
-    // Les offres passent par assignerRessource/retirerRessource ; offerIds est recalculé pour ne
-    // pas écraser les ressources affectées.
-    this.teamService.patch(team.id!, {
-      assigned_crisis_ids:  crisisIds,
-      assigned_offer_ids:   offerIds,
-      assigned_request_ids: requestIds,
-    }).subscribe(updated => {
-      this.selectedTeam = { ...updated, missions };
-      this.reloadTeams();
+    this.teamService.patch(team.id!, corps).subscribe({
+      next: updated => {
+        this.selectedTeam = { ...updated, missions };
+        this.reloadTeams();
+      },
+      error: err => this.refusDuServeur(err),
     });
   }
 
@@ -1223,10 +1267,7 @@ export class TeamsComponent implements OnInit {
           this.selectedTeam = { ...this.selectedTeam, membres_encadrement: equipe.membres_encadrement };
         }
         this.reloadTeams();
-        this.showSuccess(
-          'Encadrement mis à jour — le salon « Encadrement » est resynchronisé par le pont '
-          + 'dans la minute.',
-        );
+        this.showSuccess('Encadrement mis à jour.');
       },
       error: (err) => {
         this.enregistrantEncadrement = false;
@@ -1554,7 +1595,7 @@ export class TeamsComponent implements OnInit {
       return { hasAny: false, label: 'Aucune disponibilité déclarée' };
     }
     const next = [...dispos].sort((a, b) => a.date.localeCompare(b.date))[0];
-    const jourLabel = new Date(next.date).toLocaleDateString('fr-FR', { weekday: 'short', day: '2-digit', month: '2-digit' });
+    const jourLabel = this.jourSeul(next.date).toLocaleDateString('fr-FR', { weekday: 'short', day: '2-digit', month: '2-digit' });
     const creneauLabel = this.CRENEAUX.find(c => c.creneau === next.creneau)?.label ?? next.creneau;
     return { hasAny: true, label: `Dispo. ${jourLabel} ${creneauLabel}` };
   }
@@ -1575,6 +1616,12 @@ export class TeamsComponent implements OnInit {
     { creneau: 'NUIT', label: 'Nuit' },
   ];
 
+  /** Une date seule (AAAA-MM-JJ) lue à minuit de l'appareil : `new Date('AAAA-MM-JJ')` la lit à
+   * minuit UTC, et le libellé affiché à l'ouest de Greenwich était celui de la veille. */
+  private jourSeul(date: string): Date {
+    return new Date(/^\d{4}-\d{2}-\d{2}$/.test(date) ? `${date}T00:00:00` : date);
+  }
+
   /** Disponibilités d'un membre : celles des offres dont il est l'auteur. */
   private disposForMember(userId: string): DisponibiliteOffre[] {
     const offerIds = new Set(this.offers.filter(o => o.author === userId).map(o => o.id));
@@ -1591,7 +1638,7 @@ export class TeamsComponent implements OnInit {
     const dates = [...dateSet].sort();
     const colonnes: { date: string; creneau: string; label: string; jourLabel: string }[] = [];
     for (const date of dates) {
-      const jourLabel = new Date(date).toLocaleDateString('fr-FR', { weekday: 'short', day: '2-digit', month: '2-digit' });
+      const jourLabel = this.jourSeul(date).toLocaleDateString('fr-FR', { weekday: 'short', day: '2-digit', month: '2-digit' });
       for (const c of this.CRENEAUX) {
         colonnes.push({ date, creneau: c.creneau, label: c.label, jourLabel });
       }
@@ -1609,6 +1656,12 @@ export class TeamsComponent implements OnInit {
   private showError(msg: string): void {
     this.errorMessage = msg;
     setTimeout(() => this.errorMessage = '', 5000);
+  }
+
+  /** Affiche ce que le serveur a répondu à un geste refusé (équipe gérée par un autre niveau,
+   * membre d'une institution tierce…) : sans cela l'écran restait muet et l'on recommençait. */
+  private refusDuServeur(err: unknown): void {
+    this.showError(messageErreurServeur(err, "Le serveur n'a pas enregistré ce changement."));
   }
 
   fmtDate(d?: string): string {

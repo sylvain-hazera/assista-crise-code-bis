@@ -20,6 +20,7 @@ Les identifiants restent dans ces fichiers, montés depuis les secrets, jamais d
 """
 
 import asyncio
+import hashlib
 import logging
 import os
 import re
@@ -28,6 +29,8 @@ import sys
 import time
 
 import httpx
+
+import stockage_local
 
 logger = logging.getLogger("meshcore-ponts")
 
@@ -104,7 +107,11 @@ class ClientFiches:
         self.jeton = None
 
     async def _jeton(self):
-        r = await self.client.post(f"{API}/token/", json={"email": EMAIL, "password": MOT_DE_PASSE})
+        # Même identifiant d'appareil que les ponts (bridge.jeton_appareil) : le serveur
+        # reconnaît un appareil connu du compte et lui tient son propre compteur d'essais.
+        appareil = hashlib.sha256(f"pont-radio|{EMAIL}|{MOT_DE_PASSE}".encode("utf-8")).hexdigest()
+        r = await self.client.post(f"{API}/token/", json={"email": EMAIL, "password": MOT_DE_PASSE,
+                                                          "appareil": appareil})
         r.raise_for_status()
         self.jeton = r.json()["access"]
 
@@ -182,6 +189,8 @@ class Pont:
             sys.stdout.flush()
 
     async def arreter(self):
+        # Arrêt voulu : son signe de vie ne doit pas rester à vieillir (sonde du conteneur).
+        stockage_local.retirer_signe_de_vie(f"meshcore-{stockage_local.nom_de_fichier(self.fiche['id'])}")
         if not self.tourne:
             return
         self.processus.terminate()
@@ -245,6 +254,7 @@ async def superviser():
             except Exception as exc:                # noqa: BLE001 — on garde les ponts en cours
                 logger.warning("Fiches illisibles (%s) : ponts inchangés.", exc)
         await surveiller(ponts)
+        stockage_local.toucher(stockage_local.chemin_signe_de_vie("superviseur"))
         try:
             await asyncio.wait_for(arret.wait(), timeout=DELAI_MIN)
         except asyncio.TimeoutError:

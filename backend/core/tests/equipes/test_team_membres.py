@@ -11,7 +11,10 @@ from core.models import (
 
 
 def _make_institution(**kwargs):
-    itype, _ = InstitutionType.objects.get_or_create(code='TEST_TYPE_MEMBRES', defaults={'libelle': 'Test'})
+    # Type public : c'est une mairie. Le compte invité n'est « collectivité » que chez une
+    # institution publique (22/12/2026) ; ailleurs il reste un compte simple.
+    itype, _ = InstitutionType.objects.get_or_create(code='TEST_TYPE_MEMBRES',
+                                                     defaults={'libelle': 'Test', 'est_public': True})
     defaults = {'nom': 'Mairie test membres', 'type': itype}
     defaults.update(kwargs)
     return Institution.objects.create(**defaults)

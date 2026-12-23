@@ -162,7 +162,9 @@ SAINT_PIERRE_ET_MIQUELON = Territoire(
     epsg=4467, nom_projection="RGSPM06 / UTM 21N",
     centre=(46.92, -56.3), zoom=10, emprise=(-56.6, 46.7, -56.0, 47.2),
     region_meshcore="pm", extrait_osm="",
-    sources=SOURCES_MONDIALES | {"VIGILANCE_METEO"},   # vigilance Météo-France outre-mer
+    # Vigilance Météo-France outre-mer : relevée sous son propre code (23/12/2026 : sans lui,
+    # l'instance ne la relevait jamais et les règles de vigilance se taisaient).
+    sources=SOURCES_MONDIALES | {"VIGILANCE_METEO", "VIGILANCE_OUTRE_MER"},
     liens={"meteo": "https://meteofrance.pm", "securite_civile": "https://www.saint-pierre-et-miquelon.gouv.fr"},
 )
 
@@ -171,7 +173,7 @@ SAINT_BARTHELEMY = Territoire(
     epsg=5490, nom_projection="RGAF09 / UTM 20N",
     centre=(17.9, -62.83), zoom=12, emprise=(-62.97, 17.85, -62.78, 17.98),
     region_meshcore="bl", extrait_osm="",
-    sources=SOURCES_MONDIALES | {"VIGILANCE_METEO"},
+    sources=SOURCES_MONDIALES | {"VIGILANCE_METEO", "VIGILANCE_OUTRE_MER"},
     liens={"meteo": "https://meteofrance.gp", "securite_civile": "https://www.saint-barth-saint-martin.gouv.fr"},
 )
 
@@ -180,7 +182,7 @@ SAINT_MARTIN = Territoire(
     epsg=5490, nom_projection="RGAF09 / UTM 20N",
     centre=(18.07, -63.06), zoom=12, emprise=(-63.16, 18.04, -62.96, 18.13),
     region_meshcore="mf", extrait_osm="",
-    sources=SOURCES_MONDIALES | {"VIGILANCE_METEO"},
+    sources=SOURCES_MONDIALES | {"VIGILANCE_METEO", "VIGILANCE_OUTRE_MER"},
     liens={"meteo": "https://meteofrance.gp", "securite_civile": "https://www.saint-barth-saint-martin.gouv.fr"},
 )
 

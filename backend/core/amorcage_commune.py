@@ -301,8 +301,10 @@ def etape_annuaire(amorcage, interroger=None, voisines_de=None, chefs=None, paus
     # L'intercommunalité que l'Annuaire n'a pas rendue (siège hors des communes interrogées) :
     # sa fiche d'institution, si elle est connue ici.
     if not comptes["intercommunalite"] and epci_code:
-        epci = Institution.objects.filter(type__code__iexact="epci", epci_code=epci_code, actif=True) \
-            .order_by("date_creation").first()
+        # Même zone que la mairie (23/12/2026) : une mairie de démonstration ne reçoit pas la
+        # fiche d'un EPCI réel, ni l'inverse.
+        epci = Institution.objects.filter(type__code__iexact="epci", epci_code=epci_code, actif=True,
+                                          environment=env).order_by("date_creation").first()
         if epci is not None:
             fiche_epci = copie(epci, "institution", C.EPCI_INTERCOMMUNALITE, "epci")
             if fiche_epci.id not in deja:

@@ -381,3 +381,9 @@
   gap: 0.5rem;
   align-items: center;
 }
+
+// Refus du serveur à la publication d'une mise à jour, ou liste illisible.
+.erreur-publication {
+  color: #b42318;
+  margin: 0.5rem 0;
+}

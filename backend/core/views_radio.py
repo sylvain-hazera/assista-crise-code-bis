@@ -8,7 +8,7 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .permissions import DenyInDemo, IsInstitutionalActor, IsInstitutionalActorOrBureau, get_effective_role
+from .permissions import DenyInDemo, IsInstitutionalActor, IsInstitutionalActorOrBureau, administre, get_effective_role
 
 
 def _gere(request, institution):
@@ -19,7 +19,8 @@ def _gere(request, institution):
     if bureau_seul(request):
         # Le bureau d'une association sur compte simple (16/12/2026) : ses associations seules.
         return institution.id in associations_du_bureau(request.user)
-    return gere_institution(request.user, institution, get_effective_role(request) == UserRole.ADMINISTRATOR)
+    # `administre` : le rôle prêté en formation ne vaut que pour une structure de formation (23/12/2026).
+    return gere_institution(request.user, institution, administre(request, institution))
 
 
 class PlanEmplacementsView(APIView):

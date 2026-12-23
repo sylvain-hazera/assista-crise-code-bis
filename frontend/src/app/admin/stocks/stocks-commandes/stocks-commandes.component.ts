@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 
 import { StockService } from '../../../services/stock.service';
 import { CommandeStock, EtatStock, FactureStock, LigneCommandeStock, TiersStock } from '../../../shared/models/stock.model';
+import { jourLocal } from '../../../shared/utils/jour-local';
 
 /**
  * Commandes aux fournisseurs et leurs factures. Une commande part, puis se reçoit, en une fois
@@ -137,7 +138,7 @@ export class StocksCommandesComponent implements OnInit {
   // ── Factures ────────────────────────────────────────────────────────────────────────────
   nouvelleFacture(c?: CommandeStock): void {
     this.fermer();
-    this.facture = { tiers: c?.tiers ?? '', commande: c?.id ?? '', numero: '', date_facture: new Date().toISOString().slice(0, 10),
+    this.facture = { tiers: c?.tiers ?? '', commande: c?.id ?? '', numero: '', date_facture: jourLocal(),
       montant_ht: '', montant_ttc: c?.total ?? '', echeance: '' };
     this.pieceFacture = null;
   }
@@ -156,7 +157,7 @@ export class StocksCommandesComponent implements OnInit {
   }
 
   payer(f: FactureStock): void {
-    this.stocks.payerFacture(f.id, f.payee_le ? null : new Date().toISOString().slice(0, 10)).subscribe({
+    this.stocks.payerFacture(f.id, f.payee_le ? null : jourLocal()).subscribe({
       next: (maj) => this.factures = this.factures.map(x => x.id === maj.id ? maj : x),
       error: (e) => this.erreur = this.lire(e, 'Le paiement n’a pas pu être noté.'),
     });

@@ -70,6 +70,9 @@ class TestAffecterEquipe:
         from core.models import User
         regulateur = User.objects.create_user(username="regul-affect-equipe@test.fr", email="regul-affect-equipe@test.fr", type="UTIL_SIMPLE")
         AffectationRoleOperationnel.objects.create(utilisateur=regulateur, institution=institution, competence=competence, role=role, actif=True)
+        # Le régulateur ne l'est que pour ce que son institution régule (22/12/2026) : ici, une crise où elle est acceptée.
+        from core.models import ImplicationInstitution
+        ImplicationInstitution.objects.create(crise=dossier.crise, institution=institution, actif=True)
 
         client = APIClient()
         client.force_authenticate(user=admin)

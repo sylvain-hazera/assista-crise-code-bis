@@ -62,9 +62,12 @@ export class SonnetteService {
     let tenue = 0;
     try {
       const debut = Date.now();
+      const jeton = localStorage.getItem('access_token');
       let statut = await this.lire(controleur);
       if (statut === 401) {
-        try { await new Promise<void>((ok, ko) => this.injecteur.get(AuthService).refreshToken().subscribe({ next: () => ok(), error: ko })); }
+        // Par le point de passage commun : la sonnette et une requête refusée au même instant
+        // ne demandent pas chacune leur renouvellement (le jeton ne sert qu'une fois).
+        try { await new Promise<void>((ok, ko) => this.injecteur.get(AuthService).refreshToken(jeton).subscribe({ next: () => ok(), error: ko })); }
         catch { statut = -1; }
         if (statut === 401) statut = await this.lire(controleur);
       }

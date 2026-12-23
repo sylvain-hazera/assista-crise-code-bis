@@ -40,12 +40,16 @@ import java.util.TimeZone
 object Photographe {
     private const val COTE_MAX = 2048
     private const val QUALITE = 85
+    private const val PRISE_ABANDONNEE_MS = 3_600_000L
+    const val PRISE_PERDUE = "La photo n'a pas pu être récupérée, reprenez-la."
 
     /** Où l'appareil photo écrira : un fichier du cache, et l'adresse qu'on lui prête. */
     fun nouvellePrise(contexte: Context): Pair<File, Uri> {
         val dossier = File(contexte.cacheDir, "prises").apply { mkdirs() }
-        // Une prise abandonnée (application tuée pendant la photo) ne traîne pas.
-        dossier.listFiles()?.forEach { it.delete() }
+        // Une prise abandonnée (application tuée pendant la photo) ne traîne pas. Seules les
+        // vieilles partent : un écran à plusieurs photos garde ici les prises du constat en cours.
+        val limite = System.currentTimeMillis() - PRISE_ABANDONNEE_MS
+        dossier.listFiles()?.forEach { if (it.lastModified() < limite) it.delete() }
         val fichier = File(dossier, "prise-${System.currentTimeMillis()}.jpg")
         return fichier to FileProvider.getUriForFile(contexte, "${contexte.packageName}.prises", fichier)
     }
@@ -68,6 +72,10 @@ object Photographe {
                     setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, format("yyyy:MM:dd HH:mm:ss", maintenant, TimeZone.getDefault()))
                     // La même heure dans le champ principal : c'est celui que le serveur relève.
                     setAttribute(ExifInterface.TAG_DATETIME, format("yyyy:MM:dd HH:mm:ss", maintenant, TimeZone.getDefault()))
+                    // Le décalage du fuseau (« +11:00 ») : sans lui l'heure locale ne dit pas l'instant.
+                    val decalage = format("XXX", maintenant, TimeZone.getDefault())
+                    setAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL, decalage)
+                    setAttribute(ExifInterface.TAG_OFFSET_TIME, decalage)
                     setAttribute(ExifInterface.TAG_SOFTWARE, "${BuildConfig.NOM_MARQUE} $version")
                     if (position != null) {
                         setLatLong(position.latitude, position.longitude)

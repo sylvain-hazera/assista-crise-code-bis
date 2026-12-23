@@ -10,9 +10,15 @@
  * stockage ne peuvent la lire. Cela protège d'une lecture du disque ou d'une sauvegarde du
  * profil, pas d'une personne qui tient l'appareil déverrouillé et ouvre l'application.
  */
+import { coffreDurable } from './coffre-chiffre';
+
 const BASE = 'assista-crise-terrain';
 const MAGASIN = 'file';
 const CLE_ID = '__cle__';
+
+/** Sur une page servie en http (satellite), rien ne peut être chiffré : la file vit alors en
+ * mémoire, le temps de la page, plutôt que de refuser la saisie (voir `coffreDurable`). */
+const EN_MEMOIRE = new Map<string, string>();
 
 function ouvrir(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -41,6 +47,7 @@ async function cle(base: IDBDatabase): Promise<CryptoKey> {
 
 /** Range `valeur` sous `identifiant`, chiffrée. */
 export async function deposer(identifiant: string, valeur: unknown): Promise<void> {
+  if (!coffreDurable()) { EN_MEMOIRE.set(identifiant, JSON.stringify(valeur)); return; }
   const base = await ouvrir();
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const clair = new TextEncoder().encode(JSON.stringify(valeur));
@@ -51,6 +58,9 @@ export async function deposer(identifiant: string, valeur: unknown): Promise<voi
 
 /** Tout ce qui attend, déchiffré. Une entrée illisible est ignorée, jamais fatale. */
 export async function relever<T>(): Promise<{ identifiant: string; valeur: T }[]> {
+  if (!coffreDurable()) {
+    return [...EN_MEMOIRE].map(([identifiant, texte]) => ({ identifiant, valeur: JSON.parse(texte) as T }));
+  }
   const base = await ouvrir();
   const identifiants = (await requete<IDBValidKey[]>(base, 'readonly', m => m.getAllKeys()))
     .map(String).filter(i => i !== CLE_ID);
@@ -70,6 +80,7 @@ export async function relever<T>(): Promise<{ identifiant: string; valeur: T }[]
 }
 
 export async function retirer(identifiant: string): Promise<void> {
+  if (!coffreDurable()) { EN_MEMOIRE.delete(identifiant); return; }
   const base = await ouvrir();
   await requete(base, 'readwrite', m => m.delete(identifiant));
   base.close();

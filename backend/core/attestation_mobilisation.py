@@ -18,6 +18,7 @@ diverger d'une révocation survenue après coup."""
 import io
 import math
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 import qrcode
 from reportlab.lib import colors
@@ -215,6 +216,32 @@ def generer_qr_image(url: str) -> io.BytesIO:
     return buffer
 
 
+def _texte(valeur) -> str:
+    """Un texte saisi (nom de crise, motif, lieu…), rendu tel quel dans le PDF : reportlab lit
+    sinon « < » et « & » comme du balisage, et le document ne se génère pas."""
+    return escape(str(valeur or ""))
+
+
+#: Durée de garde d'une mini-carte : tous les ordres d'une mobilisation portent le même point.
+DUREE_MINI_CARTE_S = 3600
+#: Après un échec (OpenStreetMap injoignable), on ne redemande pas tout de suite.
+DUREE_ECHEC_MINI_CARTE_S = 120
+
+
+def mini_carte_du_point(lat: float, lon: float):
+    """La mini-carte d'un point de rendez-vous, calculée une fois puis gardée : trente
+    attestations pour le même point ne demandent pas trente fois les tuiles."""
+    from django.core.cache import cache
+
+    cle = f"attestation-mini-carte:{lat:.5f}:{lon:.5f}"
+    octets = cache.get(cle)
+    if octets is None:
+        carte = generer_mini_carte(lat, lon)
+        octets = carte.getvalue() if carte is not None else b""
+        cache.set(cle, octets, DUREE_MINI_CARTE_S if octets else DUREE_ECHEC_MINI_CARTE_S)
+    return io.BytesIO(octets) if octets else None
+
+
 def _contact_point(demande):
     """Contact à joindre à l'arrivée sur le point de rendez-vous (zone 4) — le responsable du
     point en priorité, sinon le leader ou le régulateur de l'équipe qui le tient, sinon aucun
@@ -239,20 +266,20 @@ def _contact_point(demande):
 def _zone1_flowables(demande):
     flow = [Paragraph("1 · OBJET &amp; IDENTIFICATION", STYLE_TITRE_ZONE)]
     flow.append(Paragraph("Autorité émettrice", STYLE_LABEL))
-    flow.append(Paragraph(demande.institution_emettrice.nom, STYLE_VALEUR_FORTE))
+    flow.append(Paragraph(_texte(demande.institution_emettrice.nom), STYLE_VALEUR_FORTE))
     flow.append(Paragraph("Nature de la demande", STYLE_LABEL))
     flow.append(Paragraph(demande.get_type_demande_display(), STYLE_VALEUR))
     flow.append(Paragraph("Crise", STYLE_LABEL))
-    flow.append(Paragraph(demande.crise.name, STYLE_VALEUR))
+    flow.append(Paragraph(_texte(demande.crise.name), STYLE_VALEUR))
     flow.append(Paragraph("Destinataire", STYLE_LABEL))
-    flow.append(Paragraph(nom_cible(demande), STYLE_VALEUR))
+    flow.append(Paragraph(_texte(nom_cible(demande)), STYLE_VALEUR))
     immat = immatriculation_cible(demande)
     if immat:
         flow.append(Paragraph("Véhicule (immatriculation)", STYLE_LABEL))
-        flow.append(Paragraph(immat, STYLE_VALEUR))
+        flow.append(Paragraph(_texte(immat), STYLE_VALEUR))
     if demande.motif:
         flow.append(Paragraph("Motif", STYLE_LABEL))
-        flow.append(Paragraph(demande.motif, STYLE_VALEUR))
+        flow.append(Paragraph(_texte(demande.motif), STYLE_VALEUR))
     flow.append(Paragraph(
         f"Réf. {str(demande.id)[:8].upper()} — émise le "
         f"{heure_pour(demande.date_creation, institution=demande.institution_emettrice)}", STYLE_PETIT,
@@ -294,18 +321,18 @@ def _zone3_flowables(demande):
     flow = [Paragraph("3 · POINT DE RENDEZ-VOUS", STYLE_TITRE_ZONE)]
     point = demande.point_operationnel
     if point is not None:
-        flow.append(Paragraph(point.nom, STYLE_VALEUR_FORTE))
+        flow.append(Paragraph(_texte(point.nom), STYLE_VALEUR_FORTE))
         if point.adresse:
-            flow.append(Paragraph(point.adresse, STYLE_VALEUR))
+            flow.append(Paragraph(_texte(point.adresse), STYLE_VALEUR))
         if point.location is not None:
             lat, lon = point.location.y, point.location.x
             flow.append(Paragraph(f"GPS : {lat:.5f}, {lon:.5f}", STYLE_PETIT))
-            carte = generer_mini_carte(lat, lon)
+            carte = mini_carte_du_point(lat, lon)
             if carte is not None:
                 flow.append(Spacer(1, 1.5 * mm))
                 flow.append(RLImage(carte, width=38 * mm, height=38 * mm))
     elif demande.lieu_texte:
-        flow.append(Paragraph(demande.lieu_texte, STYLE_VALEUR_FORTE))
+        flow.append(Paragraph(_texte(demande.lieu_texte), STYLE_VALEUR_FORTE))
     else:
         flow.append(Paragraph(
             "Aucun lieu de rendez-vous spécifique — se conformer aux instructions de "
@@ -321,31 +348,31 @@ def _zone4_flowables(demande):
     if contact is not None:
         nom = f"{contact.first_name} {contact.last_name}".strip() or contact.email
         flow.append(Paragraph("Contact", STYLE_LABEL))
-        flow.append(Paragraph(nom, STYLE_VALEUR_FORTE))
+        flow.append(Paragraph(_texte(nom), STYLE_VALEUR_FORTE))
         if contact.phone_number:
             flow.append(Paragraph("Téléphone", STYLE_LABEL))
-            flow.append(Paragraph(contact.phone_number, STYLE_VALEUR))
+            flow.append(Paragraph(_texte(contact.phone_number), STYLE_VALEUR))
         flow.append(Paragraph("Email", STYLE_LABEL))
-        flow.append(Paragraph(contact.email, STYLE_VALEUR))
+        flow.append(Paragraph(_texte(contact.email), STYLE_VALEUR))
     else:
         # Aucun contact de terrain spécifique (pas de point, ou point sans responsable/équipe) :
         # repli sur l'institution émettrice plutôt que de laisser la zone vide.
         inst = demande.institution_emettrice
         flow.append(Paragraph("Contact", STYLE_LABEL))
-        flow.append(Paragraph(inst.nom, STYLE_VALEUR_FORTE))
+        flow.append(Paragraph(_texte(inst.nom), STYLE_VALEUR_FORTE))
         if inst.telephone:
             flow.append(Paragraph("Téléphone", STYLE_LABEL))
-            flow.append(Paragraph(inst.telephone, STYLE_VALEUR))
+            flow.append(Paragraph(_texte(inst.telephone), STYLE_VALEUR))
         if inst.email:
             flow.append(Paragraph("Email", STYLE_LABEL))
-            flow.append(Paragraph(inst.email, STYLE_VALEUR))
+            flow.append(Paragraph(_texte(inst.email), STYLE_VALEUR))
 
     if equipe is not None:
         flow.append(Paragraph("Équipe", STYLE_LABEL))
-        flow.append(Paragraph(equipe.name, STYLE_VALEUR))
+        flow.append(Paragraph(_texte(equipe.name), STYLE_VALEUR))
         if equipe.mission_active_id:
             flow.append(Paragraph("Mission en cours", STYLE_LABEL))
-            flow.append(Paragraph(equipe.mission_active.titre, STYLE_VALEUR))
+            flow.append(Paragraph(_texte(equipe.mission_active.titre), STYLE_VALEUR))
     return flow
 
 
@@ -369,7 +396,10 @@ def generer_pdf_demande_mobilisation(demande, base_url: str) -> bytes:
 
     c.setFillColor(DARK)
     c.setFont("Helvetica-Bold", 15)
-    c.drawString(30 * mm, hauteur - 12.5 * mm, "ATTESTATION DE MOBILISATION")
+    # Une attestation née en zone de formation le dit en tête (22/12/2026).
+    exercice = getattr(demande, "environment", "PROD") == "DEMO"
+    c.drawString(30 * mm, hauteur - 12.5 * mm,
+                 "EXERCICE — ATTESTATION SANS VALEUR" if exercice else "ATTESTATION DE MOBILISATION")
     c.setFont("Helvetica", 8.5)
     c.setFillColor(GREY)
     c.drawString(30 * mm, hauteur - 18.5 * mm, "Pliez ce document en deux, puis en deux à nouveau, pour un format poche.")

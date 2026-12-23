@@ -4,7 +4,7 @@ import datetime
 
 from django.utils import timezone
 from rest_framework import permissions
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import PermissionDenied, Throttled, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -351,6 +351,10 @@ class PasserellesCanalStructureView(APIView):
         return Response(moyens_en_dict(institution, environment))
 
 
+#: Entre deux essais d'une même structure sur un même canal.
+PAUSE_ENTRE_ESSAIS_S = 120
+
+
 class EssaiAlerteRadioView(APIView):
     """POST {institution, protocole?, canal?, passerelle?} : un message d'essai sur chaque canal
     choisi, ou sur un canal (éventuellement par une passerelle précise)."""
@@ -374,6 +378,12 @@ class EssaiAlerteRadioView(APIView):
                 mes_radios = [_radio_en_dict(c) for c in alertes_radio.radios_de(institution, environment, canal.protocole)]
                 permises = {r["id"] for r in _choix_passerelles(region, canal.protocole, environment, mes_radios)}
                 compagnon = _radios_par_ids(canal.protocole, [request.data["passerelle"]], permises, environment)[0]
+        # Les canaux d'alerte sont partagés et leur temps d'antenne compté : un essai par
+        # structure et par canal, puis une pause, pour qu'une vraie alerte n'attende pas derrière.
+        from django.core.cache import cache
+        cle = f"essai-alerte-radio:{institution.pk}:{canal.pk if canal is not None else (protocole or 'tous')}"
+        if not cache.add(cle, 1, PAUSE_ENTRE_ESSAIS_S):
+            raise Throttled(detail="Un essai vient de partir sur ce canal : attendez deux minutes avant le suivant.")
         faites = alertes_radio.essai(institution, environment, protocole, canal=canal, compagnon=compagnon)
         audit_log(request=request, action_code="CREATION", objet_type="DiffusionAlerteRadio",
                   objet_id=faites[0].id if faites else None,
@@ -410,8 +420,10 @@ class PasserelleSecoursView(APIView):
             **{champ: compagnon},
             defaults={"ordre": (dernier.ordre + 1) if dernier else 0, "ajoutee_par": institution})
         if not p.actif:
-            p.actif = True
-            p.save(update_fields=["actif"])
+            # Une structure retire sa radio en la supprimant : une passerelle restée en base mais
+            # coupée l'a été par l'administrateur de la région, et ne se rallume pas d'ici.
+            raise ValidationError({"detail": "Cette radio a été retirée des passerelles de secours par "
+                                             "l'administrateur : voyez avec lui pour la remettre."})
         audit_log(request=request, action_code="CREATION", objet_type="PasserelleAlerte", objet_id=p.id,
                   commentaire=f"{institution.nom} ajoute sa radio {compagnon.nom} en secours des alertes radio.",
                   institution=institution)

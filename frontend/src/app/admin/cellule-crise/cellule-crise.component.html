@@ -14,6 +14,8 @@
     <p class="hint">Choisissez une crise pour ouvrir sa cellule.</p>
   } @else {
 
+    @if (erreurCellule) { <p class="hint" role="alert">{{ erreurCellule }}</p> }
+
     <!-- Posture, direction des opérations, astreinte (guides PCS 2024 et ORSEC G1) -->
     @if (etat) {
       <div class="bandeau-posture" [attr.data-posture]="etat.posture">

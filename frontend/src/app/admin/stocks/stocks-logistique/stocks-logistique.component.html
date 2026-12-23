@@ -19,7 +19,7 @@
               @if (+l.libre > 0) {
                 <label>Mettre de côté <input type="number" min="0" [max]="+l.libre" step="any" [name]="'q' + l.depot" [(ngModel)]="saisie(a.article, l.depot).quantite"></label>
                 <label>Pour qui <input type="text" maxlength="200" [name]="'p' + l.depot" [(ngModel)]="saisie(a.article, l.depot).pour" placeholder="Mme Durand, équipe Nord…" autocomplete="off"></label>
-                <button type="button" class="btn-secondary" [disabled]="!saisie(a.article, l.depot).quantite" (click)="reserver(a.article, l.depot)">Réserver</button>
+                <button type="button" class="btn-secondary" [disabled]="envoi || !saisie(a.article, l.depot).quantite" (click)="reserver(a.article, l.depot)">Réserver</button>
               }
             </div>
           } @empty { <p class="note">Aucun en stock en ce moment.</p> }
@@ -34,8 +34,8 @@
           <tr>
             <td>{{ r.article_designation }}</td><td class="num">{{ nombre(r.quantite) }} <small>{{ r.unite }}</small></td><td>{{ r.depot_nom }}</td>
             <td>{{ r.pour || r.equipe_nom || r.demande_titre }}</td><td>{{ r.date_creation | date:'dd/MM/yyyy' }}</td>
-            <td class="gestes"><button type="button" class="btn-primary" (click)="clore(r, 'servir')">Remettre</button>
-              <button type="button" class="lien" (click)="clore(r, 'liberer')">annuler</button></td>
+            <td class="gestes"><button type="button" class="btn-primary" [disabled]="envoi" (click)="clore(r, 'servir')">Remettre</button>
+              <button type="button" class="lien" [disabled]="envoi" (click)="clore(r, 'liberer')">annuler</button></td>
           </tr>
         } @empty { <tr><td colspan="6" class="note">Rien n'est mis de côté.</td></tr> }
       </tbody>
@@ -89,8 +89,8 @@
             <td>@for (x of l.lignes; track x.article) { <div>{{ nombre(x.quantite) }} {{ x.unite }} — {{ x.designation }}</div> }</td>
             <td class="gestes">
               <button type="button" class="btn-secondary" (click)="verifier(l)">Vérifier</button>
-              <button type="button" class="btn-primary" (click)="gesteLot(l, 'sortir')">Sortir</button>
-              <button type="button" class="btn-secondary" (click)="gesteLot(l, 'rentrer')">Rentrer</button>
+              <button type="button" class="btn-primary" [disabled]="envoi" (click)="gesteLot(l, 'sortir')">Sortir</button>
+              <button type="button" class="btn-secondary" [disabled]="envoi" (click)="gesteLot(l, 'rentrer')">Rentrer</button>
               <button type="button" class="lien" (click)="modifierLot(l)">modifier</button>
             </td>
           </tr>
@@ -142,8 +142,8 @@
               @if (a.controle) { <span class="pastille" [class.rouge]="a.controle === 'en_retard'" [class.orange]="a.controle === 'bientot'" [class.verte]="a.controle === 'a_jour'">{{ libelleControle(a) }}</span> }
               @if (a.controle_prochain_le) { <small>prochain : {{ a.controle_prochain_le | date:'dd/MM/yyyy' }}</small> } @else { <small>{{ libelleControle(a) }}</small> }</td>
             <td class="gestes">@if (a.controle_periodicite_mois) {
-              <button type="button" class="btn-secondary" (click)="controler(a, true)">Contrôle fait</button>
-              <button type="button" class="lien" (click)="controler(a, false)">fait, à reprendre</button> }</td>
+              <button type="button" class="btn-secondary" [disabled]="envoi" (click)="controler(a, true)">Contrôle fait</button>
+              <button type="button" class="lien" [disabled]="envoi" (click)="controler(a, false)">fait, à reprendre</button> }</td>
           </tr>
         } @empty { <tr><td colspan="5" class="note">Aucun appareil suivi à l'unité.</td></tr> }
       </tbody>

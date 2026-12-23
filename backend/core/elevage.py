@@ -17,6 +17,7 @@ Ce module ne crée aucun chemin parallèle quand l'existant suffit :
 Les effectifs ne sont jamais saisis deux fois : sur place, en route, accueillis, revenus se
 DÉDUISENT des transferts (`effectifs`).
 """
+import datetime
 import logging
 import uuid
 
@@ -330,8 +331,13 @@ def emettre_ordre(crise, niveau, *, auteur=None, institution=None, zone=None, pe
         EtatLotAnimaux, LotOrdreAnimaux, NiveauOrdreAnimaux, OrdreEvacuationAnimaux,
     )
 
+    from .alerte_population import est_exercice
+
     communes = None if (zone or perimetre or lots is not None) else [c for c in (crise.zone_communes or []) if c]
     vises = lots_vises(crise.environment, zone=zone, perimetre=perimetre, lots=lots, communes=communes)
+    # Crise d'essai : l'ordre se lit à la cellule, mais un vrai troupeau ne change pas d'état
+    # et ne se rattache pas à l'essai. Seuls les lots de l'auteur de l'essai jouent l'ordre.
+    exercice = est_exercice(crise)
     with transaction.atomic():
         ordre = OrdreEvacuationAnimaux.objects.create(
             crise=crise, niveau=niveau, zone=zone, perimetre=perimetre, message=message or "",
@@ -339,6 +345,8 @@ def emettre_ordre(crise, niveau, *, auteur=None, institution=None, zone=None, pe
         )
         for lot in vises:
             LotOrdreAnimaux.objects.create(ordre=ordre, lot=lot, environment=crise.environment)
+            if exercice and not (auteur is not None and lot.detenteur_id == auteur.id):
+                continue
             champs = ["crise", "date_maj"]
             lot.crise = crise
             if niveau == NiveauOrdreAnimaux.EVACUER and lot.etat == EtatLotAnimaux.EN_PLACE:
@@ -346,12 +354,64 @@ def emettre_ordre(crise, niveau, *, auteur=None, institution=None, zone=None, pe
                             else EtatLotAnimaux.A_EVACUER)
                 champs.append("etat")
             lot.save(update_fields=champs)
-    maintenant = timezone.now()
-    for ligne in ordre.lignes.select_related("lot", "lot__detenteur"):
-        ligne.canaux = _prevenir(ligne.lot, ordre)
-        ligne.prevenu_le = maintenant if ligne.canaux else None
-        ligne.save(update_fields=["canaux", "prevenu_le"])
+    _confier_les_avis(ordre)
     return ordre
+
+
+def _confier_les_avis(ordre):
+    """Les détenteurs sont prévenus par une tâche de fond : trois cents courriels ne tiennent
+    pas dans une requête. File injoignable : l'envoi se fait ici, un ordre n'attend pas."""
+    try:
+        from .tasks import prevenir_les_eleveurs_task
+        # Sans nouvelle tentative : une file injoignable se voit tout de suite.
+        prevenir_les_eleveurs_task.apply_async(args=[str(ordre.pk)], retry=False)
+    except Exception:  # noqa: BLE001
+        logger.exception("Ordre animaux %s : file de tâches injoignable, envoi direct.", ordre.pk)
+        prevenir_les_detenteurs(ordre.pk)
+
+
+def prevenir_les_detenteurs(ordre_id) -> int:
+    """Prévient les détenteurs que l'ordre n'a pas encore atteints. Rejouable : une ligne déjà
+    servie (`prevenu_le`) ne l'est pas deux fois, la reprise après une coupure ne traite que le
+    reste. Rend le nombre de détenteurs prévenus à ce passage."""
+    from .models import LotOrdreAnimaux, OrdreEvacuationAnimaux
+
+    ordre = OrdreEvacuationAnimaux.objects.select_related("crise", "institution").filter(pk=ordre_id).first()
+    if ordre is None:
+        return 0
+    prevenus = 0
+    for ligne_id in list(ordre.lignes.filter(prevenu_le__isnull=True).values_list("pk", flat=True)):
+        # La ligne est relue sous verrou : deux tâches sur le même ordre (reprise pendant que la
+        # première vit encore) ne préviennent pas deux fois le même éleveur.
+        with transaction.atomic():
+            ligne = (LotOrdreAnimaux.objects.select_for_update(of=("self",), skip_locked=True)
+                     .select_related("lot", "lot__detenteur").filter(pk=ligne_id, prevenu_le__isnull=True).first())
+            if ligne is None:
+                continue
+            ligne.canaux = _prevenir(ligne.lot, ordre)
+            ligne.prevenu_le = timezone.now() if ligne.canaux else None
+            ligne.save(update_fields=["canaux", "prevenu_le"])
+            prevenus += 1 if ligne.canaux else 0
+    return prevenus
+
+
+#: Un ordre plus ancien n'est plus repris : prévenir un éleveur avec un jour de retard le tromperait.
+REPRISE_DES_ORDRES = datetime.timedelta(hours=6)
+
+
+def reprendre_les_ordres_muets() -> int:
+    """Au redémarrage du worker : les ordres récents dont des détenteurs n'ont pas été prévenus
+    (envoi coupé par un redéploiement) sont repris. Rend le nombre d'ordres relancés."""
+    from .models import OrdreEvacuationAnimaux
+
+    ordres = (OrdreEvacuationAnimaux.objects.filter(
+        date_emission__gte=timezone.now() - REPRISE_DES_ORDRES, crise__end_date__isnull=True,
+        lignes__prevenu_le__isnull=True).distinct())
+    relances = 0
+    for ordre in ordres:
+        _confier_les_avis(ordre)
+        relances += 1
+    return relances
 
 
 def repondre(ligne, reponse, *, auteur=None, destination="", commentaire=""):
@@ -386,6 +446,21 @@ def avancer_transfert(transfert, statut, *, tetes=None, personne="", auteur=None
     """PRÉVU → CHARGÉ (têtes chargées, « remis par ») → EN ROUTE → ARRIVÉ (têtes arrivées,
     « reçu par »). À l'arrivée d'un aller, l'entrée s'écrit au registre du point d'accueil
     quand il y en a un ; l'écart chargé/arrivé se voit sur la fiche."""
+    from .models import StatutTransfert, TransfertAnimaux
+
+    if tetes is not None and tetes < 0:
+        raise TransfertRefuse("Le nombre de têtes ne peut pas être négatif.")
+    with transaction.atomic():
+        # L'état est relu sous verrou : deux « arrivé » envoyés ensemble passaient tous les deux.
+        verrou = TransfertAnimaux.objects.select_for_update().filter(pk=transfert.pk).first()
+        if verrou is not None:
+            for champ in ("statut", "tetes_chargees", "tetes_arrivees", "charge_le", "arrive_le",
+                          "remis_par", "recu_par"):
+                setattr(transfert, champ, getattr(verrou, champ))
+        return _avancer_transfert(transfert, statut, tetes=tetes, personne=personne)
+
+
+def _avancer_transfert(transfert, statut, *, tetes=None, personne=""):
     from .models import StatutTransfert
 
     ordre = [StatutTransfert.PREVU, StatutTransfert.CHARGE, StatutTransfert.EN_ROUTE, StatutTransfert.ARRIVE]
@@ -412,6 +487,9 @@ def avancer_transfert(transfert, statut, *, tetes=None, personne="", auteur=None
         transfert.recu_par = personne or transfert.recu_par
     if transfert.tetes_chargees is not None and transfert.tetes_chargees > transfert.lot.nombre_tetes:
         raise TransfertRefuse("Plus de têtes chargées que le lot n'en compte.")
+    if (transfert.tetes_arrivees is not None and transfert.tetes_chargees is not None
+            and transfert.tetes_arrivees > transfert.tetes_chargees):
+        raise TransfertRefuse("Plus de têtes arrivées que de têtes chargées.")
     transfert.statut = statut
     transfert.save()
     recalculer_etat(transfert.lot)
@@ -719,6 +797,8 @@ def avancer_livraison(livraison, statut, *, quantite=None, personne=""):
     from .models import EtatElectricite, NatureLivraison, StatutLivraison
 
     ordre = [StatutLivraison.PREVUE, StatutLivraison.EN_ROUTE, StatutLivraison.LIVREE]
+    if quantite is not None and not (0 <= quantite < 1e9):   # écarte aussi « nan »
+        raise LivraisonRefusee("La quantité livrée ne peut pas être négative.")
     if statut == StatutLivraison.ANNULEE:
         if livraison.statut == StatutLivraison.LIVREE:
             raise LivraisonRefusee("Une livraison faite ne s'annule pas.")

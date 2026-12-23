@@ -3,6 +3,10 @@
     @if (introuvable()) {
       <h1>Lien inconnu</h1>
       <p class="sous">Ce lien ne correspond à aucun message. Vérifiez qu'il a été copié en entier.</p>
+    } @else if (injoignable()) {
+      <h1>Serveur injoignable</h1>
+      <p class="sous" role="alert">{{ messageInjoignable }}</p>
+      <button type="button" class="principal" (click)="charger()">Réessayer</button>
     } @else if (message(); as m) {
       <p class="sur-titre">{{ m.destinataire }}</p>
       <h1>{{ m.commune }} — {{ m.detail }}</h1>

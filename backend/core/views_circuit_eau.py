@@ -16,9 +16,16 @@ logger = logging.getLogger(__name__)
 
 
 def _crise(request, valeur):
-    from .models import Crisis
+    """La crise désignée, dans la zone active ; un identifiant mal formé ne désigne rien."""
+    import uuid
 
-    crise = Crisis.objects.filter(pk=valeur).first() if valeur else None
+    from .models import Crisis
+    from .permissions import get_active_environment
+
+    try:
+        crise = Crisis.objects.filter(pk=uuid.UUID(str(valeur)), environment=get_active_environment(request)).first()
+    except (TypeError, ValueError, AttributeError):
+        crise = None
     if crise is None:
         raise ValidationError({"crise": "Crise introuvable."})
     return crise

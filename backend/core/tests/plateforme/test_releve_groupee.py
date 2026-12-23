@@ -112,7 +112,9 @@ class TestMainCourante:
         assert groupee.commentaire.endswith("relève groupée")
 
     def test_les_lectures_d_un_compte_de_service_restent_hors_main_courante(self, create_user, crises):
-        pont = create_user(username="pont-essai@assista-crise.local", email="pont-essai@assista-crise.local")
+        # Un compte de service se reconnaît à son drapeau, plus à sa seule adresse (23/12/2026).
+        pont = create_user(username="pont-essai@assista-crise.local", email="pont-essai@assista-crise.local",
+                           compte_service_pont=True)
         avant = AuditLog.objects.filter(action__code="LECTURE").count()
         _lot(_client(pont), ["crises/"])
         assert AuditLog.objects.filter(action__code="LECTURE").count() == avant

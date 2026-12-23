@@ -52,9 +52,26 @@ describe('DelegationsGestionComponent', () => {
   it('pendant une crise ouverte, affiche la confirmation demandée par le serveur', () => {
     spyOn(service, 'retirer').and.returnValue(throwError(() => ({
       error: { error: 'Une crise est ouverte', confirmation_requise: true, crises_ouvertes: ['Crue du Gier'] } })));
+    // Sans espion, la vraie boîte de confirmation fige le navigateur de test.
+    spyOn(window, 'confirm').and.returnValue(true);
     const c = TestBed.createComponent(DelegationsGestionComponent).componentInstance;
     c.retirer({ id: 'd1', collectivite_nom: 'Mairie' } as any);
     expect(c.crisesOuvertes['d1']).toEqual(['Crue du Gier']);
+  });
+
+  it('ne retire pas une délégation sans confirmation (22/12/2026)', () => {
+    const retirer = spyOn(service, 'retirer').and.returnValue(of({} as any));
+    const question = spyOn(window, 'confirm').and.returnValue(false);
+    const c = TestBed.createComponent(DelegationsGestionComponent).componentInstance;
+    c.retirer({ id: 'd1', collectivite_nom: 'Mairie de Lorette' } as any);
+    expect(question.calls.mostRecent().args[0]).toContain('Mairie de Lorette');
+    expect(retirer).not.toHaveBeenCalled();
+    // La case cochée pendant une crise ouverte vaut confirmation : pas de seconde question.
+    question.calls.reset();
+    c.retraitForce['d1'] = true;
+    c.retirer({ id: 'd1', collectivite_nom: 'Mairie de Lorette' } as any);
+    expect(question).not.toHaveBeenCalled();
+    expect(retirer).toHaveBeenCalled();
   });
 
   it('une délégation départementale renvoie vers le suivi du département', () => {

@@ -387,6 +387,7 @@ class UserSerializer(serializers.ModelSerializer):
     acces_membres_association = serializers.SerializerMethodField()
     bureau_association = serializers.SerializerMethodField()
     acces_revue_droits = serializers.SerializerMethodField()
+    acces_limite = serializers.SerializerMethodField()
     acces_campagnes = serializers.SerializerMethodField()
     acces_parc_radio = serializers.SerializerMethodField()
     acces_manifestations = serializers.SerializerMethodField()
@@ -511,6 +512,18 @@ class UserSerializer(serializers.ModelSerializer):
             institution__actif=True,
         ).exists()
 
+    def get_acces_limite(self, obj):
+        """Domaines fermés à ce compte parce que sa structure est à accès limité (22/12/2026,
+        core/acces_limite.py) ; liste vide sinon. Pour le SEUL compte de la requête."""
+        requete = self.context.get('request')
+        if requete is None or not getattr(requete.user, 'is_authenticated', False) or requete.user.id != obj.id:
+            return None
+        from .acces_limite import domaines_fermes
+        try:
+            return domaines_fermes(requete)
+        except Exception:  # noqa: BLE001 — jamais une page de profil en erreur pour cela
+            return []
+
     def get_acces_revue_droits(self, obj):
         """Qui voit « Revue des droits » (23/11/2026, core/revue_droits.py) : l'administrateur,
         et le bureau, le contact principal ou un responsable d'une institution. Calculé pour le
@@ -521,7 +534,7 @@ class UserSerializer(serializers.ModelSerializer):
         if obj.type == UserRole.ADMINISTRATOR:
             return True
         from .revue_droits import institutions_revisables
-        return bool(institutions_revisables(obj))
+        return bool(institutions_revisables(obj, get_active_environment(requete)))
 
     def get_conventions_a_renouveler(self, obj):
         """Collectivités dont ce compte doit accepter la nouvelle version de la convention
@@ -667,11 +680,14 @@ class UserSerializer(serializers.ModelSerializer):
         institution = getattr(obj, 'institution', None)
         if institution is None:
             return False
+        # La zone de la requête, comme la garde de lecture (23/12/2026).
+        requete = self.context.get('request')
+        zone = get_active_environment(requete) if requete is not None else None
         if obj.type == UserRole.LOCAL_AUTHORITY:
-            return habilitation_active(obj, institution) is not None
+            return habilitation_active(obj, institution, zone) is not None
         # Même requête que la garde de lecture, donc date_fin comprise : une délégation échue
         # ne doit plus faire apparaître le menu.
-        return _delegations_actives(institution).exists()
+        return _delegations_actives(institution, zone).exists()
 
     class Meta:
         model = User
@@ -682,7 +698,7 @@ class UserSerializer(serializers.ModelSerializer):
                   'institution_nom', 'institution_id', 'institution_type_code', 'institution_departement_code',
                   'needs_institution_setup', 'ma_zone',
                   'souhaite_rejoindre_reserve', 'reserve_verifiee', 'reserve_a_verifier',
-                  'acces_registre_vulnerables', 'acces_membres_association', 'bureau_association', 'acces_revue_droits', 'acces_campagnes', 'acces_parc_radio', 'acces_manifestations', 'acces_benevolat', 'second_facteur', 'conventions_a_renouveler',
+                  'acces_registre_vulnerables', 'acces_membres_association', 'bureau_association', 'acces_revue_droits', 'acces_limite', 'acces_campagnes', 'acces_parc_radio', 'acces_manifestations', 'acces_benevolat', 'second_facteur', 'conventions_a_renouveler',
                   'est_benevole_association',
                   'acces_radio', 'niveau_acces_radio']
         extra_kwargs = {
@@ -751,6 +767,13 @@ class UserSerializer(serializers.ModelSerializer):
             if not (request and est_administrateur_reel(request)):
                 attrs.pop('demo_role', None)
                 attrs.pop('enabled', None)
+                # L'identifiant vaut l'adresse (23/12/2026) : choisi librement, un identifiant en
+                # « .assista-crise.local » se faisait passer pour un compte de service et sortait
+                # de la main courante. Et ces adresses sont celles des ponts et des satellites.
+                attrs.pop('username', None)
+                from .tracabilite import SUFFIXES_COMPTES_SYSTEME
+                if (email or '').strip().lower().endswith(SUFFIXES_COMPTES_SYSTEME):
+                    raise serializers.ValidationError({'email': "Cette adresse est réservée."})
                 if user_type == UserRole.REGULATEUR:
                     raise serializers.ValidationError(
                         {'type': "Seul un administrateur peut créer un compte Régulateur."})
@@ -946,9 +969,33 @@ class UserSerializer(serializers.ModelSerializer):
             if request is None or getattr(request.user, 'pk', None) != instance.pk:
                 for field in ('email', 'username'):
                     validated_data.pop(field, None)
+            # Son identifiant ne se choisit pas (23/12/2026) : il suit l'adresse, et une adresse
+            # de service (« .assista-crise.local ») ne se prend pas.
+            validated_data.pop('username', None)
+            nouvelle = (validated_data.get('email') or '').strip().lower()
+            from .tracabilite import SUFFIXES_COMPTES_SYSTEME
+            if nouvelle.endswith(SUFFIXES_COMPTES_SYSTEME):
+                raise serializers.ValidationError({'email': "Cette adresse est réservée."})
+            if nouvelle and (instance.username or '').strip().lower() == (instance.email or '').strip().lower():
+                validated_data['username'] = validated_data['email']
+            # L'adresse fait foi pour entrer dans une institution (22/12/2026) : tant que le
+            # rattachement n'est pas terminé, elle ne se change pas, sinon il suffisait de
+            # prendre celle d'une mairie pour y être rattaché.
+            nouvelle = validated_data.get('email')
+            if instance.pending_institution_name and nouvelle \
+                    and nouvelle.strip().lower() != (instance.email or '').strip().lower():
+                raise serializers.ValidationError({
+                    'email': "L'adresse ne se modifie pas tant que le rattachement à votre "
+                             "institution n'est pas terminé."})
         # Jamais ici : la valeur serait enregistrée en clair (voir ChangePasswordView).
         validated_data.pop('password', None)
-        validated_data = strip_masked_fields_in_demo(request, validated_data, ('email', 'username', 'phone_number'))
+        masques = ['email', 'username', 'phone_number']
+        # En démonstration, le nom d'autrui est affiché sous un pseudonyme (« Alex Démo-1A2B ») :
+        # le formulaire le renvoyait, et le vrai nom était remplacé en base, donc en production
+        # (22/12/2026). Son propre nom, affiché en clair, reste modifiable.
+        if request is None or getattr(request.user, 'pk', None) != instance.pk:
+            masques += ['first_name', 'last_name']
+        validated_data = strip_masked_fields_in_demo(request, validated_data, masques)
         return super().update(instance, validated_data)
 
 def validate_crisis_open(crisis, field_name="crisis"):
@@ -1838,7 +1885,8 @@ class MyTokenObtainPairSerializer(TokenObtainPairSerializer):
 
         appareil = attrs.pop('appareil', '') or ''
         jeton_etape = attrs.pop('jeton_etape', '') or ''
-        _, compteur = connexion.avant_mot_de_passe(attrs.get('email', ''), jeton_etape, appareil)
+        _, compteur = connexion.avant_mot_de_passe(attrs.get('email', ''), jeton_etape, appareil,
+                                                   request=self.context.get('request'))
         try:
             # La classe grand-mère : elle authentifie et s'arrête là. Les jetons sont fabriqués
             # par `ouvrir_session`, seul endroit qui en délivre.
@@ -2486,6 +2534,7 @@ class MissionSerializer(serializers.ModelSerializer):
     salon_matrix = serializers.SerializerMethodField()
     # Circuit points d'eau (24/11/2026) : la mission « Pompe au point d'eau X » porte son point.
     point_eau = serializers.SerializerMethodField()
+    modifiable = serializers.SerializerMethodField()
 
     class Meta:
         model = Mission
@@ -2494,9 +2543,18 @@ class MissionSerializer(serializers.ModelSerializer):
             'equipe_ids', 'equipes_noms', 'statut',
             'date_creation', 'date_cloture',
             'institution', 'institution_nom', 'interet_general',
-            'dossiers_generiques', 'salon_matrix', 'point_eau',
+            'dossiers_generiques', 'salon_matrix', 'point_eau', 'modifiable',
         ]
         read_only_fields = ['id', 'date_creation']
+
+    def get_modifiable(self, obj):
+        """L'appelant peut-il changer cette mission ? (22/12/2026 : l'écran proposait un bouton de
+        statut sur toute mission listée, et le serveur le refusait après coup.)"""
+        from . import role_crise
+        request = self.context.get("request")
+        if request is None or not getattr(request.user, "is_authenticated", False):
+            return False
+        return role_crise.peut_modifier_mission(request, obj)
 
     def get_equipes_noms(self, obj):
         return [e.name for e in obj.equipes.all()]
@@ -2529,25 +2587,9 @@ class MissionSerializer(serializers.ModelSerializer):
 
 
 def _regulateurs_pour_dossier(dossier, equipe=None):
-    """Copie de views._regulateurs_pour_dossier : l'importer créerait un cycle d'imports."""
-    if dossier.competence:
-        return User.objects.filter(
-            affectations_roles__competence=dossier.competence,
-            affectations_roles__role__code="REGULATEUR",
-            affectations_roles__actif=True,
-        ).distinct()
-    if equipe:
-        member_ids = equipe.members.values_list('id', flat=True)
-        regulateur_affectations = AffectationRoleOperationnel.objects.filter(
-            utilisateur_id__in=member_ids, role__code="REGULATEUR", actif=True,
-        )
-        competence_ids = list(equipe.competences.values_list('id', flat=True))
-        if competence_ids:
-            regulateur_affectations = regulateur_affectations.filter(competence_id__in=competence_ids)
-        return User.objects.filter(
-            id__in=regulateur_affectations.values_list('utilisateur_id', flat=True)
-        ).distinct()
-    return User.objects.none()
+    from .role_crise import regulateurs_de
+
+    return regulateurs_de(dossier, equipe)
 
 
 class DossierSerializer(serializers.ModelSerializer):
@@ -3606,6 +3648,16 @@ class InstitutionSerializer(
             data['telephone'] = mask_phone(data.get('telephone'))
         return data
 
+    def create(self, validated_data):
+        # Même règle qu'à la modification (22/12/2026) : à la création, quiconque posait
+        # `secteur_override="national"` sur l'institution qu'il se créait lisait tout le pays.
+        if validated_data.get("secteur_override"):
+            request = self.context.get("request")
+            en_prod = request is None or get_active_environment(request) == Environment.PROD
+            if en_prod and not (request is not None and getattr(request.user, "is_superuser", False)):
+                validated_data.pop("secteur_override")
+        return super().create(validated_data)
+
     def update(self, instance, validated_data):
         # secteur_override peut ouvrir une vue nationale : superuser en PROD, membre de
         # l'institution en DEMO.
@@ -3654,6 +3706,8 @@ class AffectationRoleOperationnelSerializer(
         model = AffectationRoleOperationnel
 
         fields = "__all__"
+        # La zone est celle de la requête, jamais celle qu'on écrit.
+        read_only_fields = ["environment"]
 class DelegationCompetenceSerializer(
     serializers.ModelSerializer
 ):
@@ -3672,6 +3726,17 @@ class DelegationCompetenceSerializer(
         # Sans crise dans le PATCH, vérifier celle de l'instance.
         crise = attrs.get('crise') or (self.instance.crise if self.instance else None)
         validate_crisis_open(crise, field_name="crise")
+
+        # Une institution de la zone de formation ne délègue ni ne reçoit rien en réel
+        # (23/12/2026) : la délégation aurait ouvert le registre de production.
+        request = self.context.get('request')
+        if request is not None:
+            from .revue_droits import zones_valables
+            valables = zones_valables(get_active_environment(request))
+            for champ in ('institution_source', 'institution_cible'):
+                institution = attrs.get(champ)
+                if institution is not None and getattr(institution, 'environment', 'PROD') not in valables:
+                    raise serializers.ValidationError({champ: "Cette institution n'est pas de la zone où vous travaillez."})
 
         institution_source = attrs.get('institution_source') or (
             self.instance.institution_source if self.instance else None
@@ -4478,7 +4543,26 @@ class CompagnonMeshCoreSerializer(serializers.ModelSerializer):
         if request is not None and get_active_environment(request) == Environment.DEMO:
             for champ in ('tcp_host', 'tcp_port', 'serie_device', 'ble_adresse', 'pubkey_hex'):
                 data[champ] = None
+        elif request is not None and not self._voit_le_branchement(request):
+            # Où et comment la passerelle est branchée ne regarde que les ponts et les
+            # structures (22/12/2026) : un compte d'habitant lisait l'adresse de chaque passerelle.
+            for champ in ('tcp_host', 'tcp_port', 'serie_device', 'ble_adresse'):
+                data[champ] = None
         return data
+
+    @staticmethod
+    def _voit_le_branchement(request) -> bool:
+        from .permissions import INSTITUTIONAL_TYPES, EstComptePont, effective_role_or_none
+
+        memo = getattr(request, "_voit_le_branchement", None)
+        if memo is None:
+            memo = (effective_role_or_none(request) in INSTITUTIONAL_TYPES
+                    or EstComptePont().has_permission(request, None))
+            try:
+                request._voit_le_branchement = memo
+            except AttributeError:
+                pass
+        return memo
 
 
 class NoeudMeshUtilisateurSerializer(serializers.ModelSerializer):
@@ -4487,6 +4571,8 @@ class NoeudMeshUtilisateurSerializer(serializers.ModelSerializer):
     class Meta:
         model = NoeudMeshUtilisateur
         fields = "__all__"
+        # La preuve de détention ne s'écrit pas : elle se fait (core/preuve_noeud.py).
+        read_only_fields = ("prouve_le", "methode_preuve")
 
     def get_utilisateur_nom(self, obj):
         request = self.context.get('request')
@@ -5253,6 +5339,8 @@ class NoeudUtilisateurMeshtasticSerializer(serializers.ModelSerializer):
     class Meta:
         model = NoeudUtilisateurMeshtastic
         fields = "__all__"
+        # La preuve de détention ne s'écrit pas : elle se fait (core/preuve_noeud.py).
+        read_only_fields = ("prouve_le", "methode_preuve")
 
     def get_utilisateur_nom(self, obj):
         return nom_affichable(obj.utilisateur, self.context.get("request")) or obj.utilisateur.email
@@ -5385,9 +5473,12 @@ class SatelliteSerializer(serializers.ModelSerializer):
         exclude = ['secret_recuperation_hash']
         # `actions_agent` : ce que l'agent annonce savoir faire. Lu par l'écran, écrit par le
         # seul passage de l'agent.
+        # `valide_par…` : posés par `valider` et `confirmer` seulement (23/12/2026). Inscriptible,
+        # un simple PATCH de l'institution valait confirmation de l'administrateur, donc l'envoi
+        # des empreintes de mots de passe au satellite.
         read_only_fields = ['statut_enrolement', 'compte_service', 'dernier_contact',
                             'agent_mise_a_jour_vu', 'version_logicielle', 'actions_agent',
-                            'eteint_le', 'eteint_par']
+                            'eteint_le', 'eteint_par', 'valide_par', 'valide_par_administrateur']
 
     def get_etat(self, obj):
         # Dérivé de dernier_contact et des seuils SATELLITE_* ; None avant le premier contact.
@@ -5503,6 +5594,10 @@ class HabitationSerializer(serializers.ModelSerializer):
         return obj.location.x if obj.location else None
 
     def get_nb_rattachements_en_attente(self, obj):
+        # Compté par la liste en une requête (HabitationViewSet.get_queryset) ; sinon ici.
+        deja = getattr(obj, "nb_en_attente", None)
+        if deja is not None:
+            return deja
         return obj.rattachements.filter(statut=StatutRattachementHabitation.EN_ATTENTE).count()
 
     def get_peut_gerer(self, obj):
@@ -5510,7 +5605,12 @@ class HabitationSerializer(serializers.ModelSerializer):
         if not request or not request.user.is_authenticated:
             return False
         from .habitations import institution_accede_commune
-        return institution_accede_commune(request, obj.commune_code, crise=obj.crise)
+        # Une fois par commune et par crise, pas par ligne (22/12/2026).
+        connus = self.context.setdefault('_peut_gerer_habitations', {})
+        cle = (obj.commune_code, obj.crise_id)
+        if cle not in connus:
+            connus[cle] = institution_accede_commune(request, obj.commune_code, crise=obj.crise)
+        return connus[cle]
 
     #: Ce qui dit à un inconnu quel logement est vide ou habité (22/12/2026). L'adresse et l'état
     #: restent publics : la carte et la demande de rattachement en ont besoin.

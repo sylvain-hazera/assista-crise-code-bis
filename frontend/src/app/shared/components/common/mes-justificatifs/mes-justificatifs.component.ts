@@ -8,6 +8,8 @@ import { ConservationPiecesService } from '../../../../services/conservation-pie
 import { Qualification, QualificationMembre } from '../../../models/association.model';
 import { PieceConservation } from '../../../models/conservation-piece.model';
 import { ConservationPiecesComponent } from '../conservation-pieces/conservation-pieces.component';
+import { jourLocal } from '../../../utils/jour-local';
+import { ouvrirPiece } from '../../../utils/ouvrir-piece';
 
 /**
  * Déposer ses pièces justificatives, et suivre ce qu'elles deviennent.
@@ -89,7 +91,8 @@ export class MesJustificatifsComponent implements OnInit {
     if (!titre?.validite_mois || !base) { return; }
     const echeance = new Date(base + 'T00:00:00');
     echeance.setMonth(echeance.getMonth() + titre.validite_mois);
-    this.depot.date_expiration = echeance.toISOString().slice(0, 10);
+    // Le jour de l'horloge locale : en UTC, l'échéance proposée tombait la veille.
+    this.depot.date_expiration = jourLocal(echeance);
   }
 
   onFichier(evenement: Event): void {
@@ -206,9 +209,7 @@ export class MesJustificatifsComponent implements OnInit {
   voirPiece(q: QualificationMembre): void {
     this.associationService.telechargerJustificatif(q.id).subscribe({
       next: (blob) => {
-        const url = URL.createObjectURL(blob);
-        window.open(url, '_blank');
-        setTimeout(() => URL.revokeObjectURL(url), 60000);
+        ouvrirPiece(blob, 'justificatif');
       },
       error: () => this.erreur = "Impossible d'ouvrir cette pièce.",
     });

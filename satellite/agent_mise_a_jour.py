@@ -40,6 +40,7 @@ import fcntl
 import gzip
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -66,6 +67,10 @@ DIAGNOSTIC_LIGNES = 60
 DIAGNOSTIC_SERVICES_MAX = 6
 #: Ce que l'agent note avant chaque mise à jour, pour pouvoir en revenir.
 FICHIER_PRECEDENTE = ".maj-precedente.json"
+#: Posé avant d'avancer le code, effacé une fois le redémarrage vérifié (23/12/2026) : une coupure
+#: de courant pendant la construction laissait le code avancé et les anciennes images en service,
+#: et le passage suivant répondait « Déjà sur cette version ».
+FICHIER_MAJ_EN_COURS = ".maj-en-cours.json"
 #: Ce que fait l'agent, pour l'écran d'état de la machine (ecran_etat.py) : dernier passage,
 #: opération en cours, dernier résultat. Aucun journal ni secret : de quoi lire d'un coup d'œil.
 FICHIER_ETAT_AGENT = ".etat-agent.json"
@@ -460,7 +465,32 @@ class Machine:
         except urllib.error.HTTPError as erreur:
             return erreur.code < 500, f"le site local répond {erreur.code}"
         except (urllib.error.URLError, OSError) as erreur:
-            return False, f"le site local ne répond pas ({erreur})"
+            # Le port publié peut refuser les connexions venues de la machine elle-même tout en
+            # servant le réseau : vu sur un NAS QNAP le 22/12/2026, mise à jour réussie déclarée
+            # en échec. On repose alors la question de l'intérieur du proxy, qui traverse la
+            # même chaîne (proxy puis serveur local) sans dépendre de la publication du port.
+            ok, explication = self.site_local_repond_de_l_interieur()
+            if ok:
+                return True, explication
+            return False, f"le site local ne répond pas ({erreur} ; de l'intérieur : {explication})"
+
+    def site_local_repond_de_l_interieur(self):
+        """La même sonde, lancée dans le conteneur du proxy. `(vrai, …)` si elle obtient une
+        réponse qui n'est pas une erreur 5xx."""
+        try:
+            resultat = subprocess.run(
+                ["docker", "compose", "--profile", self.profil(), "exec", "-T", "frontend",
+                 "wget", "-q", "-O", "/dev/null", "-T", "10", "http://127.0.0.1:80/api/sonde/"],
+                cwd=str(self.satellite), capture_output=True, timeout=60, check=False)
+        except (OSError, subprocess.TimeoutExpired) as erreur:
+            return False, f"sonde impossible ({erreur})"
+        if resultat.returncode == 0:
+            return True, "le site local répond (vérifié dans le proxy)"
+        # Un refus (401, 403) fait échouer wget mais prouve que le site répond.
+        trouve = re.search(r"HTTP/\d(?:\.\d)? (\d{3})", resultat.stderr.decode("utf-8", "replace"))
+        if trouve and int(trouve.group(1)) < 500:
+            return True, f"le site local répond {trouve.group(1)} (vérifié dans le proxy)"
+        return False, (resultat.stderr.decode("utf-8", "replace").strip().splitlines() or ["sans réponse"])[-1][:200]
 
     # ── diagnostic ─────────────────────────────────────────────────────────────────────────
     def diagnostiquer(self):
@@ -560,49 +590,59 @@ def appliquer(ordre, central, machine, env, fichier_cle):
         if not central.rapport(identifiant, "EN_COURS", "Vérification"):
             return None
 
-        if avant == commit:
+        en_cours = _lire_json(machine.satellite / FICHIER_MAJ_EN_COURS) or {}
+        reprise = avant == commit and en_cours.get("commit") == commit
+        if avant == commit and not reprise:
             return "REUSSIE", "Déjà sur cette version.", commit
 
-        code, modifies = machine.git("status", "--porcelain", "--untracked-files=no")
-        if code != 0:
-            raise Echec("Dépôt illisible (git status). Rien n'a été modifié.")
-        if modifies.strip():
-            raise Echec("Des fichiers du dépôt ont été modifiés sur place : la mise à jour "
-                        "les écraserait. Rien n'a été modifié. Sur place : git status")
-        if machine.espace_libre_go() < ESPACE_LIBRE_MIN_GO:
-            # Place qui manque (05/12/2026, satellite de Fred plein à 99 % de cache de
-            # construction) : on nettoie d'abord, sans rien retirer de ce qui sert.
-            machine.journal.append("Place insuffisante : nettoyage automatique d'abord.")
-            nettoyer(machine)
-        if machine.espace_libre_go() < ESPACE_LIBRE_MIN_GO:
-            raise Echec(f"Moins de {ESPACE_LIBRE_MIN_GO} Go libres sur le disque : la "
-                        "construction risquerait de le remplir. Rien n'a été modifié.")
+        if reprise:
+            # Code déjà avancé, mais la construction ou le redémarrage n'a pas abouti : refaits.
+            machine.journal.append("Mise à jour interrompue (coupure ?) : construction et "
+                                   "redémarrage refaits.")
+            avant = en_cours.get("avant") if commit_valide(en_cours.get("avant", "")) else avant
+        else:
+            code, modifies = machine.git("status", "--porcelain", "--untracked-files=no")
+            if code != 0:
+                raise Echec("Dépôt illisible (git status). Rien n'a été modifié.")
+            if modifies.strip():
+                raise Echec("Des fichiers du dépôt ont été modifiés sur place : la mise à jour "
+                            "les écraserait. Rien n'a été modifié. Sur place : git status")
+            if machine.espace_libre_go() < ESPACE_LIBRE_MIN_GO:
+                # Place qui manque (05/12/2026, satellite de Fred plein à 99 % de cache de
+                # construction) : on nettoie d'abord, sans rien retirer de ce qui sert.
+                machine.journal.append("Place insuffisante : nettoyage automatique d'abord.")
+                nettoyer(machine)
+            if machine.espace_libre_go() < ESPACE_LIBRE_MIN_GO:
+                raise Echec(f"Moins de {ESPACE_LIBRE_MIN_GO} Go libres sur le disque : la "
+                            "construction risquerait de le remplir. Rien n'a été modifié.")
 
-        etape("Récupération du code")
-        if machine.git("fetch", "--quiet", "origin")[0] != 0:
-            raise Echec("Récupération du code impossible (git fetch). Rien n'a été modifié.")
-        if machine.git("cat-file", "-e", f"{commit}^{{commit}}")[0] != 0:
-            raise Echec("Cette version n'existe pas dans le dépôt (pas encore poussée ?). "
-                        "Rien n'a été modifié.")
-        if machine.git("merge-base", "--is-ancestor", "HEAD", commit)[0] != 0:
-            raise Echec("Cette version n'est pas une suite de celle installée : retour en "
-                        "arrière refusé. Rien n'a été modifié.")
+            etape("Récupération du code")
+            if machine.git("fetch", "--quiet", "origin")[0] != 0:
+                raise Echec("Récupération du code impossible (git fetch). Rien n'a été modifié.")
+            if machine.git("cat-file", "-e", f"{commit}^{{commit}}")[0] != 0:
+                raise Echec("Cette version n'existe pas dans le dépôt (pas encore poussée ?). "
+                            "Rien n'a été modifié.")
+            if machine.git("merge-base", "--is-ancestor", "HEAD", commit)[0] != 0:
+                raise Echec("Cette version n'est pas une suite de celle installée : retour en "
+                            "arrière refusé. Rien n'a été modifié.")
 
-        sauvegarde = None
-        if machine.profil() == "full":
-            etape("Sauvegarde de la base")
-            sauvegarde = machine.sauvegarder_la_base(env, commit)
-            machine.journal.append(f"Sauvegarde : {sauvegarde}")
-        # De quoi revenir en arrière : la version d'avant, et la sauvegarde qui va avec. Écrit
-        # par l'agent, ici, au moment où il le fait — le central ne choisit jamais vers quoi
-        # un satellite revient.
-        _ecrire_json(machine.satellite / FICHIER_PRECEDENTE, {
-            "commit": avant, "vers": commit, "sauvegarde": str(sauvegarde) if sauvegarde else "",
-            "date": time.strftime("%Y-%m-%d %H:%M:%S")})
+            sauvegarde = None
+            if machine.profil() == "full":
+                etape("Sauvegarde de la base")
+                sauvegarde = machine.sauvegarder_la_base(env, commit)
+                machine.journal.append(f"Sauvegarde : {sauvegarde}")
+            # De quoi revenir en arrière : la version d'avant, et la sauvegarde qui va avec. Écrit
+            # par l'agent, ici, au moment où il le fait — le central ne choisit jamais vers quoi
+            # un satellite revient.
+            _ecrire_json(machine.satellite / FICHIER_PRECEDENTE, {
+                "commit": avant, "vers": commit, "sauvegarde": str(sauvegarde) if sauvegarde else "",
+                "date": time.strftime("%Y-%m-%d %H:%M:%S")})
 
-        if machine.git("merge", "--ff-only", commit)[0] != 0:
-            raise Echec("Le code n'a pas pu être avancé (git merge --ff-only). "
-                        "Rien n'a été modifié.")
+            _ecrire_json(machine.satellite / FICHIER_MAJ_EN_COURS, {"commit": commit, "avant": avant})
+            if machine.git("merge", "--ff-only", commit)[0] != 0:
+                (machine.satellite / FICHIER_MAJ_EN_COURS).unlink(missing_ok=True)
+                raise Echec("Le code n'a pas pu être avancé (git merge --ff-only). "
+                            "Rien n'a été modifié.")
 
         etape("Construction (peut prendre longtemps)")
 
@@ -620,6 +660,7 @@ def appliquer(ordre, central, machine, env, fichier_cle):
         if not construite:
             # L'arbre était propre (vérifié plus haut) : revenir au commit d'avant ne perd rien.
             machine.git("reset", "--hard", avant)
+            (machine.satellite / FICHIER_MAJ_EN_COURS).unlink(missing_ok=True)
             raise Echec("La construction a échoué. Le code a été remis à la version "
                         "précédente, qui n'a pas cessé de tourner.")
 
@@ -641,6 +682,7 @@ def appliquer(ordre, central, machine, env, fichier_cle):
             raise Echec(f"Le satellite a redémarré mais ne va pas bien : {explication}. "
                         "Le diagnostic est à la fin du journal. La sauvegarde de la base est "
                         "dans satellite/sauvegardes/.")
+        (machine.satellite / FICHIER_MAJ_EN_COURS).unlink(missing_ok=True)
         # Chaque construction laisse 2 à 4 Go de cache : sans ce ménage, le disque se remplit
         # au fil des mises à jour (05/12/2026). Un nettoyage raté ne défait pas la mise à jour.
         try:
@@ -839,6 +881,12 @@ def action_restauration(machine, env):
     if complet:
         if not precedente.get("sauvegarde"):
             raise Echec("Aucune sauvegarde n'accompagne cette mise à jour. Rien n'a été modifié.")
+        # La sauvegarde existe-t-elle encore, et n'est-elle pas vide, AVANT d'arrêter quoi que ce
+        # soit (23/12/2026) : la rotation a pu l'emporter, et les services restaient arrêtés.
+        fichier = Path(precedente["sauvegarde"])
+        if not fichier.is_file() or fichier.stat().st_size == 0:
+            raise Echec(f"La sauvegarde {fichier.name} n'est plus sur le satellite (ou elle est vide). "
+                        "Rien n'a été modifié.")
         # Tout sauf la base : plus personne ne doit y écrire pendant l'échange.
         machine.journal.append("── Arrêt des services")
         code, sortie = machine.compose("ps", "--services", delai=120)
@@ -846,7 +894,14 @@ def action_restauration(machine, env):
         if code == 0 and services:
             machine.compose("stop", *services, delai=600)
         machine.journal.append("── Restauration de la base")
-        gardee = machine.restaurer_la_base(env, precedente["sauvegarde"])
+        try:
+            gardee = machine.restaurer_la_base(env, precedente["sauvegarde"])
+        except BaseException:
+            # Échec de la restauration : les services repartent sur la base et le code d'avant.
+            if code == 0 and services:
+                machine.journal.append("── Restauration échouée : relance des services arrêtés")
+                machine.compose("start", *services, delai=600)
+            raise
         machine.journal.append(f"Base d'avant le retour gardée sous le nom : {gardee}")
 
     machine.journal.append("── Retour du code")

@@ -642,7 +642,7 @@ def attach_secours_user_to_institution(user, request=None):
         if user.pending_commune_code:
             matched_institution = Institution.objects.filter(
                 type__code__iexact='mairie', commune_code=user.pending_commune_code, actif=True,
-            ).first()
+            ).exclude(environment="DEMO").first()
         if matched_institution:
             # 23/11/2026 : la RCSC est une institution fille de la mairie (core/rcsc.py). Le
             # réserviste y est rattaché ; il travaille pour la mairie, avec ses droits.

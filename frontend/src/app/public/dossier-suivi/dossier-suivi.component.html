@@ -39,6 +39,10 @@
         </div>
       </div>
 
+      @if (statutError) {
+        <p class="upload-error" role="alert">{{ statutError }}</p>
+      }
+
       <button
         type="button"
         class="btn-important"

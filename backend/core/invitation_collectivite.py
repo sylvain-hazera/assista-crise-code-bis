@@ -219,4 +219,16 @@ def rejoindre(invitation, donnees, request):
                      "avec le lien d'invitation. Si ce n'est pas une personne de votre collectivité, "
                      "signalez-le en répondant à ce message.\n\n{signature}"),
             recipient_list=[invitation.email], fail_silently=True)
+    # Quand l'invitation est partie chez une personne référente, l'adresse officielle de la
+    # collectivité apprend elle aussi qu'un compte vient d'être ouvert en son nom.
+    officielle = (institution.email or "").strip().lower()
+    if officielle and officielle not in (email, (invitation.email or "").lower()):
+        send_branded_mail(
+            request, invitation.delegation.aasc if invitation.delegation else institution,
+            subject=f"Nouveau compte pour {institution.nom}",
+            message=(f"Bonjour,\n\n{prenom} {nom} ({email}) vient de créer un compte pour {institution.nom} "
+                     "avec le lien d'invitation adressé à la personne référente de votre collectivité. Si ce "
+                     "n'est pas une personne de votre collectivité, signalez-le en répondant à ce message."
+                     "\n\n{signature}"),
+            recipient_list=[officielle], fail_silently=True)
     return user

@@ -220,7 +220,23 @@ class TestCanauxRadio:
     def test_toutes_essayees_sans_echo_non_confirmee(self, lanton, radios, catalogue):
         d = alertes_radio.lancer(catalogue["naq"], "k", "ALERTE", "75", "PROD", institution=lanton)
         assert alertes_radio.verifier(d.pk) == "REEMISE"
+        MessageCanalMeshCore.objects.filter(statut=StatutMessageMesh.EN_ATTENTE).update(statut=StatutMessageMesh.ENVOYE)
         assert alertes_radio.verifier(d.pk) == DiffusionAlerteRadio.NON_CONFIRMEE
+
+    def test_la_derniere_passerelle_garde_l_alerte_en_file(self, lanton, radios, catalogue):
+        """23/12/2026 : sans autre passerelle, l'alerte n'est plus abandonnée au bout d'une minute."""
+        d = alertes_radio.lancer(catalogue["naq"], "k-file", "ALERTE", "75", "PROD", institution=lanton)
+        assert alertes_radio.verifier(d.pk) == "REEMISE"
+        assert alertes_radio.verifier(d.pk) == "EN_ATTENTE"
+        dernier = MessageCanalMeshCore.objects.order_by("-date_creation").first()
+        assert dernier.statut == StatutMessageMesh.EN_ATTENTE         # toujours servi à sa passerelle
+        d.refresh_from_db()
+        assert d.statut == DiffusionAlerteRadio.EN_COURS
+        # Au-delà de 12 heures, la file est close.
+        DiffusionAlerteRadio.objects.filter(pk=d.pk).update(date_creation=timezone.now() - alertes_radio.ATTENTE_MAX)
+        assert alertes_radio.verifier(d.pk) == DiffusionAlerteRadio.NON_CONFIRMEE
+        dernier.refresh_from_db()
+        assert dernier.statut == StatutMessageMesh.ECHEC
 
     def test_meshtastic_entendu_par_une_autre_passerelle(self, lanton, radios, catalogue):
         autre = CompagnonMeshtastic.objects.create(nom="Assista-Crise-Bridge", node_num=9, actif=True)

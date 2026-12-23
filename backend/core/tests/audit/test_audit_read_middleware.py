@@ -201,10 +201,12 @@ class TestRegisterViewAuditLog:
 def test_lectures_des_comptes_de_service_ne_sont_pas_journalisees(create_user):
     # Ponts radio et satellites interrogent l'API en boucle : 90 % de la main courante avant ce
     # filtre (relecture du 20/10/2026). Un humain reste journalisé, comme les écritures.
-    pont = create_user(username="pont-test@assista-crise.local", email="pont-test@assista-crise.local", type="ADMIN")
-    satellite = create_user(username="satellite-x@service.assista-crise.local", email="satellite-x@service.assista-crise.local", type="ADMIN")
+    pont = create_user(username="pont-test@assista-crise.local", email="pont-test@assista-crise.local", type="ADMIN", compte_service_pont=True)
+    satellite = create_user(username="satellite-x@service.assista-crise.local", email="satellite-x@service.assista-crise.local", type="ADMIN", compte_machine=True)
     humain = create_user(username="humain-lecture@test.fr", email="humain-lecture@test.fr", type="UTIL_SIMPLE")
-    for user, attendu in ((pont, 0), (satellite, 0), (humain, 1)):
+    # 23/12/2026 : l'adresse seule ne fait pas un compte de service, il faut le drapeau.
+    faux = create_user(username="faux@service.assista-crise.local", email="faux@service.assista-crise.local", type="UTIL_SIMPLE")
+    for user, attendu in ((pont, 0), (satellite, 0), (humain, 1), (faux, 1)):
         client = APIClient()
         client.force_authenticate(user=user)
         avant = AuditLog.objects.filter(utilisateur=user, action__code="LECTURE").count()
@@ -216,7 +218,7 @@ def test_lectures_des_comptes_de_service_ne_sont_pas_journalisees(create_user):
 
 @pytest.mark.django_db
 def test_ecritures_des_comptes_de_service_restent_journalisees(create_user):
-    pont = create_user(username="pont-ecrit@assista-crise.local", email="pont-ecrit@assista-crise.local", type="ADMIN")
+    pont = create_user(username="pont-ecrit@assista-crise.local", email="pont-ecrit@assista-crise.local", type="ADMIN", compte_service_pont=True)
     client = APIClient()
     client.force_authenticate(user=pont)
     avant = AuditLog.objects.filter(utilisateur=pont).count()

@@ -2,6 +2,7 @@ import { Component, OnInit, inject, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
+import { EMPTY, Observable, finalize } from 'rxjs';
 
 import { Bouteille, DispositifService, Hygiene, Rearmement, Vehicule } from '../../services/dispositif.service';
 import { ControleVehiculeComponent } from '../../shared/components/vehicules/controle-vehicule.component';
@@ -226,8 +227,18 @@ export class TerrainVehiculesComponent implements OnInit {
     if (id) { this.chargerUn(id); }
   }
 
+  /** Un geste d'écriture est en cours : un second toucher sur le même bouton n'envoie rien de plus
+   * (deux lignes au carnet, deux anomalies identiques). */
+  readonly gesteEnCours = signal(false);
+
+  private unSeulGeste<T>(appel: Observable<T>): Observable<T> {
+    if (this.gesteEnCours()) return EMPTY;
+    this.gesteEnCours.set(true);
+    return appel.pipe(finalize(() => this.gesteEnCours.set(false)));
+  }
+
   signaler(v: Vehicule): void {
-    this.service.signalerAnomalie(v.id, this.libelle.trim(), this.bloquante ? 'BLOQUANTE' : 'MINEURE', this.zone, this.photo).subscribe({
+    this.unSeulGeste(this.service.signalerAnomalie(v.id, this.libelle.trim(), this.bloquante ? 'BLOQUANTE' : 'MINEURE', this.zone, this.photo)).subscribe({
       next: () => {
         this.libelle = '';
         this.bloquante = false;
@@ -269,7 +280,7 @@ export class TerrainVehiculesComponent implements OnInit {
   }
 
   rearmer(v: Vehicule): void {
-    this.service.rearmer(v.id).subscribe({
+    this.unSeulGeste(this.service.rearmer(v.id)).subscribe({
       next: r => {
         this.mode.set(null);
         this.message.set(`Réarmé : ${r.transfere.length} article(s) remis à bord.`
@@ -281,7 +292,7 @@ export class TerrainVehiculesComponent implements OnInit {
   }
 
   noterAuCarnet(v: Vehicule): void {
-    this.service.ajouterAuCarnet(v.id, this.trajet).subscribe({
+    this.unSeulGeste(this.service.ajouterAuCarnet(v.id, this.trajet)).subscribe({
       next: () => {
         this.trajet = { motif: '', km_depart: null, km_arrivee: null, litres: '', montant: '' };
         this.mode.set(null);
@@ -301,7 +312,7 @@ export class TerrainVehiculesComponent implements OnInit {
   }
 
   hygieneFaite(v: Vehicule, protocole: string): void {
-    this.service.hygieneFaite(v.id, protocole, { signe_nom: this.hygiene()?.signe_nom || 'Signé', produits: this.produits }).subscribe({
+    this.unSeulGeste(this.service.hygieneFaite(v.id, protocole, { signe_nom: this.hygiene()?.signe_nom || 'Signé', produits: this.produits })).subscribe({
       next: h => { this.hygiene.set(h); this.produits = ''; this.mode.set(null); this.message.set('Désinfection signée.'); },
       error: err => this.erreur.set(err?.error?.error || 'Signature impossible.'),
     });
