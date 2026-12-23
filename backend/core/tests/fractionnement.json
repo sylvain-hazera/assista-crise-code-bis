@@ -29,9 +29,11 @@
   "views_personnes",
   "views_soumissions"
  ],
- "modules_modeles": [],
+ "modules_modeles": [
+  "models_base"
+ ],
  "plafonds": {
   "views.py": 931,
-  "models.py": 16717
+  "models.py": 16562
  }
 }
