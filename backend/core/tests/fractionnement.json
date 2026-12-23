@@ -11,11 +11,12 @@
   "views_meshcore_messages",
   "views_meshcore",
   "views_meshtastic",
-  "views_satellites"
+  "views_satellites",
+  "views_institutions"
  ],
  "modules_modeles": [],
  "plafonds": {
-  "views.py": 22528,
+  "views.py": 20873,
   "models.py": 16717
  }
 }
