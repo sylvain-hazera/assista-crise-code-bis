@@ -54,10 +54,11 @@
   "models_terrain",
   "models_institutions",
   "models_equipes",
-  "models_personnes"
+  "models_personnes",
+  "models_stocks"
  ],
  "plafonds": {
   "views.py": 931,
-  "models.py": 5137
+  "models.py": 4638
  }
 }
