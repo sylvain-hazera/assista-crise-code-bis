@@ -19,11 +19,12 @@
   "views_equipes_outils",
   "views_dossiers",
   "views_radio_reseau",
-  "views_missions"
+  "views_missions",
+  "views_implications"
  ],
  "modules_modeles": [],
  "plafonds": {
-  "views.py": 14062,
+  "views.py": 12791,
   "models.py": 16717
  }
 }
