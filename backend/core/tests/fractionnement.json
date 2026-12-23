@@ -25,11 +25,12 @@
   "views_points",
   "views_habitations",
   "views_equipes",
-  "views_crises"
+  "views_crises",
+  "views_personnes"
  ],
  "modules_modeles": [],
  "plafonds": {
-  "views.py": 4194,
+  "views.py": 2520,
   "models.py": 16717
  }
 }
