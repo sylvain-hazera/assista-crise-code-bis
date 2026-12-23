@@ -55,10 +55,11 @@
   "models_institutions",
   "models_equipes",
   "models_personnes",
-  "models_stocks"
+  "models_stocks",
+  "models_benevoles"
  ],
  "plafonds": {
   "views.py": 931,
-  "models.py": 4638
+  "models.py": 3474
  }
 }
