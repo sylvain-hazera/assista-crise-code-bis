@@ -8,11 +8,12 @@
   "views_brouillons",
   "views_journaux",
   "views_benevoles",
-  "views_meshcore_messages"
+  "views_meshcore_messages",
+  "views_meshcore"
  ],
  "modules_modeles": [],
  "plafonds": {
-  "views.py": 27444,
+  "views.py": 25780,
   "models.py": 16717
  }
 }
