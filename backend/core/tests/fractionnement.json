@@ -45,10 +45,11 @@
   "models_radio",
   "models_elevage",
   "models_cellule",
-  "models_points_eau"
+  "models_points_eau",
+  "models_mobilisations"
  ],
  "plafonds": {
   "views.py": 931,
-  "models.py": 9200
+  "models.py": 9102
  }
 }
