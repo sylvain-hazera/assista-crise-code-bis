@@ -9,12 +9,13 @@ import pytest
 from django.urls import reverse
 
 from core.models import Offer, OfferType, Request, RequestType
+from core.tests.outils_vues import patch_vues
 
 
 @pytest.mark.django_db
 class TestRequestCommuneCodeResolvedAtCreation:
 
-    @patch("core.views.commune_code_from_point")
+    @patch_vues("commune_code_from_point")
     def test_commune_code_set_from_location_on_create(self, mock_geocode, api_client, create_user):
         mock_geocode.return_value = "38185"
         rtype = RequestType.objects.create(type="Test résolution commune")
@@ -37,7 +38,7 @@ class TestRequestCommuneCodeResolvedAtCreation:
 @pytest.mark.django_db
 class TestOfferCommuneCodeResolvedAtCreation:
 
-    @patch("core.views.commune_code_from_point")
+    @patch_vues("commune_code_from_point")
     def test_commune_code_set_from_location_on_create(self, mock_geocode, api_client):
         mock_geocode.return_value = "38185"
         otype = OfferType.objects.create(type="Test résolution commune")

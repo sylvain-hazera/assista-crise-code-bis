@@ -17,6 +17,7 @@ from core.models import (
     BienSinistre, ContactInstitution, Crisis, DemandeRapport, Document, Dossier, DossierParticipant, ImplicationInstitution,
     Institution, InstitutionType, RapportConserve, Request, RequestType,
 )
+from core.tests.outils_vues import patch_vues
 
 COMMUNE = "33529"
 
@@ -201,7 +202,7 @@ class TestBiensSinistres:
     def test_on_releve_une_voiture_brulee_avec_sa_position_et_ses_photos(self, monde):
         client = monde["client"]
         from unittest.mock import patch
-        with patch("core.views.commune_code_from_point", return_value=COMMUNE):
+        with patch_vues("commune_code_from_point", return_value=COMMUNE):
             cree = client.post("/api/biens-sinistres/", {
                 "crise": str(monde["crise"].id), "type_bien": "VEHICULE", "designation": "Peugeot 208 blanche", "identification": "EF-456-GH",
                 "description": "Calcinée, devant le n° 14.", "statut_evaluation": "DETRUITE", "latitude": 44.6301, "longitude": -1.1402},

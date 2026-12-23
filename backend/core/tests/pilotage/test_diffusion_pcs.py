@@ -26,6 +26,7 @@ from core.models import (
     PointOperationnel, PointSituation, PointType, ContactActivationPCS, ContactInstitution, Crisis, EnvoiActivationPCS, EtatCellule, ImplicationInstitution,
     Institution, InstitutionType, JournalCollectivite, User,
 )
+from core.tests.outils_vues import patch_vues
 
 
 def _client(u):
@@ -305,7 +306,7 @@ class TestLienDuMessage:
     def test_compte_avec_une_adresse_institutionnelle_rattache_directement(self, sans_fiche):
         _diffuser(sans_fiche["crise"], sans_fiche["mairie"])
         jeton = self._jeton("accueil@ain.gouv.fr")
-        with patch("core.views.send_institution_account_email") as activation:
+        with patch_vues("send_institution_account_email") as activation:
             r = APIClient().post(f"/api/suivi-pcs/{jeton}/compte/", {"prenom": "Anne", "nom": "Préfet"}, format="json")
         assert r.status_code == 201 and r.data["rattache"] is True
         user = next(u for u in User.objects.all() if u.email == "accueil@ain.gouv.fr")
@@ -318,7 +319,7 @@ class TestLienDuMessage:
         _annuaire(sans_fiche["mairie"], "GENDARMERIE_POLICE", "brigade.bourg@gmail.com", "Brigade de Bourg")
         _diffuser(sans_fiche["crise"], sans_fiche["mairie"])
         jeton = self._jeton("brigade.bourg@gmail.com")
-        with patch("core.views.send_institution_account_email"), \
+        with patch_vues("send_institution_account_email"), \
                 patch("core.notifications_admin.notifier_administrateurs") as admins:
             r = APIClient().post(f"/api/suivi-pcs/{jeton}/compte/", {"prenom": "Paul", "nom": "Gendarme"}, format="json")
         assert r.status_code == 201 and r.data["rattache"] is False

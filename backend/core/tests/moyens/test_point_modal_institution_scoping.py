@@ -8,6 +8,7 @@ from core.models import (
     PointOperationnel, PointType, Team,
 )
 from core.serializers import TeamSerializer, UserSerializer
+from core.tests.outils_vues import patch_vues
 
 
 def _make_institution(nom, code):
@@ -173,7 +174,7 @@ class TestPointOperationnelListZoneScoping:
         client = APIClient()
         client.force_authenticate(user=user)
 
-        with patch("core.views.commune_code_from_point", return_value=commune_a.code):
+        with patch_vues("commune_code_from_point", return_value=commune_a.code):
             response = client.get(reverse('pointoperationnel-list'))
 
         assert response.status_code == status.HTTP_200_OK

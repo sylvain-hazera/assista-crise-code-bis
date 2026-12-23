@@ -13,6 +13,7 @@ from core.models import (
     AdresseSimuleeInondation, Crisis, Dossier, Habitation, HabitationHistorique, NatureDegatsHabitation,
     PersonneVulnerable, StatutEvaluationHabitation,
 )
+from core.tests.outils_vues import patch_vues
 
 COMMUNE = "33333"
 
@@ -41,7 +42,7 @@ class TestPointerUneMaison:
         return client.post(reverse("habitation-pointer"), {"crise": str(crise.id), "latitude": lat, "longitude": lon, **extra}, format="json")
 
     def test_cree_la_maison_a_la_position_du_telephone_avec_son_adresse(self, client, feu):
-        with patch("core.views.commune_code_from_point", return_value=COMMUNE), \
+        with patch_vues("commune_code_from_point", return_value=COMMUNE), \
              patch("core.views_adresses._interroger", return_value=_adresse_trouvee()):
             reponse = self._pointer(client, feu)
 
@@ -55,10 +56,10 @@ class TestPointerUneMaison:
     def test_ne_double_pas_une_maison_deja_referencee(self, client, feu):
         deja = Habitation.objects.create(crise=feu, adresse="14 Allée des Pins", commune_code=COMMUNE,
                                          ban_id="33529_0140_00014", location=Point(-1.1401, 44.6301, srid=4326))
-        with patch("core.views.commune_code_from_point", return_value=COMMUNE), \
+        with patch_vues("commune_code_from_point", return_value=COMMUNE), \
              patch("core.views_adresses._interroger", return_value=_adresse_trouvee()):
             meme_adresse = self._pointer(client, feu, lat=44.6310)                       # autre point, même adresse nationale
-        with patch("core.views.commune_code_from_point", return_value=COMMUNE), \
+        with patch_vues("commune_code_from_point", return_value=COMMUNE), \
              patch("core.views_adresses._interroger", return_value=None):
             a_cote = self._pointer(client, feu, lat=44.63015, lon=-1.14012)              # à quelques mètres, sans adresse trouvée
 
@@ -67,13 +68,13 @@ class TestPointerUneMaison:
 
     def test_sans_adresse_proche_la_maison_est_quand_meme_pointee(self, client, feu):
         """Une grange, un lieu-dit : pas de numéro. Et l'adresse d'un voisin à 200 m n'est pas la sienne."""
-        with patch("core.views.commune_code_from_point", return_value=COMMUNE), \
+        with patch_vues("commune_code_from_point", return_value=COMMUNE), \
              patch("core.views_adresses._interroger", return_value=_adresse_trouvee(distance=200)):
             reponse = self._pointer(client, feu)
 
         assert reponse.status_code == 201 and reponse.data["adresse"].startswith("Sans adresse — 44.63000")
         assert Habitation.objects.get().ban_id is None
-        with patch("core.views.commune_code_from_point", return_value=COMMUNE):
+        with patch_vues("commune_code_from_point", return_value=COMMUNE):
             saisie = self._pointer(client, feu, lat=44.70, adresse="Grange du Pré, lieu-dit Les Landes")
         assert saisie.data["adresse"] == "Grange du Pré, lieu-dit Les Landes"
 
@@ -110,7 +111,7 @@ class TestPointageDesIntervenants:
         return {"feu": feu, "equipe": equipe, "mairie": mairie, **clients}
 
     def _pointer(self, client, crise, lat=44.63, lon=-1.14, **extra):
-        with patch("core.views.commune_code_from_point", return_value=COMMUNE), \
+        with patch_vues("commune_code_from_point", return_value=COMMUNE), \
              patch("core.views_adresses._interroger", return_value=_adresse_trouvee()):
             return client.post(reverse("habitation-pointer"), {"crise": str(crise.id), "latitude": lat, "longitude": lon, **extra}, format="json")
 

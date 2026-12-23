@@ -290,12 +290,17 @@ class TestPasDeRegressionDansLeCode:
         Les contenus d'email sont reconnus à leur forme (« Bonjour », « Nom : »…) ; tout le
         reste doit porter un `# nom-reel-assume: <raison>`."""
         import re
+        from core.tests.outils_vues import registre
+        # core/views.py et les modules qu'on en a sortis (liste : core/tests/fractionnement.json).
+        # Les autres core/views_*.py, plus anciens, n'ont jamais subi ce contrôle.
+        fichiers = ["views.py"] + [f"{nom}.py" for nom in registre()["modules_vues"]]
         suspectes = []
-        for num, ligne in self._compositions("core/views.py"):
-            if re.search(r"Bonjour|Nom :|souhaite rejoindre|a confirmé|subject|\.lower\(\)|nom_complet", ligne):
-                continue
-            suspectes.append((num, ligne))
+        for fichier in fichiers:
+            for num, ligne in self._compositions(f"core/{fichier}"):
+                if re.search(r"Bonjour|Nom :|souhaite rejoindre|a confirmé|subject|\.lower\(\)|nom_complet", ligne):
+                    continue
+                suspectes.append((fichier, num, ligne))
         assert suspectes == [], (
-            "Lecture directe de first_name non déclarée dans views.py : passer par "
+            "Lecture directe de first_name non déclarée dans les vues : passer par "
             f"nom_affichable(user, request), ou expliquer avec `# {self.MARQUEUR}: …`. {suspectes}"
         )

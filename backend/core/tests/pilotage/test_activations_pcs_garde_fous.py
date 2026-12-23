@@ -10,6 +10,7 @@ from core import views_activations_pcs
 from core.auth_validation import InstitutionEmailValidator
 from core.models import ContactActivationPCS, EnvoiActivationPCS, Notification, User
 from core.tests.pilotage.test_diffusion_pcs import _client, _diffuser, terrain  # noqa: F401
+from core.tests.outils_vues import patch_vues
 
 ADRESSE_DE_MAIRIE = "secretariat@mairie-diffusion.fr"
 
@@ -28,7 +29,7 @@ class TestCompteDepuisLeMessage:
                                            format="json")
         assert r.status_code == 201, r.data
         _diffuser(terrain["crise"], terrain["mairie"])
-        with patch("core.views.send_institution_account_email"), \
+        with patch_vues("send_institution_account_email"), \
                 patch("core.notifications_admin.notifier_administrateurs") as admins:
             r = APIClient().post(f"/api/suivi-pcs/{_jeton(ADRESSE_DE_MAIRIE)}/compte/",
                                  {"prenom": "Agent", "nom": "De Mairie"}, format="json")
@@ -39,7 +40,7 @@ class TestCompteDepuisLeMessage:
 
     def test_l_adresse_posee_par_le_partenaire_lui_meme_reste_rattachee_d_office(self, terrain):  # noqa: F811
         _diffuser(terrain["crise"], terrain["mairie"])
-        with patch("core.views.send_institution_account_email"):
+        with patch_vues("send_institution_account_email"):
             r = APIClient().post(f"/api/suivi-pcs/{_jeton('sidpc@loire.gouv.fr')}/compte/",
                                  {"prenom": "Anne", "nom": "Préfet"}, format="json")
         assert r.status_code == 201 and r.data["rattache"] is True, r.data

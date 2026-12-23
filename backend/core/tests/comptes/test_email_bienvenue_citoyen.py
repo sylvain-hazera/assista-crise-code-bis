@@ -16,6 +16,7 @@ from django.core import mail
 from core.crypto_fields import blind_index
 from core.models import Institution, InstitutionType, InstitutionWebDomaine, User
 from rest_framework.test import APIClient
+from core.tests.outils_vues import poser_sur_vues
 
 URL = "/api/register/"
 DOMAINE = "reserve-test.exemple.fr"
@@ -70,12 +71,10 @@ class TestEmailDeBienvenue:
     def test_l_email_ne_bloque_jamais_la_creation(self, monkeypatch):
         """Le compte est créé et utilisable ; l'email n'est qu'un accusé. Un relais SMTP en
         panne ne doit pas empêcher quelqu'un de s'inscrire pendant une crise."""
-        from core import views
-
         def exploser(*args, **kwargs):
             raise RuntimeError("relais SMTP injoignable")
 
-        monkeypatch.setattr(views, "send_branded_mail", exploser)
+        poser_sur_vues(monkeypatch, "send_branded_mail", exploser)
 
         reponse = APIClient().post(URL, _payload("smtp-casse@exemple.fr"), format="json")
 

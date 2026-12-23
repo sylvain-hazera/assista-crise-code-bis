@@ -6,6 +6,7 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from core.models import CompagnonMeshCore, CompagnonMeshtastic, Institution, InstitutionType
+from core.tests.outils_vues import patch_vues
 
 
 def _make_institution(**kwargs):
@@ -48,7 +49,7 @@ class TestMeshLocalDetecter:
     def test_detects_meshtastic(self, institutional_client):
         client, _ = institutional_client
         with self._mock_port_ouvert(), \
-             patch('core.views._detecter_meshtastic_local', return_value={'node_num': 3735928559, 'long_name': 'Test Node', 'short_name': 'TSTN'}):
+             patch_vues("_detecter_meshtastic_local", return_value={'node_num': 3735928559, 'long_name': 'Test Node', 'short_name': 'TSTN'}):
             response = client.post(reverse('mesh_local_detecter'), {'ip': '192.168.1.42', 'port': 4403}, format='json')
         assert response.status_code == status.HTTP_201_CREATED, response.data
         assert response.data['type'] == 'meshtastic'
@@ -61,8 +62,8 @@ class TestMeshLocalDetecter:
     def test_detects_meshcore_when_meshtastic_fails(self, institutional_client):
         client, _ = institutional_client
         with self._mock_port_ouvert(), \
-             patch('core.views._detecter_meshtastic_local', return_value=None), \
-             patch('core.views._detecter_meshcore_local', return_value={'pubkey_hex': 'ab' * 32}):
+             patch_vues("_detecter_meshtastic_local", return_value=None), \
+             patch_vues("_detecter_meshcore_local", return_value={'pubkey_hex': 'ab' * 32}):
             response = client.post(reverse('mesh_local_detecter'), {'ip': '192.168.1.50', 'port': 5000}, format='json')
         assert response.status_code == status.HTTP_201_CREATED, response.data
         assert response.data['type'] == 'meshcore'
@@ -74,8 +75,8 @@ class TestMeshLocalDetecter:
     def test_neither_protocol_detected(self, institutional_client):
         client, _ = institutional_client
         with self._mock_port_ouvert(), \
-             patch('core.views._detecter_meshtastic_local', return_value=None), \
-             patch('core.views._detecter_meshcore_local', return_value=None):
+             patch_vues("_detecter_meshtastic_local", return_value=None), \
+             patch_vues("_detecter_meshcore_local", return_value=None):
             response = client.post(reverse('mesh_local_detecter'), {'ip': '192.168.1.99', 'port': 9999}, format='json')
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert not CompagnonMeshtastic.objects.filter(tcp_host='192.168.1.99').exists()
@@ -113,7 +114,7 @@ class TestGardeFous:
         admin = APIClient()
         admin.force_authenticate(user=create_user(username='adm-local@test.fr', email='adm-local@test.fr', type='ADMIN'))
         with patch('socket.create_connection'), \
-             patch('core.views._detecter_meshtastic_local', return_value={'node_num': 77}):
+             patch_vues("_detecter_meshtastic_local", return_value={'node_num': 77}):
             r = admin.post(reverse('mesh_local_detecter'), {'ip': '192.168.1.42', 'port': 4403}, format='json')
         assert r.status_code == status.HTTP_201_CREATED, r.data
 
@@ -135,8 +136,8 @@ class TestGardeFous:
             ferme = client.post(reverse('mesh_local_detecter'), {'ip': '192.168.1.9', 'port': 22}, format='json')
         cache.clear()
         with patch('socket.create_connection'), \
-             patch('core.views._detecter_meshtastic_local', return_value=None), \
-             patch('core.views._detecter_meshcore_local', return_value=None):
+             patch_vues("_detecter_meshtastic_local", return_value=None), \
+             patch_vues("_detecter_meshcore_local", return_value=None):
             ouvert = client.post(reverse('mesh_local_detecter'), {'ip': '192.168.1.9', 'port': 5432}, format='json')
         assert ferme.status_code == ouvert.status_code == 400
         assert ferme.data == ouvert.data

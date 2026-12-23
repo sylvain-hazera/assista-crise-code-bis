@@ -15,6 +15,7 @@ from rest_framework.test import APIClient
 
 from core import rattachement_adresses, referentiel_adresses, sources_ouvertes
 from core.models import AdresseBAN, Commune, Crisis, Habitation, Institution, InstitutionType
+from core.tests.outils_vues import patch_vues
 
 UTC = datetime.timezone.utc
 EN_TETE = ("id;id_fantoir;numero;rep;nom_voie;code_postal;code_insee;nom_commune;code_insee_ancienne_commune;"
@@ -184,7 +185,7 @@ class TestPointage:
         client = APIClient()
         client.force_authenticate(user=admin)
         feu = Crisis.objects.create(name="Feu du Porge", type="INCENDIE", location=Point(-1.2, 44.87, srid=4326))
-        with patch("core.views.commune_code_from_point", return_value=LE_PORGE), \
+        with patch_vues("commune_code_from_point", return_value=LE_PORGE), \
              patch("core.views_adresses._interroger", side_effect=AssertionError("aucun appel extérieur")):
             reponse = client.post(reverse("habitation-pointer"),
                                   {"crise": str(feu.id), "latitude": 44.87, "longitude": -1.2001}, format="json")

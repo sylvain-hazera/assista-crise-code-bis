@@ -1,0 +1,8 @@
+{
+ "modules_vues": [],
+ "modules_modeles": [],
+ "plafonds": {
+  "views.py": 32221,
+  "models.py": 16717
+ }
+}

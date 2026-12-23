@@ -11,6 +11,7 @@ from rest_framework.test import APIClient
 from core.models import (
     ContactInstitution, DelegationGestion, Institution, InstitutionType, InvitationCollectivite, Team, User,
 )
+from core.tests.outils_vues import patch_vues
 
 
 def _type(code):
@@ -78,7 +79,7 @@ def test_rejoindre_ouvre_un_compte_rattache_et_demande_la_convention(monde):
     info = anonyme.get(url).data
     assert info["institution"] == "Mairie - Rive-de-Gier" and info["convention_requise"] is True
     corps = {"prenom": "Claire", "nom": "Fontaine", "email": "claire@ville.exemple", "fonction": "Maire"}
-    with mock.patch("core.branding.send_branded_mail"), mock.patch("core.views.send_mail_logged"):
+    with mock.patch("core.branding.send_branded_mail"), patch_vues("send_mail_logged"):
         assert anonyme.post(url, corps, format="json").status_code == 400  # convention non acceptée
         r = anonyme.post(url, {**corps, "convention_acceptee": True}, format="json")
     assert r.status_code == 201, r.data

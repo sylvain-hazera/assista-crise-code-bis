@@ -16,6 +16,7 @@ from core.models import (
     InstitutionType, PieceEnvoyee, Satellite, StatutEnrolementSatellite, TypeBien,
 )
 from core.sync_outbox import construire_payload
+from core.tests.outils_vues import poser_sur_vues
 
 UTC = datetime.timezone.utc
 
@@ -99,9 +100,7 @@ class TestMontee:
 @pytest.mark.django_db
 class TestDescente:
     def test_les_biens_des_crises_et_les_types_descendent(self, satellite, feu, monkeypatch):
-        from core import views
-
-        monkeypatch.setattr(views, "filter_queryset_to_viewer_zone", lambda request, qs, **k: qs)
+        poser_sur_vues(monkeypatch, "filter_queryset_to_viewer_zone", lambda request, qs, **k: qs)
         Habitation.objects.create(crise=feu, adresse="1 Rue des Pins", commune_code="33333",
                                   location=Point(-1.2, 44.87, srid=4326), statut_evaluation="DEGATS_FORTS")
         donnees = _client(satellite).get(f"/api/satellites/{satellite.id}/donnees/").data

@@ -6,6 +6,7 @@ from unittest import mock
 import pytest
 from django.urls import reverse
 from rest_framework.test import APIClient
+from core.tests.outils_vues import patch_vues
 
 from core.models import (
     Commune, ContactInstitution, Crisis, Dossier, EngagementRessource, Habitation,
@@ -295,7 +296,7 @@ class TestPlans:
         plan = Plan.objects.create(nom="Plan crue", institution=monde["mairie_inst"])
         plan.equipes.add(monde["equipe"])
 
-        with mock.patch("core.views.preparer_checklist_pcs") as liste_pcs:
+        with patch_vues("preparer_checklist_pcs") as liste_pcs:
             r = _client(monde["maire"]).post(reverse("plan-activer", args=[plan.id]), {
                 "nouvelle_crise": {"name": "Crue du plan", "type": "INONDATION",
                                    "location": "POINT (-3.8 48.18)"},

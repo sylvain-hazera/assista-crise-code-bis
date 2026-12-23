@@ -15,6 +15,7 @@ from core.models import (
     RegistrePresence,
     User,
 )
+from core.tests.outils_vues import patch_vues
 
 
 def _make_crisis(**kwargs):
@@ -250,7 +251,7 @@ class TestDeclarationSecuriteVueMairie:
             type="AUT_LOCALE", institution=institution,
         )
 
-    @patch("core.views.commune_code_from_point")
+    @patch_vues("commune_code_from_point")
     def test_filters_by_centre_commune(self, mock_geocode, authenticated_client):
         client, admin = _make_admin(authenticated_client)
         point_in = _make_point(nom="Centre dans la commune", location=Point(1, 1, srid=4326))

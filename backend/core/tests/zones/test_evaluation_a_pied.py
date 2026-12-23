@@ -13,6 +13,7 @@ from core.models import (
     AdresseBAN, ConstatTerrain, Crisis, Dossier, Habitation, HabitationHistorique, Institution, InstitutionType,
     ModuleDegatsCrise, RapprochementBien, TypeBien,
 )
+from core.tests.outils_vues import patch_vues
 
 COMMUNE = "33333"
 UTC = datetime.timezone.utc
@@ -41,7 +42,7 @@ def terrain(db, create_user):
 
 def _constat(client, crise, **champs):
     corps = {"id": str(uuid.uuid4()), "crise": str(crise.id), "statut_evaluation": "DEGATS_FORTS", **champs}
-    with patch("core.views.commune_code_from_point", return_value=COMMUNE):
+    with patch_vues("commune_code_from_point", return_value=COMMUNE):
         return client.post("/api/habitations/constat/", corps, format="json"), corps
 
 
@@ -50,7 +51,7 @@ class TestTournee:
     def test_les_points_les_plus_proches_d_abord(self, terrain):
         Habitation.objects.create(crise=terrain["feu"], adresse="1 Rue des Pins", commune_code=COMMUNE,
                                   ban_id="33333_0010_00000", location=Point(-1.2000, 44.87, srid=4326), statut_evaluation="DETRUITE")
-        with patch("core.views.commune_code_from_point", return_value=COMMUNE):
+        with patch_vues("commune_code_from_point", return_value=COMMUNE):
             r = terrain["elue"].get("/api/habitations/tournee/", {"crise": str(terrain["feu"].id), "latitude": 44.87,
                                                                   "longitude": -1.2001, "rayon_m": 100})
         assert r.status_code == 200, r.data
@@ -58,7 +59,7 @@ class TestTournee:
         assert r.data["points"][0]["statut_evaluation"] == "DETRUITE" and r.data["points"][1]["statut_evaluation"] is None
 
     def test_reservee_au_personnel_municipal_et_aux_elus(self, terrain):
-        with patch("core.views.commune_code_from_point", return_value=COMMUNE):
+        with patch_vues("commune_code_from_point", return_value=COMMUNE):
             r = terrain["autre"].get("/api/habitations/tournee/", {"crise": str(terrain["feu"].id), "latitude": 44.87, "longitude": -1.2})
         assert r.status_code == 403
 
@@ -66,14 +67,14 @@ class TestTournee:
         """23/11/2026 : « réservé aux élus » couvrait tous les cas ; un membre de la réserve
         communale, rattaché à sa mairie, ne savait pas que seul manquait l'activation du module."""
         params = {"crise": str(terrain["feu"].id), "latitude": 44.87, "longitude": -1.2}
-        with patch("core.views.commune_code_from_point", return_value="33063"):
+        with patch_vues("commune_code_from_point", return_value="33063"):
             ailleurs = terrain["elue"].get("/api/habitations/tournee/", params)
         assert ailleurs.status_code == 403 and "hors du territoire" in str(ailleurs.data["detail"])
         ModuleDegatsCrise.objects.filter(crise=terrain["feu"]).update(actif=False)
-        with patch("core.views.commune_code_from_point", return_value=COMMUNE):
+        with patch_vues("commune_code_from_point", return_value=COMMUNE):
             sans_module = terrain["elue"].get("/api/habitations/tournee/", params)
         assert sans_module.status_code == 403 and "Activation du module" in str(sans_module.data["detail"])
-        with patch("core.views.commune_code_from_point", return_value=COMMUNE):
+        with patch_vues("commune_code_from_point", return_value=COMMUNE):
             autre = terrain["autre"].get("/api/habitations/tournee/", params)
         assert "comptes d'une mairie" in str(autre.data["detail"])
 
@@ -92,7 +93,7 @@ class TestConstat:
         assert bien.statut_evaluation == "DEGATS_FORTS" and bien.nature_degats == "FEU" and bien.dangers == ["GAZ"]
         assert ConstatTerrain.objects.get().constate_le == heure
         # La file du téléphone rejoue le même constat : rien de plus.
-        with patch("core.views.commune_code_from_point", return_value=COMMUNE):
+        with patch_vues("commune_code_from_point", return_value=COMMUNE):
             encore = terrain["elue"].post("/api/habitations/constat/", corps, format="json")
         assert encore.status_code == 200 and encore.data["deja_recu"] is True
         assert Habitation.objects.count() == 1 and ConstatTerrain.objects.count() == 1
@@ -207,7 +208,7 @@ class TestPourLApplication:
 
     def test_le_secteur_embarque(self, terrain):
         un, _ = _constat(terrain["elue"], terrain["feu"], ban_id="33333_0010_00000", statut_evaluation="DETRUITE")
-        with patch("core.views.commune_code_from_point", return_value=COMMUNE):
+        with patch_vues("commune_code_from_point", return_value=COMMUNE):
             r = terrain["elue"].get("/api/habitations/secteur/", {"crise": str(terrain["feu"].id), "latitude": 44.87,
                                                                   "longitude": -1.2, "rayon_m": 500})
         assert r.status_code == 200, r.data
@@ -215,7 +216,7 @@ class TestPourLApplication:
         assert [b["id"] for b in r.data["biens"]] == [un.data["id"]]
         assert [d["habitation"] for d in r.data["dossiers"]] == [un.data["id"]]             # détruit : un dossier ouvert
         assert r.data["cercles"] == [] and r.data["rayon_m"] == 500
-        with patch("core.views.commune_code_from_point", return_value=COMMUNE):
+        with patch_vues("commune_code_from_point", return_value=COMMUNE):
             assert terrain["autre"].get("/api/habitations/secteur/", {"crise": str(terrain["feu"].id), "latitude": 44.87,
                                                                       "longitude": -1.2}).status_code == 403
 
@@ -226,7 +227,7 @@ class TestPourLApplication:
                                   numero="1", voie="Route de Lacanau", location=Point(-1.199, 44.87, srid=4326),
                                   modifie_le=datetime.datetime(2026, 11, 1, tzinfo=UTC))
         params = {"crise": str(terrain["feu"].id), "latitude": 44.87, "longitude": -1.2}
-        with patch("core.views.commune_code_from_point", return_value=COMMUNE):
+        with patch_vues("commune_code_from_point", return_value=COMMUNE):
             large = terrain["elue"].get("/api/habitations/secteur/", {**params, "rayon_m": 15000})
             commune = terrain["elue"].get("/api/habitations/secteur/", {**params, "perimetre": "commune"})
         assert large.status_code == 200 and large.data["rayon_m"] == 15000 and large.data["limite_a_la_commune"]

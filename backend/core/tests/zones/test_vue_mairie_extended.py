@@ -21,6 +21,7 @@ from core.models import (
     Team,
     User,
 )
+from core.tests.outils_vues import patch_vues
 
 
 def _make_mairie_user(commune_code="38185", code="MAIRIE_VME"):
@@ -78,7 +79,7 @@ class TestOfferVueMairie:
 @pytest.mark.django_db
 class TestPointOperationnelVueMairie:
 
-    @patch("core.views.commune_code_from_point")
+    @patch_vues("commune_code_from_point")
     def test_filters_by_commune(self, mock_geocode, api_client):
         ptype = PointType.objects.create(code="POINT_VME_TEST", libelle="Test")
         point_in = PointOperationnel.objects.create(nom="Point dans la commune", type=ptype, location=Point(1, 1, srid=4326))

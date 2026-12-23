@@ -10,6 +10,7 @@ from unittest import mock
 import pytest
 from rest_framework.request import Request
 from rest_framework.test import APIClient
+from core.tests.outils_vues import patch_vues
 
 from core.models import (
     Commune, Crisis, Institution, InstitutionType, Plan, PointOperationnel,
@@ -123,7 +124,7 @@ class TestDonneesDesMembresReels:
     def test_inviter_cree_ou_promeut_un_vrai_compte(self, monde):
         """L'invitation crée un compte, en promeut un et envoie un courriel : jamais par le rôle prêté."""
         corps = {"institution": str(monde["mairie_demo"].id), "email": "invite-2312@exemple.test"}
-        with mock.patch("core.views.send_institution_account_email"):
+        with patch_vues("send_institution_account_email"):
             r = _client(monde["stagiaire"]).post("/api/contacts-institutions/inviter/", corps, format="json")
             assert r.status_code == 403, r.data
             assert not User.objects.filter(type="AUT_LOCALE").exclude(pk__in=[monde["admin"].pk]).exists()

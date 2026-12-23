@@ -14,6 +14,7 @@ from rest_framework.test import APIClient
 
 from core import amorcage_commune
 from core.models import AmorcageCommune, Commune, Institution, InstitutionType, InterlocuteurAlertePCS
+from core.tests.outils_vues import patch_vues
 
 
 def _rec(type_service, nom, servies, ident):
@@ -141,8 +142,8 @@ def test_la_signature_de_la_convention_lance_l_amorcage(mairie, create_user):
     user = create_user(username="maire@chf.fr", email="maire@chf.fr", type="AUT_LOCALE")
     requete = RequestFactory().post("/")
     requete.user = user
-    with mock.patch("core.amorcage_commune.lancer") as lancer, mock.patch("core.views.send_mail_logged"), \
-            mock.patch("core.views.audit_log"):
+    with mock.patch("core.amorcage_commune.lancer") as lancer, patch_vues("send_mail_logged"), \
+            patch_vues("audit_log"):
         _enregistrer_acceptation_convention(requete, mairie, user)
     lancer.assert_called_once_with(mairie, par=user, declenchement="CONVENTION", forcer=False)
 

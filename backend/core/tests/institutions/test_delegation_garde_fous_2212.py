@@ -10,6 +10,7 @@ from core.models import (
     User,
 )
 from core.tests.institutions.test_invitation_collectivite import _client, _type, monde  # noqa: F401
+from core.tests.outils_vues import patch_vues
 
 
 @pytest.fixture
@@ -143,7 +144,7 @@ def test_rejoindre_par_le_referent_previent_aussi_l_adresse_officielle(monde):  
                                      {"institutions": [str(monde["mairie"].id)]}, format="json")
     jeton = InvitationCollectivite.objects.get().jeton
     corps = {"prenom": "Jean", "nom": "Inconnu", "email": "jean@ailleurs.exemple", "convention_acceptee": True}
-    with mock.patch("core.branding.send_branded_mail") as envoi, mock.patch("core.views.send_mail_logged"):
+    with mock.patch("core.branding.send_branded_mail") as envoi, patch_vues("send_mail_logged"):
         r = _client().post(reverse("rejoindre_collectivite", args=[jeton]), corps, format="json")
     assert r.status_code == 201, r.data
     destinataires = [appel.kwargs["recipient_list"] for appel in envoi.call_args_list]

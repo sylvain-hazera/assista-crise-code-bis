@@ -8,6 +8,7 @@ from django.urls import reverse
 from rest_framework.test import APIClient
 
 from core.models import Commune, Institution, InstitutionType
+from core.tests.outils_vues import patch_vues
 
 
 @pytest.fixture
@@ -109,8 +110,8 @@ class TestActualiserRisques:
         client.force_authenticate(user=user)
         risques = [{"num_risque": "11", "libelle_risque_long": "Inondation"}]
 
-        with patch("core.views.commune_risques", return_value=risques) as mock_risques, \
-             patch("core.views.commune_risques_date_maj", return_value="2026-09-06T10:00:00Z"):
+        with patch_vues("commune_risques", return_value=risques) as mock_risques, \
+             patch_vues("commune_risques_date_maj", return_value="2026-09-06T10:00:00Z"):
             response = client.post(reverse("user-actualiser-risques"))
 
         assert response.status_code == 200

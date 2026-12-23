@@ -14,6 +14,7 @@ from rest_framework import status
 
 from core.crypto_fields import blind_index
 from core.models import AuditLog, User
+from core.tests.outils_vues import patch_vues
 
 
 @pytest.mark.django_db
@@ -53,7 +54,7 @@ class TestActivationEmailAutoriteLocale:
             "commune_name": "Grenoble",
             "commune_code": "38185",
         }
-        with patch("core.views.send_institution_account_email", side_effect=RuntimeError("SMTP down")):
+        with patch_vues("send_institution_account_email", side_effect=RuntimeError("SMTP down")):
             response = api_client.post(reverse("user-register"), payload, format="json")
 
         # Le compte est créé malgré l'échec d'envoi (comportement inchangé) : seule la
