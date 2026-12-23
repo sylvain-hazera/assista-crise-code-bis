@@ -62,10 +62,11 @@
   "models_envois",
   "models_journaux",
   "models_dons",
-  "models_parc"
+  "models_parc",
+  "models_manifestations"
  ],
  "plafonds": {
   "views.py": 931,
-  "models.py": 1055
+  "models.py": 862
  }
 }
