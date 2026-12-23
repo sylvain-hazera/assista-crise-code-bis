@@ -2,11 +2,12 @@
  "modules_vues": [
   "views_imports",
   "views_socle",
-  "views_filtres"
+  "views_filtres",
+  "views_mesh_commun"
  ],
  "modules_modeles": [],
  "plafonds": {
-  "views.py": 31278,
+  "views.py": 30621,
   "models.py": 16717
  }
 }
