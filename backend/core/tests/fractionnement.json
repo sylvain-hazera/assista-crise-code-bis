@@ -24,11 +24,12 @@
   "views_plans_risques",
   "views_points",
   "views_habitations",
-  "views_equipes"
+  "views_equipes",
+  "views_crises"
  ],
  "modules_modeles": [],
  "plafonds": {
-  "views.py": 5425,
+  "views.py": 4194,
   "models.py": 16717
  }
 }
