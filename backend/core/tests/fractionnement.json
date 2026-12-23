@@ -4,11 +4,12 @@
   "views_socle",
   "views_filtres",
   "views_mesh_commun",
-  "liens_comptes"
+  "liens_comptes",
+  "views_brouillons"
  ],
  "modules_modeles": [],
  "plafonds": {
-  "views.py": 30089,
+  "views.py": 29818,
   "models.py": 16717
  }
 }
