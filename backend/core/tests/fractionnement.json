@@ -1,10 +1,11 @@
 {
  "modules_vues": [
-  "views_imports"
+  "views_imports",
+  "views_socle"
  ],
  "modules_modeles": [],
  "plafonds": {
-  "views.py": 31878,
+  "views.py": 31416,
   "models.py": 16717
  }
 }
