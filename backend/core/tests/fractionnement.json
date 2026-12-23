@@ -44,10 +44,11 @@
   "models_risques",
   "models_radio",
   "models_elevage",
-  "models_cellule"
+  "models_cellule",
+  "models_points_eau"
  ],
  "plafonds": {
   "views.py": 931,
-  "models.py": 9376
+  "models.py": 9200
  }
 }
