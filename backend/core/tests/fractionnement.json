@@ -39,10 +39,11 @@
   "models_comptes",
   "models_territoire",
   "models_crises",
-  "models_soumissions"
+  "models_soumissions",
+  "models_habitations"
  ],
  "plafonds": {
   "views.py": 931,
-  "models.py": 12112
+  "models.py": 11432
  }
 }
