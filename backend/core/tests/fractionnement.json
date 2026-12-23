@@ -10,11 +10,12 @@
   "views_benevoles",
   "views_meshcore_messages",
   "views_meshcore",
-  "views_meshtastic"
+  "views_meshtastic",
+  "views_satellites"
  ],
  "modules_modeles": [],
  "plafonds": {
-  "views.py": 24185,
+  "views.py": 22528,
   "models.py": 16717
  }
 }
