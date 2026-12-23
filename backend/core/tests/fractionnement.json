@@ -53,10 +53,11 @@
   "models_referentiels",
   "models_terrain",
   "models_institutions",
-  "models_equipes"
+  "models_equipes",
+  "models_personnes"
  ],
  "plafonds": {
   "views.py": 931,
-  "models.py": 5699
+  "models.py": 5137
  }
 }
