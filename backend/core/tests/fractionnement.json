@@ -36,10 +36,11 @@
   "models_meshcore",
   "models_meshtastic",
   "models_alertes",
-  "models_comptes"
+  "models_comptes",
+  "models_territoire"
  ],
  "plafonds": {
   "views.py": 931,
-  "models.py": 13277
+  "models.py": 13104
  }
 }
