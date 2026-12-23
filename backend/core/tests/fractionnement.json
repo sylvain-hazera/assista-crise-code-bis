@@ -59,10 +59,11 @@
   "models_benevoles",
   "models_pcs",
   "models_satellites",
-  "models_envois"
+  "models_envois",
+  "models_journaux"
  ],
  "plafonds": {
   "views.py": 931,
-  "models.py": 2043
+  "models.py": 1774
  }
 }
