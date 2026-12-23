@@ -52,6 +52,16 @@ from .models_base import (  # noqa: F401
     _jeton_collectivite,
     _jeton_invitation,
 )
+from .models_mesh_commun import (  # noqa: F401
+    PROTOCOLES_RADIO,
+    DirectionMessageMesh,
+    StatutMessageMesh,
+    ProtocoleMesh,
+    SourceLiaisonMeshtastic,
+    TENTATIVES_MAX_TACHE_ADMIN,
+    DELAI_RECLAMATION_TACHE_ADMIN_S,
+    StatutTacheAdminMeshtastic,
+)
 # ── fin du bloc des modules extraits ──
 
 
@@ -4072,9 +4082,6 @@ class MoyensAlerteRadio(EnvironmentScopedModel):
     niveau = models.CharField(max_length=12, default="EXCEPTIONNEL")
     modifie_le = models.DateTimeField(auto_now=True)
     modifie_par = models.ForeignKey("User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
-
-
-PROTOCOLES_RADIO = [("MESHCORE", "MeshCore"), ("MESHTASTIC", "Meshtastic")]
 
 
 class CanalAlerte(EnvironmentScopedModel):
@@ -10125,23 +10132,6 @@ class NoeudMeshUtilisateur(EnvironmentScopedModel):
         return f"{self.utilisateur.email} — {self.pubkey_hex[:12]}…"
 
 
-class DirectionMessageMesh(models.TextChoices):
-    ENTRANT = "ENTRANT", "Reçu du mesh"
-    SORTANT = "SORTANT", "Envoyé vers le mesh"
-
-
-class StatutMessageMesh(models.TextChoices):
-    EN_ATTENTE = "EN_ATTENTE", "En attente d'envoi"
-    ENVOYE = "ENVOYE", "Envoyé"
-    RECU = "RECU", "Reçu"
-    ECHEC = "ECHEC", "Échec"
-
-
-class ProtocoleMesh(models.TextChoices):
-    MESHCORE = "MESHCORE", "MeshCore"
-    MESHTASTIC = "MESHTASTIC", "Meshtastic"
-
-
 class AlerteMeshSOS(EnvironmentScopedModel):
     """Message mesh entrant suspecté d'urgence (mot-clé SOS ou canal d'urgence). Ne crée jamais
     de demande automatiquement : notifie les administrateurs pour vérification humaine."""
@@ -11134,19 +11124,6 @@ class ContactMeshtastic(EnvironmentScopedModel):
         return f"{self.long_name or self.short_name or format(self.node_num, '08x')}"
 
 
-class SourceLiaisonMeshtastic(models.TextChoices):
-    """D'où vient l'observation d'une liaison. La distinction est essentielle à l'analyse : seuls
-    RF et VOISINAGE prouvent qu'un nœud RAPPORTE ce qu'il entend. Un saut de traceroute ne le
-    prouve pas — un relais qui ne rapporte rien ferait passer pour « à sens unique » tout ce
-    qu'il entend sans le dire (voir core/analyse_liaisons.py)."""
-    RF = "RF", "Reçu par une passerelle MQTT (SNR mesuré)"
-    VOISINAGE = "VOISINAGE", "Déclaré par un rapport de voisinage (NeighborInfo)"
-    TRACEROUTE = "TRACEROUTE", "Saut d'un traceroute"
-    # MeshCore (19/11/2026) : deux relais consécutifs du chemin d'un paquet en inondation se
-    # sont entendus. Pas de SNR : seule la dernière réception est mesurée.
-    CHEMIN = "CHEMIN", "Relais consécutifs d'un chemin MeshCore"
-
-
 class MesureTelemetrieMeshtastic(EnvironmentScopedModel):
     """Une mesure de télémétrie d'un nœud Meshtastic, telle qu'une passerelle l'a reçue
     (19/11/2026, tableau radio). DeviceMetrics : batterie, tension, occupation du canal, temps
@@ -11419,21 +11396,6 @@ NOM_COURT_MAX_OCTETS = 4
 PUISSANCE_MAX_DBM = 27
 PUISSANCE_MAX_ABSOLUE_DBM = 36
 PUISSANCE_MIN_DBM = 1
-
-# Nombre de passages du pont avant d'abandonner une tâche. Une opération d'administration
-# traverse le mesh et peut échouer parce qu'un relais dormait, pas parce qu'elle est mauvaise.
-TENTATIVES_MAX_TACHE_ADMIN = 3
-
-# Au-delà, une tâche laissée EN_COURS est rendue à la file : le pont a redémarré en plein vol.
-# Large à dessein -- une lecture de configuration à travers plusieurs sauts prend des minutes.
-DELAI_RECLAMATION_TACHE_ADMIN_S = 300
-
-
-class StatutTacheAdminMeshtastic(models.TextChoices):
-    EN_ATTENTE = "EN_ATTENTE", "En attente"
-    EN_COURS = "EN_COURS", "En cours"
-    TERMINEE = "TERMINEE", "Terminée"
-    ECHEC = "ECHEC", "Échec"
 
 
 class TacheAdminMeshtastic(EnvironmentScopedModel):

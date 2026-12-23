@@ -30,10 +30,11 @@
   "views_soumissions"
  ],
  "modules_modeles": [
-  "models_base"
+  "models_base",
+  "models_mesh_commun"
  ],
  "plafonds": {
   "views.py": 931,
-  "models.py": 16562
+  "models.py": 16524
  }
 }
