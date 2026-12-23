@@ -31,10 +31,11 @@
  ],
  "modules_modeles": [
   "models_base",
-  "models_mesh_commun"
+  "models_mesh_commun",
+  "models_veille"
  ],
  "plafonds": {
   "views.py": 931,
-  "models.py": 16524
+  "models.py": 15555
  }
 }
