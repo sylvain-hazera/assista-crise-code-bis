@@ -13,11 +13,12 @@
   "views_meshtastic",
   "views_satellites",
   "views_institutions",
-  "views_comptes"
+  "views_comptes",
+  "affectation_dossiers"
  ],
  "modules_modeles": [],
  "plafonds": {
-  "views.py": 19327,
+  "views.py": 18373,
   "models.py": 16717
  }
 }
