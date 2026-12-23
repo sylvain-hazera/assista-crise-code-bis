@@ -32,10 +32,11 @@
  "modules_modeles": [
   "models_base",
   "models_mesh_commun",
-  "models_veille"
+  "models_veille",
+  "models_meshcore"
  ],
  "plafonds": {
   "views.py": 931,
-  "models.py": 15555
+  "models.py": 14498
  }
 }
