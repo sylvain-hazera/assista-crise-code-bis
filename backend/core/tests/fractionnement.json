@@ -50,10 +50,11 @@
   "models_conversations",
   "models_dossiers",
   "models_points",
-  "models_referentiels"
+  "models_referentiels",
+  "models_terrain"
  ],
  "plafonds": {
   "views.py": 931,
-  "models.py": 7599
+  "models.py": 7341
  }
 }
