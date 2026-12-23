@@ -7,11 +7,12 @@
   "liens_comptes",
   "views_brouillons",
   "views_journaux",
-  "views_benevoles"
+  "views_benevoles",
+  "views_meshcore_messages"
  ],
  "modules_modeles": [],
  "plafonds": {
-  "views.py": 28188,
+  "views.py": 27444,
   "models.py": 16717
  }
 }
