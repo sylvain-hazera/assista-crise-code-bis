@@ -60,10 +60,11 @@
   "models_pcs",
   "models_satellites",
   "models_envois",
-  "models_journaux"
+  "models_journaux",
+  "models_dons"
  ],
  "plafonds": {
   "views.py": 931,
-  "models.py": 1774
+  "models.py": 1589
  }
 }
