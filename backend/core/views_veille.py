@@ -700,6 +700,24 @@ class PluieRadarView(APIView):
         return Response(reponse)
 
 
+class PluieAuPointView(APIView):
+    """GET /api/pluie-au-point/?lat=…&lon=… : la pluie en un point pour l'heure qui vient (voir
+    core/pluie_au_point.py). Sans position, la commune de l'institution de l'appelant, nommée ;
+    `point` vaut None s'il n'y en a pas."""
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request):
+        from . import pluie_au_point
+        _zone, centre, _rayon = _emprise(request)
+        if centre is None:
+            return Response({"point": None, "commune": None})
+        commune = None
+        if _nombre(request.query_params.get("lat")) is None or _nombre(request.query_params.get("lon")) is None:
+            institution = _institution_de_l_appelant(request)
+            commune = Commune.objects.filter(code=institution.commune_code).values_list("nom", flat=True).first()
+        return Response({"point": pluie_au_point.au_point(centre["latitude"], centre["longitude"]), "commune": commune})
+
+
 class ImagePluieRadarView(APIView):
     """GET /api/orages/radar/image/?heure=… (image observée gardée) ou ?estimee=<minutes> (image
     estimée de l'heure qui vient) : PNG transparent. Sans authentification, comme les autres

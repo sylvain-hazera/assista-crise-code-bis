@@ -38,6 +38,8 @@ class DepotMeteoTest {
                 "contour":{"type":"Polygon","coordinates":[[[0,45],[1,45],[1,46],[0,45]]]},
                 "couloir":{"type":"Polygon","coordinates":[[[1,45],[2,45],[2,46],[1,45]]]},
                 "releves":{"intensite_max_mmh":42.5,"libelle":"orage fort"}}]}""", HttpStatusCode.OK, json)
+            chemin == "pluie-au-point/" -> respond("""{"commune":null,"point":{"latitude":44.84,"longitude":-0.58,"meteo_france":null,
+                "radar":{"heure":"T11","intensite_mmh":0.3,"en_cours":true,"estimation":null}}}""", HttpStatusCode.OK, json)
             chemin == "foudre/" -> respond("""{"source":"EUMETSAT","type":"FeatureCollection","features":[
                 {"type":"Feature","geometry":{"type":"Point","coordinates":[0.5,45.5]},"properties":{"age_min":3}}]}""", HttpStatusCode.OK, json)
             else -> respondError(HttpStatusCode.NotFound)
@@ -63,6 +65,17 @@ class DepotMeteoTest {
         // Le « + » du fuseau est encodé dans l'adresse de l'image.
         assertTrue(demandes.any { it.url.encodedPath.endsWith("orages/radar/image/") && it.url.parameters["heure"] == "2026-11-27T21:35:00+00:00" })
         assertTrue(demandes.first { it.url.encodedPath.endsWith("orages/") }.url.parameters["bbox"] == "-5.0,41.0,10.0,51.5")
+    }
+
+    @Test fun laPluieALaPositionSeulementAvecLaCouchePluie() = runTest {
+        val r = depot.lire(setOf(DepotMeteo.Couche.PLUIE), france, 44.84123456 to -0.58)
+        assertTrue(r.pluieIci!!.radar!!.enCours)
+        // La position part arrondie (une centaine de mètres).
+        assertEquals("44.841", demandes.first { it.url.encodedPath.endsWith("pluie-au-point/") }.url.parameters["lat"])
+        demandes.clear()
+        assertNull(depot.lire(setOf(DepotMeteo.Couche.PLUIE), france).pluieIci)
+        assertNull(depot.lire(setOf(DepotMeteo.Couche.ECLAIRS), france, 44.84 to -0.58).pluieIci)
+        assertTrue(demandes.none { it.url.encodedPath.endsWith("pluie-au-point/") })
     }
 
     @Test fun uneImageDejaRecueNEstPasRelue() = runTest {

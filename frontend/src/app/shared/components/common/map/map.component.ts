@@ -28,7 +28,7 @@ import { PointOperationnel, CentreAccueilPublic } from '../../../models/point-op
 import { VeilleService } from '../../../../services/veille.service';
 import {
   EvenementRoutier, LIBELLES_ETAT_CIRCULATION, LIBELLES_ETAT_SURCOTE, LIBELLES_GRAVITE_ANTENNE,
-  LIBELLES_TENDANCE_EAU, ObservationMeteo, PluiePrevue, PluieRadar, PrecipitationsHiver, RafalesPrevues, CelluleOrage,
+  LIBELLES_TENDANCE_EAU, ObservationMeteo, PluieAuPoint, PluiePrevue, PluieRadar, PrecipitationsHiver, RafalesPrevues, CelluleOrage,
   FeuxSuivis, PotentielOrageFeu,
   StationCarburant,
   VentPrevu, sensDeCirculation, technologiesCoupees, variationEau, PointEau } from '../../../models/veille.model';
@@ -39,6 +39,8 @@ import {
   calquesDuPas, construireFrise, ecartLisible, PasFrise, rangDeLInstant, rangMaintenant,
 } from './frise-temps';
 import * as dessinFeux from './feux-carte';
+import { PluieAuPointComponent } from '../../meteo/pluie-au-point/pluie-au-point.component';
+import { positionPonctuelle } from '../../../../terrain/position/position-du-moment';
 import { AnimationVent, GrilleVent, decoderChampVent } from './vent-anime';
 import { centreParDefaut, zoomParDefaut } from '../../../utils/territoire';
 
@@ -156,7 +158,7 @@ export function infobullePointEau(p: PointEau, echapper: (t: string) => string):
 @Component({
   selector: 'app-map',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink],
+  imports: [CommonModule, FormsModule, RouterLink, PluieAuPointComponent],
   templateUrl: './map.component.html',
   styleUrl: './map.component.scss'
 })
@@ -1540,6 +1542,61 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
     });
   }
 
+  // ── Pluie en un point (28/12/2026), dans la cartouche de la carte météo ──────────────────
+  // Le point choisi sur la carte ou la position de l'appareil ; à défaut, la commune de l'institution.
+  pluieAuPoint: PluieAuPoint | null = null;
+  lieuPluie = '';
+  messagePluie = '';
+  choixPointPluie = false;
+  private pointPluie: { lat: number; lon: number; lieu: string } | null = null;
+  private reperePluie?: maplibregl.Marker;
+  private lecturePluie?: Subscription;
+
+  chargerPluieAuPoint(): void {
+    if (!this.modeMeteo || !this.layerVisibility.pluieRadar) return;
+    const point = this.pointPluie;
+    this.lecturePluie?.unsubscribe();
+    this.lecturePluie = this.veilleService.pluieAuPoint(point ?? undefined).subscribe({
+      next: (r) => {
+        this.pluieAuPoint = r.point;
+        this.lieuPluie = point?.lieu ?? r.commune ?? '';
+        this.messagePluie = '';
+      },
+      error: () => { this.pluieAuPoint = null; this.messagePluie = 'Lecture impossible pour le moment.'; },
+    });
+  }
+
+  /** Arme le choix : le prochain clic sur la carte désigne le point. Un second appui y renonce. */
+  basculerChoixPointPluie(): void {
+    this.choixPointPluie = !this.choixPointPluie;
+    if (this.map) this.map.getCanvas().style.cursor = this.choixPointPluie ? 'crosshair' : '';
+    if (!this.map || !this.choixPointPluie) return;
+    this.map.once('click', (e) => {
+      if (!this.choixPointPluie) return;
+      this.basculerChoixPointPluie();
+      this.poserPointPluie(e.lngLat.lat, e.lngLat.lng, 'Point choisi sur la carte');
+    });
+  }
+
+  /** La position de l'appareil, demandée seulement sur ce geste. Elle n'est pas gardée. */
+  pluieAMaPosition(): void {
+    if (this.choixPointPluie) this.basculerChoixPointPluie();
+    this.messagePluie = 'Lecture de la position…';
+    positionPonctuelle().then(p => {
+      if (!p) { this.messagePluie = 'Position indisponible ou refusée.'; return; }
+      this.poserPointPluie(p.latitude, p.longitude, 'Position actuelle');
+      this.centrerSur(p.longitude, p.latitude, 9);
+    });
+  }
+
+  private poserPointPluie(lat: number, lon: number, lieu: string): void {
+    this.pointPluie = { lat, lon, lieu };
+    this.pluieAuPoint = null;
+    this.reperePluie?.remove();
+    if (this.map) this.reperePluie = new maplibregl.Marker({ color: '#1e40af' }).setLngLat([lon, lat]).addTo(this.map);
+    this.chargerPluieAuPoint();
+  }
+
   // ── Pluie du radar : boucle de l'heure écoulée (relevés) et de l'heure qui vient (estimations) ──
   pluieRadar: PluieRadar | null = null;
   /** Images de la boucle, de la plus ancienne à la plus lointaine estimation. */
@@ -1557,6 +1614,7 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
   get imageBoucle() { return this.boucleRadar[this.indiceBoucle] ?? null; }
 
   private chargerPluieRadar(): void {
+    this.chargerPluieAuPoint();
     // La mosaïque de l'endroit que la carte regarde : déplacer la carte vers La Réunion fait
     // passer à son radar au rafraîchissement suivant.
     const c = this.map?.getCenter();
@@ -2226,6 +2284,7 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
     if (this.rafraichissementVent) clearInterval(this.rafraichissementVent);
     if (this.rafraichissementOrages) clearInterval(this.rafraichissementOrages);
     if (this.minuterieBoucle) clearInterval(this.minuterieBoucle);
+    this.lecturePluie?.unsubscribe();
     if (this.minuterieFrise) clearInterval(this.minuterieFrise);
     if (this.map) this.map.remove();
   }

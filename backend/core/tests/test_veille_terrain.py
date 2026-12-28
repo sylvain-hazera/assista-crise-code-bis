@@ -143,6 +143,9 @@ class TestStationsProches:
         assert stations["autour_de"] == "votre position"
         assert [s["adresse"].split()[0] for s in stations["resultats"]] == ["s0", "s1", "s2", "s3", "s4"]
         assert stations["resultats"][0]["distance_km"] == 0.0
+        pluie = r.data["precipitations"]                                # au même endroit que les stations
+        assert (pluie["autour_de"], pluie["latitude"], pluie["longitude"]) == ("votre position", 45.43, 4.39)
+        assert pluie["radar"] is None and pluie["meteo_france"] is None  # base vide : indisponible
         assert stations["resultats"][1]["carburants_disponibles"] == ["Gazole", "SP95"]
 
     def test_sans_position_autour_de_la_zone_meme_loin(self, monde):

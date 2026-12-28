@@ -5,7 +5,7 @@ import { Observable } from 'rxjs';
 import { environment } from '../../environments/environment';
 import {
   AntennesIndisponibles, ArretesCirculation, Circulation, QualiteAir, VentPrevu, ConfigurationAlerteFeu, ConfigurationAlerteVigilance, FoyersActifs, HauteursEau, NiveauxMer, Defibrillateurs, Radioactivite, Seismes, Volcans, EvenementsRoutiers, MeteoForets, ObservationsMeteo, RafalesPrevues, PluiePrevue, PrecipitationsHiver,
-  RestrictionsEau, RisqueAvalanche, SanteUrgences, StationsCarburant, VigilanceCrues, VigilanceMeteo, ZonesBrulees, OragesRadar, PluieRadar, FeuxSuivis, PotentielOrageFeu, PointsEau} from '../shared/models/veille.model';
+  RestrictionsEau, RisqueAvalanche, SanteUrgences, StationsCarburant, VigilanceCrues, VigilanceMeteo, ZonesBrulees, OragesRadar, PluieAuPoint, PluieRadar, FeuxSuivis, PotentielOrageFeu, PointsEau} from '../shared/models/veille.model';
 
 /** Zone à regarder : un rectangle (la carte), un point et un rayon, ou rien — le serveur prend
  * alors la commune de l'institution de l'appelant. */
@@ -86,6 +86,12 @@ export class VeilleService {
   pluieRadar(centre?: { lat: number; lon: number }): Observable<PluieRadar> {
     return this.http.get<PluieRadar>(`${this.api}/orages/radar/`,
       centre ? { params: { lat: centre.lat.toFixed(3), lon: centre.lon.toFixed(3) } } : {});
+  }
+
+  /** Pluie en un point pour l'heure qui vient ; sans point, la commune de l'institution (nommée). */
+  pluieAuPoint(point?: { lat: number; lon: number }): Observable<{ point: PluieAuPoint | null; commune: string | null }> {
+    return this.http.get<{ point: PluieAuPoint | null; commune: string | null }>(`${this.api}/pluie-au-point/`,
+      point ? { params: { lat: point.lat.toFixed(3), lon: point.lon.toFixed(3) } } : {});
   }
 
   imagePluieRadarUrl(heure: string, zone = 'METROPOLE'): string {

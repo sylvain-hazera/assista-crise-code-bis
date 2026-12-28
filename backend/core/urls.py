@@ -59,7 +59,7 @@ from .views_points_eau import (  # noqa: E402
 )
 from .views_veille import (
     AntennesIndisponiblesView, ArretesCirculationView, CirculationView, ConfigurationAlerteFeuViewSet, HauteursEauView, NiveauxMerView, ConfigurationAlerteVigilanceViewSet,
-    FoyersActifsView, FeuxSuivisView, ImagePotentielOrageFeuView, PotentielOrageFeuView, EvenementsRoutiersView, ImagePluieView, ImagePrecipitationHiverView, ImageRafalesView, BlitzortungView, FoudreView, OragesView, PluieRadarView, ImagePluieRadarView, PrecipitationsHiverView, QualiteAirView, RafalesPrevuesView,
+    FoyersActifsView, FeuxSuivisView, ImagePotentielOrageFeuView, PotentielOrageFeuView, EvenementsRoutiersView, ImagePluieView, ImagePrecipitationHiverView, ImageRafalesView, BlitzortungView, FoudreView, OragesView, PluieRadarView, PluieAuPointView, ImagePluieRadarView, PrecipitationsHiverView, QualiteAirView, RafalesPrevuesView,
     DefibrillateursView, MeteoForetsView, ObservationsMeteoView, PluiePrevueView,
     RadioactiviteView, RestrictionsEauView, SeismesView, VolcansView,
     RisqueAvalancheView, SanteUrgencesView,
@@ -528,6 +528,7 @@ urlpatterns = [
     path('carte-ouverte/propagation/tropo/image/', views_carte_ouverte.ImageTropoView.as_view(), name='carte_ouverte_tropo_image'),
     path('feux-suivis/', FeuxSuivisView.as_view(), name='feux_suivis'),
     path('orages/', OragesView.as_view(), name='orages'),
+    path('pluie-au-point/', PluieAuPointView.as_view(), name='pluie_au_point'),
     path('orages/radar/', PluieRadarView.as_view(), name='orages_radar'),
     path('orages/radar/image/', ImagePluieRadarView.as_view(), name='orages_radar_image'),
     path('foudre/', FoudreView.as_view(), name='foudre'),

@@ -141,12 +141,19 @@ def aux_points(zone, heure_base, points, maintenant=None):
 
     Moyenne sur 3 × 3 km, comme les cumuls. Seules comptent les échéances encore à venir ; un point
     hors de la mosaïque ou que le radar ne voit pas, ou des images dépassées, ne donnent rien (jamais
-    « pas de pluie »)."""
+    « pas de pluie »).
+
+    Les estimations s'enregistrent quelques secondes après l'image `heure_base`, et manquent quand
+    une image a sauté : on lit alors les précédentes, dont les échéances sont des heures d'horloge
+    et restent justes."""
     import numpy
     from .models import ImageRadarEstimee, ImageRadarOrage
     from .orages import NODATA, GrilleRadar, decompacter
     maintenant = maintenant or timezone.now()
     points = {code: p for code, p in points.items() if None not in p}
+    if points:
+        heure_base = (ImageRadarEstimee.objects.filter(zone=zone, heure_base__lte=heure_base)
+                      .order_by("-heure_base").values_list("heure_base", flat=True).first()) or heure_base
     images = [i for i in ImageRadarEstimee.objects.filter(zone=zone, heure_base=heure_base).order_by("minutes")
               if heure_base + datetime.timedelta(minutes=i.minutes) > maintenant] if points else []
     if not images:

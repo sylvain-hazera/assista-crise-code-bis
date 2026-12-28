@@ -4,6 +4,8 @@ import { HttpTestingController } from '@angular/common/http/testing';
 import { MapComponent } from './map.component';
 import { AuthService } from '../../../../auth/services/auth.service';
 import { fournisseursDeTest } from '../../../../testing/test-providers';
+import { VeilleService } from '../../../../services/veille.service';
+import { of } from 'rxjs';
 import { environment } from '../../../../../environments/environment';
 import { PluiePrevue, PrecipitationsHiver, RafalesPrevues, VentPrevu } from '../../../models/veille.model';
 
@@ -272,6 +274,30 @@ describe('MapComponent', () => {
       expect(frise.classList).toContain('prevision');
       component.revenirMaintenantFrise();
       expect(component.indiceFrise).toBe(1);
+      component.layerVisibility.pluieRadar = false;
+    });
+
+    it('donne la pluie au point choisi sur la carte météo, et le relit avec le radar', () => {
+      const veille = TestBed.inject(VeilleService);
+      const lecture = spyOn(veille, 'pluieAuPoint').and.returnValue(of({ commune: 'Bordeaux', point: {
+        latitude: 44.84, longitude: -0.58, radar: null,
+        meteo_france: { calcul: dans(-60), premiere_pluie: null, jusqua: dans(120) } } }));
+      component.modeMeteo = true;
+      component.layerVisibility.pluieRadar = true;
+      component.layersPanelOpen = true;
+      component.chargerPluieAuPoint();                                       // sans point : la commune
+      fixture.detectChanges();
+      expect(lecture).toHaveBeenCalledWith(undefined);
+      const bloc: HTMLElement = fixture.nativeElement.querySelector('.pluie-au-point');
+      expect(bloc.textContent).toContain('Bordeaux');
+      expect(bloc.textContent).toContain('Radar : indisponible à cet endroit');
+
+      component['pointPluie'] = { lat: 45.4, lon: 4.3, lieu: 'Point choisi sur la carte' };
+      component.chargerPluieAuPoint();
+      fixture.detectChanges();
+      expect(lecture.calls.mostRecent().args[0]).toEqual(jasmine.objectContaining({ lat: 45.4, lon: 4.3 }));
+      expect(bloc.textContent).toContain('Point choisi sur la carte');
+      component.modeMeteo = false;
       component.layerVisibility.pluieRadar = false;
     });
 

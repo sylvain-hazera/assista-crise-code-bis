@@ -693,6 +693,19 @@ export interface CumulCommune {
   estimation: EstimationPluie | null;
 }
 
+/** GET /api/pluie-au-point/ (backend/core/pluie_au_point.py). Deux réponses, jamais mélangées ;
+ * null = indisponible, à ne pas confondre avec « pas de pluie ». */
+export interface PluieAuPoint {
+  latitude: number; longitude: number;
+  /** Ce que le radar voit, puis NOS estimations sur une heure. */
+  radar: {
+    heure: string; intensite_mmh: number; en_cours: boolean;
+    estimation: { cumul_mm: number; max_mmh: number; premiere_pluie: string | null; jusqua: string } | null;
+  } | null;
+  /** La prévision AROME-PI de Météo-France sur trois heures. */
+  meteo_france: { calcul: string; premiere_pluie: string | null; jusqua: string } | null;
+}
+
 /** Nos estimations pour l'heure qui vient (extrapolation des images radar par pysteps), pluies
  * faibles comprises. `premiere_pluie` : à partir de quand il pleuvrait ; `jusqua` : dernière
  * échéance estimée. Absents quand seule la table des pluies d'au moins 0,5 mm a répondu. */

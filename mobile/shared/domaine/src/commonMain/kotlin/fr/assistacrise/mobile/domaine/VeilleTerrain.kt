@@ -15,6 +15,8 @@ data class VeilleTerrain(
     val zones: List<ZoneVeille> = emptyList(),
     /** Les cinq stations-service les plus proches (de ma position, sinon de la zone). */
     val stations: StationsVeille = StationsVeille(),
+    /** Pluie de l'heure qui vient, à ma position, sinon au centre de la première zone. */
+    val precipitations: PluieAuPoint? = null,
 ) {
     /** Ce qui demande l'attention, toutes zones confondues (alerte ou exceptionnel). */
     val alertes: Int get() = zones.sumOf { z -> z.rubriques.sumOf { r -> r.evenements.count { it.important } } }

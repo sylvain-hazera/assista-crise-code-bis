@@ -369,6 +369,17 @@
   small { flex-basis: 100%; color: var(--ac-text-muted, #6b7280); }
 }
 
+.pluie-au-point {
+  margin: 2px 0 8px 26px; padding-left: 8px; border-left: 2px solid var(--ac-border, #d1d5db);
+  strong { font-size: .8rem; color: var(--ac-text, #1f2937); }
+  small { color: var(--ac-text-muted, #6b7280); }
+  .actions-point { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+  button { padding: 5px 10px; border: 1px solid var(--ac-border, #d1d5db); border-radius: 6px; cursor: pointer;
+           background: var(--ac-surface, #fff); color: var(--ac-text, #1f2937); font: inherit; font-size: .78rem;
+           &.actif { border-color: var(--brand-primary, #1d4ed8); color: var(--brand-primary, #1d4ed8); }
+           &:focus-visible { outline: 2px solid var(--brand-primary, #1d4ed8); outline-offset: 1px; } }
+}
+
 // ── Cellules orageuses et boucle du radar (20/11/2026) ──────────────────────
 .orages-estimations-dot { background: transparent; border: 2px dashed #1e40af; }
 .layer-toggle-item.sous-calque { padding-left: 18px; font-size: .92em; }

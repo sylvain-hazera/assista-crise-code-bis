@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -584,6 +585,15 @@ fun EcranCarte(modele: ModeleApplication) {
                                 reglages.edit().putStringSet("couches-meteo", couchesMeteo).apply()
                             },
                         )
+                        // Sous la pluie du radar : ce qu'elle donne ici, dans l'heure qui vient (28/12/2026).
+                        if (cochee && couche.meteo == DepotMeteo.Couche.PLUIE) meteo?.pluieIci?.let { p ->
+                            Column(Modifier.padding(start = 52.dp, end = 16.dp, bottom = 8.dp).widthIn(max = 260.dp)) {
+                                Text("À votre position", style = MaterialTheme.typography.labelMedium)
+                                Text(p.ligneRadar(::heureIso), style = MaterialTheme.typography.bodySmall)
+                                Text(p.lignePrevision(::heureIso), style = MaterialTheme.typography.bodySmall)
+                                Text(p.heures(::heureIso), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                     }
                     HorizontalDivider()
                     Text("Zones téléchargées (essais)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,

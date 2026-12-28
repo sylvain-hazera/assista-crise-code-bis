@@ -3,6 +3,7 @@ import { DatePipe } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { HorsLigneService } from '../hors-ligne.service';
 import { positionPonctuelle } from '../position/position-du-moment';
+import { PluieAuPointComponent } from '../../shared/components/meteo/pluie-au-point/pluie-au-point.component';
 import { ReleveTerrainService } from '../releve/releve-terrain.service';
 import { StationVeille, VeilleTerrain, etatStation, important, texteSiVide, titreStation } from '../releve/regles-releve';
 
@@ -15,7 +16,7 @@ import { StationVeille, VeilleTerrain, etatStation, important, texteSiVide, titr
  */
 @Component({
   selector: 'app-terrain-veille',
-  imports: [DatePipe, RouterLink],
+  imports: [DatePipe, RouterLink, PluieAuPointComponent],
   template: `
     <div class="entete">
       <a routerLink="/terrain/missions" class="retour" aria-label="Retour aux missions"><span class="material-icons" aria-hidden="true">arrow_back</span></a>
@@ -31,6 +32,12 @@ import { StationVeille, VeilleTerrain, etatStation, important, texteSiVide, titr
     </div>
 
     @if (veille(); as v) {
+      @if (v.precipitations; as pluie) {
+        <section class="zone">
+          <h2>{{ pluie.autour_de === 'votre position' ? 'Précipitations à votre position' : 'Précipitations · ' + pluie.autour_de }}</h2>
+          <app-pluie-au-point [pluie]="pluie" />
+        </section>
+      }
       @if (!v.zones.length) {
         <p>Aucune crise ni manifestation en cours pour vous : rien à veiller.</p>
       }
@@ -127,7 +134,7 @@ export class TerrainVeilleComponent implements OnInit {
   async lire(): Promise<void> {
     if (this.enCours()) return;
     this.enCours.set(true);
-    // La position (si la personne l'a déjà permise) sert aux stations les plus proches ; sans
+    // La position (si la personne l'a déjà permise) sert aux précipitations et aux stations les plus proches ; sans
     // elle, le serveur prend le centre de la zone.
     const p = await positionPonctuelle(5_000);
     this.service.veille(p).subscribe({

@@ -127,6 +127,18 @@
         <span class="layer-dot pluie-radar-dot"></span>
         Pluie observée (radar)@if (layerVisibility.pluieRadar && pluieRadar?.heure) { <small [class.ancien]="pluieRadar!.perime">&nbsp;{{ pluieRadar!.heure | date:'HH:mm' }}</small> }
       </label>
+      @if (layerVisibility.pluieRadar) {
+        <div class="pluie-au-point" aria-live="polite">
+          @if (lieuPluie && pluieAuPoint) { <strong>{{ lieuPluie }}</strong> }
+          <app-pluie-au-point [pluie]="pluieAuPoint" />
+          @if (messagePluie) { <small>{{ messagePluie }}</small> }
+          <div class="actions-point">
+            <button type="button" [class.actif]="choixPointPluie" [attr.aria-pressed]="choixPointPluie"
+                    (click)="basculerChoixPointPluie()">{{ choixPointPluie ? 'Touchez la carte…' : 'Choisir un point' }}</button>
+            <button type="button" (click)="pluieAMaPosition()">Ma position</button>
+          </div>
+        </div>
+      }
       <label class="layer-toggle-item" title="Cellules de pluie intense (30 mm/h et plus), et en pointillé le couloir qu'elles balaieraient en une heure SI elles gardaient leur trajectoire — une estimation, pas une prévision.">
         <input type="checkbox" [(ngModel)]="layerVisibility.orages" (ngModelChange)="onLayerToggle()">
         <span class="layer-dot orages-dot"></span>

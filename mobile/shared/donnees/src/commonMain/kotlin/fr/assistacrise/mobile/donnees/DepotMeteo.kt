@@ -1,6 +1,8 @@
 package fr.assistacrise.mobile.donnees
 
+import fr.assistacrise.mobile.domaine.PluieAuPoint
 import io.ktor.http.encodeURLParameter
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -65,12 +67,15 @@ class DepotMeteo(
         /** Ce qui n'a pas pu être lu, en clair. */
         val manques: List<String> = emptyList(),
         val injoignable: Boolean = false,
+        /** Pluie de l'heure qui vient à la position du téléphone, avec la couche PLUIE. */
+        val pluieIci: PluieAuPoint? = null,
     )
 
     private var pluieGardee: ImageMeteo? = null
     private var rafalesGardees: ImageMeteo? = null
 
-    suspend fun lire(couches: Set<Couche>, emprise: Emprise): Resultat {
+    /** `position` (latitude, longitude) : celle du téléphone, arrondie avant l'envoi. */
+    suspend fun lire(couches: Set<Couche>, emprise: Emprise, position: Pair<Double, Double>? = null): Resultat {
         if (couches.isEmpty()) return Resultat()
         val sources = linkedSetOf<String>()
         val manques = mutableListOf<String>()
@@ -97,6 +102,15 @@ class DepotMeteo(
                             else -> { noter(image, "image du radar"); null }
                         }
                 }
+            }
+        }
+
+        var pluieIci: PluieAuPoint? = null
+        if (Couche.PLUIE in couches && position != null) {
+            // Un serveur plus ancien ne connaît pas l'adresse : la ligne manque, sans avertir.
+            val r = api.meteo("pluie-au-point/?lat=${arrondi(position.first)}&lon=${arrondi(position.second)}")
+            pluieIci = ((r as? Reponse.Ok)?.valeur as? JsonObject)?.get("point")?.takeIf { it is JsonObject }?.let {
+                runCatching { lecteur.decodeFromJsonElement(PluieAuPoint.serializer(), it) }.getOrNull()
             }
         }
 
@@ -144,7 +158,7 @@ class DepotMeteo(
                 eclairs = buildJsonObject { put("type", "FeatureCollection"); put("features", points) }.toString()
             }
         }
-        return Resultat(pluie, rafales, orages, nombreCellules, eclairs, nombreEclairs, sources.toList(), manques, injoignable)
+        return Resultat(pluie, rafales, orages, nombreCellules, eclairs, nombreEclairs, sources.toList(), manques, injoignable, pluieIci)
     }
 
     /** Le quart d'heure en cours : la première échéance qui n'est pas passée de plus de
@@ -157,6 +171,8 @@ class DepotMeteo(
     private fun arrondi(x: Double) = (kotlin.math.round(x * 1000) / 1000).toString()
 
     companion object {
+        private val lecteur = Json { ignoreUnknownKeys = true }
+
         private fun JsonObject.texte(cle: String) = (this[cle] as? JsonPrimitive)?.takeIf { it !is JsonNull && it.isString }?.content
 
         /** `[[lon, lat] × 4]`, ou null. */

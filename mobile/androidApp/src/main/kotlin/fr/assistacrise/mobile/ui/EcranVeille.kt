@@ -28,6 +28,11 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** Une date ISO du serveur en « 14:35 », à l'heure du téléphone. */
+internal fun heureIso(iso: String): String = runCatching {
+    java.time.OffsetDateTime.parse(iso).atZoneSameInstant(java.time.ZoneId.systemDefault()).toLocalTime().toString().take(5)
+}.getOrDefault("?")
+
 /**
  * La mini veille du territoire (27/11/2026) : « très léger, texte, peu de couleurs ». Une zone par
  * crise ou manifestation en cours, six rubriques ; la seule couleur est celle de l'alerte.
@@ -49,6 +54,18 @@ fun EcranVeille(modele: ModeleApplication) {
         }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            // La pluie de l'heure qui vient, à la position du téléphone (28/12/2026).
+            v?.precipitations?.let { p ->
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(p.titre, style = MaterialTheme.typography.titleMedium)
+                    Text(p.ligneRadar(::heureIso), style = MaterialTheme.typography.bodyMedium)
+                    Text(p.lignePrevision(::heureIso), style = MaterialTheme.typography.bodyMedium)
+                    p.heures(::heureIso).takeIf { it.isNotEmpty() }?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    HorizontalDivider()
+                }
+            }
             when {
                 v == null -> Text(if (modele.veilleErreur != null) "La veille n'a pas encore pu être lue." else "Lecture de la veille…",
                     style = MaterialTheme.typography.bodyMedium)

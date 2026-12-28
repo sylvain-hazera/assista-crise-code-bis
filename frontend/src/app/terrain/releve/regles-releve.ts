@@ -1,3 +1,4 @@
+import { PluieAuPoint } from '../../shared/models/veille.model';
 import { FraisAssociation, LigneReleve } from '../../pages/mon-releve/mon-releve.component';
 
 /**
@@ -84,6 +85,8 @@ export interface VeilleTerrain {
   genere_le?: string;
   zones: ZoneVeille[];
   stations?: { autour_de: string | null; resultats: StationVeille[] };
+  /** Pluie de l'heure qui vient à la position envoyée, sinon au centre de la première zone. */
+  precipitations?: (PluieAuPoint & { autour_de: string | null }) | null;
 }
 
 export const important = (e: EvenementVeille): boolean => e.niveau === 'ALERTE' || e.niveau === 'EXCEPTIONNEL';

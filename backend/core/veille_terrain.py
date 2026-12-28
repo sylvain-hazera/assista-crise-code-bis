@@ -16,6 +16,9 @@ manifestations publiées où la personne tient un poste aujourd'hui.
 Les cinq stations-service les plus proches (demande du 27/11/2026) : de la position que
 l'application envoie (lue, jamais gardée), sinon du centre de la première zone ; avec ce
 qu'elles délivrent encore (flux instantané des prix des carburants).
+
+Les précipitations de l'heure qui vient (28/12/2026), au même endroit que les stations : à la
+position envoyée, sinon au centre de la première zone (core/pluie_au_point.py).
 """
 import datetime
 import logging
@@ -232,8 +235,9 @@ def construire(utilisateur, environment, maintenant=None, latitude=None, longitu
             "rubriques": veille_de(perimetre, maintenant) if perimetre else [],
         })
     # Les stations : autour de moi si l'application l'a dit, sinon au centre de la première zone.
-    stations, autour = [], None
+    stations, autour, ici = [], None, None
     if latitude is not None and longitude is not None:
+        ici = (latitude, longitude)
         stations, autour = stations_proches(latitude, longitude), "votre position"
     else:
         premiere = next(((nom, p) for _n, _i, nom, p in zones if p), None)
@@ -241,6 +245,15 @@ def construire(utilisateur, environment, maintenant=None, latitude=None, longitu
             nom, p = premiere
             lat = sum(c[2] for c in p.communes) / len(p.communes)
             lon = sum(c[3] for c in p.communes) / len(p.communes)
+            ici = (lat, lon)
             stations, autour = stations_proches(lat, lon), nom
-    return {"genere_le": maintenant, "zones": resultat,
+    precipitations = None
+    if ici:
+        from . import pluie_au_point
+        try:
+            precipitations = {"autour_de": autour, **pluie_au_point.au_point(*ici, maintenant=maintenant)}
+        except Exception:
+            # Une rubrique de plus ne doit jamais priver l'intervenant de sa veille.
+            logger.exception("Précipitations au point illisibles : veille rendue sans elles.")
+    return {"genere_le": maintenant, "zones": resultat, "precipitations": precipitations,
             "stations": {"autour_de": autour, "resultats": stations}}
