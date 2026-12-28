@@ -17,12 +17,12 @@ vingt-cinq images de la carte se calcule sans attendre. Rien n'est stocké ; les
 restent en mémoire du processus.
 """
 import io
-import zlib
 
-#: Paliers d'intensité (mm/h, à partir de) et leur teinte. Les trois derniers reprennent les
+#: Paliers d'intensité (mm/h, à partir de) et leur teinte. Le premier (28/12/2026) montre la pluie
+#: faible et la bruine, dès ce que le radar mesure de plus faible. Les trois derniers reprennent les
 #: paliers des cellules orageuses (core/orages.PALIERS_MMH).
 PALIERS = (
-    (0.5, "#bfdbfe"), (2, "#60a5fa"), (5, "#2563eb"), (10, "#16a34a"), (20, "#facc15"),
+    (0.1, "#a9b8c9"), (0.5, "#bfdbfe"), (2, "#60a5fa"), (5, "#2563eb"), (10, "#16a34a"), (20, "#facc15"),
     (30, "#f97316"), (50, "#dc2626"), (100, "#a21caf"),
 )
 OPACITE = 210
@@ -89,16 +89,16 @@ def rendre(image, cle=None):
     import numpy
     from PIL import Image
 
-    from .orages import NODATA
+    from .orages import NODATA, decompacter
 
     correspondance, coins = _geometrie(image)
-    octets = numpy.frombuffer(zlib.decompress(bytes(image.grille)), dtype=numpy.uint8).ravel()
+    dixiemes = decompacter(image.grille, image.largeur, image.hauteur).ravel()
     dedans = correspondance >= 0
-    valeurs = numpy.full(correspondance.shape, NODATA, dtype=numpy.uint8)
-    valeurs[dedans] = octets[correspondance[dedans]]
+    valeurs = numpy.full(correspondance.shape, NODATA, dtype=numpy.uint16)
+    valeurs[dedans] = dixiemes[correspondance[dedans]]
 
     # Index de palette : 0 transparent (rien, ou le radar ne voit pas), puis un par palier.
-    index = numpy.digitize(valeurs.astype("float32"), [seuil for seuil, _ in PALIERS]).astype(numpy.uint8)
+    index = numpy.digitize(valeurs, [round(seuil * 10) for seuil, _ in PALIERS]).astype(numpy.uint8)
     index[valeurs == NODATA] = 0
     peinte = Image.fromarray(index, mode="P")
     palette = [0, 0, 0] + [composante for _, couleur in PALIERS for composante in _rgb(couleur)]

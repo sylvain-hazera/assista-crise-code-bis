@@ -690,8 +690,15 @@ export interface CelluleOrage {
 /** Cumuls de pluie d'une commune selon le radar, en mm. `fort` : fenêtres au-delà du repère. */
 export interface CumulCommune {
   code: string; nom: string; mm: Record<'1h' | '3h' | '24h', number>; fort: string[];
-  /** Nos estimations pour l'heure qui vient (extrapolation des images radar par pysteps). */
-  estimation: { cumul_mm: number; max_mmh: number; intense_dans_min: number | null } | null;
+  estimation: EstimationPluie | null;
+}
+
+/** Nos estimations pour l'heure qui vient (extrapolation des images radar par pysteps), pluies
+ * faibles comprises. `premiere_pluie` : à partir de quand il pleuvrait ; `jusqua` : dernière
+ * échéance estimée. Absents quand seule la table des pluies d'au moins 0,5 mm a répondu. */
+export interface EstimationPluie {
+  cumul_mm: number; max_mmh: number; intense_dans_min: number | null;
+  premiere_pluie?: string | null; jusqua?: string;
 }
 
 export interface CumulsPluie {

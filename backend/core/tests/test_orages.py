@@ -271,7 +271,7 @@ def test_pluie_observee_en_image_pour_la_carte(client):
     donnees = r.json()
     (ouest, nord), _, (est, sud), _ = donnees["coins"]
     assert ouest == pytest.approx(UL_LON, abs=0.05) and ouest < est and sud < nord
-    assert donnees["legende"][0] == {"a_partir_de_mmh": 0.5, "couleur": "#bfdbfe"}
+    assert donnees["legende"][0] == {"a_partir_de_mmh": 0.1, "couleur": "#a9b8c9"}
 
     image = client.get("/api/orages/radar/image/", {"heure": donnees["heure"]})
     assert image.status_code == 200 and image["Content-Type"] == "image/png"
@@ -280,3 +280,87 @@ def test_pluie_observee_en_image_pour_la_carte(client):
     assert (220, 38, 38, carte_radar.OPACITE) in couleurs           # 60 mm/h : palier 50 mm/h
     assert rgba.getpixel((0, 0))[3] == 0                            # hors pluie : transparent
     assert client.get("/api/orages/radar/image/", {"heure": "2020-01-01T00:00:00Z"}).status_code == 404
+
+
+# ── Pluie faible et bruine (28/12/2026) : perdues par l'arrondi, elles doivent rester visibles ──
+
+def test_la_grille_compacte_garde_les_pluies_faibles():
+    taux = numpy.array([[0.0, 0.12, 0.48], [0.96, 60.0, numpy.nan]], dtype=numpy.float32)
+    relu = orages.GrilleRadar.depuis_compacte(orages.compacter(taux), 3, 2)
+    assert relu[0].tolist() == pytest.approx([0.0, 0.1, 0.5])
+    assert relu[1][:2].tolist() == pytest.approx([1.0, 60.0]) and numpy.isnan(relu[1][2])
+
+
+def test_les_anciennes_grilles_d_un_octet_se_lisent_encore():
+    import zlib
+    ancienne = zlib.compress(numpy.array([[0, 3, 254, 255]], dtype=numpy.uint8).tobytes())
+    relu = orages.GrilleRadar.depuis_compacte(ancienne, 4, 1)
+    assert relu[0][:3].tolist() == [0, 3, 254] and numpy.isnan(relu[0][3])
+
+
+@pytest.mark.parametrize("mm_5min, couleur", [(0.01, (169, 184, 201)), (0.05, (191, 219, 254))])
+def test_une_pluie_faible_est_peinte(mm_5min, couleur):
+    """0,12 mm/h (bruine) et 0,6 mm/h : chacune à la teinte de son palier, rien d'autre de peint."""
+    import io as _io
+    from types import SimpleNamespace
+
+    from PIL import Image
+
+    from core import carte_radar
+    carte_radar._IMAGES.clear()
+    grille = orages.lire(image_hdf5([(300, 300, 10, mm_5min)]))
+    hauteur, largeur = grille.forme
+    png, _coins = carte_radar.rendre(SimpleNamespace(
+        zone="METROPOLE", heure=grille.heure, projdef=grille.projdef, x0=grille.x0, y0=grille.y0,
+        largeur=largeur, hauteur=hauteur, grille=grille.compacte()))
+    carte_radar._IMAGES.clear()
+    rgba = Image.open(_io.BytesIO(png)).convert("RGBA")
+    assert {c[:3] for _, c in rgba.getcolors(maxcolors=100000) if c[3] > 0} == {couleur}
+
+
+@pytest.mark.django_db
+def test_une_heure_de_bruine_compte_dans_les_cumuls():
+    from core.models import CumulPluieCommune
+    orages.IndexCommunes._cache = {}
+    for minute in range(0, 60, 5):                                # 0,02 mm par image : 0,24 mm/h
+        grille = orages.lire(image_hdf5([(300, 300, 10, 0.02)], heure=f"19{minute:02d}00"))
+        if minute == 0:
+            creer_commune(grille, "99003", "Bruineuse", 150, 150)
+        orages.cumuler_pluie(grille)
+    assert CumulPluieCommune.objects.get(commune_code="99003").mm_1h == pytest.approx(0.2)
+
+
+@pytest.mark.django_db
+def test_l_heure_qui_vient_annonce_aussi_la_bruine(client):
+    """Moins de 0,5 mm attendus : absents de la table, lus dans les images estimées."""
+    from core.models import CumulPluieCommune, ImageRadarEstimee, PrevisionPluieCommune
+    maintenant = timezone.now().replace(microsecond=0)
+    base = maintenant - datetime.timedelta(minutes=7)
+    grille = orages.lire(image_hdf5())
+    hauteur, largeur = grille.forme
+    commun = {"largeur": largeur, "hauteur": hauteur, "projdef": PROJDEF, "x0": grille.x0, "y0": grille.y0}
+    ImageRadarOrage.objects.create(heure=base, grille=grille.compacte(), releve_le=base, **commun)
+    for minutes in range(5, 65, 5):
+        pluie = numpy.zeros((hauteur, largeur), dtype=numpy.float32)
+        if minutes >= 30:
+            pluie[140:161, 140:161] = 0.3                                   # bruine, à partir de +30 min
+        ImageRadarEstimee.objects.create(minutes=minutes, heure_base=base, releve_le=base,
+                                         grille=orages.compacter(pluie), **commun)
+    for code, nom, ligne in (("99004", "Bruineuse", 150), ("99005", "Seche", 170)):
+        creer_commune(grille, code, nom, ligne, 150)
+        CumulPluieCommune.objects.create(commune_code=code, mm_24h=2, heure=base)
+    lon, lat = geo(grille, 150, 150)
+    r = client.get("/api/orages/", {"lat": lat, "lon": lon, "rayon_km": 40}).json()
+    estimations = {c["nom"]: c["estimation"] for c in r["cumuls"]["plus_arrosees"]}
+    assert not PrevisionPluieCommune.objects.exists()
+    bruine, sec = estimations["Bruineuse"], estimations["Seche"]
+    assert bruine["cumul_mm"] == pytest.approx(0.17, abs=0.02) and bruine["max_mmh"] == pytest.approx(0.3)
+    assert datetime.datetime.fromisoformat(bruine["premiere_pluie"]) == base + datetime.timedelta(minutes=30)
+    assert sec["cumul_mm"] == 0 and sec["premiere_pluie"] is None and sec["jusqua"]
+
+    # Là où le radar ne voit pas (bande aveugle de l'image d'essai) : pas d'estimation non plus.
+    from core import prevision_immediate
+    assert prevision_immediate.aux_points("METROPOLE", base, {"99006": geo(grille, 150, 4)}) == {}
+    # Images estimées dépassées : pas d'estimation, plutôt que « pas de pluie ».
+    assert prevision_immediate.aux_points("METROPOLE", base, {"99005": (lon, lat)},
+                                          maintenant=base + datetime.timedelta(minutes=61)) == {}

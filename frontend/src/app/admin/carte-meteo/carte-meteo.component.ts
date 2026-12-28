@@ -4,6 +4,7 @@ import { Subscription } from 'rxjs';
 
 import { MapComponent } from '../../shared/components/common/map/map.component';
 import { CelluleOrageComponent } from '../../shared/components/meteo/cellule-orage/cellule-orage.component';
+import { PluieQuiVientComponent } from '../../shared/components/meteo/pluie-qui-vient/pluie-qui-vient.component';
 import { CelluleOrage, FeuSuivi, FeuxSuivis, OragesRadar, PotentielOrageFeu } from '../../shared/models/veille.model';
 import * as dessinFeux from '../../shared/components/common/map/feux-carte';
 import { VeilleService } from '../../services/veille.service';
@@ -23,7 +24,7 @@ type Perimetre = 'territoire' | 'france';
 @Component({
   selector: 'app-carte-meteo',
   standalone: true,
-  imports: [CommonModule, MapComponent, CelluleOrageComponent],
+  imports: [CommonModule, MapComponent, CelluleOrageComponent, PluieQuiVientComponent],
   templateUrl: './carte-meteo.component.html',
   styleUrl: './carte-meteo.component.scss',
 })

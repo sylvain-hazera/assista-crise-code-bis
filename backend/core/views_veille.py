@@ -535,6 +535,7 @@ class OragesView(APIView):
             proches = dict(Commune.objects.filter(
                 centre_longitude__gte=ouest, centre_longitude__lte=est,
                 centre_latitude__gte=sud, centre_latitude__lte=nord).values_list("code", "nom"))
+            from . import prevision_immediate
             from .models import PrevisionPluieCommune
             lignes = {c.commune_code: c for c in CumulPluieCommune.objects.filter(commune_code__in=list(proches))}
             prevues = {p.commune_code: p for p in PrevisionPluieCommune.objects.filter(commune_code__in=list(proches))}
@@ -547,12 +548,19 @@ class OragesView(APIView):
                 p = prevues.get(code)
                 return {"code": code, "nom": nom or code, "mm": valeurs,
                         "fort": [f for f, v in valeurs.items() if v >= orages.SEUILS_CUMUL_MM[f]],
-                        # Nos estimations pour l'heure qui vient (extrapolation des images radar).
-                        "estimation": {"cumul_mm": p.cumul_mm, "max_mmh": p.max_mmh,
-                                       "intense_dans_min": p.dans_min_intense} if p else None}
+                        # Nos estimations pour l'heure qui vient (extrapolation des images radar) :
+                        # lues dans les images, pluies faibles comprises ; None = pas d'estimation.
+                        "estimation": {**({"cumul_mm": p.cumul_mm, "max_mmh": p.max_mmh} if p else {}),
+                                       **estimees.get(code, {}),
+                                       "intense_dans_min": p.dans_min_intense if p else None}
+                        if p or code in estimees else None}
             plus_arrosees = sorted(lignes.values(), key=lambda c: (-c.mm_3h, -c.mm_24h))[:10]
             attendues = sorted((p for p in prevues.values() if p.dans_min_intense is not None),
                                key=lambda p: (p.dans_min_intense, -p.max_mmh))[:10]
+            montrees = {c.commune_code for c in plus_arrosees if c.mm_24h >= 1} | {ma_commune} - {None}
+            estimees = prevision_immediate.aux_points(zone, image.heure, {
+                code: (lon, lat) for code, lon, lat in Commune.objects.filter(code__in=montrees).values_list(
+                    "code", "centre_longitude", "centre_latitude")}) if image else {}
             cumuls = {
                 "fenetres": image.images_par_fenetre if image else {},
                 "attendues": orages.FENETRES_CUMUL, "seuils_mm": orages.SEUILS_CUMUL_MM,

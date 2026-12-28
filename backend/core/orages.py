@@ -101,7 +101,36 @@ FRAICHEUR_MAX = datetime.timedelta(minutes=20)
 IMAGES_GARDEES = 13     # une heure : le suivi par tobac (core/suivi_tobac.py) la parcourt ; ~60 Ko l'image
 ANALYSES_GARDEES = datetime.timedelta(days=30)
 
-NODATA = 255   # valeur de la grille compacte (mm/h, plafonné à 254) là où le radar ne voit pas
+#: Grille compacte : dixièmes de mm/h sur deux octets (28/12/2026). En mm/h entiers, tronqués, toute
+#: pluie de moins de 1 mm/h devenait 0 et disparaissait de la carte (bruine sur Bordeaux, le 28/12).
+NODATA = 65535                 # là où le radar ne voit pas
+DIXIEMES_MAX = 65534
+NODATA_ANCIEN = 255            # anciennes grilles : mm/h entiers sur un octet
+#: Pluie en cinq minutes (mm) à partir de laquelle une commune compte dans les cumuls : environ
+#: 0,1 mm/h, ce que le radar mesure de plus faible.
+PLUIE_MIN_5MIN_MM = 0.01
+#: Cumul sur 24 h (mm) à partir duquel une commune est écrite.
+CUMUL_MIN_24H_MM = 0.2
+
+
+def compacter(taux):
+    """Intensités (mm/h, NaN = le radar ne voit pas) -> octets compressés, au dixième de mm/h."""
+    import numpy
+    dixiemes = numpy.clip(numpy.round(numpy.nan_to_num(taux) * 10), 0, DIXIEMES_MAX)
+    return zlib.compress(numpy.where(numpy.isnan(taux), NODATA, dixiemes).astype("<u2").tobytes(), 6)
+
+
+def decompacter(donnees, largeur, hauteur):
+    """Octets compressés -> dixièmes de mm/h (entiers, NODATA là où le radar ne voit pas). Lit aussi
+    les anciennes grilles d'un octet par point, reconnues à leur taille."""
+    import numpy
+    brut = zlib.decompress(bytes(donnees))
+    if len(brut) == largeur * hauteur:
+        anciens = numpy.frombuffer(brut, dtype=numpy.uint8).astype(numpy.uint16)
+        valeurs = numpy.where(anciens == NODATA_ANCIEN, NODATA, anciens * 10).astype(numpy.uint16)
+    else:
+        valeurs = numpy.frombuffer(brut, dtype="<u2")
+    return valeurs.reshape(hauteur, largeur)
 
 
 class GrilleRadar:
@@ -147,17 +176,14 @@ class GrilleRadar:
         return (self.y0 - xy[:, 1]) / PAS_M - 0.5, (xy[:, 0] - self.x0) / PAS_M - 0.5
 
     def compacte(self):
-        """Grille en octets (mm/h plafonné à 254, NODATA ailleurs), compressée."""
-        import numpy
-        octets = numpy.where(numpy.isnan(self.taux), NODATA,
-                             numpy.clip(numpy.nan_to_num(self.taux), 0, 254)).astype(numpy.uint8)
-        return zlib.compress(octets.tobytes(), 6)
+        """Grille au dixième de mm/h, compressée (voir `compacter`)."""
+        return compacter(self.taux)
 
     @staticmethod
     def depuis_compacte(donnees, largeur, hauteur):
         import numpy
-        octets = numpy.frombuffer(zlib.decompress(bytes(donnees)), dtype=numpy.uint8).reshape(hauteur, largeur)
-        return numpy.where(octets == NODATA, numpy.nan, octets.astype(numpy.float32))
+        dixiemes = decompacter(donnees, largeur, hauteur)
+        return numpy.where(dixiemes == NODATA, numpy.nan, dixiemes / 10).astype(numpy.float32)
 
 
 # ── Lecture ──────────────────────────────────────────────────────────────────
@@ -849,8 +875,9 @@ def cumuler_pluie(grille, maintenant=None, zone=ZONE_PAR_DEFAUT):
     valeurs = {}
     for i in numpy.nonzero(dedans)[0]:
         mm = float(lissee[index.lignes[i], index.colonnes[i]])
-        if mm >= 0.05:
-            valeurs[index.codes[i]] = round(mm, 1)
+        if mm >= PLUIE_MIN_5MIN_MM:
+            # Au centième : arrondie au dixième, une pluie faible serait perdue ou doublée.
+            valeurs[index.codes[i]] = round(mm, 2)
     # Une ligne par heure pour toutes les mosaïques : les communes de celle-ci y remplacent les
     # leurs, celles des autres mosaïques (publiées à la même heure) restent.
     miennes = index.codes_dans_la_grille(grille.forme)
@@ -874,7 +901,7 @@ def cumuler_pluie(grille, maintenant=None, zone=ZONE_PAR_DEFAUT):
     disponibles = {cle: sum(1 for heure, _ in images if (grille.heure - heure).total_seconds() / 60 < n * 5)
                    for cle, n in FENETRES_CUMUL.items()}
     ecrire_cumuls({code: (round(s[0], 1), round(s[1], 1), round(s[2], 1))
-                   for code, s in sommes.items() if s[2] >= 0.5}, grille.heure)
+                   for code, s in sommes.items() if s[2] >= CUMUL_MIN_24H_MM}, grille.heure)
     _ecrire_disponibilite(disponibles, grille.heure, zone)
     return len(sommes)
 

@@ -366,6 +366,7 @@
   span { display: inline-flex; align-items: center; gap: 3px; }
   i { width: 12px; height: 12px; border-radius: 2px; border: 1px solid rgba(0, 0, 0, .25); }
   .unite { color: var(--ac-text-muted, #6b7280); }
+  small { flex-basis: 100%; color: var(--ac-text-muted, #6b7280); }
 }
 
 // ── Cellules orageuses et boucle du radar (20/11/2026) ──────────────────────

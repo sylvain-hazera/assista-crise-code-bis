@@ -222,7 +222,7 @@
                   <tr class="ma-commune">
                     <td>{{ m.nom }} <small>(votre commune)</small></td>
                     @for (f of FENETRES_CUMUL; track f) { <td [class.fort]="m.fort.includes(f)">{{ m.mm[f] | number:'1.0-1' }} mm</td> }
-                    <td class="estime">@if (m.estimation; as e) { {{ e.cumul_mm | number:'1.0-1' }} mm } @else { — }</td>
+                    <td class="estime"><app-pluie-qui-vient [estimation]="m.estimation" /></td>
                   </tr>
                 }
                 @for (c of cumuls.plus_arrosees; track c.code) {
@@ -230,7 +230,7 @@
                     <tr>
                       <td>{{ c.nom }}</td>
                       @for (f of FENETRES_CUMUL; track f) { <td [class.fort]="c.fort.includes(f)">{{ c.mm[f] | number:'1.0-1' }} mm</td> }
-                      <td class="estime">@if (c.estimation; as e) { {{ e.cumul_mm | number:'1.0-1' }} mm } @else { — }</td>
+                      <td class="estime"><app-pluie-qui-vient [estimation]="c.estimation" /></td>
                     </tr>
                   }
                 }
