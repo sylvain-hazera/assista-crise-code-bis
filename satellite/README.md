@@ -108,6 +108,14 @@ Côté central, rattacher la passerelle au satellite (champ « satellite » de l
 TCP n'accepte qu'un client, et le central cesse de s'y connecter tant que le satellite donne
 signe de vie. S'il se tait plus de cinq minutes, le central la reprend (secours), puis la rend.
 
+### Publier un nœud MeshCore sur une carte communautaire (29/12/2026)
+
+Le micrologiciel MeshCore n'a pas de client MQTT : c'est le pont qui publie ce que la radio entend.
+Remplir les variables `OBSERVATEUR_MQTT_*` de `.env` (voir `.env.example`), puis recréer le pont :
+`docker compose --profile <profil> up -d --no-deps meshcore-bridge`. Sans `OBSERVATEUR_MQTT_HOTE`,
+rien n'est publié. Quand un satellite reprend une radio tenue par le central, ces réglages sont à
+reporter ici : ils ne suivent pas la fiche.
+
 ### Ancien parcours (installations commencées avant le 20/10/2026)
 
 `./installer.sh enroler <jeton> <nom> <gw|full>`, validation (identifiants affichés une seule
