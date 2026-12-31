@@ -555,6 +555,11 @@ class UserViewSet(viewsets.ModelViewSet):
                     user, institution, role_code, request,
                     fonction='Créateur', contact_principal=True,
                 )
+            # Une personne vient de se créer une institution : un humain le sait.
+            from .notifications_application import prevenir_administrateurs
+            prevenir_administrateurs("Nouvelle institution créée à l'inscription",
+                                     f"{institution.nom}, créée par {user.email}. À vérifier.",
+                                     lien="/admin/institutions", environment=institution.environment)
         except ValueError as exc:
             return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 

@@ -11,6 +11,7 @@ import { CelluleCrise } from '../../shared/models/cellule-crise.model';
 import { Dossier } from '../../shared/models/dossier.model';
 import { Team } from '../../shared/models/team.model';
 import { JournalCollectivite, NouvelleEntree } from '../../shared/models/journal-collectivite.model';
+import { filDeLaCellule } from '../../shared/utils/main-courante';
 import { SaisieMainCouranteComponent } from '../../shared/components/common/saisie-main-courante/saisie-main-courante.component';
 import { pollWhileVisible } from '../../shared/utils/polling.util';
 import { dureeDepuis } from '../../shared/utils/duree.util';
@@ -174,7 +175,7 @@ export class PilotageSituationComponent implements OnInit, OnDestroy {
         if (cellule !== undefined) this.cellule.set(cellule);
         this.dossiers.set(dossiers);
         this.equipes.set(equipes.filter(e => e.actif !== false && e.assigned_crisis_ids?.includes(criseId)));
-        if (journal !== undefined) this.journal.set([...journal].sort((a, b) => b.date_creation.localeCompare(a.date_creation)).slice(0, 8));
+        if (journal !== undefined) this.journal.set(filDeLaCellule(journal).sort((a, b) => b.date_creation.localeCompare(a.date_creation)).slice(0, 8));
         this.partielle.set(tableaux === undefined || cellule === undefined || journal === undefined);
         this.misAJourLe.set(new Date());
         this.maintenant.set(Date.now());

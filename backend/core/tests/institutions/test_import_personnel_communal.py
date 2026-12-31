@@ -140,7 +140,7 @@ class TestImporterPersonnelCommunal:
         assert user.last_name == "Martin"
         assert user.institution_id == institution.id
         assert user.type == "AUT_LOCALE"
-        assert user.enabled is True
+        assert user.enabled is False   # activé par le lien reçu, voir get_user_from_magic_link
         assert user.is_active is False
         assert filtrer_chiffre(ContactInstitution.objects.filter(institution=institution, utilisateur=user), fonction="Maire").exists()
 

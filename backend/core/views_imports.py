@@ -6,6 +6,7 @@
 from django.http import HttpResponse
 from rest_framework.views import APIView
 from rest_framework import status, permissions
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from django.core.exceptions import ValidationError as DjangoValidationError
 from . import role_crise
@@ -111,6 +112,15 @@ class ImportApercuView(APIView):
         })
 
 
+def _refuser_au_titre_d_une_delegation(request):
+    """Une association qui gère une collectivité par délégation n'y fait entrer personne : le
+    compte ajouté devenait membre de la mairie, se désignait au registre des personnes vulnérables
+    et le lisait (31/12/2026). Même refus que `contacts-institutions/`."""
+    from .delegation_gestion import contexte_delegue
+    if contexte_delegue(request) is not None:
+        raise PermissionDenied("Vous agissez pour cette collectivité par délégation : elle seule ajoute ses membres.")
+
+
 class ImportPersonnelCommunalView(APIView):
     """Étape 2 : import réel du personnel communal/élus de l'institution de l'utilisateur
     appelant, en comptes complets (voir imports.importer_personnel_communal) — jamais une
@@ -125,6 +135,9 @@ class ImportPersonnelCommunalView(APIView):
 
     def post(self, request):
         from .recrutement_association import peut_instruire
+        # Le bureau qui nomme SON association n'agit pas pour la collectivité.
+        if not request.data.get('institution') or str(request.data['institution']) == str(request.user.institution_id):
+            _refuser_au_titre_d_une_delegation(request)
         institution = getattr(request.user, 'institution', None)
         demandee = request.data.get('institution')
         if demandee:
@@ -174,6 +187,7 @@ class SaisiePersonnelCommunalView(APIView):
     MAX_PERSONNES = 100
 
     def post(self, request):
+        _refuser_au_titre_d_une_delegation(request)
         institution = getattr(request.user, 'institution', None)
         if institution is None:
             return Response(
@@ -264,6 +278,7 @@ class ImportCorrespondantsPCSView(APIView):
     permission_classes = [IsInstitutionalActor, DenyInDemo]
 
     def post(self, request):
+        _refuser_au_titre_d_une_delegation(request)
         institution = getattr(request.user, 'institution', None)
         if institution is None:
             return Response({"error": "Aucune institution associée à votre compte."}, status=status.HTTP_400_BAD_REQUEST)

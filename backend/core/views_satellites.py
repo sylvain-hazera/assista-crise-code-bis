@@ -1635,6 +1635,11 @@ class SatelliteViewSet(
         l'état du/des PC Crise (satellite) de(s) institution(s) mairie/EPCI actrice(s), et les
         contacts de secours de l'institution dès que ce PC Crise n'est pas Actif — cadrage
         "Chantier B" section 5."""
+        # Les coordonnées des élus et agents d'une mairie ne vont pas à une structure à accès
+        # limité (association non agréée, entreprise) tant qu'on ne lui a rien ouvert.
+        from .acces_limite import MESSAGE, Domaine, ferme_pour
+        if ferme_pour(request, Domaine.DOSSIERS):
+            raise PermissionDenied(MESSAGE)
         communes_visibles = _communes_visibles_supervision(request)
         crises_qs = Crisis.objects.filter(environment=get_active_environment(request), end_date__isnull=True)
         if communes_visibles is None:

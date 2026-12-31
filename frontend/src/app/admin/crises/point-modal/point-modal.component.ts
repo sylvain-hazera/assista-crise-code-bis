@@ -175,7 +175,7 @@ export class PointModalComponent implements OnChanges {
     if (this.competenceSelectValue === '__autre__') {
       const nom = this.competenceAutreLibelle.trim();
       if (!nom) return;
-      this.competenceService.create({ nom }).subscribe(created => {
+      this.competenceService.create({ nom, crise: this.crisisId ?? this.point?.crise }).subscribe(created => {
         this.allCompetences = [...this.allCompetences, created];
         this.onCompetenceSelected(created);
         this.competenceSelectValue = '';

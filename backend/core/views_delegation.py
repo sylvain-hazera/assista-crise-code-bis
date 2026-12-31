@@ -350,6 +350,16 @@ class DelegationGestionViewSet(viewsets.ModelViewSet):
                                f"{delegation.convention_reference or 'sans référence'} signée le "
                                f"{delegation.convention_signee_le}, engagée par "
                                f"{delegation.get_engagee_par_cote_display().lower()}"))
+        # Engagée par l'association, la collectivité l'apprend : c'est elle qui peut y mettre fin.
+        if cote != DelegationGestion.Cote.COLLECTIVITE:
+            from .notifications_application import prevenir
+            for contact in ContactInstitution.objects.filter(institution=collectivite, actif=True).exclude(
+                    utilisateur=user).select_related("utilisateur"):
+                prevenir(contact.utilisateur, f"{aasc.nom} gère désormais votre espace",
+                         f"Délégation de gestion de {collectivite.nom}, convention signée le "
+                         f"{delegation.convention_signee_le:%d/%m/%Y}. Vous pouvez y mettre fin à tout moment.",
+                         lien="/admin/delegations-gestion", institution=collectivite,
+                         environment=collectivite.environment)
         # Délégation départementale : l'amorçage part aussitôt (« ça devrait lancer l'amorçage
         # aussitôt », 21/11/2026) — répertoires, adresses, risques, sites sensibles.
         if (collectivite.secteur_niveau_effectif or "") == "departement" and collectivite.departement_code:

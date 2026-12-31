@@ -47,9 +47,10 @@ export class ContactInstitutionService {
 
   /** Invite quelqu'un par son seul email dans une institution — la sienne, ou une
    * institution fille — et, si `equipeId` est donné, l'ajoute à cette équipe. */
-  inviter(institutionId: string, email: string, equipeId?: string): Observable<unknown> {
+  inviter(institutionId: string, email: string, equipeId?: string, fonction?: string): Observable<unknown> {
     const corps: Record<string, string> = { institution: institutionId, email };
     if (equipeId) { corps['equipe'] = equipeId; }
+    if (fonction) { corps['fonction'] = fonction; }
     return this.http.post(`${this.url}/inviter/`, corps);
   }
 }

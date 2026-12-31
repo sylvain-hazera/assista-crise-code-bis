@@ -13,6 +13,10 @@
         <input type="checkbox" [(ngModel)]="filtres.masquer_systeme" (change)="appliquer()" />
         Masquer les comptes système
       </label>
+      <label class="toggle-systeme" title="Messages MeshCore et Meshtastic entendus ou consultés, relais par câble.">
+        <input type="checkbox" [(ngModel)]="filtres.masquer_radio" (change)="appliquer()" />
+        Masquer les échanges radio
+      </label>
     </div>
     <button class="btn-primary" (click)="exportCsv()" [disabled]="isExporting">
       <span class="material-icons">download</span>

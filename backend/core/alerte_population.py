@@ -431,6 +431,10 @@ def poursuivre(alerte_id, jeton) -> bool:
             try:
                 envoi.parti = bool(_envoyer_a(None, institution, personne, code, alerte.titre, alerte.message,
                                               texte, alerte.urgent, environment))
+            except EnvoiRefuse as refus:
+                # Un avertissement, pas une erreur : un crédit épuisé enverrait un courriel par habitant.
+                logger.warning("Alerte aux habitants : envoi %s refusé (%s)", code, refus)
+                envoi.parti, envoi.echec = False, True
             except Exception:  # noqa: BLE001 -- un canal en panne ne doit pas arrêter l'alerte
                 logger.exception("Alerte aux habitants : échec du canal %s", code)
                 envoi.parti, envoi.echec = False, True
@@ -486,10 +490,18 @@ def _diffuser_radio(request, institution, crise, code, titre, message, environme
     return servis
 
 
+class EnvoiRefuse(Exception):
+    """Le fournisseur a refusé (crédit épuisé, numéro invalide) : c'est un échec à compter, pas
+    une personne sans numéro (31/12/2026 : le bilan annonçait 0 parti, 0 échec)."""
+
+
 def _envoyer_a(request, institution, personne, code, titre, message, texte, urgent, environment) -> bool:
     """Un message, à une personne, par un canal. Vrai s'il est parti."""
     if code == APPLICATION:
-        from .notifications_application import notifier
+        # La cloche du site en plus, pour l'abonné qui n'a pas l'application. Pas `prevenir` : il
+        # avale la panne, que le bilan de l'alerte doit compter.
+        from .notifications_application import deposer_sur_le_site, notifier
+        deposer_sur_le_site(personne, titre, message, environment=environment)
         return notifier(personne, GenreNotification.INFORMATION, titre, message, urgent=urgent,
                         institution=institution, environment=environment) is not None
     if code == EMAIL:
@@ -503,6 +515,8 @@ def _envoyer_a(request, institution, personne, code, titre, message, texte, urge
             return False
         from .envoi_sms import envoyer_sms_pour_institution
         # 160 caractères : au-delà, l'opérateur facture un second message.
-        parti, _motif = envoyer_sms_pour_institution(institution, personne.phone_number, texte[:160])
-        return bool(parti)
+        parti, motif = envoyer_sms_pour_institution(institution, personne.phone_number, texte[:160])
+        if not parti:
+            raise EnvoiRefuse(motif or "refusé par le fournisseur")
+        return True
     return False

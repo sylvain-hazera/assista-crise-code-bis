@@ -117,6 +117,16 @@ def notifier(utilisateur, genre, titre, corps="", *, urgent=False, institution=N
     return notification
 
 
+def deposer_sur_le_site(utilisateur, titre, corps="", *, lien="", crise=None, environment=None) -> None:
+    """La cloche du site seule. Ne lève jamais."""
+    from .models import Notification
+    try:
+        Notification.objects.create(utilisateur=utilisateur, titre=titre, message=corps or "", crise=crise,
+                                    lien=lien_relatif(lien, defaut="") if lien else "", environment=environment)
+    except Exception:
+        logger.exception("Notification du site non déposée (destinataire %s).", getattr(utilisateur, "id", None))
+
+
 def prevenir(utilisateur, titre, corps="", *, urgent=False, lien="", institution=None, crise=None,
              environment=None):
     """Prévenir une personne : la notification du site (cloche, et poussée vers le site installé
@@ -126,15 +136,11 @@ def prevenir(utilisateur, titre, corps="", *, urgent=False, lien="", institution
     24/11/2026 : « tout ce qui passe par Matrix doit passer par l'application »). Ne lève
     jamais : une alerte qui n'a pas pu être déposée ne doit pas faire perdre le geste qui l'a
     déclenchée. Rend vrai si l'application Android porte le message."""
-    from .models import Environment, GenreNotification, Notification
+    from .models import Environment, GenreNotification
 
     environment = environment or getattr(crise, "environment", None) or Environment.PROD
     titre = (titre or "Notification").strip()[:200]
-    try:
-        Notification.objects.create(utilisateur=utilisateur, titre=titre, message=corps or "", crise=crise,
-                                    lien=lien_relatif(lien, defaut="") if lien else "", environment=environment)
-    except Exception:
-        logger.exception("Notification du site non déposée (destinataire %s).", getattr(utilisateur, "id", None))
+    deposer_sur_le_site(utilisateur, titre, corps, lien=lien, crise=crise, environment=environment)
     try:
         return notifier(utilisateur, GenreNotification.INFORMATION, titre, corps, urgent=urgent,
                         institution=institution, environment=environment) is not None

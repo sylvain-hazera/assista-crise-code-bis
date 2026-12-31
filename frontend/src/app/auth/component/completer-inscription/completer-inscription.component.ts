@@ -160,7 +160,7 @@ export class CompleterInscriptionComponent implements OnInit {
     this.errorMessage = '';
     this.userService.creerMonInstitution(this.creationForm.value).subscribe({
       next: () => {
-        this.authService.fetchMe().subscribe(() => this.router.navigate(['/accueil']));
+        this.authService.fetchMe().subscribe(() => this.router.navigate(['/admin/personnel'], { queryParams: { bienvenue: 1 } }));
       },
       error: (err) => {
         this.submitting = false;

@@ -679,11 +679,12 @@ def _notifier_verdict_implication(request, implication, valide: bool, resume: st
             f"Déclaration de {implication.institution.nom} sur la crise "
             f"« {implication.crise.name} » : {resume}."
         )
-    destinataires = User.objects.filter(
-        id__in=ContactInstitution.objects.filter(
-            institution=implication.institution, actif=True,
-        ).values_list('utilisateur_id', flat=True),
-    )
+    contacts = ContactInstitution.objects.filter(institution=implication.institution, actif=True)
+    # Dans une association, le bureau seul : c'est lui qui valide le départ. Annoncer l'accord à
+    # tous les membres les ferait partir avant l'ordre (31/12/2026).
+    if not _institution_est_publique(implication.institution) and contacts.filter(membre_bureau=True).exists():
+        contacts = contacts.filter(membre_bureau=True)
+    destinataires = User.objects.filter(id__in=contacts.values_list('utilisateur_id', flat=True))
     for user in destinataires:
         Notification.objects.create(
             utilisateur=user, titre=titre, message=message, environment=implication.environment,
@@ -1283,9 +1284,23 @@ class ImplicationInstitutionViewSet(
     def perform_destroy(self, instance):
         if not self._can_manage(instance):
             raise PermissionDenied("Seul l'auteur de cette déclaration, un contact de l'institution ou un administrateur peut la retirer.")
-        crise = instance.crise
+        crise, institution, identifiant = instance.crise, instance.institution, instance.pk
+        etait_acteur = instance.actif and instance.statut == StatutImplication.VALIDEE \
+            and instance.type_implication == TypeImplication.ACTEUR
         instance.delete()
         rebrasser(crise)
+        audit_log(request=self.request, action_code="SUPPRESSION", objet_type="ImplicationInstitution",
+                  objet_id=identifiant, crise=crise,
+                  commentaire=f"{institution.nom} retirée de la crise {crise.name}")
+        if etait_acteur:
+            from .notifications_application import prevenir
+            restants = User.objects.filter(pk__in=crise.implications.filter(
+                actif=True, statut=StatutImplication.VALIDEE, responsable__isnull=False,
+            ).values("responsable_id")).exclude(pk=self.request.user.pk)
+            for responsable in restants:
+                prevenir(responsable, f"Renfort retiré : {crise.name}",
+                         f"{institution.nom} n'intervient plus sur cette crise.",
+                         lien=f"/admin/crises?id={crise.id}", crise=crise)
 
     def perform_update(self, serializer):
         # Avant ce correctif, seul `create` était restreint : n'importe quel compte
@@ -1308,6 +1323,12 @@ class ImplicationInstitutionViewSet(
             serializer.validated_data.pop(champ, None)
         if serializer.instance.statut != StatutImplication.VALIDEE and serializer.validated_data.get("responsable"):
             raise ValidationError({"responsable": "Un responsable se désigne une fois la déclaration acceptée."})
+
+        nouveau = serializer.validated_data.get("responsable")
+        if nouveau is not None and nouveau.pk != serializer.instance.responsable_id and not (
+                administre(self.request, serializer.instance) or ContactInstitution.objects.filter(
+                    utilisateur=nouveau, institution=serializer.instance.institution, actif=True).exists()):
+            raise ValidationError({"responsable": "Le responsable doit être rattaché à l'institution."})
 
         type_implication = serializer.instance.type_implication
         if type_implication == TypeImplication.ACTEUR:
@@ -1344,8 +1365,10 @@ class ImplicationInstitutionViewSet(
         user = self.request.user
         if administre(self.request, instance):
             return True
-        if instance.utilisateur_id == user.id:
+        # Qui engage l'institution, pas n'importe lequel de ses membres (31/12/2026) : un simple
+        # adhérent changeait le responsable ou retirait l'association de la crise.
+        from .campagnes_disponibilite import _pilote_toute_l_institution
+        if instance.responsable_id == user.id or _pilote_toute_l_institution(user, instance.institution):
             return True
-        return ContactInstitution.objects.filter(
-            utilisateur=user, institution=instance.institution, actif=True
-        ).exists()
+        return instance.utilisateur_id == user.id and ContactInstitution.objects.filter(
+            utilisateur=user, institution=instance.institution, actif=True).exists()

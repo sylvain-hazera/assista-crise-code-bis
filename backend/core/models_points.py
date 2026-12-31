@@ -317,6 +317,12 @@ class MaterielCatalogue(models.Model):
         "self", on_delete=models.SET_NULL, null=True, blank=True, related_name="sous_materiels",
     )
 
+    #: Ajoutée à la volée (31/12/2026) : ne sert qu'à sa crise et à son institution tant que
+    #: l'administrateur ne l'a pas gardée pour tous. Voir core/catalogue_commun.py.
+    a_valider = models.BooleanField(default=False, db_index=True)
+    institution_origine = models.ForeignKey("Institution", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    crise_origine = models.ForeignKey("Crisis", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+
     # Masque une entrée obsolète sans la supprimer.
     actif = models.BooleanField(default=True)
 

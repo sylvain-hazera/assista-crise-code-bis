@@ -29,6 +29,7 @@ import { PointOperationnel } from '../../shared/models/point-operationnel.model'
 import { Dossier } from '../../shared/models/dossier.model';
 import { Status } from '../../shared/models/status.model';
 import { JournalCollectivite, NouvelleEntree } from '../../shared/models/journal-collectivite.model';
+import { filDeLaCellule } from '../../shared/utils/main-courante';
 import { SaisieMainCouranteComponent } from '../../shared/components/common/saisie-main-courante/saisie-main-courante.component';
 import { ImplicationInstitution } from '../../shared/models/implication.model';
 
@@ -211,7 +212,7 @@ export class VueMairieComponent implements OnInit {
 
   loadJournal(): void {
     this.journalCollectiviteService.getAll().subscribe({
-      next: (entries) => { this.journalEntries = entries; },
+      next: (entries) => { this.journalEntries = filDeLaCellule(entries); },
       error: () => {},
     });
   }

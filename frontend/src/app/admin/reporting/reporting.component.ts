@@ -99,6 +99,7 @@ const ORDERING_FIELD_MAP: Partial<Record<SortField, string>> = {
 import { TelephonePipe } from '../../shared/pipes/telephone.pipe';
 import { ligneCsv } from '../../shared/utils/cellule-csv';
 import { jourLocal } from '../../shared/utils/jour-local';
+import { nomComplet } from '../../shared/utils/nom-complet';
 
 @Component({
   selector: 'app-reporting',
@@ -602,7 +603,7 @@ export class ReportingComponent implements OnInit, OnDestroy {
         const o = raw as Offer;
         return {
           id: o.id, kind: 'Offer', pourAutrui: !!(o as any).enregistre_pour_autrui_par, title: o.title,
-          contact: `${o.first_name_offer} ${o.last_name_offer}`, email: o.email_offer,
+          contact: nomComplet(o.first_name_offer, o.last_name_offer), email: o.email_offer,
           telephone: o.phone_offer ?? o.author_phone ?? null, status: o.status, date: o.created_at,
           dateExp: o.expires_at, crisis: o.crisis, crisis_nom: o.crisis_nom ?? null, author: o.author,
           author_nom: o.author_nom ?? null, latitude: o.latitude ?? null, longitude: o.longitude ?? null,
@@ -620,7 +621,7 @@ export class ReportingComponent implements OnInit, OnDestroy {
         const d = raw as Request;
         return {
           id: d.id, kind: 'Request', pourAutrui: !!(d as any).enregistre_pour_autrui_par, title: d.title,
-          contact: `${d.first_name_request} ${d.last_name_request}`, email: d.email_request,
+          contact: nomComplet(d.first_name_request, d.last_name_request), email: d.email_request,
           telephone: d.phone_request, status: d.status, date: d.created_at, dateExp: d.expires_at,
           crisis: d.crisis, crisis_nom: d.crisis_nom ?? null, author: d.author,
           author_nom: d.author_nom ?? null, latitude: d.latitude ?? null, longitude: d.longitude ?? null,
@@ -634,7 +635,7 @@ export class ReportingComponent implements OnInit, OnDestroy {
         const i = raw as Information;
         return {
           id: i.id, kind: 'Information', pourAutrui: !!(i as any).enregistre_pour_autrui_par, title: i.title,
-          contact: `${i.first_name_information} ${i.last_name_information}`, email: i.email_information,
+          contact: nomComplet(i.first_name_information, i.last_name_information), email: i.email_information,
           telephone: i.phone_information, status: i.status, date: i.created_at, dateExp: i.expires_at,
           crisis: i.crisis, crisis_nom: i.crisis_nom ?? null, author: i.author,
           author_nom: i.author_nom ?? null, latitude: i.latitude ?? null, longitude: i.longitude ?? null,

@@ -314,7 +314,7 @@ def importer_personnel_communal(request, institution, lignes, mapping, cle_invit
                 username=email, email=email, password=None,
                 first_name=prenom, last_name=nom, phone_number=telephone or None,
                 type=UserRole.SIMPLE_USER if associatif else UserRole.LOCAL_AUTHORITY,
-                enabled=True, is_active=False,
+                enabled=False, is_active=False,   # activé par le lien reçu
             )
             crees.append(email)
             if inviter:
@@ -713,7 +713,7 @@ def importer_correspondants_pcs(request, institution, lignes, mapping):
             user = User.objects.create_user(
                 username=email, email=email, password=None,
                 first_name=prenom, last_name=nom, phone_number=telephone or None,
-                type=UserRole.LOCAL_AUTHORITY, enabled=True, is_active=False,
+                type=UserRole.LOCAL_AUTHORITY, enabled=False, is_active=False,   # activé par le lien reçu
             )
             crees.append(email)
             try:
@@ -885,7 +885,10 @@ def importer_materiel_point(request, point, lignes, mapping):
 
         item = MaterielCatalogue.objects.filter(nom__iexact=nom_item).first()
         if item is None:
-            item = MaterielCatalogue.objects.create(nom=nom_item)
+            from .permissions import est_administrateur_reel
+            item = MaterielCatalogue.objects.create(
+                nom=nom_item, a_valider=not est_administrateur_reel(request), crise_origine=point.crise,
+                institution_origine=getattr(request.user, "institution", None))
 
         materiel_point, created = MaterielPoint.objects.update_or_create(
             point=point, item=item,
@@ -992,7 +995,7 @@ def importer_benevoles_association(request, institution, lignes, mapping,
                 postal_code=code_postal or None,
                 # UTIL_SIMPLE : voir la docstring. C'est la décision qui distingue cet import.
                 type=UserRole.SIMPLE_USER,
-                enabled=True, is_active=False,
+                enabled=False, is_active=False,   # activé par le lien reçu
             )
             crees.append(email)
             if inviter:

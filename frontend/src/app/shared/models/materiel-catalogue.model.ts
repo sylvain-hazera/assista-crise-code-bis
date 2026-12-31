@@ -6,6 +6,8 @@ export interface MaterielCatalogue {
    * au stock des centres) — voir Besoin.parent/Competence.parent, même patron. */
   parent?: string | null;
   actif?: boolean;
+  /** Ajouté pendant une crise : ne sert qu'à elle tant que l'administrateur ne l'a pas gardé. */
+  a_valider?: boolean;
   date_creation?: string;
 }
 

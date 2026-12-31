@@ -1117,6 +1117,11 @@ def niveau_de(phenomene, regle, evenement):
     return niveau
 
 
+def passe_le_silence(phenomene, evenement) -> bool:
+    """Vigilance crues orange ou rouge : elle prévient aussi la nuit."""
+    return phenomene.code == "CRUES" and (evenement.valeur or 0) >= 3
+
+
 def de_nuit(maintenant, departement=None):
     """22 h – 7 h à l'heure locale de la structure (19/12/2026 : l'heure du serveur, en UTC,
     tenait midi à Nouméa pour une heure de nuit)."""
@@ -1549,7 +1554,9 @@ def evaluer(phenomenes=None, maintenant=None, contexte=None):
             # Silence de nuit (22/12/2026) : l'alerte est NOTÉE sans prévenir personne, et dite au
             # matin (`dire_les_retenues`). Jusque-là elle était sautée sans trace : un orage ou
             # un séisme passé avant 7 h n'était jamais dit, et l'historique ne le montrait pas.
-            retenue = (niveau == ALERTE and regle.silence_nuit
+            # Une vigilance crues orange ou rouge passe quand même (décision de Sylvain du
+            # 31/12/2026) : retenue à 22 h, elle n'était dite qu'à 7 h.
+            retenue = (niveau == ALERTE and regle.silence_nuit and not passe_le_silence(phenomene, evenement)
                        and de_nuit(maintenant, departement_de(regle.institution)))
             point = None
             if evenement.latitude is not None and evenement.longitude is not None:

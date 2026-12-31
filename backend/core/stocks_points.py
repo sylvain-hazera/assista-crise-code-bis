@@ -110,7 +110,8 @@ def item_de(article):
     if article.catalogue_id:
         return article.catalogue
     item = MaterielCatalogue.objects.filter(nom__iexact=article.designation[:100]).first() \
-        or MaterielCatalogue.objects.create(nom=article.designation[:100], categorie=article.categorie or None)
+        or MaterielCatalogue.objects.create(nom=article.designation[:100], categorie=article.categorie or None,
+                                            a_valider=True, institution_origine=article.institution)
     article.catalogue = item
     article.save(update_fields=["catalogue", "date_maj"])
     return item

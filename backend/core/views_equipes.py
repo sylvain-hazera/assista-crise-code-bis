@@ -48,6 +48,7 @@ from .views_socle import (
     _appartient_a_equipe,
     _peut_operer_equipe,
     _institutions_gouvernees,
+    _institution_est_publique,
 )
 from .views_mesh_commun import message_cle_canal_meshtastic
 from .liens_comptes import send_institution_account_email
@@ -207,6 +208,21 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         ):
             return [IsInstitutionalActor()]
         return [permissions.IsAuthenticated()]
+
+    def retrieve(self, request, *args, **kwargs):
+        """Une fiche d'équipe (noms, mission, canaux) : ses membres, les gens de sa structure, et
+        les acteurs institutionnels hors accès limité. Tout compte connecté qui en connaissait
+        l'identifiant la lisait jusqu'au 31/12/2026."""
+        from . import role_crise
+        from .acces_limite import Domaine, ferme_pour
+
+        team, moi = self.get_object(), request.user
+        institutionnel = IsInstitutionalActor().has_permission(request, self) and not ferme_pour(request, Domaine.DOSSIERS)
+        if not (institutionnel or moi.pk in (team.leader_id, team.regulateur_id)
+                or team.members.filter(pk=moi.pk).exists() or team.membres_encadrement.filter(pk=moi.pk).exists()
+                or {team.institution_id, team.institution_delegataire_id} & set(role_crise.institutions_de(request))):
+            raise NotFound("Équipe introuvable.")
+        return Response(self.get_serializer(team).data)
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -1077,7 +1093,7 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
                             status=status.HTTP_403_FORBIDDEN)
         # « Autorité locale » : seulement dans une collectivité. Le membre d'une association ou
         # d'une entreprise garde un compte simple, son rattachement lui donne ses droits.
-        collectivite = bool(target_institution is not None and getattr(target_institution.type, "est_public", False))
+        collectivite = target_institution is not None and _institution_est_publique(target_institution)
 
         user = User.objects.filter(email_bidx=blind_index(email)).first()
         invited = False

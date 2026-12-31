@@ -408,7 +408,7 @@ def envoyer_codis(activation, institution, lien, request, reprise=False):
         notification = NotificationAlertePCS.objects.create(
             crise=activation.crise, interlocuteur=interlocuteur, nom_snapshot=interlocuteur.nom,
             organisme_snapshot=interlocuteur.organisme, categorie_snapshot=interlocuteur.categorie,
-            institution_nom_snapshot=institution.nom, canal_tente=ModeAlertePCS.EMAIL,
+            institution_nom_snapshot=institution.nom, institution=institution, canal_tente=ModeAlertePCS.EMAIL,
             token_confirmation=secrets.token_urlsafe(32), environment=activation.environment, motif="POINT_EAU",
             activation=activation, point_nom_snapshot=activation.nom[:255], preselectionne=True,
             # Posé dès maintenant : une reprise sait ainsi que cet interlocuteur est en cours.

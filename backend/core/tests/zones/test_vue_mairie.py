@@ -19,9 +19,9 @@ from core.models import (
 def _activation_url(user):
     from django.utils.encoding import force_bytes
     from django.utils.http import urlsafe_base64_encode
-    from core.views import MAGIC_LINK_SIGNER
+    from core.liens_comptes import _signataire_lien
     uidb64 = urlsafe_base64_encode(force_bytes(str(user.pk)))
-    token = MAGIC_LINK_SIGNER.sign(uidb64)
+    token = _signataire_lien(user, "activate-account").sign(uidb64)
     return reverse('activate_account', args=[uidb64, token])
 
 

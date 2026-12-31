@@ -681,6 +681,14 @@ def meilleure_equipe_pour_competence(crise, competence, objet_localise):
     return moins_charges[0] if len(moins_charges) == 1 else None
 
 
+def _priorite_initiale(champ_fk: str, objet) -> str:
+    """Un « Danger imminent » naît urgent (décision de Sylvain du 31/12/2026)."""
+    type_ = getattr(objet, "information_type", None) if champ_fk == "information" else None
+    if type_ is not None and (type_.type or "").strip().lower() == "danger imminent":
+        return Dossier.Priorite.URGENTE
+    return Dossier.Priorite.NORMALE
+
+
 def _dossier_pour_soumission(champ_fk: str, objet, crise, competence, equipe, titre, description, besoin=None):
     """Get-or-update du Dossier lié à `objet` (Request via champ_fk='demande', Information via
     'information') -- évite de créer un doublon quand une équipe est affectée explicitement
@@ -693,6 +701,7 @@ def _dossier_pour_soumission(champ_fk: str, objet, crise, competence, equipe, ti
             crise=crise, competence=competence, besoin=besoin, equipe=equipe,
             **{champ_fk: objet},
             titre=titre, description=description,
+            priorite=_priorite_initiale(champ_fk, objet),
             statut=Dossier.Statut.AFFECTE if equipe else Dossier.Statut.EN_ATTENTE_AFFECTATION,
             environment=objet.environment,
         ), True
@@ -877,7 +886,9 @@ def _regulateurs_pour_dossier(dossier, equipe=None):
     """Régulateur·s réellement concerné·s par ce dossier (voir role_crise.regulateurs_de) : ceux
     du thème du dossier dans les institutions qui le régulent, dans sa zone ; à défaut de thème,
     les régulateurs parmi les membres de l'équipe affectée."""
-    return role_crise.regulateurs_de(dossier, equipe)
+    regulateurs = role_crise.regulateurs_de(dossier, equipe)
+    # Personne au standard de régulation sur ce thème : le responsable de la crise est prévenu.
+    return regulateurs if regulateurs.exists() else role_crise.responsables_de(dossier)
 
 
 def populate_dossier_participants_and_notify(

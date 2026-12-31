@@ -67,11 +67,13 @@ class TestMaPosition:
 @pytest.mark.django_db
 class TestPositionsEquipes:
     def test_institutional_actor_sees_positions_of_team_members_only(self, create_user):
-        regulateur = create_user(username="regul-pos@test.fr", email="regul-pos@test.fr", type="AUT_LOCALE")
+        from core.models import Institution, InstitutionType
+        mairie = Institution.objects.create(nom="Mairie pos", type=InstitutionType.objects.create(code="MAIRIE_POS", libelle="M"))
+        regulateur = create_user(username="regul-pos@test.fr", email="regul-pos@test.fr", type="AUT_LOCALE", institution=mairie)
         membre_equipe = create_user(username="membre-equipe@test.fr", email="membre-equipe@test.fr", type="SECOURS")
         hors_equipe = create_user(username="hors-equipe@test.fr", email="hors-equipe@test.fr", type="SECOURS")
 
-        team = Team.objects.create(name="Equipe terrain", description="", color="#3b82f6")
+        team = Team.objects.create(name="Equipe terrain", description="", color="#3b82f6", institution=mairie)
         team.members.add(membre_equipe)
 
         client = APIClient()

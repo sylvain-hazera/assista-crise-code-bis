@@ -401,11 +401,10 @@ def test_un_lien_ne_sert_qu_a_son_usage_et_une_fois(monde, rf):
     uid, jeton = lien("magic-login")
     assert c.post(f"/api/reset-password/{uid}/{jeton}/", nouveau, format="json").status_code == 400
     assert c.post(f"/api/reset-password/{uid}/{MAGIC_LINK_SIGNER.sign(uid)}/", nouveau, format="json").status_code == 400
-    # Un lien d'avant le 22/12, encore dans une boîte : il ouvre toujours une session.
     assert c.get(f"/api/magic-login/{uid}/{jeton}/").status_code == 200
     # 23/12/2026 : un lien de connexion ne sert qu'une fois ; toute connexion éteint ceux déjà envoyés.
     assert c.get(f"/api/magic-login/{uid}/{jeton}/").status_code == 400
-    assert c.get(f"/api/magic-login/{uid}/{MAGIC_LINK_SIGNER.sign(uid)}/").status_code == 200
+    assert c.get(f"/api/magic-login/{uid}/{MAGIC_LINK_SIGNER.sign(uid)}/").status_code == 400   # format d'avant le 22/12, éteint le 30/12
     uid, jeton = lien("reset-password")
     assert c.get(f"/api/magic-login/{uid}/{jeton}/").status_code == 400
     assert c.post(f"/api/reset-password/{uid}/{jeton}/", nouveau, format="json").status_code == 204

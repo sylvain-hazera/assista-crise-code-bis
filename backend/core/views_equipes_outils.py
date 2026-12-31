@@ -48,6 +48,7 @@ from .models import (
     Status,
 )
 from .branding import send_branded_mail_env_aware
+from .crypto_fields import blind_index
 
 
 def _notifier_membres_equipe(request, team, titre, message, exclure_acteur=True):
@@ -298,6 +299,38 @@ def _liberer_ressource(team, offer):
         offer.status = Status.AVAILABLE
         offer.save(update_fields=['mission', 'status'])
     EngagementRessource.objects.filter(offer=offer, team=team).delete()
+
+
+def repondre_a_l_affectation(engagement, accepte: bool):
+    """La personne a répondu au lien reçu. Un refus la sort de l'équipe (elle ne doit pas voir les
+    dossiers des habitants) et rend l'offre disponible ; le chef et le régulateur de l'équipe, ou
+    à défaut les contacts de sa collectivité, apprennent la réponse (31/12/2026)."""
+    from .models import User
+    from .notifications_application import prevenir
+
+    team, offer = engagement.team, engagement.offer
+    if not accepte:
+        personne = offer.author or (
+            User.objects.filter(email_bidx=blind_index(offer.email_offer)).first() if offer.email_offer else None)
+        team.assigned_offers.remove(offer)
+        offer.mission = None
+        offer.status = Status.AVAILABLE
+        offer.save(update_fields=['mission', 'status'])
+        # Membre par cette seule offre publique : un bénévole d'association reste dans la sienne.
+        garde = personne is None or offer.institution_id or personne.id in (team.leader_id, team.regulateur_id) \
+            or team.assigned_offers.filter(author=personne).exists()
+        if not garde:
+            team.members.remove(personne)
+    destinataires = [u for u in (team.leader, team.regulateur) if u is not None]
+    if not destinataires and team.institution_id:
+        destinataires = [c.utilisateur for c in ContactInstitution.objects.filter(
+            institution_id=team.institution_id, actif=True).select_related('utilisateur')]
+    verbe = "a confirmé" if accepte else "a décliné"
+    for u in {u.id: u for u in destinataires}.values():
+        prevenir(u, f"{team.name} : une ressource {verbe}",
+                 f"« {offer.title} » {verbe} son affectation à l'équipe {team.name}."
+                 + ("" if accepte else " Elle est de nouveau disponible."),
+                 lien=f"/admin/equipes?id={team.id}", environment=engagement.environment)
 
 
 def _synchroniser_competences_des_domaines(team, anciens_domaine_ids):

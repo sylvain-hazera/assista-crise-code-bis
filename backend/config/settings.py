@@ -36,6 +36,8 @@ SILENCED_SYSTEM_CHECKS = ['auth.E003']
 ADMINS = [("Sylvain", "sylvain.hazera@gmail.com")]
 MANAGERS = ADMINS
 SERVER_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', 'no-reply@assista-crise.fr')
+# Le mail d'erreur part hors de la plateforme : jamais les valeurs saisies dans un formulaire.
+DEFAULT_EXCEPTION_REPORTER_FILTER = 'core.rapports_erreur.FiltreSansDonneesPersonnelles'
 
 LOGGING = {
     'version': 1,

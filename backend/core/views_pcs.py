@@ -855,7 +855,7 @@ class CollectivitesAlerteView(APIView):
         if len(q) < 2:
             return Response([])
         collectivites = (Institution.objects
-                         .filter(environment=get_active_environment(request), type__code__in=("MAIRIE", "EPCI"),
+                         .filter(environment=get_active_environment(request), type__code__in=("MAIRIE", "mairie", "EPCI", "epci"),
                                  nom__icontains=q, actif=True).order_by("nom")[:15])
         return Response([{"id": str(i.id), "nom": i.nom} for i in collectivites])
 

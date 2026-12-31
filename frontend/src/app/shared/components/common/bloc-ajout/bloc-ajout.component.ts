@@ -88,6 +88,8 @@ export class BlocAjoutComponent {
    * interlocuteur PCS est un service extérieur qu'on prévient et non un compte à créer ; les
    * membres d'une équipe se composent depuis l'annuaire, où l'import a déjà eu lieu. */
   @Input() invitationImpossible = '';
+  /** L'invitation est le geste habituel de cette page : son bouton passe en premier. */
+  @Input() invitationDAbord = false;
   @Input() importImpossible = '';
 
   @Output() ajoutManuel = new EventEmitter<void>();

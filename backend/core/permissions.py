@@ -1,7 +1,9 @@
 """Permissions DRF réutilisables liées au type de compte (User.type)."""
 import hashlib
+from datetime import timedelta
 
 from django.db.models import Q
+from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 
@@ -206,6 +208,37 @@ def institution_agit_sur(request, obj) -> bool:
         | Q(regulateur=request.user) | Q(leader=request.user)).exists()
 
 
+def peut_gerer_depot(request, depot) -> bool:
+    """Une demande ou une offre, avec ses photos et ses créneaux : son auteur, ou une institution
+    qu'elle concerne. L'offre qui appartient à une institution (un bénévole d'association) ne
+    relève que d'elle ; les autres suivent la règle des dépôts, fermée aux structures à accès
+    limité (31/12/2026)."""
+    from . import role_crise
+    from .acces_limite import Domaine, ferme_pour
+
+    user = request.user
+    if not (user and user.is_authenticated):
+        return False
+    if depot.author_id == user.id:
+        return True
+    if effective_role_or_none(request) not in INSTITUTIONAL_TYPES:
+        return False
+    institution_id = getattr(depot, "institution_id", None)
+    if institution_id and institution_id in role_crise.institutions_de(request):
+        return True
+    if institution_id and effective_role_or_none(request) != UserRole.ADMINISTRATOR:
+        return False
+    return not ferme_pour(request, Domaine.DEMANDES) and institution_agit_sur(request, depot)
+
+
+def peut_completer_depot(request, depot) -> bool:
+    """Joindre une photo ou un créneau à un dépôt. Le formulaire public les envoie juste après le
+    dépôt lui-même : sans compte, il n'y a pas d'auteur à reconnaître, d'où le délai d'une heure."""
+    if depot.author_id is None and depot.created_at >= timezone.now() - timedelta(hours=1):
+        return True
+    return peut_gerer_depot(request, depot)
+
+
 class IsOwnerOrInstitutional(BasePermission):
     """Autorise l'auteur (compte lié, `obj.author`) d'un contenu public à le modifier ou le
     supprimer lui-même, en plus des acteurs institutionnels. Offer/Request/Information sont en
@@ -242,9 +275,7 @@ class IsOfferOwnerOrInstitutional(BasePermission):
         return bool(request.user and request.user.is_authenticated)
 
     def has_object_permission(self, request, view, obj):
-        if IsInstitutionalActor().has_permission(request, view):
-            return True
-        return obj.offer.author_id == request.user.id
+        return peut_gerer_depot(request, obj.offer)
 
 
 class IsInstitutionMemberOrAdministrator(BasePermission):

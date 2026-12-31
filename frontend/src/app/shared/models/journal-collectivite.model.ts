@@ -25,6 +25,8 @@ export interface JournalCollectivite {
   /** APK pilotage hors connexion (01/12/2026) : heure réelle de la saisie, quand l'entrée a été
    * remise au serveur plus tard (date_creation est alors l'heure de réception). */
   date_evenement?: string | null;
+  /** Message d'un canal radio ouvert à tous : rangé à part du fil de la cellule. */
+  radio_publique?: boolean;
 }
 
 /** L'heure qui fait foi pour une entrée : celle de la saisie si elle a été faite hors connexion. */

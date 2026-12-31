@@ -5,12 +5,13 @@ import { FormsModule } from '@angular/forms';
 import { CompetenceService } from '../../services/competence.service';
 import { Competence } from '../../shared/models/competence.model';
 import { AuthService } from '../../auth/services/auth.service';
+import { CatalogueAValiderComponent } from '../../shared/components/common/catalogue-a-valider/catalogue-a-valider.component';
 import { TagSearchInputComponent } from '../../shared/components/common/tag-search-input/tag-search-input.component';
 
 @Component({
   selector: 'app-competences',
   standalone: true,
-  imports: [CommonModule, FormsModule, TagSearchInputComponent],
+  imports: [CommonModule, FormsModule, TagSearchInputComponent, CatalogueAValiderComponent],
   templateUrl: './competences.component.html'
 })
 export class CompetencesComponent implements OnInit {

@@ -180,6 +180,7 @@ export const ADMIN_ROUTES: Routes = [
   { path: 'fail2ban', redirectTo: '/admin/monitoring?onglet=fail2ban' },
 
   // ── Hors menu : imports (ouverts depuis les pages concernées) ──
+  { path: 'personnel', loadComponent: () => import('./personnel/personnel.component').then(m => m.PersonnelComponent), canActivate: [institutionalEffectiveGuard] },
   { path: 'import-personnel', loadComponent: () => import('./import-personnel/import-personnel.component').then(m => m.ImportPersonnelComponent), canActivate: [institutionalEffectiveGuard] },
   { path: 'import-institutions', loadComponent: () => import('./import-institutions/import-institutions.component').then(m => m.ImportInstitutionsComponent), canActivate: [institutionalEffectiveGuard] },
   { path: 'import-correspondants-pcs', loadComponent: () => import('./import-correspondants-pcs/import-correspondants-pcs.component').then(m => m.ImportCorrespondantsPCSComponent), canActivate: [institutionalEffectiveGuard] },

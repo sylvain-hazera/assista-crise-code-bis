@@ -155,6 +155,10 @@ class NotificationAlertePCS(EnvironmentScopedModel):
     organisme_snapshot = models.CharField(max_length=255, blank=True)
     categorie_snapshot = models.CharField(max_length=30, choices=CategorieInterlocuteurPCS.choices)
     institution_nom_snapshot = models.CharField(max_length=255, blank=True)
+    #: La collectivité dont c'est la liste. Un même contact sert souvent à plusieurs communes :
+    #: sans elle, l'une voyait et envoyait la liste de l'autre (31/12/2026). Vide = ligne ancienne.
+    institution = models.ForeignKey(
+        "Institution", on_delete=models.CASCADE, null=True, blank=True, related_name="notifications_alerte_pcs")
 
     #: Pourquoi cette ligne a été préparée : l'ouverture de la crise, ou celle d'un centre d'accueil.
     motif = models.CharField(max_length=10, default="CRISE", choices=[("CRISE", "Ouverture de la crise"), ("CENTRE", "Ouverture d'un centre d'accueil"), ("POINT_EAU", "Point d'eau actif ou fermé")])
@@ -192,9 +196,9 @@ class NotificationAlertePCS(EnvironmentScopedModel):
         constraints = [
             # Une ligne par interlocuteur pour l'ouverture de la crise ; et une par centre d'accueil
             # ouvert, pour ceux à prévenir à ce moment-là (18/11/2026).
-            models.UniqueConstraint(fields=["crise", "interlocuteur"], condition=models.Q(motif="CRISE"),
+            models.UniqueConstraint(fields=["crise", "interlocuteur", "institution"], condition=models.Q(motif="CRISE"),
                                     name="uq_notification_pcs_crise_interlocuteur"),
-            models.UniqueConstraint(fields=["crise", "interlocuteur", "point"], condition=models.Q(motif="CENTRE"),
+            models.UniqueConstraint(fields=["crise", "interlocuteur", "point", "institution"], condition=models.Q(motif="CENTRE"),
                                     name="uq_notification_pcs_centre"),
         ]
 

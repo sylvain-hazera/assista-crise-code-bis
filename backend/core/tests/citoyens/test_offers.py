@@ -78,6 +78,8 @@ def local_authority_client(create_user, institution):
 class TestDisponibiliteOffre:
 
     def test_declare_availability_slots(self, api_client, offer):
+        offer.author = None   # déposée sans compte
+        offer.save()
         response = api_client.post(
             reverse('disponibiliteoffre-list'),
             {"offer": str(offer.id), "date": "2026-09-01", "creneau": "MATIN"},

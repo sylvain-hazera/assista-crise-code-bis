@@ -9,6 +9,10 @@
   (itemSelected)="onCreated($event)">
 </app-tag-search-input>
 
+@if (peutModifier) {
+  <app-catalogue-a-valider catalogue="competences" [entrees]="competences" (change)="load()"></app-catalogue-a-valider>
+}
+
 <table>
   <thead>
     <tr>
@@ -22,7 +26,7 @@
 
   <tbody>
     <tr *ngFor="let c of competences">
-      <td>{{ c.nom }}</td>
+      <td>{{ c.nom }}@if (c.a_valider) { <small> (à valider)</small> }</td>
       <td>{{ c.description }}</td>
       <td>
         <select [disabled]="!peutModifier" [ngModel]="c.parent ?? ''" (ngModelChange)="setParent(c, $event)">

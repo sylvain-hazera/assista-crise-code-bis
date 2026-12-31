@@ -1,0 +1,26 @@
+@if (erreur) { <p class="erreur" role="alert">{{ erreur }}</p> }
+@if (attente.length) {
+  <section aria-labelledby="titre-a-valider">
+    <h2 id="titre-a-valider">À valider ({{ attente.length }})</h2>
+    <p>Ajouts faits pendant une crise. Ils ne servent qu'à la crise et à l'institution concernées tant que vous ne les gardez pas pour tous.</p>
+    <ul>
+      @for (e of attente; track e.id) {
+        <li>
+          <div>
+            <strong>{{ e.nom }}</strong>
+            <small>{{ e.institution || 'Formulaire public' }}@if (e.crise) { · {{ e.crise }}{{ e.crise_en_cours ? ' (en cours)' : '' }} } · {{ e.usages ? 'utilisée ' + e.usages + ' fois' : 'pas utilisée' }}</small>
+          </div>
+          <div class="gestes">
+            <button type="button" [disabled]="!!enCours" (click)="garder(e)">Garder pour tous</button>
+            <select [(ngModel)]="cible[e.id]" [name]="'cible-' + e.id" [attr.aria-label]="'Entrée existante qui remplace ' + e.nom">
+              <option [ngValue]="undefined">Doublon de…</option>
+              @for (c of cibles; track c.id) { <option [ngValue]="c.id">{{ c.nom }}</option> }
+            </select>
+            @if (cible[e.id]) { <button type="button" [disabled]="!!enCours" (click)="fusionner(e)">Fusionner</button> }
+            <button type="button" [disabled]="!!enCours" (click)="retirer(e)">Retirer</button>
+          </div>
+        </li>
+      }
+    </ul>
+  </section>
+}

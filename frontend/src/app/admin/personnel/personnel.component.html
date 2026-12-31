@@ -1,0 +1,75 @@
+<div class="page">
+  <header>
+    <h1><span class="material-icons">group_add</span> Personnel</h1>
+    <p class="note">{{ institutionNom }}@if (personnes.length) { — {{ personnes.length }} personne(s)@if (enAttente) {, dont {{ enAttente }} compte(s) à activer }}</p>
+  </header>
+
+  @if (bienvenue) {
+    <p class="avis ok"><span class="material-icons">check_circle</span>
+      <span>{{ institutionNom || 'Votre institution' }} est créée. Invitez maintenant vos collègues : chacun crée son propre compte depuis le lien reçu.</span></p>
+  }
+  @if (erreur) { <p class="avis err" role="alert"><span class="material-icons">error_outline</span> {{ erreur }}</p> }
+  @if (message) { <p class="avis ok" role="status"><span class="material-icons">check_circle</span> {{ message }}</p> }
+
+  @if (!institutionId) {
+    <section><p>Votre compte n'est rattaché à aucune institution : il n'y a personne à inviter.</p></section>
+  } @else {
+    <section>
+      <h2>Inviter des collègues</h2>
+      <p class="note">Chaque personne reçoit un courriel avec un lien, valable 7 jours, pour créer son compte et choisir son mot de passe.
+        Si elle a déjà un compte, elle est rattachée à votre institution.</p>
+      <label for="adresses">Adresses électroniques</label>
+      <textarea id="adresses" name="adresses" rows="4" [(ngModel)]="adresses" placeholder="Une adresse par ligne"></textarea>
+      @if (adressesInvalides.length) { <p class="faute">Adresse à corriger : {{ adressesInvalides.join(', ') }}</p> }
+      @if (tropDAdresses) { <p class="faute">50 adresses au plus à la fois. Pour davantage, importez un fichier.</p> }
+      <label for="fonction">Fonction <span class="note">(facultatif, la même pour toutes)</span></label>
+      <input id="fonction" name="fonction" [(ngModel)]="fonction" placeholder="Élu, agent technique, secrétariat…" maxlength="150"/>
+      @if (enFormation) {
+        <p class="avis err"><span class="material-icons">warning_amber</span>
+          Vous êtes en formation, mais ces courriels partent vraiment et de vrais comptes seront créés.</p>
+      }
+      <div class="gestes">
+        <button type="button" class="principal" [disabled]="!peutInviter" (click)="inviter()">
+          <span class="material-icons">send</span>
+          {{ envoiEnCours ? 'Envoi…' : listeAdresses.length > 1 ? 'Envoyer ' + listeAdresses.length + ' invitations' : "Envoyer l'invitation" }}
+        </button>
+        <a routerLink="/admin/import-personnel">Importer un fichier (CSV, Excel)</a>
+      </div>
+      @if (envois.length) {
+        <ul class="envois" role="status">
+          @for (e of envois; track e.email) { <li [class.faute]="!e.ok"><strong>{{ e.email }}</strong> : {{ e.message }}</li> }
+        </ul>
+      }
+    </section>
+
+    <section>
+      <h2>Qui a accès</h2>
+      @if (chargement) { <p class="note">Chargement…</p> }
+      @else {
+        <div class="tableau">
+          <table>
+            <thead><tr><th>Personne</th><th>Fonction</th><th>Compte</th></tr></thead>
+            <tbody>
+              @for (p of personnes; track p.id) {
+                <tr>
+                  <td>{{ p.utilisateur_nom || p.utilisateur_email }}@if (p.utilisateur_nom !== p.utilisateur_email) { <small>{{ p.utilisateur_email }}</small> }</td>
+                  <td>{{ p.fonction || '—' }}</td>
+                  <td>
+                    @if (p.compte_active) { <span class="etat actif">Actif</span> }
+                    @else {
+                      <span class="etat attente">À activer</span>
+                      <button type="button" class="lien" [disabled]="relances.has(p.utilisateur)" (click)="relancer(p)">
+                        {{ relances.has(p.utilisateur) ? 'Lien renvoyé' : 'Renvoyer le lien' }}</button>
+                    }
+                  </td>
+                </tr>
+              } @empty { <tr><td colspan="3" class="note">Personne pour l'instant.</td></tr> }
+            </tbody>
+          </table>
+        </div>
+        <p class="note">Pour rattacher un compte existant, changer une fonction ou retirer quelqu'un :
+          <a routerLink="/admin/institutions" [queryParams]="{ institution: institutionId }">fiche de l'institution</a>.</p>
+      }
+    </section>
+  }
+</div>

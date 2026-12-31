@@ -20,9 +20,9 @@ from core.institution_attachment import find_institution_by_known_domain
 
 
 def _activation_url(user):
-    from core.views import MAGIC_LINK_SIGNER
+    from core.liens_comptes import _signataire_lien
     uidb64 = urlsafe_base64_encode(force_bytes(str(user.pk)))
-    token = MAGIC_LINK_SIGNER.sign(uidb64)
+    token = _signataire_lien(user, "activate-account").sign(uidb64)
     return reverse('activate_account', args=[uidb64, token])
 
 
@@ -355,7 +355,8 @@ class TestInstitutionAutoAttachment:
             create_response = api_client.post(reverse('user-creer-mon-institution'), {
                 "nom": "Mairie Créée Par Elle-Même",
                 "type": str(institution_type.id),
-                "role_code": "RESPONSABLE",
+                "commune_code": "38185",
+            "role_code": "RESPONSABLE",
                 "convention_acceptee": True,
             }, format='json')
 

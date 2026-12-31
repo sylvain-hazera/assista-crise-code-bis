@@ -54,6 +54,8 @@ export interface ContactInstitution {
   utilisateur_nom?: string | null;
   utilisateur_email?: string | null;
   utilisateur_telephone?: string | null;
+  /** Faux tant que la personne invitée n'a pas suivi son lien d'activation. */
+  compte_active?: boolean;
   /** Servis avec le rattachement pour que la page des rattachements n'ait pas à charger le
    * catalogue des institutions rien que pour afficher un nom. */
   institution_nom?: string | null;

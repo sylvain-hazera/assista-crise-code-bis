@@ -130,6 +130,12 @@ def _reseaux(valeurs):
 
 PERIMETRE_INCONNU = 'INCONNU'
 
+#: Le trafic radio (messages entendus sur les canaux publics, relais par câble) : plusieurs milliers
+#: de lignes par semaine, sans intérêt pour qui n'exploite pas de radio (31/12/2026). Les réglages
+#: des passerelles et des répéteurs, eux, restent affichés.
+TYPES_ECHANGES_RADIO = ("MessageCanalMeshCore", "MessageCanalMeshtastic", "MessageMeshLog",
+                        "MessageMeshtasticLog", "relais_serie")
+
 
 def appliquer_filtres(queryset, params):
     """Applique à `queryset` (AuditLog) tous les critères de la page Main courante, voir
@@ -146,6 +152,8 @@ def appliquer_filtres(queryset, params):
 
     if params.get('masquer_systeme') in ('1', 'true'):
         queryset = queryset.filter(compte_systeme=False)
+    if params.get('masquer_radio') in ('1', 'true'):
+        queryset = queryset.exclude(objet_type__in=TYPES_ECHANGES_RADIO)
     if params.get('succes') in ('true', 'false'):
         queryset = queryset.filter(succes=(params['succes'] == 'true'))
 

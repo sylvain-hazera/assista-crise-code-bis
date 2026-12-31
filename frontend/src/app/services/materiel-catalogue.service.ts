@@ -23,7 +23,7 @@ export class MaterielCatalogueService {
     return this.http.get<MaterielCatalogue[]>(`${this.url}/`, { params: { q: query } });
   }
 
-  create(data: Partial<MaterielCatalogue>): Observable<MaterielCatalogue> {
+  create(data: Partial<MaterielCatalogue> & { crise?: string | null }): Observable<MaterielCatalogue> {
     return this.http.post<MaterielCatalogue>(`${this.url}/`, data);
   }
 

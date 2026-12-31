@@ -24,6 +24,7 @@ import { ImplicationService } from '../../services/implication.service';
 import { ImplicationInstitution } from '../../shared/models/implication.model';
 import { JournalCollectiviteService } from '../../services/journal-collectivite.service';
 import { JournalCollectivite, NouvelleEntree } from '../../shared/models/journal-collectivite.model';
+import { FiltreMainCourante, filDeLaCellule, radioPublique } from '../../shared/utils/main-courante';
 import { AuthService } from '../../auth/services/auth.service';
 import { MinimapComponent } from '../../shared/components/common/minimap/minimap.component';
 import { MatrixSalonChatComponent } from '../teams/matrix-salon-chat/matrix-salon-chat.component';
@@ -271,13 +272,19 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
     } catch { /* stockage indisponible : rien d'exclu, tout ouvert */ }
 
     if (!this.dansPilotage) {
-      this.crisisService.getAll().subscribe({
-        next: (crises) => {
+      // La situation de l'institution sur chaque crise : sans elle, l'écran s'ouvre comme avant.
+      const situations = this.crisisService.candidatures().pipe(catchError(() => of(null)));
+      forkJoin({ crises: this.crisisService.getAll(), situations }).subscribe({
+        next: ({ crises, situations }) => {
           this.crises = crises.filter(c => c.is_open !== false);
           if (this.crises.length > 0 && !this.criseId) {
             // `?crise=` : on arrive d'un dispositif qu'on vient d'activer, ou d'un lien.
             const demandee = this.route.snapshot.queryParamMap.get('crise');
-            this.criseId = (this.crises.find(c => c.id === demandee) ?? this.crises[0]).id;
+            // À défaut, celle où l'on intervient, avant celle d'une autre collectivité.
+            const miennes = new Set((situations?.crises ?? [])
+              .filter(c => c.situation.acteur === 'VALIDEE' || c.situation.dans_la_zone).map(c => c.id));
+            this.criseId = (this.crises.find(c => c.id === demandee)
+              ?? this.crises.find(c => miennes.has(c.id)) ?? this.crises[0]).id;
             this.onCriseChange();
           }
         },
@@ -967,7 +974,15 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
     });
   }
 
-  get journalAffiche(): JournalCollectivite[] { return this.journalComplet ? this.journal : this.journal.slice(0, 10); }
+  /** Le fil de la cellule, filtré ; les canaux radio publics sont rangés à part (31/12/2026). */
+  filtreJournal: FiltreMainCourante = '';
+  readonly filtresJournal: { valeur: FiltreMainCourante; libelle: string }[] = [
+    { valeur: '', libelle: 'Tout' }, { valeur: 'IMPORTANT', libelle: 'Important' }, { valeur: 'DECISION', libelle: 'Décisions' },
+    { valeur: 'ACTION', libelle: 'Actions' }, { valeur: 'POINT', libelle: 'Points de situation' },
+  ];
+  get journalFiltre(): JournalCollectivite[] { return filDeLaCellule(this.journal, this.filtreJournal); }
+  get nombreRadioPublique(): number { return radioPublique(this.journal).length; }
+  get journalAffiche(): JournalCollectivite[] { return this.journalComplet ? this.journalFiltre : this.journalFiltre.slice(0, 10); }
 
   /** Les actions décidées en cellule pour ce poste (ou sans poste, pour la Coordination). */
   actionsDuPoste(poste: PosteCellule): ActionCellule[] {

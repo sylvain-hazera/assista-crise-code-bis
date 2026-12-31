@@ -197,6 +197,10 @@ export class DeclareCrisisFormComponent implements OnInit{
         this.allContacts = contacts;
         this.allInstitutions = institutions;
         this.besoins = besoins;
+        // Tout est coché au départ : la collectivité qui déclare suit tous les thèmes et retire
+        // ceux qui ne la concernent pas. Sans thème, elle n'était pas responsable de la crise et
+        // aucun habitant ne pouvait y déposer de demande (31/12/2026).
+        this.selectedThemes = besoins.map(b => b.id);
         const me = this.authService.getCurrentUser();
         this.isAdmin = me?.type === UserRole.ADMIN;
         const mesContacts = contacts.filter(c => c.utilisateur === me?.id && c.actif);
@@ -260,6 +264,9 @@ export class DeclareCrisisFormComponent implements OnInit{
     if (f.get('title')?.invalid) errors.push('Le titre est obligatoire.');
     if (f.get('description')?.invalid) errors.push('La description doit contenir au moins 10 caractères.');
     if (!this.selectedAddress) errors.push('Sélectionnez une adresse dans la liste proposée.');
+    if (this.selectedInstitutionId && this.selectedThemes.length === 0) {
+      errors.push("Cochez au moins un thème à l'écoute.");
+    }
     return errors;
   }
 
@@ -298,21 +305,10 @@ export class DeclareCrisisFormComponent implements OnInit{
       this.envoiEnCours = true;
       this.crisisService.create(formData).subscribe({
         next: (response: any) => {
-          this.declareInstitutionImplication(response.id);
           if (this.alerteSource) {
             this.alertesService.relierCrise(this.alerteSource, response.id).subscribe({ error: () => {} });
           }
-          // Propose d'enchaîner sur le démarrage de crise (CriseDemarrageComponent).
-          const configurerMaintenant = confirm(
-            "Votre crise a été enregistrée avec succès !\n\n" +
-            "Voulez-vous configurer maintenant ses éléments stratégiques (cellule de crise, " +
-            "centre d'accueil, centre de regroupement des moyens) ?"
-          );
-          if (configurerMaintenant) {
-            this.router.navigate(['/admin/crises', response.id, 'demarrage']);
-          } else {
-            this.router.navigate(['/accueil']);
-          }
+          this.declareInstitutionImplication(response.id, (responsable) => this.apresDeclaration(response.id, responsable));
         },
         error: (err) => {
           this.envoiEnCours = false;
@@ -345,9 +341,33 @@ export class DeclareCrisisFormComponent implements OnInit{
     this.router.navigate(['/accueil']);
   }
 
-  /** Déclare l'institution comme acteur de la nouvelle crise ; un échec n'annule pas la crise. */
-  private declareInstitutionImplication(crisisId: string): void {
+  /** La crise existe. Sans responsable, les habitants ne peuvent encore rien y déposer : on le dit
+   * et on ouvre la crise, où l'institution peut se déclarer. */
+  private apresDeclaration(crisisId: string, responsable: boolean): void {
+    if (!responsable) {
+      alert("La crise est enregistrée, mais elle n'a pas encore de responsable : les habitants ne " +
+            "peuvent pas y déposer de demande.\n\nDéclarez votre institution sur la fiche de la crise.");
+      this.router.navigate(['/admin/crises'], { queryParams: { id: crisisId } });
+      return;
+    }
+    // Propose d'enchaîner sur le démarrage de crise (CriseDemarrageComponent).
+    const configurerMaintenant = confirm(
+      "Votre crise a été enregistrée avec succès !\n\n" +
+      "Voulez-vous configurer maintenant ses éléments stratégiques (cellule de crise, " +
+      "centre d'accueil, centre de regroupement des moyens) ?"
+    );
+    if (configurerMaintenant) {
+      this.router.navigate(['/admin/crises', crisisId, 'demarrage']);
+    } else {
+      this.router.navigate(['/accueil']);
+    }
+  }
+
+  /** Déclare l'institution comme acteur de la nouvelle crise ; un échec n'annule pas la crise.
+   * `suite` reçoit vrai si la crise a bien un responsable. */
+  private declareInstitutionImplication(crisisId: string, suite: (responsable: boolean) => void): void {
     if (!this.selectedInstitutionId) {
+      suite(false);
       return;
     }
 
@@ -368,7 +388,11 @@ export class DeclareCrisisFormComponent implements OnInit{
     }
 
     this.implicationService.create(payload).subscribe({
-      error: (err) => console.error("Erreur lors de la déclaration de l'implication :", err),
+      next: () => suite(true),
+      error: (err) => {
+        console.error("Erreur lors de la déclaration de l'implication :", err?.status);
+        suite(false);
+      },
     });
   }
 

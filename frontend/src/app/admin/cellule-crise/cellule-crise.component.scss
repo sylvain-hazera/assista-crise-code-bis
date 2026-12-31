@@ -239,6 +239,26 @@
   button { align-self: flex-start; padding: 0.5rem 1rem; border-radius: 6px; border: 1px solid var(--brand-primary); background: var(--brand-primary); color: var(--brand-on-primary, #fff); cursor: pointer; &:disabled { opacity: .5; cursor: not-allowed; } }
 }
 
+.filtres-journal {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0.5rem 0;
+
+  button {
+    padding: 0.3rem 0.7rem;
+    border: 1px solid var(--ac-border, #cbd5e1);
+    border-radius: 999px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: 0.8rem;
+    cursor: pointer;
+
+    &.actif { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
+  }
+}
+
 .fil-journal {
   max-height: 220px;
   overflow-y: auto;

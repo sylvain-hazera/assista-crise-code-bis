@@ -42,7 +42,7 @@ def preparer_checklist_pcs(crise, institution):
                 nom_snapshot=interlocuteur.nom,
                 organisme_snapshot=interlocuteur.organisme,
                 categorie_snapshot=interlocuteur.categorie,
-                institution_nom_snapshot=institution.nom,
+                institution_nom_snapshot=institution.nom, institution=institution,
                 canal_tente=interlocuteur.mode_alerte,
                 token_confirmation=secrets.token_urlsafe(32),
                 environment=crise.environment,
@@ -68,13 +68,14 @@ def preparer_checklist_centre(point, institution) -> int:
     faites = 0
     for interlocuteur in InterlocuteurAlertePCS.objects.filter(institutions=institution, actif=True, prevenir_ouverture_centre=True):
         try:
-            if NotificationAlertePCS.objects.filter(crise_id=point.crise_id, interlocuteur=interlocuteur, motif="CENTRE", point=point).exists():
+            if NotificationAlertePCS.objects.filter(crise_id=point.crise_id, interlocuteur=interlocuteur, motif="CENTRE", point=point,
+                                                    institution=institution).exists():
                 continue
             with transaction.atomic():
               NotificationAlertePCS.objects.create(
                 crise_id=point.crise_id, interlocuteur=interlocuteur, nom_snapshot=interlocuteur.nom,
                 organisme_snapshot=interlocuteur.organisme, categorie_snapshot=interlocuteur.categorie,
-                institution_nom_snapshot=institution.nom, canal_tente=interlocuteur.mode_alerte,
+                institution_nom_snapshot=institution.nom, institution=institution, canal_tente=interlocuteur.mode_alerte,
                 token_confirmation=secrets.token_urlsafe(32), environment=point.environment,
                 motif="CENTRE", point=point, point_nom_snapshot=point.nom[:255], preselectionne=True,
             )
@@ -89,13 +90,22 @@ def _lien_accuse_reception(notification) -> str:
     return f"{base_url}/confirmation-pcs/{notification.token_confirmation}"
 
 
+def _objet(notification, quoi, crise) -> str:
+    """« [PCS] Mairie de Pessac — … ». Le partenaire suit plusieurs communes : il doit lire
+    laquelle écrit, et qu'une crise d'essai est un exercice (31/12/2026)."""
+    from .alerte_population import MARQUE_EXERCICE
+    morceaux = [m for m in (notification.institution_nom_snapshot, quoi, crise.name) if m]
+    return (f"{MARQUE_EXERCICE} " if crise.essai else "") + "[PCS] " + " — ".join(morceaux)
+
+
 def _envoyer_email(interlocuteur, crise, notification, message, request):
     if not interlocuteur.email:
         raise ValueError("Aucune adresse email renseignée pour ce contact.")
-    sujet = f"[PCS] Activation du plan communal de sauvegarde — {crise.name}"
+    sujet = _objet(notification, "Activation du plan communal de sauvegarde", crise)
     corps = (
         f"{message}\n\n"
-        "---\n"
+        + (f"{notification.institution_nom_snapshot}\n\n" if notification.institution_nom_snapshot else "")
+        + "---\n"
         "Pour accuser réception de cette alerte (et éviter un appel téléphonique de "
         f"relance si ce n'est pas nécessaire) : {_lien_accuse_reception(notification)}"
     )
@@ -113,7 +123,7 @@ def _envoyer_application(interlocuteur, crise, notification, message, request):
     if not interlocuteur.utilisateur:
         raise ValueError("Aucun compte utilisateur lié -- notification dans l'application impossible.")
     texte = f"{message}\n\nAccuser réception : {_lien_accuse_reception(notification)}"
-    prevenir(interlocuteur.utilisateur, f"[PCS] {crise.name}", texte, urgent=True, crise=crise,
+    prevenir(interlocuteur.utilisateur, _objet(notification, "", crise), texte, urgent=True, crise=crise,
              environment=notification.environment)
 
 

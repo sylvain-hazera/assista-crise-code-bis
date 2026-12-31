@@ -148,6 +148,23 @@ class TestLeMoteur:
         RegleAlerte.objects.filter(institution=mairie).update(silence_nuit=False)
         assert len(_evaluer([_seisme("nuit", 3.8, lat=46.0)], maintenant=MINUIT)) == 1
 
+    def test_une_vigilance_crues_orange_reveille(self, mairie, agent, monkeypatch):
+        """31/12/2026 : retenue par le silence de nuit, elle n'était dite qu'à 7 h."""
+        from core.models import AlerteNaturelle, TronconVigilanceCrues
+        from django.contrib.gis.geos import LineString, MultiLineString
+
+        monkeypatch.setattr("core.sources_ouvertes.est_perime", lambda *a, **k: False)   # relevé à jour
+        _regle(mairie, phenomene="CRUES", seuils={"alerte": 2})
+        trace = MultiLineString(LineString((4.3, 45.40), (4.5, 45.47), srid=4326))
+        troncon = TronconVigilanceCrues.objects.create(code="LO1", nom="Furan", niveau=2, publie_le=MINUIT,
+                                                       releve_le=MINUIT, geometrie=trace)
+        assert alertes_naturelles.evaluer(maintenant=MINUIT) == [] and mail.outbox == []   # jaune : attend 7 h
+        troncon.niveau = 3
+        troncon.save()
+        (dite,) = alertes_naturelles.evaluer(maintenant=MINUIT)
+        assert dite.phenomene == "CRUES" and dite.niveau == "ALERTE" and len(mail.outbox) == 1
+        assert AlerteNaturelle.objects.count() == 2
+
     def test_l_alerte_de_la_nuit_est_notee_puis_dite_au_matin(self, mairie, agent):
         """22/12/2026 : sautée sans trace, elle n'était jamais dite si l'événement avait disparu à 7 h."""
         from core.models import AlerteNaturelle

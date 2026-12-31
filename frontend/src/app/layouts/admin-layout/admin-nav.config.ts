@@ -312,6 +312,8 @@ export const NAV_ITEMS: NavItem[] = [
   // association : coordonnées, envois, ce qu'elle peut apporter.
   { icon: 'apartment', label: 'Institutions', route: '/admin/institutions', groupe: 'administration',
     visibilite: 'institutionnel-ou-bureau', rangeeAssociation: true, libelleAssociation: "Fiche de l'association" },
+  // Inviter ses collègues, voir qui a activé son compte (31/12/2026).
+  { icon: 'person_add_alt', label: 'Personnel', route: '/admin/personnel', groupe: 'administration' },
   // Qui est membre de quelle institution, par la personne.
   { icon: 'switch_account', label: 'Rattachements', route: '/admin/rattachements', groupe: 'administration' },
   { icon: 'rule', label: 'Revue des droits', route: '/admin/revue-droits', groupe: 'administration', visibilite: 'revue-droits' },

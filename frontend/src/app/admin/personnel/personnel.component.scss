@@ -1,0 +1,21 @@
+:host { --primaire: #1d4ed8; --bord: var(--ac-border, #e2e8f0); --texte: var(--ac-text, #0f172a); --discret: var(--ac-text-muted, #64748b); --surface: var(--ac-surface, #fff); }
+.page { display: flex; flex-direction: column; gap: 1.25rem; padding: 1.5rem; max-width: 60rem; color: var(--texte); }
+h1 { display: flex; align-items: center; gap: .5rem; font-size: 1.5rem; margin: 0; }
+h2 { font-size: 1.05rem; margin: 0; }
+section { display: flex; flex-direction: column; gap: .6rem; padding: 1.25rem; background: var(--surface); border: 1px solid var(--bord); border-radius: 12px; p { margin: 0; } }
+.note { color: var(--discret); font-size: .85rem; margin: 0; }
+label { font-weight: 600; font-size: .9rem; }
+textarea, input { padding: .6rem .7rem; border: 1px solid var(--bord); border-radius: 8px; font: inherit; background: var(--surface); color: inherit; width: 100%; box-sizing: border-box; }
+.faute { color: var(--ac-red-text, #b91c1c); font-size: .88rem; }
+.gestes { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }
+.principal { display: inline-flex; align-items: center; gap: .4rem; min-height: 44px; padding: .5rem 1.1rem; border: 0; border-radius: 8px; background: var(--primaire); color: #fff; font-weight: 700; cursor: pointer; &:disabled { opacity: .5; cursor: not-allowed; } }
+.avis { display: flex; gap: .5rem; align-items: flex-start; margin: 0; padding: .75rem 1rem; border-radius: 8px; font-size: .9rem;
+  &.ok { background: var(--ac-green-bg, #ecfdf5); color: var(--ac-green-text, #065f46); }
+  &.err { background: var(--ac-red-bg, #fef2f2); color: var(--ac-red-text, #b91c1c); } }
+.envois { margin: 0; padding-left: 1.1rem; font-size: .9rem; }
+.tableau { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+th, td { text-align: left; padding: .55rem .5rem; border-bottom: 1px solid var(--bord); }
+td small { display: block; color: var(--discret); }
+.etat { font-weight: 600; &.actif { color: var(--ac-green-text, #047857); } &.attente { color: var(--ac-amber-text, #b45309); } }
+.lien { margin-left: .6rem; padding: .3rem; border: 0; background: none; color: var(--primaire); text-decoration: underline; cursor: pointer; &:disabled { color: var(--discret); text-decoration: none; cursor: default; } }

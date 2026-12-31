@@ -469,7 +469,8 @@
             @if (!showContactForm) {
               <app-bloc-ajout
                 quoi="un contact"
-                libelleManuel="Ajouter un contact"
+                libelleManuel="Rattacher un compte existant"
+                [invitationDAbord]="true"
                 [urlExemple]="urlExemplePersonnel"
                 nomFichierExemple="modele-contacts.csv"
                 [urlImport]="urlImportPersonnel"

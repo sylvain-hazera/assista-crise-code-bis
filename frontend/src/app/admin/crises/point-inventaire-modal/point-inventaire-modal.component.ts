@@ -273,7 +273,7 @@ export class PointInventaireModalComponent implements OnInit {
   }
 
   catalogueSearchFn = (q: string) => this.catalogueService.search(q);
-  catalogueCreateFn = (nom: string) => this.catalogueService.create({ nom });
+  catalogueCreateFn = (nom: string) => this.catalogueService.create({ nom, crise: this.point.crise });
   fnCreateLabel = (value: string) => `Ajouter « ${value} » comme nouveau besoin`;
 
   ngOnInit(): void {

@@ -148,7 +148,7 @@ export class CrisesComponent implements OnInit {
   delegationZoneWkt: string | null = null;
 
   competenceSearchFn = (q: string) => this.competenceService.search(q);
-  competenceCreateFn = (nom: string) => this.competenceService.create({ nom });
+  competenceCreateFn = (nom: string) => this.competenceService.create({ nom, crise: this.selectedCrisis?.id });
 
   // ── Création rapide d'institution (depuis l'écran crise) ────────
   showQuickCreateInstitution = false;

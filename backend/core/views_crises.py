@@ -1119,7 +1119,10 @@ class CrisisViewSet(DepotUniqueMixin, AccesParDomaineMixin, EnvironmentScopedVie
             }
 
         items = []
-        for item in MaterielCatalogue.objects.all().order_by("nom"):
+        from django.db.models import Q
+        from . import catalogue_commun
+        vus = catalogue_commun.visibles(request, MaterielCatalogue).values("pk")
+        for item in MaterielCatalogue.objects.filter(Q(pk__in=vus) | Q(pk__in=list(niveaux))).order_by("nom"):
             par_point = niveaux.get(str(item.id), {})
             items.append({
                 "item": str(item.id),

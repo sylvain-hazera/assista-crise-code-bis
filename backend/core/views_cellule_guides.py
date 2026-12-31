@@ -150,7 +150,7 @@ def _preparer_liste_a_prevenir(crise, institution):
     """La liste des interlocuteurs à prévenir (alertes_pcs), si elle n'existe pas déjà."""
     from .alertes_pcs import preparer_checklist_pcs
     from .models import NotificationAlertePCS
-    if not NotificationAlertePCS.objects.filter(crise=crise, interlocuteur__institutions=institution).exists():
+    if not NotificationAlertePCS.objects.filter(crise=crise, institution=institution, motif="CRISE").exists():
         try:
             preparer_checklist_pcs(crise, institution)
         except Exception:  # la liste ne doit jamais empêcher le changement de posture

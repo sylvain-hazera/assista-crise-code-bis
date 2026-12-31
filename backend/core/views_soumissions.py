@@ -32,6 +32,8 @@ from .permissions import (
     IsInstitutionalActor,
     IsOwnerOrInstitutional,
     IsOfferOwnerOrInstitutional,
+    peut_completer_depot,
+    peut_gerer_depot,
     INSTITUTIONAL_TYPES,
     user_can_view_photo,
     get_active_environment,
@@ -121,6 +123,21 @@ from .serializers import (
 )
 from django.views import View
 from django.shortcuts import get_object_or_404
+
+
+
+def _poser_secteur(depot, commune_code):
+    """Écrit sur une demande ou une offre sa commune, son intercommunalité, son département et sa
+    région, à partir de la commune connue ou, à défaut, de la position."""
+    commune_code = commune_code or (commune_code_from_point(depot.location) if depot.location else None)
+    if not commune_code:
+        return
+    secteur = commune_secteur_codes(commune_code)
+    depot.commune_code = commune_code
+    depot.epci_code = secteur["epci_code"]
+    depot.departement_code = secteur["departement_code"]
+    depot.region_code = secteur["region_code"]
+    depot.save(update_fields=["commune_code", "epci_code", "departement_code", "region_code"])
 
 
 class RequestViewSet(DepotUniqueMixin, AccesParDomaineMixin, EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
@@ -247,15 +264,9 @@ class RequestViewSet(DepotUniqueMixin, AccesParDomaineMixin, EnvironmentScopedVi
         # lecture — mesuré en direct sur la carte DEMO, 9.3s pour seulement 112 demandes
         # (commune_code jamais renseigné jusqu'ici, aucune vue ne le posait à la création).
         # Les trois autres champs alimentent vue_secteur (EPCI/département/région).
-        if demande.location and not demande.commune_code:
-            commune_code = commune_code_from_point(demande.location)
-            if commune_code:
-                secteur = commune_secteur_codes(commune_code)
-                demande.commune_code = commune_code
-                demande.epci_code = secteur["epci_code"]
-                demande.departement_code = secteur["departement_code"]
-                demande.region_code = secteur["region_code"]
-                demande.save(update_fields=["commune_code", "epci_code", "departement_code", "region_code"])
+        # Le formulaire envoie déjà la commune : les trois autres se déduisent d'elle, sans quoi
+        # la préfecture, le SDIS et l'intercommunalité ne voient pas la demande (31/12/2026).
+        _poser_secteur(demande, demande.commune_code)
 
         audit_log(
             request=self.request,
@@ -391,7 +402,7 @@ class RequestViewSet(DepotUniqueMixin, AccesParDomaineMixin, EnvironmentScopedVi
                 )
 
         except Exception as e:
-            print(f"Erreur création dossier automatique : {e}")
+            logger.exception("Dossier automatique non créé pour la demande %s (%s)", demande.pk, type(e).__name__)
 
         # Construire les URLs de modification/désactivation (automatique selon l'environnement)
         edit_url = f"{settings.SERVER_URL.rstrip('/')}/modifier-demande/{edition_token}/"
@@ -603,11 +614,14 @@ class RequestPhotoViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
             return [AllowAny()]
         return [permissions.IsAuthenticated()]
 
+    def perform_create(self, serializer):
+        if not peut_completer_depot(self.request, serializer.validated_data["request"]):
+            raise PermissionDenied("Vous ne pouvez ajouter de photo qu'à votre propre demande.")
+        super().perform_create(serializer)
+
     def _exiger_droit(self, photo):
-        """Sa propre demande, ou un compte institutionnel (22/12/2026 : tout compte
-        connecté modifiait et supprimait les photos des autres)."""
-        if photo.request.author_id != self.request.user.id \
-                and get_effective_role(self.request) not in INSTITUTIONAL_TYPES:
+        """Sa propre demande, ou une institution qu'elle concerne."""
+        if not peut_gerer_depot(self.request, photo.request):
             raise PermissionDenied("Vous ne pouvez modifier que vos propres photos.")
 
     def perform_update(self, serializer):
@@ -931,15 +945,8 @@ class OfferViewSet(DepotUniqueMixin, EnvironmentScopedViewSetMixin, viewsets.Mod
         # Résout commune_code/epci_code/departement_code/region_code une seule fois ici plutôt
         # qu'à chaque consultation (voir vue_secteur, et le commentaire sur Offer.commune_code) :
         # le seul appel externe payé sur cette donnée est celui-ci, à la création.
-        if offre.location:
-            commune_code = commune_code_from_point(offre.location)
-            if commune_code:
-                secteur = commune_secteur_codes(commune_code)
-                offre.commune_code = commune_code
-                offre.epci_code = secteur["epci_code"]
-                offre.departement_code = secteur["departement_code"]
-                offre.region_code = secteur["region_code"]
-                offre.save(update_fields=["commune_code", "epci_code", "departement_code", "region_code"])
+        _poser_secteur(offre, (commune_code_from_point(offre.location) if offre.location else None)
+                       or offre.commune_code)
 
         audit_log(
             request=self.request,
@@ -1240,11 +1247,14 @@ class OfferPhotoViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
             return [AllowAny()]
         return [permissions.IsAuthenticated()]
 
+    def perform_create(self, serializer):
+        if not peut_completer_depot(self.request, serializer.validated_data["offer"]):
+            raise PermissionDenied("Vous ne pouvez ajouter de photo qu'à votre propre offre.")
+        super().perform_create(serializer)
+
     def _exiger_droit(self, photo):
-        """Sa propre offre, ou un compte institutionnel (22/12/2026 : tout compte
-        connecté modifiait et supprimait les photos des autres)."""
-        if photo.offer.author_id != self.request.user.id \
-                and get_effective_role(self.request) not in INSTITUTIONAL_TYPES:
+        """Sa propre offre, ou une institution qu'elle concerne."""
+        if not peut_gerer_depot(self.request, photo.offer):
             raise PermissionDenied("Vous ne pouvez modifier que vos propres photos.")
 
     def perform_update(self, serializer):
@@ -1304,8 +1314,14 @@ class DisponibiliteOffreViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelVie
             return [IsOfferOwnerOrInstitutional()]
         return [AllowAny()]
 
+    def perform_create(self, serializer):
+        if not peut_completer_depot(self.request, serializer.validated_data["offer"]):
+            raise PermissionDenied("Vous ne pouvez déclarer des disponibilités que sur votre propre offre.")
+        super().perform_create(serializer)
 
-class InformationViewSet(DepotUniqueMixin, EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
+
+class InformationViewSet(DepotUniqueMixin, AccesParDomaineMixin, EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
+    domaine_acces = Domaine.DEMANDES   # accès limité : core/acces_limite.py
     queryset = Information.objects.select_related('author', 'crisis')
     serializer_class = InformationSerializer
     permission_classes = [AllowAny]
@@ -1470,7 +1486,7 @@ class InformationViewSet(DepotUniqueMixin, EnvironmentScopedViewSetMixin, viewse
                     commentaire=f"Dossier {dossier.numero} créé automatiquement pour le signalement : {info.title}",
                 )
         except Exception as e:
-            print(f"Erreur création dossier automatique (signalement) : {e}")
+            logger.exception("Dossier automatique non créé pour le signalement %s (%s)", info.pk, type(e).__name__)
 
         # Construire les URLs de modification/désactivation (automatique selon l'environnement)
         edit_url = f"{settings.SERVER_URL.rstrip('/')}/modifier-signalement/{edition_token}/"

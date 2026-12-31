@@ -53,7 +53,7 @@ export class AuditLogsComponent implements OnInit, OnDestroy {
 
   /** « Masquer les comptes système » coché par défaut : les ponts radio et satellites écrivent
    *  en continu et noieraient les actions humaines. */
-  filtres: AuditLogFilters = { masquer_systeme: true, criteres: [] };
+  filtres: AuditLogFilters = { masquer_systeme: true, masquer_radio: true, criteres: [] };
 
   // ── Saisie d'un critère ────────────────────────────────────────────────────────────────
   readonly champs: ChampCritere[] = [
@@ -203,7 +203,7 @@ export class AuditLogsComponent implements OnInit, OnDestroy {
   }
 
   resetFilters(): void {
-    this.filtres = { masquer_systeme: true, criteres: [] };
+    this.filtres = { masquer_systeme: true, masquer_radio: true, criteres: [] };
     this.appliquer();
   }
 
@@ -362,6 +362,7 @@ export class AuditLogsComponent implements OnInit, OnDestroy {
     const params: Record<string, string | string[] | null> = { ...filtresVersParams(this.filtres) };
     // masquer_systeme absent de l'adresse = coché (valeur par défaut) ; décoché = 0 explicite.
     params['masquer_systeme'] = this.filtres.masquer_systeme ? null : '0';
+    params['masquer_radio'] = this.filtres.masquer_radio ? null : '0';
     params['page'] = this.page > 1 ? String(this.page) : null;
     this.router.navigate([], { relativeTo: this.route, queryParams: params, replaceUrl: true });
   }
@@ -383,6 +384,7 @@ export class AuditLogsComponent implements OnInit, OnDestroy {
       perimetre: p.get('perimetre') ?? undefined,
       exposition: p.get('exposition') ?? undefined,
       masquer_systeme: p.get('masquer_systeme') !== '0',
+      masquer_radio: p.get('masquer_radio') !== '0',
       criteres,
     };
     this.page = Math.max(1, Number(p.get('page')) || 1);

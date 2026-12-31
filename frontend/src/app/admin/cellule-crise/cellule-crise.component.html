@@ -180,6 +180,17 @@
 
                 <h3>Main courante</h3>
                 <app-saisie-main-courante [enCours]="ecritureJournal" (envoyer)="ecrireJournal($event)"></app-saisie-main-courante>
+                <div class="filtres-journal" role="group" aria-label="Filtrer la main courante">
+                  @for (f of filtresJournal; track f.valeur) {
+                    <button type="button" [class.actif]="filtreJournal === f.valeur" [attr.aria-pressed]="filtreJournal === f.valeur"
+                            (click)="filtreJournal = f.valeur">{{ f.libelle }}</button>
+                  }
+                  @if (nombreRadioPublique) {
+                    <button type="button" [class.actif]="filtreJournal === 'RADIO'" [attr.aria-pressed]="filtreJournal === 'RADIO'"
+                            title="Messages de canaux radio ouverts à tous, recopiés par une tablette hors connexion"
+                            (click)="filtreJournal = 'RADIO'">Canaux radio publics ({{ nombreRadioPublique }})</button>
+                  }
+                </div>
                 <ol class="fil-journal">
                   @for (entree of journalAffiche; track entree.id) {
                     <li class="entree-journal" [attr.data-importance]="entree.importance" [attr.data-categorie]="entree.categorie">
@@ -194,11 +205,11 @@
                       </span>
                       <p>{{ entree.contenu }}</p>
                     </li>
-                  } @empty { <li class="hint">Aucune entrée pour l'instant.</li> }
+                  } @empty { <li class="hint">{{ filtreJournal ? 'Aucune entrée pour ce filtre.' : "Aucune entrée pour l'instant." }}</li> }
                 </ol>
-                @if (journal.length > 10) {
+                @if (journalFiltre.length > 10) {
                   <button type="button" class="lien" (click)="journalComplet = !journalComplet">
-                    {{ journalComplet ? 'Les 10 dernières' : 'Tout voir (' + journal.length + ')' }}</button>
+                    {{ journalComplet ? 'Les 10 dernières' : 'Tout voir (' + journalFiltre.length + ')' }}</button>
                 }
               }
 

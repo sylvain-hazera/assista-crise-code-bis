@@ -16,7 +16,8 @@ from rest_framework.pagination import PageNumberPagination
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 import datetime
-from . import role_crise
+from . import catalogue_commun, role_crise
+from .catalogue_commun import CatalogueCommunMixin
 import secrets
 from .audit import audit_log
 from .visibilite_offres import offres_visibles
@@ -861,7 +862,8 @@ class PointOperationnelViewSet(
         existants = {m.item_id: m for m in point.materiels.select_related("item", "responsable")}
 
         resultats = []
-        for item in MaterielCatalogue.objects.all().order_by("nom"):
+        vus = catalogue_commun.visibles(request, MaterielCatalogue).values("pk")
+        for item in MaterielCatalogue.objects.filter(Q(pk__in=vus) | Q(pk__in=list(existants))).order_by("nom"):
             materiel = existants.get(item.id)
             if materiel:
                 resultats.append(MaterielPointSerializer(materiel, context={'request': request}).data)
@@ -1058,7 +1060,7 @@ class DisponibilitePointEquipeViewSet(LectureParPointMixin, EnvironmentScopedVie
         instance.delete()
 
 
-class MaterielCatalogueViewSet(TagLikeViewSetMixin, viewsets.ModelViewSet):
+class MaterielCatalogueViewSet(CatalogueCommunMixin, TagLikeViewSetMixin, viewsets.ModelViewSet):
     """Vocabulaire partagé des besoins matériel — recherche/création façon hashtag, comme
     Competence/InformationType : n'importe quel centre peut ajouter un item, immédiatement
     réutilisable par tous les autres (voir PointOperationnelViewSet.stocks). AllowAny comme
@@ -1085,6 +1087,9 @@ class MaterielCatalogueViewSet(TagLikeViewSetMixin, viewsets.ModelViewSet):
         if categorie:
             queryset = queryset.filter(categorie=categorie)
         return queryset
+
+    def perform_create(self, serializer):
+        serializer.save(**catalogue_commun.origine(self.request))
 
     def perform_destroy(self, instance):
         # MaterielPoint.item et BesoinMateriel.materiel sont en PROTECT : supprimer un item

@@ -200,6 +200,15 @@ def _crise_chez(crise, institution) -> bool:
     return bool(code) and code == (commune.code if champ == "commune_code" else getattr(commune, champ))
 
 
+def crises_suivies(request, crises) -> list:
+    """Parmi ces identifiants de crise, celles du territoire de responsabilité de l'appelant, ou
+    où il est engagé (décision de Sylvain du 31/12/2026 : positions des intervenants et fiches de
+    personnes recherchées ne se voient plus dans toute la France)."""
+    from .models import Crisis
+
+    return [c.pk for c in Crisis.objects.filter(pk__in=crises) if est_membre(request, c)]
+
+
 def est_gestionnaire(request, crise) -> bool:
     return role(request, crise) == GESTIONNAIRE
 
@@ -339,6 +348,23 @@ def regulateurs_de(dossier, equipe=None):
             affectations = affectations.filter(competence_id__in=competences)
         return User.objects.filter(pk__in=affectations.values_list("utilisateur_id", flat=True)).distinct()
     return User.objects.none()
+
+
+def responsables_de(dossier):
+    """Les responsables des collectivités qui pilotent la crise de ce dossier : prévenus quand
+    aucun régulateur ne suit son thème, pour qu'un dépôt n'arrive jamais sans que personne le
+    sache. D'abord les collectivités dont relève le dossier ; à défaut, toutes celles qui pilotent."""
+    from .models import User
+
+    if not dossier.crise_id:
+        return User.objects.none()
+    implications = [i for i in ImplicationInstitution.objects.filter(
+                        crise_id=dossier.crise_id, actif=True, statut=StatutImplication.VALIDEE,
+                        type_implication=TypeImplication.ACTEUR, renfort=False,
+                        responsable__isnull=False, responsable__is_active=True,
+                    ).select_related("institution__type") if _publique(i.institution)]
+    proches = [i for i in implications if institution_regule(i.institution, dossier)]
+    return User.objects.filter(pk__in=[i.responsable_id for i in (proches or implications)]).distinct()
 
 
 def _besoin_id(dossier):

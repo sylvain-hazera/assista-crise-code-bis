@@ -60,6 +60,7 @@ type SavoirFaire = (Competence | Besoin) & { sorte?: string; estSpecialite?: boo
 import { TelephonePipe } from '../../shared/pipes/telephone.pipe';
 import { centreParDefaut } from '../../shared/utils/territoire';
 import { messageErreurServeur } from '../../shared/utils/message-erreur';
+import { nomComplet } from '../../shared/utils/nom-complet';
 
 @Component({
   selector: 'app-teams',
@@ -1361,11 +1362,11 @@ export class TeamsComponent implements OnInit {
   missionContact(m: TeamMission): string {
     if (m.kind === 'Offer') {
       const o = this.offers.find(o => o.id === m.id);
-      return o ? `${o.first_name_offer} ${o.last_name_offer}` : '—';
+      return o ? nomComplet(o.first_name_offer, o.last_name_offer) : '—';
     }
     if (m.kind === 'Request') {
       const r = this.requests.find(r => r.id === m.id);
-      return r ? `${r.first_name_request} ${r.last_name_request}` : '—';
+      return r ? nomComplet(r.first_name_request, r.last_name_request) : '—';
     }
     return '—';
   }

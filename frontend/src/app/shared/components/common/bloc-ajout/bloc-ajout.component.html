@@ -1,7 +1,7 @@
 <div class="bloc-ajout">
 
   <div class="gestes">
-    <button type="button" class="geste geste-primaire" (click)="ajoutManuel.emit()">
+    <button type="button" class="geste" [class.geste-primaire]="!invitationDAbord" (click)="ajoutManuel.emit()">
       <span class="material-icons">add</span> {{ libelleBoutonManuel }}
     </button>
 
@@ -17,7 +17,7 @@
     }
 
     @if (urlInvitation) {
-      <button type="button" class="geste" [class.actif]="panneau === 'invitation'"
+      <button type="button" class="geste" [class.geste-primaire]="invitationDAbord" [style.order]="invitationDAbord ? -1 : null" [class.actif]="panneau === 'invitation'"
               (click)="ouvrir('invitation')">
         <span class="material-icons">mail</span> Inviter par email
       </button>

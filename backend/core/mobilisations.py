@@ -200,6 +200,9 @@ def lancer_appel(request, mobilisation, *, texte="", periode_debut, periode_fin,
         periode_debut=periode_debut, periode_fin=periode_fin, creneaux=list(creneaux or []),
         echelon=echelon or EchelonCiblage.NATIONAL, territoire_code=territoire_code or "",
         rayon_km=rayon_km, environment=mobilisation.environment,
+        # Un appel de crise joint aussi les membres dont la fiche n'est pas remplie : les oublier
+        # sans le dire faisait croire que toute l'association avait été appelée (31/12/2026).
+        ciblage_large=True,
     )
     if canaux is not None and hasattr(CampagneDisponibilite, "canaux"):
         champs["canaux"] = list(canaux)
@@ -427,7 +430,7 @@ def ajouter_vehicule(mobilisation, vehicule, equipe):
     L'équipage manquant est SIGNALÉ, pas bloquant : le bureau sait peut-être qu'un titre est en
     cours de saisie. Un véhicule déjà parti avec une autre mobilisation, en revanche, ne peut
     pas être à deux endroits."""
-    from .models import StatutMobilisation, VehiculeMobilise
+    from .models import GraviteAnomalie, StatutAnomalie, StatutMobilisation, VehiculeMobilise
     from .prevision_dispositifs import equipage_manquant
 
     _modifiable(mobilisation)
@@ -439,6 +442,8 @@ def ajouter_vehicule(mobilisation, vehicule, equipe):
         mobilisation__statut__in=[StatutMobilisation.ANNULEE, StatutMobilisation.DEMOBILISEE])
     if ailleurs.exists():
         raise RefusMobilisation(f"{vehicule.indicatif} est déjà prévu sur une mobilisation.")
+    if vehicule.anomalies.filter(gravite=GraviteAnomalie.BLOQUANTE).exclude(statut=StatutAnomalie.RESOLUE).exists():
+        raise RefusMobilisation(f"{vehicule.indicatif} a une anomalie bloquante non résolue : départ interdit.")
     ligne = VehiculeMobilise.objects.create(mobilisation=mobilisation, vehicule=vehicule, equipe=equipe,
                                             environment=mobilisation.environment)
     _synchroniser_implication(mobilisation)
@@ -828,8 +833,8 @@ def _prevenir_collectivites(mobilisation):
              + (f", {materiel} ligne(s) de matériel" if materiel else "") + ". Elles sont dans vos moyens mis à disposition.")
     institutions = Institution.objects.filter(
         implications_crises__crise=mobilisation.crise, implications_crises__actif=True,
-        implications_crises__type_implication="IMPLIQUE",
-    ).filter(commune_code__in=communes).distinct() if communes else Institution.objects.none()
+        implications_crises__statut="VALIDEE",
+    ).exclude(pk=mobilisation.institution_id).filter(commune_code__in=communes).distinct() if communes else Institution.objects.none()
     deja = set()
     for contact in ContactInstitution.objects.filter(institution__in=institutions, actif=True).select_related("utilisateur"):
         if contact.utilisateur_id in deja:

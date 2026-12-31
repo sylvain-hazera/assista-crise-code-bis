@@ -78,6 +78,8 @@ def institutional_client(create_user, institution):
 class TestOfferPhotoGalerie:
 
     def test_anonymous_can_add_photo(self, offer):
+        offer.author = None   # déposé sans compte
+        offer.save()
         client = APIClient()
         response = client.post(
             reverse('offerphoto-list'),
@@ -88,6 +90,8 @@ class TestOfferPhotoGalerie:
         assert OfferPhoto.objects.filter(offer=offer).count() == 1
 
     def test_tenth_additional_photo_rejected(self, offer):
+        offer.author = None   # déposé sans compte
+        offer.save()
         client = APIClient()
         for i in range(9):
             response = client.post(
@@ -104,6 +108,18 @@ class TestOfferPhotoGalerie:
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert OfferPhoto.objects.filter(offer=offer).count() == 9
+
+    def test_anonymous_cannot_add_photo_to_someone_elses_deposit(self, offer):
+        """31/12/2026 : ni sur le dépôt d'un compte, ni sur un dépôt anonyme de plus d'une heure."""
+        from datetime import timedelta
+        from django.utils import timezone
+
+        def ajouter():
+            return APIClient().post(reverse('offerphoto-list'), {"offer": str(offer.id), "image": _make_test_image(), "ordre": 0},
+                                    format='multipart').status_code
+        assert ajouter() == 403
+        type(offer).objects.filter(pk=offer.pk).update(author=None, created_at=timezone.now() - timedelta(hours=2))
+        assert ajouter() == 403
 
     def test_preview_forbidden_for_anonymous(self, offer):
         photo = OfferPhoto.objects.create(offer=offer, image=_make_test_image(), environment=offer.environment)
@@ -137,6 +153,8 @@ class TestOfferPhotoGalerie:
 class TestRequestPhotoGalerie:
 
     def test_anonymous_can_add_photo(self, demande):
+        demande.author = None   # déposé sans compte
+        demande.save()
         client = APIClient()
         response = client.post(
             reverse('requestphoto-list'),
@@ -147,6 +165,8 @@ class TestRequestPhotoGalerie:
         assert RequestPhoto.objects.filter(request=demande).count() == 1
 
     def test_tenth_additional_photo_rejected(self, demande):
+        demande.author = None   # déposé sans compte
+        demande.save()
         client = APIClient()
         for i in range(9):
             response = client.post(
@@ -163,6 +183,18 @@ class TestRequestPhotoGalerie:
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert RequestPhoto.objects.filter(request=demande).count() == 9
+
+    def test_anonymous_cannot_add_photo_to_someone_elses_deposit(self, demande):
+        """31/12/2026 : ni sur le dépôt d'un compte, ni sur un dépôt anonyme de plus d'une heure."""
+        from datetime import timedelta
+        from django.utils import timezone
+
+        def ajouter():
+            return APIClient().post(reverse('requestphoto-list'), {"request": str(demande.id), "image": _make_test_image(), "ordre": 0},
+                                    format='multipart').status_code
+        assert ajouter() == 403
+        type(demande).objects.filter(pk=demande.pk).update(author=None, created_at=timezone.now() - timedelta(hours=2))
+        assert ajouter() == 403
 
     def test_preview_forbidden_for_anonymous(self, demande):
         photo = RequestPhoto.objects.create(request=demande, image=_make_test_image(), environment=demande.environment)

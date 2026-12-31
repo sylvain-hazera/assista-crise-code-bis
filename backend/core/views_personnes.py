@@ -890,6 +890,41 @@ def _notifier_lecteurs_et_createur_recherche(request, recherche, titre, message)
         )
 
 
+def recherches_visibles(request, fiches):
+    """Les fiches du territoire de responsabilité (décision de Sylvain du 31/12/2026) : celles des
+    crises que l'appelant suit, celles qu'il a déposées ou que sa structure a enregistrées. Une
+    fiche SANS crise se rattache par sa ville ; ville introuvable (faute de frappe), elle va aux
+    préfectures, SDIS et autres niveaux départementaux et plus : jamais visible de personne."""
+    from .habitations import _institution_couvre_commune
+    from .models import Commune, Institution
+
+    if get_effective_role(request) == UserRole.ADMINISTRATOR:
+        return fiches
+    miennes = role_crise.institutions_de(request)
+    suivies = role_crise.crises_suivies(request, fiches.exclude(crise=None).values("crise_id"))
+    # `ville` est chiffrée : comparée ici, jamais en SQL.
+    sans_crise = []
+    mes_institutions = list(Institution.objects.filter(pk__in=miennes))
+    for pk, ville in fiches.filter(crise=None).values_list("pk", "ville"):
+        communes = list(Commune.objects.filter(nom__iexact=(ville or "").strip()).values_list("code", flat=True)[:50])
+        larges = any(i.secteur_niveau_effectif in ("departement", "region", "national") for i in mes_institutions)
+        if (larges and not communes) or any(_institution_couvre_commune(i, c) for i in mes_institutions for c in communes):
+            sans_crise.append(pk)
+    return fiches.filter(Q(crise_id__in=suivies) | Q(createur=request.user)
+                         | Q(enregistre_pour_autrui_par_id__in=miennes) | Q(pk__in=sans_crise))
+
+
+class _DeRechercheVisible:
+    """Commentaires, historique et photos suivent la visibilité de leur fiche."""
+
+    chemin_recherche = "recherche"
+
+    def get_queryset(self):
+        fiches = RecherchePersonne.objects.filter(environment=get_active_environment(self.request))
+        return super().get_queryset().filter(
+            **{f"{self.chemin_recherche}__in": recherches_visibles(self.request, fiches).values("pk")})
+
+
 class RecherchePersonneViewSet(DepotUniqueMixin, AccesParDomaineMixin, EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
     domaine_acces = Domaine.PERSONNES   # accès limité : core/acces_limite.py
 
@@ -955,9 +990,9 @@ class RecherchePersonneViewSet(DepotUniqueMixin, AccesParDomaineMixin, Environme
             return base.none()
         if not self.request.user.enabled:
             return base.none()
-        return base.filter(
+        return recherches_visibles(self.request, base.filter(
             environment=get_active_environment(self.request)
-        ).order_by("-date_creation")
+        )).order_by("-date_creation")
 
     def perform_create(self, serializer):
 
@@ -991,13 +1026,18 @@ class RecherchePersonneViewSet(DepotUniqueMixin, AccesParDomaineMixin, Environme
             crise=getattr(recherche, "crise", None),
             commentaire="Création de la fiche de recherche.",
         )
+        if recherche.crise_id:
+            # Sans le nom : le détail se lit dans l'écran, avec ses droits.
+            _notifier_institutions_impliquees_crise(
+                self.request, recherche.crise, "Nouvelle personne recherchée",
+                f"Une fiche de recherche vient d'être déposée sur la crise « {recherche.crise.name} ».")
 
     @action(detail=True, methods=["post"])
     def archiver(self, request, pk=None):
 
         recherche = self.get_object()
-        recherche.statut = "ARCHIVEE"
         ancien_statut = recherche.statut
+        recherche.statut = "ARCHIVEE"
         recherche.save()
 
         RecherchePersonneHistorique.objects.create(
@@ -1009,10 +1049,11 @@ class RecherchePersonneViewSet(DepotUniqueMixin, AccesParDomaineMixin, Environme
         )
         audit_log(
             request=request,
-            action_code="LECTURE",
+            action_code="MODIFICATION",
             objet_type="RecherchePersonne",
             objet_id=recherche.id,
-            commentaire="Consultation recherche personne"
+            ancien_etat=ancien_statut, nouvel_etat="ARCHIVEE",
+            commentaire="Fiche de recherche archivée"
         )
         _notifier_lecteurs_et_createur_recherche(
             request, recherche, f"Recherche archivée : {recherche.prenom} {recherche.nom}",
@@ -1040,6 +1081,7 @@ class RecherchePersonneViewSet(DepotUniqueMixin, AccesParDomaineMixin, Environme
             .Statut
             .RETROUVEE
         )
+        recherche.date_retrouvee = recherche.date_retrouvee or timezone.now()
 
         recherche.save()
 
@@ -1213,7 +1255,7 @@ class AuteurSeulModifieMixin:
 
 
 class RecherchePersonneCommentaireViewSet(
-    AuteurSeulModifieMixin, EnvironmentScopedViewSetMixin, viewsets.ModelViewSet
+    _DeRechercheVisible, AuteurSeulModifieMixin, EnvironmentScopedViewSetMixin, viewsets.ModelViewSet
 ):
 
     queryset = (
@@ -1285,7 +1327,7 @@ class RecherchePersonneCommentaireViewSet(
         )
 
 class RecherchePersonneHistoriqueViewSet(
-    EnvironmentScopedViewSetMixin, viewsets.ReadOnlyModelViewSet
+    _DeRechercheVisible, EnvironmentScopedViewSetMixin, viewsets.ReadOnlyModelViewSet
 ):
     # Lecture seule (22/12/2026) : l'historique s'écrit par les gestes sur la fiche, il ne se
     # réécrit ni ne s'efface par cette route.
@@ -1308,7 +1350,7 @@ class RecherchePersonneHistoriqueViewSet(
     ]
 
 class RecherchePersonnePhotoViewSet(
-    AuteurSeulModifieMixin, EnvironmentScopedViewSetMixin, viewsets.ModelViewSet
+    _DeRechercheVisible, AuteurSeulModifieMixin, EnvironmentScopedViewSetMixin, viewsets.ModelViewSet
 ):
 
     queryset = (
@@ -1361,8 +1403,9 @@ class RecherchePersonnePhotoViewSet(
         )
 
 class RecherchePersonneCommentairePhotoViewSet(
-    EnvironmentScopedViewSetMixin, viewsets.ModelViewSet
+    _DeRechercheVisible, EnvironmentScopedViewSetMixin, viewsets.ModelViewSet
 ):
+    chemin_recherche = "commentaire__recherche"
 
     queryset = (
         RecherchePersonneCommentairePhoto

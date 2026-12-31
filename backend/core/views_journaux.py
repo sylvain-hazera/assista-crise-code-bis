@@ -11,6 +11,7 @@ from rest_framework.exceptions import MethodNotAllowed, PermissionDenied, Valida
 from rest_framework.response import Response
 from rest_framework.permissions import AllowAny
 from django.db.models import Q, F, Func, IntegerField, Count, Max
+from django.db import transaction
 from django.utils import timezone
 from .heure_locale import fuseau_pour, libelle
 import csv
@@ -399,9 +400,18 @@ class JournalCollectiviteViewSet(
             deja = JournalCollectivite.objects.filter(institution=institution, cle_client=cle).first()
             if deja is not None:
                 return Response(self.get_serializer(deja).data, status=status.HTTP_200_OK)
-        return super().create(request, *args, **kwargs)
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        # Chercher le doublon puis écrire, sous le même verrou (core/tri_radio_tablette.py).
+        with transaction.atomic():
+            rangement = self.perform_create(serializer)
+        if rangement == "CANAL":
+            return Response({"id": None, "rangement": "CANAL",
+                             "detail": "Message d'un canal public : rangé au journal radio."}, status=status.HTTP_200_OK)
+        return Response(serializer.data, status=status.HTTP_200_OK if rangement == "DOUBLON" else status.HTTP_201_CREATED)
 
     def perform_create(self, serializer):
+        """Écrit l'entrée ; rend « CANAL » ou « DOUBLON » quand une écoute radio n'en demande pas."""
         institution = getattr(self.request.user, 'institution', None)
         if institution is None:
             raise PermissionDenied("Aucune institution associée à votre compte.")
@@ -425,6 +435,13 @@ class JournalCollectiviteViewSet(
         # Numérotée comme toute écriture de la cellule (core/main_courante_cellule.py).
         from .main_courante_cellule import ecrire as ecrire_main_courante
         donnees = serializer.validated_data
+        if donnees.get('origine') == "radio":
+            from .tri_radio_tablette import trier
+            rangement, connue = trier(institution, crise, donnees.get('contenu', ''), donnees.get('date_evenement'),
+                                      get_active_environment(self.request))
+            if rangement != "FIL":
+                serializer.instance = connue
+                return rangement
         entry = ecrire_main_courante(
             institution, crise, self.request.user, donnees.get('contenu', ''),
             categorie=donnees.get('categorie', 'INFORMATION'), importance=donnees.get('importance', 'NORMALE'),

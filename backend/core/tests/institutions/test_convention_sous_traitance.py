@@ -17,9 +17,9 @@ from core.convention_sous_traitance import CONVENTION_VERSION, institution_neces
 
 
 def _activation_url(user):
-    from core.views import MAGIC_LINK_SIGNER
+    from core.liens_comptes import _signataire_lien
     uidb64 = urlsafe_base64_encode(force_bytes(str(user.pk)))
-    token = MAGIC_LINK_SIGNER.sign(uidb64)
+    token = _signataire_lien(user, "activate-account").sign(uidb64)
     return reverse('activate_account', args=[uidb64, token])
 
 
@@ -214,6 +214,7 @@ class TestCreerMonInstitutionConventionGate:
         refused_response = api_client.post(reverse('user-creer-mon-institution'), {
             "nom": "Mairie Créée Par Elle-Même",
             "type": str(institution_type.id),
+            "commune_code": "38185",
             "role_code": "RESPONSABLE",
         }, format='json')
 
@@ -228,6 +229,7 @@ class TestCreerMonInstitutionConventionGate:
         accepted_response = api_client.post(reverse('user-creer-mon-institution'), {
             "nom": "Mairie Créée Par Elle-Même",
             "type": str(institution_type.id),
+            "commune_code": "38185",
             "role_code": "RESPONSABLE",
             "convention_acceptee": True,
         }, format='json')
@@ -249,6 +251,7 @@ class TestCreerMonInstitutionConventionGate:
         response = api_client.post(reverse('user-creer-mon-institution'), {
             "nom": "Mairie Qui Triche",
             "type": str(institution_type.id),
+            "commune_code": "38185",
             "role_code": "RESPONSABLE",
             "convention_sous_traitance_acceptee_le": "2020-01-01T00:00:00Z",
         }, format='json')
@@ -267,6 +270,7 @@ class TestCreerMonInstitutionConventionGate:
         response = api_client.post(reverse('user-creer-mon-institution'), {
             "nom": "Mairie Créée Directement",
             "type": str(institution_type.id),
+            "commune_code": "38185",
             "role_code": "RESPONSABLE",
             "convention_acceptee": True,
         }, format='json')

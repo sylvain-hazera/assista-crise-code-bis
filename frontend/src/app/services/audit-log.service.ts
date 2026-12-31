@@ -70,6 +70,8 @@ export interface AuditLogFilters {
   perimetre?: string;
   exposition?: string;
   masquer_systeme?: boolean;
+  /** Messages entendus sur les canaux radio et relais par câble. */
+  masquer_radio?: boolean;
   criteres: Critere[];
 }
 
@@ -110,6 +112,7 @@ export function filtresVersParams(filtres: AuditLogFilters): Record<string, stri
   if (filtres.perimetre) ajouter('perimetre', filtres.perimetre);
   if (filtres.exposition) ajouter('exposition', filtres.exposition);
   if (filtres.masquer_systeme) ajouter('masquer_systeme', '1');
+  if (filtres.masquer_radio) ajouter('masquer_radio', '1');
   for (const c of filtres.criteres) ajouter(c.exclu ? `${c.cle}_exclu` : c.cle, c.valeur);
   return params;
 }

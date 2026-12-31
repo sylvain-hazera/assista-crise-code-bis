@@ -123,12 +123,13 @@ class MobilisationViewSet(viewsets.ReadOnlyModelViewSet):
             .values_list("institution_id", flat=True)
         # Côté collectivité : les mobilisations engagées sur les crises qu'elle pilote ; le
         # contrôle fin (ses communes) est fait action par action (`mobilisations.regule`).
-        from .role_crise import institutions_de
-        pilotees = Crisis.objects.filter(
-            implications__institution_id__in=institutions_de(self.request),
-            implications__statut="VALIDEE", implications__actif=True,
-            implications__type_implication="IMPLIQUE",
-        )
+        # Publique et hors renfort, qu'elle se soit déclarée « impliquée » ou « acteur » : même
+        # règle que role_crise, le formulaire de déclaration d'une crise pose « acteur ».
+        from .models import ImplicationInstitution
+        from .role_crise import _publique, institutions_de
+        pilotees = [i.crise_id for i in ImplicationInstitution.objects.filter(
+            institution_id__in=institutions_de(self.request), statut="VALIDEE", actif=True, renfort=False,
+        ).select_related("institution__type") if _publique(i.institution)]
         qs = qs.filter(Q(institution_id__in=bureaux)
                        | Q(crise__in=pilotees, statut__in=[StatutMobilisation.ENGAGEE, StatutMobilisation.ACCEPTEE]))
         crise = self.request.query_params.get("crise")

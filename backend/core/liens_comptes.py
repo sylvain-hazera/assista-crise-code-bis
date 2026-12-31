@@ -128,6 +128,14 @@ def _refus_de_creer_son_institution(user, type_cible, commune_code="", nom=""):
                     "qu'avec l'adresse de l'institution (son domaine, ou l'adresse qu'elle publie "
                     "à l'annuaire de l'administration) et le type déclaré à l'inscription. "
                     "Écrivez-nous pour faire ajouter l'institution manquante.")
+        # La commune est celle de l'inscription : une adresse « mairie-quelque-chose », dont le
+        # domaine s'achète, créait la mairie de n'importe quelle autre commune (31/12/2026).
+        prevue = (user.pending_commune_code or "").strip()
+        if code == "MAIRIE" and not commune_code:
+            return "Indiquez la commune de la mairie."
+        if code == "MAIRIE" and prevue and prevue != commune_code:
+            return ("La commune ne correspond pas à celle indiquée à votre inscription. "
+                    "Écrivez-nous si elle doit être corrigée.")
         # Jamais de seconde mairie pour une commune : elle lirait ce que la première tient.
         if code == "MAIRIE" and commune_code and Institution.objects.filter(
                 type__code__iexact="mairie", commune_code=commune_code).exclude(environment="DEMO").exists():

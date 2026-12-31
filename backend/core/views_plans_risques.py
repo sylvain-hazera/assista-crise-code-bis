@@ -110,7 +110,7 @@ def _declarer_une_crise(request, serializer):
     save_kwargs = {'author': request.user, 'environment': get_active_environment(request)}
     if 'radius' not in serializer.validated_data:
         institution = getattr(request.user, 'institution', None)
-        if institution is not None and institution.type_id and institution.type.code == 'MAIRIE':
+        if institution is not None and institution.type_id and (institution.type.code or '').upper() == 'MAIRIE':
             save_kwargs['radius'] = 1
     crise = serializer.save(**save_kwargs)
     audit_log(
@@ -629,7 +629,7 @@ class NotificationAlertePCSViewSet(EnvironmentScopedViewSetMixin, viewsets.ReadO
         # n'importe quelle commune. Seules les institutions qui portent l'annuaire la voient.
         if get_effective_role(self.request) != UserRole.ADMINISTRATOR:
             from . import role_crise
-            qs = qs.filter(interlocuteur__institutions__in=role_crise.institutions_de(self.request)).distinct()
+            qs = qs.filter(institution_id__in=role_crise.institutions_de(self.request))
         crise_id = self.request.query_params.get('crise')
         if crise_id:
             qs = qs.filter(crise_id=crise_id)

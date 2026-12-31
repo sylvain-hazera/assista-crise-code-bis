@@ -285,6 +285,10 @@ def crise_resume(crise, institution, environment, nommer) -> dict:
         par_statut[dossier.get_statut_display()] = par_statut.get(dossier.get_statut_display(), 0) + 1
     journal = list(JournalCollectivite.objects.filter(institution=institution, crise=crise, environment=environment)
                    .select_related("auteur").order_by("date_creation"))
+    from .main_courante_cellule import CanauxOperationnels, est_radio_publique
+    canaux = CanauxOperationnels()
+    consignees = len(journal)
+    journal = [j for j in journal if not est_radio_publique(j, canaux)]
     alertes = list(AlertePopulation.objects.filter(institution=institution, crise=crise, environment=environment)
                    .order_by("date_creation"))
     demandes = Request.objects.filter(crisis=crise, environment=environment, **({"commune_code": commune} if commune else {})).count()
@@ -307,6 +311,7 @@ def crise_resume(crise, institution, environment, nommer) -> dict:
         "causes": sorted(causes.items(), key=lambda paire: -paire[1]),
         "alertes": [(_date(a.date_creation), a.titre, ", ".join(a.canaux or []), a.destinataires) for a in alertes],
         "journal": [(_date(j.date_creation), nommer(j.auteur) if j.auteur_id else "", j.contenu or "") for j in journal[:MAX_LIGNES_JOURNAL]],
+        "journal_radio": consignees - len(journal),
         "journal_omis": max(0, len(journal) - MAX_LIGNES_JOURNAL),
         "missions": [mission_resume(mission, nommer, par_mission.get(mission.id, [])) for mission in missions],
         # Les dossiers qui ne relèvent d'aucune de ces missions, pour qu'aucun ne manque en annexe.
@@ -556,6 +561,9 @@ def _blocs_crise(c: dict, horodatage: str, toutes: bool = False) -> list:
             blocs.append(_p(f"{c['journal_omis']} entrée(s) plus récentes ne figurent pas ici.", _NOTE))
     else:
         blocs.append(_p("Rien n'a été consigné au journal de bord pour cette crise.", _NOTE))
+    if c.get("journal_radio"):
+        blocs.append(_p(f"{c['journal_radio']} message(s) entendu(s) sur des canaux radio publics ne sont pas repris ici ; "
+                        "ils restent consultables dans la main courante.", _NOTE))
 
     tous = [d for m in c["missions"] for d in m["dossiers"]] + c["dossiers_hors_mission"]
     if c["missions"]:

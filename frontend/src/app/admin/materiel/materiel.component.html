@@ -17,6 +17,10 @@
   <p class="error-message" role="alert">{{ erreur }}</p>
 }
 
+@if (peutModifier) {
+  <app-catalogue-a-valider catalogue="materiels-catalogue" [entrees]="materiels" (change)="load()"></app-catalogue-a-valider>
+}
+
 <table>
   <thead>
     <tr>
@@ -29,7 +33,7 @@
 
   <tbody>
     <tr *ngFor="let m of materiels">
-      <td>{{ m.nom }}</td>
+      <td>{{ m.nom }}@if (m.a_valider) { <small> (à valider)</small> }</td>
       <td>
         <select [disabled]="!peutModifier" [ngModel]="m.parent ?? ''" (ngModelChange)="setParent(m, $event)">
           <option value="">— Matériel de premier niveau —</option>

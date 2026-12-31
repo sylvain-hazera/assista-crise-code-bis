@@ -6,6 +6,7 @@ import { MaterielCatalogueService } from '../../services/materiel-catalogue.serv
 import { MaterielCatalogue } from '../../shared/models/materiel-catalogue.model';
 import { AuthService } from '../../auth/services/auth.service';
 import { messageErreurServeur } from '../../shared/utils/message-erreur';
+import { CatalogueAValiderComponent } from '../../shared/components/common/catalogue-a-valider/catalogue-a-valider.component';
 import { TagSearchInputComponent } from '../../shared/components/common/tag-search-input/tag-search-input.component';
 
 /** Administration du catalogue matériel du formulaire public "Proposer mon aide" — même
@@ -16,7 +17,7 @@ import { TagSearchInputComponent } from '../../shared/components/common/tag-sear
 @Component({
   selector: 'app-materiel',
   standalone: true,
-  imports: [CommonModule, FormsModule, TagSearchInputComponent],
+  imports: [CommonModule, FormsModule, TagSearchInputComponent, CatalogueAValiderComponent],
   templateUrl: './materiel.component.html'
 })
 export class MaterielComponent implements OnInit {

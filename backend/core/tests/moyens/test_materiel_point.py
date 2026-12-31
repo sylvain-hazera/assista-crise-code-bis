@@ -209,11 +209,16 @@ class TestPointStocksAction:
         autre_point = PointOperationnel.objects.create(nom="Autre centre", type=point_type, crise=crisis)
 
         # Le premier centre crée un tout nouvel item catalogue
-        client.post(reverse('materielcatalogue-list'), {"nom": "Pain complet nouveau"}, format='json')
+        # (31/12/2026) l'ajout sert à sa crise ; l'écran l'indique. Au-delà, l'administrateur tranche.
+        client.post(reverse('materielcatalogue-list'), {"nom": "Pain complet nouveau", "crise": str(crisis.id)}, format='json')
 
         response = client.get(reverse('pointoperationnel-stocks', args=[autre_point.id]))
         entry = next(e for e in response.data if e["item_nom"] == "Pain complet nouveau")
         assert entry["niveau_stock"] == "NUL"
+
+        from core.models import MaterielCatalogue
+        nouveau = MaterielCatalogue.objects.get(nom="Pain complet nouveau")
+        assert nouveau.a_valider is True and nouveau.crise_origine_id == crisis.id
 
 
 @pytest.mark.django_db

@@ -563,7 +563,7 @@ class DossierViewSet(AccesParDomaineMixin, EnvironmentScopedViewSetMixin, viewse
             dossier=dossier, auteur=request.user,
             evenement=f"Équipe affectée : {team.name}", environment=dossier.environment,
         )
-        populate_dossier_participants_and_notify(
+        regulateurs = populate_dossier_participants_and_notify(
             dossier, equipe=team,
             notification_titre="Dossier affecté à votre équipe",
             notification_message=f"Le dossier {dossier.numero} ({dossier.titre}) a été affecté à l'équipe {team.name}.",
@@ -574,7 +574,24 @@ class DossierViewSet(AccesParDomaineMixin, EnvironmentScopedViewSetMixin, viewse
             ancien_etat=ancien_statut, nouvel_etat=dossier.statut,
             commentaire=f"Équipe affectée au dossier {dossier.numero} : {team.name}",
         )
+        self._prevenir_equipe(dossier, team, request, {u.pk for u in regulateurs})
         return dossier
+
+    @staticmethod
+    def _prevenir_equipe(dossier, team, request, deja_prevenus):
+        """Le chef et les membres, au téléphone comme sur le site : jusqu'au 31/12/2026 ils ne le
+        découvraient qu'en ouvrant l'écran. Le numéro et le titre, rien sur l'habitant."""
+        from .notifications_application import prevenir
+        personnes = {u.pk: u for u in team.members.filter(is_active=True)}
+        if team.leader_id:
+            personnes[team.leader_id] = team.leader
+        personnes.pop(request.user.pk, None)
+        for pk, personne in personnes.items():
+            if pk not in deja_prevenus:
+                prevenir(personne, "Nouveau dossier pour votre équipe",
+                         f"Dossier {dossier.numero} confié à l'équipe {team.name}.",
+                         lien="/terrain/dossiers", institution=team.institution,
+                         crise=dossier.crise, environment=dossier.environment)
 
     @action(detail=True, methods=["post"], url_path="affecter-equipe", permission_classes=[IsInstitutionalActor])
     def affecter_equipe(self, request, pk=None):
@@ -703,6 +720,12 @@ class DossierViewSet(AccesParDomaineMixin, EnvironmentScopedViewSetMixin, viewse
             )
 
         ancien_statut = dossier.statut
+        if ancien_statut in (Dossier.Statut.CLOTURE, Dossier.Statut.RESOLU) \
+                and not role_crise.peut_reguler(request, dossier):
+            return Response(
+                {"error": "Ce dossier est clos : la régulation seule peut le rouvrir."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         dossier.statut = nouveau_statut
         dossier.save(update_fields=['statut'])
 

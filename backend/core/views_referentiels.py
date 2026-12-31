@@ -8,6 +8,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.permissions import AllowAny
 from .audit import audit_log
+from .catalogue_commun import CatalogueCommunMixin, origine as origine_catalogue
 from .permissions import (
     administre,
     IsAdministrateurReelOuLecture,
@@ -233,7 +234,7 @@ class TypesALecouteView(generics.GenericAPIView):
         })
 
 
-class CompetenceViewSet(TagLikeViewSetMixin, viewsets.ModelViewSet):
+class CompetenceViewSet(CatalogueCommunMixin, TagLikeViewSetMixin, viewsets.ModelViewSet):
     # AllowAny, comme InformationTypeViewSet : recherchée/créée depuis des formulaires publics
     # (propose-help-form) où le visiteur n'a pas forcément de compte — sans ça, le widget de
     # recherche de compétences échoue silencieusement (401 avalé par le catchError du
@@ -259,13 +260,13 @@ class CompetenceViewSet(TagLikeViewSetMixin, viewsets.ModelViewSet):
         # besoin "Sauvetage animalier", même si "animaux" n'apparaît pas dans son propre nom).
         base = super().get_search_queryset(queryset, query)
         tokens = [t for t in query.strip().split() if t]
-        via_besoin = Competence.objects.all()
+        via_besoin = queryset   # déjà limité à ce que l'appelant peut voir
         for token in tokens:
             via_besoin = via_besoin.filter(besoins__besoin__nom__icontains=token)
         return (base | via_besoin).distinct()
 
     def perform_create(self, serializer):
-        competence = serializer.save()
+        competence = serializer.save(**origine_catalogue(self.request))
         audit_log(
             request=self.request,
             action_code="CREATION",

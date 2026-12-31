@@ -36,9 +36,9 @@ def _compte(email, type_compte, institution=None, bureau=False, **extra):
 
 
 def _activer(client, user):
-    from core.views import MAGIC_LINK_SIGNER
+    from core.liens_comptes import _signataire_lien
     uidb64 = urlsafe_base64_encode(force_bytes(str(user.pk)))
-    r = client.get(reverse("activate_account", args=[uidb64, MAGIC_LINK_SIGNER.sign(uidb64)]))
+    r = client.get(reverse("activate_account", args=[uidb64, _signataire_lien(user, "activate-account").sign(uidb64)]))
     client.credentials(HTTP_AUTHORIZATION=f"Bearer {r.data['token']}")
     return r
 

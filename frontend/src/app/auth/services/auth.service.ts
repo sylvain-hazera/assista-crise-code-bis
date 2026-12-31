@@ -553,7 +553,8 @@ export class AuthService {
    * _institution_est_autorite_locale côté backend. Un admin voit tout. */
   isAutoriteLocaleCommunale(): boolean {
     if (this.isAdmin()) return true;
-    const code = this.getCurrentUser()?.institution_type_code;
+    // Les fiches venues de l'annuaire officiel portent le même code en minuscules.
+    const code = this.getCurrentUser()?.institution_type_code?.toUpperCase();
     return code === 'MAIRIE' || code === 'EPCI' || code === 'CG' || code === 'CR';
   }
 

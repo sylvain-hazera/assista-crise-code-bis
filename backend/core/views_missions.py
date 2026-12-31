@@ -83,7 +83,9 @@ class MissionViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         # Écriture réservée aux institutionnels, comme avant. Lecture ouverte à tout
         # authentifié (voir get_queryset) : un bénévole doit pouvoir consulter les missions
         # de sa propre équipe depuis sa "vue équipe", pas seulement un acteur institutionnel.
-        if self.action in ('create', 'update', 'partial_update', 'destroy', 'ouvrir_dossier'):
+        # `partial_update` passe aussi : « Je commence » / « Terminé » viennent du terrain, souvent
+        # d'un compte simple. `perform_update` tranche (31/12/2026).
+        if self.action in ('create', 'update', 'destroy', 'ouvrir_dossier'):
             return [IsInstitutionalActor()]
         return [permissions.IsAuthenticated()]
 
@@ -299,8 +301,12 @@ class MissionViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         # « Je commence » / « Terminé » depuis le terrain : le membre d'une équipe de la mission
         # change son statut, et rien d'autre, même venu en renfort d'une autre structure (le
         # resserrement du 22/12/2026 le lui refusait).
-        du_terrain = set(valeurs) <= {'statut'} and instance.equipes.filter(members=self.request.user).exists()
+        moi = self.request.user
+        du_terrain = set(valeurs) <= {'statut'} and instance.equipes.filter(
+            Q(members=moi) | Q(leader=moi) | Q(regulateur=moi)).exists()
         if not du_terrain:
+            if not IsInstitutionalActor().has_permission(self.request, self):
+                raise PermissionDenied("Vous pouvez seulement faire avancer le statut des missions de votre équipe.")
             self._exiger_droit(instance)
         if 'crise' in valeurs or 'equipes' in valeurs:
             deja = set(instance.equipes.values_list('pk', flat=True)) if valeurs.get('crise', instance.crise) == instance.crise else set()
@@ -463,6 +469,9 @@ class EngagementRessourcePublicView(APIView):
             engagement.statut = StatutEngagementRessource.RENTRE
             engagement.date_retour = now
         engagement.save()
+        if action_demandee in ("confirmer", "decliner"):
+            from .views_equipes_outils import repondre_a_l_affectation
+            repondre_a_l_affectation(engagement, accepte=action_demandee == "confirmer")
 
         audit_log(
             request=request,
@@ -505,7 +514,7 @@ class MaPositionView(generics.GenericAPIView):
 class PositionsEquipesView(generics.ListAPIView):
     """Dernières positions connues des membres d'équipe (intervenants terrain), pour
     affichage sur la carte admin ou sur la "vue équipe" d'un bénévole — un acteur
-    institutionnel voit tout le monde, un simple membre d'équipe ne voit que les positions
+    institutionnel voit celles de son territoire de responsabilité, un simple membre d'équipe ne voit que les positions
     des membres de SES propres équipes (jamais celles d'une équipe à laquelle il n'appartient
     pas, même logique que la localisation précise des demandes/offres).
 
@@ -536,9 +545,27 @@ class PositionsEquipesView(generics.ListAPIView):
         du_jour = dict(poste__manifestation__environment=env,
                        poste__manifestation__debut__lte=maintenant + datetime.timedelta(hours=12),
                        poste__manifestation__fin__gte=maintenant - datetime.timedelta(hours=6))
-        if get_effective_role(self.request) in INSTITUTIONAL_TYPES:
+        # Une structure à accès limité ne suit que ses propres équipes et ses crises, comme un
+        # intervenant : l'emplacement nominatif des secours ne va pas à qui n'est pas vérifié.
+        from .acces_limite import Domaine, ferme_pour
+        if get_effective_role(self.request) in INSTITUTIONAL_TYPES and not ferme_pour(self.request, Domaine.DOSSIERS):
             presents = InscriptionPoste.objects.filter(statut=StatutInscriptionPoste.PRESENT, **du_jour).values('utilisateur_id')
-            return qs.filter(Q(utilisateur__teams__isnull=False) | Q(utilisateur_id__in=presents)).distinct()
+            from . import role_crise
+            from .models import Crisis, Institution, Team, UserRole
+            if get_effective_role(self.request) == UserRole.ADMINISTRATOR:
+                return qs.filter(Q(utilisateur__teams__isnull=False) | Q(utilisateur_id__in=presents)).distinct()
+            # Son territoire de responsabilité (31/12/2026) : ses équipes, celles des crises qu'il
+            # suit, et les bénévoles présents sur ses manifestations ou celles de sa commune.
+            miennes = role_crise.institutions_de(self.request)
+            suivies = role_crise.crises_suivies(self.request, Crisis.objects.filter(
+                environment=env, end_date__isnull=True).values('pk'))
+            equipes = Team.objects.filter(
+                Q(institution_id__in=miennes) | Q(members=moi) | Q(leader=moi) | Q(regulateur=moi)
+                | Q(assigned_crises__in=suivies) | Q(missions__crise_id__in=suivies)).values('pk')
+            communes = [c for c in Institution.objects.filter(pk__in=miennes).values_list('commune_code', flat=True) if c]
+            presents = presents.filter(Q(poste__manifestation__institution_id__in=miennes)
+                                       | Q(poste__manifestation__commune_code__in=communes))
+            return qs.filter(Q(utilisateur__teams__in=equipes) | Q(utilisateur_id__in=presents)).distinct()
         en_cours = Mission.objects.filter(statut=Mission.Statut.EN_COURS, crise__isnull=False)
         mes_crises = en_cours.filter(Q(equipes__members=moi) | Q(equipes__leader=moi) | Q(equipes__regulateur=moi)).values('crise_id')
         equipes_de_mes_crises = en_cours.filter(crise_id__in=mes_crises).values('equipes')

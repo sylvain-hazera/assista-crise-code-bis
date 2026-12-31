@@ -22,7 +22,7 @@ export class CompetenceService {
     return this.http.get<Competence[]>(`${this.url}/`, { params: { q: query } });
   }
 
-  create(data: Partial<Competence>): Observable<Competence> {
+  create(data: Partial<Competence> & { crise?: string | null }): Observable<Competence> {
     return this.http.post<Competence>(`${this.url}/`, data);
   }
 

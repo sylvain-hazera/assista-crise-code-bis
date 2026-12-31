@@ -1494,7 +1494,9 @@ class DisponibilitePointEquipeSerializer(serializers.ModelSerializer):
 class MaterielCatalogueSerializer(serializers.ModelSerializer):
     class Meta:
         model = MaterielCatalogue
-        fields = '__all__'
+        # D'où vient un ajout ne se dit qu'à l'administrateur (action a-valider).
+        exclude = ["institution_origine", "crise_origine"]
+        read_only_fields = ["a_valider"]
 
 
 class ContributionMaterielSerializer(serializers.ModelSerializer):
@@ -2487,7 +2489,8 @@ class DernierePositionUtilisateurSerializer(serializers.ModelSerializer):
 class CompetenceSerializer(serializers.ModelSerializer):
     class Meta:
         model = Competence
-        fields = "__all__"
+        exclude = ["institution_origine", "crise_origine"]
+        read_only_fields = ["a_valider"]
 
 
 class AffectationCompetenceSerializer(serializers.ModelSerializer):
@@ -2984,17 +2987,24 @@ class JournalCollectiviteSerializer(serializers.ModelSerializer):
     #: annexe 4) : celles de l'action de la cellule que l'entrée rapporte, lues à jour.
     action_statut = serializers.SerializerMethodField()
     action_echeance = serializers.SerializerMethodField()
+    #: Message d'un canal radio ouvert à tous, recopié par une tablette hors connexion : rangé à part.
+    radio_publique = serializers.SerializerMethodField()
 
     class Meta:
         model = JournalCollectivite
         fields = ['id', 'institution', 'crise', 'crise_nom', 'auteur', 'auteur_nom', 'contenu', 'date_creation',
                   'numero', 'categorie', 'categorie_libelle', 'importance', 'importance_libelle', 'origine',
                   'lien_type', 'lien_id', 'automatique', 'action_statut', 'action_echeance',
-                  'date_evenement', 'cle_client']
+                  'date_evenement', 'cle_client', 'radio_publique']
         read_only_fields = ['id', 'institution', 'auteur', 'date_creation', 'numero', 'lien_type', 'lien_id',
                             'automatique']
         extra_kwargs = {'cle_client': {'write_only': True, 'required': False, 'allow_null': True,
                                        'validators': []}}
+
+    def get_radio_publique(self, obj) -> bool:
+        from . import main_courante_cellule as mc
+        canaux = self.context.setdefault("_canaux_operationnels", mc.CanauxOperationnels())
+        return mc.est_radio_publique(obj, canaux)
 
     def validate_date_evenement(self, valeur):
         # Une entrée saisie hors connexion est datée par l'appareil : jamais dans le futur (une
@@ -4187,6 +4197,8 @@ class ContactInstitutionSerializer(
     #: Pour reprendre un contact comme titulaire ou suppléant d'une fonction du poste de
     #: commandement sans ressaisir son numéro (18/11/2026). Jamais en zone de démonstration.
     utilisateur_telephone = serializers.SerializerMethodField()
+    #: Faux tant que la personne invitée n'a pas suivi son lien d'activation (31/12/2026).
+    compte_active = serializers.BooleanField(source="utilisateur.enabled", read_only=True, default=False)
     # Servis avec le rattachement pour que la page « qui est membre de quoi » n'ait pas à
     # charger le catalogue des institutions pour afficher un nom — c'est précisément le
     # chargement global qu'on cherche à supprimer.
@@ -5802,9 +5814,7 @@ class ModuleDegatsCriseSerializer(serializers.ModelSerializer):
     class Meta:
         model = ModuleDegatsCrise
         fields = "__all__"
-        read_only_fields = ['active_par', 'date_activation', 'date_desactivation']
-
-
+        read_only_fields = ['institution', 'active_par', 'date_activation', 'date_desactivation']
 
 
 class SiteSensibleSerializer(serializers.ModelSerializer):

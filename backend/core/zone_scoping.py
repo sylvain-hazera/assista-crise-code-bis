@@ -244,6 +244,21 @@ def communes_accordees(request) -> list:
                  lambda: _calculer_communes_accordees(request))
 
 
+def _zone_permanente(request, institution):
+    """Le territoire de l'institution lu sur sa fiche, ou None : ni `?commune=`, ni communes accordées.
+
+    `viewer_zone_code` consulte les communes accordées pour juger `?commune=` ou l'absence de
+    commune propre ; l'appeler pendant leur calcul bouclait sans fin (31/12/2026 : erreur 500 dès
+    qu'une collectivité regardait une autre commune que la sienne)."""
+    if _sdis_en_demo(request):
+        return "national", None
+    niveau = institution.secteur_niveau_effectif or "commune"
+    if niveau == "national":
+        return "national", None
+    code = getattr(institution, f"{niveau}_code", None)
+    return (niveau, code) if code else None
+
+
 def _calculer_communes_accordees(request) -> list:
     """Le calcul nu, sans mémoire — voir communes_accordees."""
     from django.utils import timezone
@@ -300,7 +315,7 @@ def _calculer_communes_accordees(request) -> list:
 
     # 1 bis. Les communes dont le maire a ouvert le détail aux collectivités de la crise.
     if collectivite:
-        zones.update(("commune", c) for c in communes_ouvertes_a(institution, viewer_zone_code(request), environment))
+        zones.update(("commune", c) for c in communes_ouvertes_a(institution, _zone_permanente(request, institution), environment))
 
     # 2. Les conventions actives, indépendantes de toute crise.
     zones.update(_zones_par_convention(institution, environment))
