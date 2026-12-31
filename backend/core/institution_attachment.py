@@ -189,6 +189,11 @@ def find_or_create_institution_from_annuaire(user, annuaire_match, request=None)
 
     institution_created = institution is None
     if institution_created:
+        from .commune_obligatoire import refus
+        if refus(institution_type, commune_code):
+            # Mairie sans commune connue : rien n'est créé. La personne la choisit dans la page de
+            # fin d'inscription (UserViewSet.creer_mon_institution) (31/12/2026).
+            return None
         institution = Institution.objects.create(
             nom=nom, type=institution_type, email=user.email, actif=True,
             commune_code=commune_code, commune_nom=user.pending_commune_name or '',

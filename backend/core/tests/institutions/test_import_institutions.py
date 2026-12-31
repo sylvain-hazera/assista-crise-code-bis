@@ -38,10 +38,10 @@ class TestImporterInstitutions:
 
         lignes = [{
             "Nom": "Mairie de Testville", "Type": "Mairie", "Description": "",
-            "Téléphone": "0100000000", "Email": "mairie@testville.fr", "Adresse": "1 rue Test",
+            "Téléphone": "0100000000", "Email": "mairie@testville.fr", "Adresse": "1 rue Test", "INSEE": "38185",
         }]
 
-        resultat = importer_institutions(request, lignes, _MAPPING)
+        resultat = importer_institutions(request, lignes, {**_MAPPING, "commune_code": "INSEE"})
 
         assert resultat == {"crees": 1, "erreurs": []}
         institution = Institution.objects.get(nom="Mairie de Testville")

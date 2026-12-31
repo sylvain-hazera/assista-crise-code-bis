@@ -33,6 +33,7 @@ import { DelegationCompetence } from '../../shared/models/delegation-competence.
 import { UserRole } from '../../shared/models/user.model';
 import { ZoneMapComponent } from '../../shared/components/common/zone-map/zone-map.component';
 import { MinimapComponent } from '../../shared/components/common/minimap/minimap.component';
+import { messageErreurServeur } from '../../shared/utils/message-erreur';
 import { TagSearchInputComponent } from '../../shared/components/common/tag-search-input/tag-search-input.component';
 import { PointModalComponent } from './point-modal/point-modal.component';
 import { composeZoneSecteurs, toMultiPolygonWkt } from '../../shared/utils/crisis-zone-secteurs.util';
@@ -155,6 +156,13 @@ export class CrisesComponent implements OnInit {
   quickCreateNom = '';
   quickCreateTypeId: string | null = null;
   quickCreateSaving = false;
+  /** Obligatoire pour une mairie : son périmètre se calcule depuis sa commune (31/12/2026). */
+  quickCreateCommune: Commune | null = null;
+  quickCreateCommuneSearch = (q: string) => this.locationService.searchCommunesByName(q);
+
+  get quickCreateMairie(): boolean {
+    return (this.institutionTypes.find(t => t.id === this.quickCreateTypeId)?.code || '').toLowerCase() === 'mairie';
+  }
 
   // ── Zone de crise : secteurs (communes/départements + rayon) ───
   zoneCommuneNoms: Record<string, string> = {};
@@ -324,6 +332,7 @@ export class CrisesComponent implements OnInit {
     this.showQuickCreateInstitution = false;
     this.quickCreateNom = '';
     this.quickCreateTypeId = null;
+    this.quickCreateCommune = null;
     this.zoneCommuneNoms = {};
     this.zoneCommunePostaux = {};
     this.zoneDepartementNoms = {};
@@ -839,23 +848,27 @@ export class CrisesComponent implements OnInit {
   // ── Création rapide d'institution (depuis l'écran crise) ────────
   submitQuickCreateInstitution(): void {
     if (!this.quickCreateNom.trim() || !this.quickCreateTypeId) return;
+    if (this.quickCreateMairie && !this.quickCreateCommune) return;
+    const commune = this.quickCreateMairie ? this.quickCreateCommune : null;
     this.quickCreateSaving = true;
     this.institutionService.create({
       nom: this.quickCreateNom.trim(),
       type: this.quickCreateTypeId,
       actif: true,
+      ...(commune ? { commune_code: commune.code, commune_nom: commune.name, commune_code_postal: commune.codePostal ?? null } : {}),
     }).subscribe({
       next: (created) => {
         this.reloadInstitutions();
         this.quickCreateSaving = false;
         this.quickCreateNom = '';
         this.quickCreateTypeId = null;
+        this.quickCreateCommune = null;
         this.showQuickCreateInstitution = false;
         this.showSuccess(`Institution « ${created.nom} » créée — sélectionnable dans les listes ci-dessous.`);
       },
-      error: () => {
+      error: (err) => {
         this.quickCreateSaving = false;
-        this.showError("Impossible de créer cette institution.");
+        this.showError(messageErreurServeur(err, "Impossible de créer cette institution."));
       },
     });
   }

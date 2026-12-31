@@ -393,7 +393,7 @@ def exemple_csv_personnel_communal() -> str:
     return buffer.getvalue()
 
 
-CHAMPS_INSTITUTIONS = ["nom", "type", "description", "telephone", "email", "adresse"]
+CHAMPS_INSTITUTIONS = ["nom", "type", "description", "telephone", "email", "adresse", "commune_code"]
 
 LABELS_INSTITUTIONS = {
     "nom": "Nom de l'institution",
@@ -402,6 +402,7 @@ LABELS_INSTITUTIONS = {
     "telephone": "Téléphone",
     "email": "Email",
     "adresse": "Adresse",
+    "commune_code": "Code INSEE de la commune (obligatoire pour une mairie)",
 }
 
 
@@ -412,10 +413,9 @@ def importer_institutions(request, lignes, mapping):
     contrairement à Competence/InformationType : un type d'institution structure les
     permissions/le niveau de secteur (voir SECTEUR_NIVEAU_PAR_TYPE_INSTITUTION), pas un simple
     mot-clé. Une institution du même nom déjà existante (contrainte unique) est ignorée et
-    reportée en erreur plutôt que dupliquée ou écrasée silencieusement. La commune n'est
-    volontairement pas importable ici (pas de colonne dédiée) : trop fragile à résoudre en
-    masse depuis un simple nom sans confirmation humaine — se renseigne après coup dans le
-    formulaire d'édition de l'institution (autocomplete, même mécanisme que l'équipe)."""
+    reportée en erreur plutôt que dupliquée ou écrasée silencieusement. La commune se
+    donne par son code INSEE, jamais par son nom (trop fragile à résoudre en masse) ; elle est
+    obligatoire pour une mairie, qui n'a aucun périmètre sans elle (31/12/2026)."""
     from .audit import audit_log
     from .models import Institution, InstitutionType
     from .notifications_admin import notifications_institution_suspendues, notifier_administrateurs
@@ -447,7 +447,8 @@ def importer_institutions(request, lignes, mapping):
 
 
 def _importer_lignes_institutions(lignes, mapping, types_par_libelle, environment):
-    from .models import Institution
+    from .commune_obligatoire import COMMUNE_INCONNUE, commune_inconnue, refus
+    from .models import Commune, Institution
 
     crees, erreurs = [], []
     for numero, ligne in enumerate(lignes, start=2):  # ligne 1 = en-têtes, données à partir de 2
@@ -467,8 +468,18 @@ def _importer_lignes_institutions(lignes, mapping, types_par_libelle, environmen
             erreurs.append({"ligne": numero, "message": f"Une institution « {nom} » existe déjà."})
             continue
 
+        # Un tableur retire le zéro de tête : « 1004 » est « 01004 ».
+        code = (_valeur(ligne, mapping, "commune_code") or "").strip().upper()
+        code = code.zfill(5) if code else ""
+        commune = Commune.objects.filter(code=code).first() if code else None
+        motif = refus(itype, code) or (COMMUNE_INCONNUE if code and commune_inconnue(code) else None)
+        if motif:
+            erreurs.append({"ligne": numero, "message": motif})
+            continue
+
         Institution.objects.create(
             nom=nom, type=itype,
+            commune_code=code or None, commune_nom=commune.nom if commune else None,
             description=_valeur(ligne, mapping, "description") or None,
             telephone=_valeur(ligne, mapping, "telephone") or None,
             email=_valeur(ligne, mapping, "email") or None,
@@ -484,8 +495,8 @@ def exemple_csv_institutions() -> str:
     buffer = io.StringIO()
     writer = csv.writer(buffer, delimiter=";")
     writer.writerow(list(LABELS_INSTITUTIONS.values()))
-    writer.writerow(["Mairie d'Exemple-sur-Loire", "Mairie", "", "0100000000", "mairie@exemple.fr", "1 place de la Mairie"])
-    writer.writerow(["Croix-Rouge locale", "Association", "Antenne locale", "0100000001", "contact@croix-rouge-exemple.fr", ""])
+    writer.writerow(["Mairie d'Exemple-sur-Loire", "Mairie", "", "0100000000", "mairie@exemple.fr", "1 place de la Mairie", "42218"])
+    writer.writerow(["Croix-Rouge locale", "Association", "Antenne locale", "0100000001", "contact@croix-rouge-exemple.fr", "", ""])
     return buffer.getvalue()
 
 

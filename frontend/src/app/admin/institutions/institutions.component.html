@@ -251,7 +251,7 @@
           </label>
 
           <label>Commune</label>
-          @if (institutionForm.value.commune_nom) {
+          @if (institutionForm.value.commune_nom && (institutionForm.value.commune_code || champsReserves)) {
             <span class="chip">
               {{ institutionForm.value.commune_nom }}
               @if (institutionForm.value.commune_code_postal) {
@@ -270,6 +270,15 @@
               emptyMessage="Aucune commune ne correspond."
               (itemSelected)="onCommuneSelected($event)">
             </app-tag-search-input>
+          }
+          @if (communeManquante) {
+            <p class="hint" role="alert"><strong>
+              @if (champsReserves) {
+                Le code de la commune manque : la mairie n'a aucun périmètre et ses alertes ne surveillent rien. Demandez à un administrateur de la plateforme de le compléter.
+              } @else {
+                Obligatoire pour une mairie : choisissez la commune dans la liste. Sans elle, la mairie n'a aucun périmètre.
+              }
+            </strong></p>
           }
 
           @if (typeAvecEtendue) {
@@ -396,6 +405,12 @@
           <h2><span class="material-icons">apartment</span> {{ selectedInstitution.nom }}</h2>
           <button class="icon-btn" (click)="closeModal()"><span class="material-icons">close</span></button>
         </div>
+        @if (selectedInstitution.type_code?.toLowerCase() === 'mairie' && !selectedInstitution.commune_code) {
+          <p class="hint" role="alert"><strong>
+            Aucun périmètre : le code de la commune manque. Les alertes automatiques de cette mairie ne surveillent rien
+            tant qu'un administrateur de la plateforme n'a pas choisi sa commune (bouton Modifier).
+          </strong></p>
+        }
 
         <nav class="tabs sub-tabs">
           <button class="tab" [class.active]="detailTab === 'contacts'" (click)="detailTab = 'contacts'">

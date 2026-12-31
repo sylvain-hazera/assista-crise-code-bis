@@ -4,7 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { ImportApercu, ImportResultat, ImportService } from '../../services/import.service';
 import { preselectionnerColonnes } from '../../shared/utils/preselection-colonnes';
 
-const CHAMPS = ['nom', 'type', 'description', 'telephone', 'email', 'adresse'] as const;
+const CHAMPS = ['nom', 'type', 'description', 'telephone', 'email', 'adresse', 'commune_code'] as const;
 type Champ = typeof CHAMPS[number];
 
 const LABELS: Record<Champ, string> = {
@@ -14,6 +14,7 @@ const LABELS: Record<Champ, string> = {
   telephone: 'Téléphone',
   email: 'Email',
   adresse: 'Adresse',
+  commune_code: 'Code INSEE de la commune (obligatoire pour une mairie)',
 };
 
 const CHAMPS_OBLIGATOIRES: Champ[] = ['nom', 'type'];
@@ -35,7 +36,7 @@ export class ImportInstitutionsComponent {
   etape: Etape = 'selection';
   fichier: File | null = null;
   apercu: ImportApercu | null = null;
-  mapping: Record<Champ, string> = { nom: '', type: '', description: '', telephone: '', email: '', adresse: '' };
+  mapping: Record<Champ, string> = { nom: '', type: '', description: '', telephone: '', email: '', adresse: '', commune_code: '' };
   resultat: ImportResultat | null = null;
 
   isLoading = false;
@@ -86,6 +87,8 @@ export class ImportInstitutionsComponent {
   private preselectionnerColonnes(): void {
     if (!this.apercu) return;
     Object.assign(this.mapping, preselectionnerColonnes(CHAMPS, this.apercu.colonnes));
+    // « Code INSEE », « INSEE commune », « code_commune »… ; jamais une colonne de code postal.
+    this.mapping.commune_code ||= this.apercu.colonnes.find(c => /insee|code.?commune/i.test(c)) ?? '';
   }
 
   get mappingValide(): boolean {
@@ -115,6 +118,6 @@ export class ImportInstitutionsComponent {
     this.apercu = null;
     this.resultat = null;
     this.errorMessage = '';
-    this.mapping = { nom: '', type: '', description: '', telephone: '', email: '', adresse: '' };
+    this.mapping = { nom: '', type: '', description: '', telephone: '', email: '', adresse: '', commune_code: '' };
   }
 }

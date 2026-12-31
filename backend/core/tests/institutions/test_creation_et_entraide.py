@@ -144,7 +144,7 @@ class TestQuiPeutCreerUneInstitution:
                             type=UserRole.ADMINISTRATOR)
 
         reponse = _client(admin).post(reverse("institution-list"), {
-            "nom": "Mairie de Vraie Commune", "type": str(type_mairie.id)}, format="json")
+            "nom": "Mairie de Vraie Commune", "type": str(type_mairie.id), "commune_code": "38185"}, format="json")
 
         assert reponse.status_code == status.HTTP_201_CREATED, reponse.data
         assert Institution.objects.get(

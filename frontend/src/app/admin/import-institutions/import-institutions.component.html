@@ -15,7 +15,7 @@
   @if (etape === 'selection') {
     <section class="block">
       <h2>1. Choisissez votre fichier</h2>
-      <p class="empty-text section-note">Formats acceptés : CSV ou XLSX (Excel). Une ligne par institution, la première ligne doit contenir les en-têtes de colonnes. La commune n'est pas importable ici — à préciser ensuite dans la fiche de chaque institution.</p>
+      <p class="empty-text section-note">Formats acceptés : CSV ou XLSX (Excel). Une ligne par institution, la première ligne doit contenir les en-têtes de colonnes. Une mairie doit avoir le code INSEE de sa commune (pas le code postal) : sans lui, sa ligne est refusée, car elle n'aurait aucun périmètre.</p>
 
       <button type="button" class="btn-secondary" (click)="telechargerExemple()">
         <span class="material-icons">download</span> Télécharger un fichier d'exemple

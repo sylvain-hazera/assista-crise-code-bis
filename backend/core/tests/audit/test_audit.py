@@ -31,7 +31,7 @@ class TestAuditLogCreation:
         url = reverse('institution-list')
         response = client.post(
             url,
-            {"nom": "Mairie de Test", "type": str(institution_type.id), "actif": True},
+            {"nom": "Mairie de Test", "type": str(institution_type.id), "actif": True, "commune_code": "38185"},
             format='json',
             # Ce que le relais a constaté, et ce que le visiteur a écrit lui-même en tête de
             # X-Forwarded-For pour se faire passer pour un autre : seul le premier compte.

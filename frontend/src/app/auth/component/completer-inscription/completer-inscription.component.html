@@ -108,6 +108,19 @@
           </div>
 
           <div class="form-group">
+            <label>Commune @if (communeManquante) { <span class="required">*</span> }</label>
+            @if (creationForm.value.commune_code) {
+              <p class="commune-choisie">{{ creationForm.value.commune_nom || creationForm.value.commune_code }}
+                <button type="button" class="btn-link" (click)="choisirCommune(null)">Changer</button>
+              </p>
+            } @else {
+              <app-tag-search-input placeholder="Chercher une commune (nom, code postal ou code INSEE)…"
+                labelField="name" subLabelField="codePostal" [searchFn]="communeSearchFn"
+                emptyMessage="Aucune commune ne correspond." (itemSelected)="choisirCommune($event)"></app-tag-search-input>
+            }
+          </div>
+
+          <div class="form-group">
             <label for="creation-role-code">Votre rôle au sein de cette institution <span class="required">*</span></label>
             <select id="creation-role-code" formControlName="role_code" class="form-select">
               <option [ngValue]="''">— Choisir —</option>

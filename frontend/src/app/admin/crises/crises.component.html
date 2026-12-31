@@ -645,7 +645,18 @@
                         <option [ngValue]="t.id">{{ t.libelle }}</option>
                       }
                     </select>
-                    <button type="submit" class="btn-primary sm" [disabled]="quickCreateSaving || !quickCreateNom.trim() || !quickCreateTypeId">Créer</button>
+                    @if (quickCreateMairie) {
+                      @if (quickCreateCommune) {
+                        <span class="chip">{{ quickCreateCommune.name }}
+                          <button type="button" aria-label="Changer de commune" (click)="quickCreateCommune = null">×</button>
+                        </span>
+                      } @else {
+                        <app-tag-search-input placeholder="Commune de la mairie (obligatoire)…" labelField="name"
+                          subLabelField="codePostal" [searchFn]="quickCreateCommuneSearch"
+                          emptyMessage="Aucune commune ne correspond." (itemSelected)="quickCreateCommune = $event"></app-tag-search-input>
+                      }
+                    }
+                    <button type="submit" class="btn-primary sm" [disabled]="quickCreateSaving || !quickCreateNom.trim() || !quickCreateTypeId || (quickCreateMairie && !quickCreateCommune)">Créer</button>
                     <button type="button" class="btn-secondary sm" (click)="showQuickCreateInstitution = false">Annuler</button>
                   </form>
                 }

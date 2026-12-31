@@ -65,7 +65,7 @@ export class ImportService {
   }
 
   /** POST /api/imports/institutions/ — crée des institutions en masse. `mapping` associe
-   * chaque champ cible (nom/type/description/telephone/email/adresse) à la colonne détectée.
+   * chaque champ cible (nom/type/description/telephone/email/adresse/commune_code) à la colonne détectée.
    * `type` doit correspondre au libellé exact d'un InstitutionType déjà existant. */
   importerInstitutions(fichier: File, mapping: Record<string, string>): Observable<ImportResultat> {
     const fd = new FormData();

@@ -39,6 +39,7 @@ import { RisqueMajeurTypeService, RisqueCommunalService } from '../../services/r
 import { RisqueMajeurType, RisqueCommunal, SuggestionGeorisques } from '../../shared/models/risque-majeur.model';
 import { TagSearchInputComponent } from '../../shared/components/common/tag-search-input/tag-search-input.component';
 import { BlocAjoutComponent, ChampInvitation } from '../../shared/components/common/bloc-ajout/bloc-ajout.component';
+import { messageErreurServeur } from '../../shared/utils/message-erreur';
 import { environment } from '../../../environments/environment';
 import { MatrixSalonChatComponent } from '../teams/matrix-salon-chat/matrix-salon-chat.component';
 
@@ -682,8 +683,17 @@ export class InstitutionsComponent implements OnInit {
     this.modal = 'create';
   }
 
+  /** Une mairie sans le code de sa commune n'a aucun périmètre : le serveur la refuse, l'écran le
+   * dit avant (31/12/2026). Le nom seul ne suffit pas. */
+  get communeManquante(): boolean {
+    const v = this.institutionForm?.value;
+    const code = this.types.find(t => t.id === v?.type)?.code || '';
+    return code.toLowerCase() === 'mairie' && !v?.commune_code;
+  }
+
   submitCreate(): void {
     if (this.institutionForm.invalid) { this.institutionForm.markAllAsTouched(); return; }
+    if (this.communeManquante) { this.showError('Choisissez la commune de la mairie dans la liste.'); return; }
     this.isSaving = true;
     this.institutionService.create(this.corpsInstitution()).subscribe({
       next: (creee) => {
@@ -705,7 +715,7 @@ export class InstitutionsComponent implements OnInit {
       error: (err) => {
         // Le serveur explique le refus (type réservé au référentiel national, compte sans
         // institution) : son message vaut mieux qu'un « erreur lors de la création ».
-        this.showError(err?.error?.error || 'Erreur lors de la création.', err);
+        this.showError(messageErreurServeur(err, 'Erreur lors de la création.'), err);
         this.isSaving = false;
       },
     });
@@ -884,6 +894,7 @@ export class InstitutionsComponent implements OnInit {
 
   submitEdit(): void {
     if (!this.selectedInstitution?.id || this.institutionForm.invalid) { this.institutionForm.markAllAsTouched(); return; }
+    if (this.communeManquante && !this.champsReserves) { this.showError('Choisissez la commune de la mairie dans la liste.'); return; }
     this.isSaving = true;
     const corps: Record<string, unknown> = { ...this.corpsInstitution() };
     if (this.champsReserves) {
@@ -892,8 +903,7 @@ export class InstitutionsComponent implements OnInit {
     this.institutionService.patch(this.selectedInstitution.id, corps as Partial<Institution>).subscribe({
       next: () => { this.reloadInstitutions(); this.showSuccess('Institution modifiée.'); this.closeModal(); this.isSaving = false; },
       error: (err) => {
-        const rayon = err?.error?.rayon_intervention_km;
-        this.showError(rayon ? String(rayon) : 'Erreur lors de la modification.', err);
+        this.showError(messageErreurServeur(err, 'Erreur lors de la modification.'), err);
         this.isSaving = false;
       },
     });

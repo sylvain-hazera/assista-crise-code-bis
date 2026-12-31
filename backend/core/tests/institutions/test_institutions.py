@@ -43,7 +43,7 @@ class TestInstitutionCRUD:
 
         response = client.post(
             reverse('institution-list'),
-            {"nom": "Mairie de Test", "type": str(institution_type.id), "actif": True},
+            {"nom": "Mairie de Test", "type": str(institution_type.id), "actif": True, "commune_code": "38185"},
             format='json',
         )
 
@@ -210,6 +210,7 @@ class TestInstitutionAutoAttachment:
             "type": "AUT_LOCALE",
             "institution_name": "Mairie Test Securite",
             "institution_type": "mairie",
+            "commune_code": "38185",
         }
         register_response = api_client.post(reverse('user-register'), payload, format='json')
         assert register_response.status_code == status.HTTP_201_CREATED
@@ -342,6 +343,7 @@ class TestInstitutionAutoAttachment:
             "type": "AUT_LOCALE",
             "institution_name": "Mairie à créer",
             "institution_type": "mairie",
+            "commune_code": "38185",
         }
         with patch("core.auth_validation.InstitutionEmailValidator._search_annuaire", return_value=None):
             register_response = api_client.post(reverse('user-register'), payload, format='json')
@@ -442,6 +444,7 @@ class TestInstitutionAutoAttachment:
             "type": "AUT_LOCALE",
             "institution_name": "Mairie Sans Match",
             "institution_type": "mairie",
+            "commune_code": "38185",
         }
         register_response = api_client.post(reverse('user-register'), payload, format='json')
         assert register_response.status_code == status.HTTP_201_CREATED

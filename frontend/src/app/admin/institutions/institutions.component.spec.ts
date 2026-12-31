@@ -65,4 +65,26 @@ describe('InstitutionsComponent', () => {
     expect(corps['telephone']).toBe('0102030405');
     expect('type' in corps || 'commune_code' in corps || 'actif' in corps).toBeFalse();
   });
+
+  // ── 31/12/2026 : une mairie sans le code de sa commune n'a aucun périmètre ──
+  it('refuse d\'enregistrer une mairie qui n\'a que le nom de sa commune', () => {
+    spyOn(TestBed.inject(AuthService), 'isAdminPlateforme').and.returnValue(true);
+    const creer = spyOn((component as any).institutionService, 'create').and.returnValue(of({} as any));
+    component.types = [{ id: 't1', code: 'mairie', libelle: 'Mairie' }, { id: 't2', code: 'association', libelle: 'Association' }] as any;
+    component.modal = 'create';
+    component.institutionForm.patchValue({ nom: 'Mairie X', type: 't1', commune_nom: 'Saugnac-et-Muret', commune_code: '' });
+    expect(component.communeManquante).toBeTrue();
+    fixture.detectChanges();
+    // Le nom seul ne passe plus pour une commune choisie : la recherche reste proposée.
+    expect(fixture.nativeElement.querySelector('app-tag-search-input')).not.toBeNull();
+    component.submitCreate();
+    expect(creer).not.toHaveBeenCalled();
+
+    component.onCommuneSelected({ code: '40295', name: 'Saugnac-et-Muret', codePostal: '40410' } as any);
+    component.submitCreate();
+    expect(creer).toHaveBeenCalledWith(jasmine.objectContaining({ commune_code: '40295' }));
+
+    component.institutionForm.patchValue({ type: 't2', commune_code: null });
+    expect(component.communeManquante).toBeFalse();
+  });
 });

@@ -199,6 +199,7 @@ class TestCreerMonInstitutionConventionGate:
             "type": "AUT_LOCALE",
             "institution_name": "Mairie à créer",
             "institution_type": "mairie",
+            "commune_code": "38185",
         }
         with patch("core.auth_validation.InstitutionEmailValidator._search_annuaire", return_value=None):
             register_response = api_client.post(reverse('user-register'), payload, format='json')

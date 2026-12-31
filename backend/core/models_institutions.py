@@ -216,6 +216,14 @@ class Institution(EnvironmentScopedModel):
     rayon_intervention_km = models.PositiveSmallIntegerField(null=True, blank=True)
 
     def save(self, *args, **kwargs):
+        from .commune_obligatoire import verrouiller
+        verrouiller(self)
+        # Un enregistrement partiel de la commune emporte ce qui s'en déduit : sinon le code était
+        # écrit sans le secteur, et l'institution restait sans périmètre (31/12/2026).
+        partiels = kwargs.get("update_fields")
+        if partiels is not None and "commune_code" in partiels:
+            kwargs["update_fields"] = {*partiels, "epci_code", "departement_code", "region_code",
+                                       "secteur_niveau_effectif", "secteur_nom"}
         if self.commune_code:
             from .geo_lookup import commune_from_code, commune_secteur_codes, epci_nom_from_code
             from .geo_reference import DEPARTEMENTS, REGIONS, SECTEUR_NIVEAU_PAR_TYPE_INSTITUTION

@@ -42,10 +42,10 @@ class TestAlerteInstitutionCreee:
         InstitutionType.objects.get_or_create(code="MAIRIE", defaults={"libelle": "Mairie"})[0]
         request = rf.post("/")
         request.user = admins
-        lignes = [{"Nom": f"Mairie Import {i}", "Type": "Mairie"} for i in range(3)]
+        lignes = [{"Nom": f"Mairie Import {i}", "Type": "Mairie", "INSEE": f"3818{i}"} for i in range(3)]
 
         with django_capture_on_commit_callbacks(execute=True):
-            importer_institutions(request, lignes, {"nom": "Nom", "type": "Type"})
+            importer_institutions(request, lignes, {"nom": "Nom", "type": "Type", "commune_code": "INSEE"})
 
         assert not [m for m in mail.outbox if "Nouvelle institution" in m.subject]
         recap = [m for m in mail.outbox if "importée(s)" in m.subject]

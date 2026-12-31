@@ -37,6 +37,15 @@ def _inscription_sans_controle_anti_robot(settings):
 
 
 @pytest.fixture(autouse=True)
+def _mairie_sans_commune_toleree(monkeypatch):
+    """Le modèle refuse de créer une mairie sans code commune (core/commune_obligatoire.py). Coupé
+    pour toute la suite : de nombreux tests créent une mairie sans s'occuper de son périmètre. Les
+    tests de la règle le rallument (tests/institutions/test_commune_obligatoire.py)."""
+    from core import commune_obligatoire
+    monkeypatch.setattr(commune_obligatoire, "VERROU", False)
+
+
+@pytest.fixture(autouse=True)
 def _main_courante_sans_dedoublonnage(settings):
     """Une consultation répétée à l'identique n'écrit plus de ligne pendant 15 min
     (AuditTraceMiddleware, 30/11/2026). Coupé pour toute la suite : de nombreux tests comptent

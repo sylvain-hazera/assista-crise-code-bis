@@ -848,6 +848,11 @@ class UserSerializer(serializers.ModelSerializer):
                 )
                 if not valid:
                     raise serializers.ValidationError({'email': message})
+            if attrs.get('type') == UserRole.LOCAL_AUTHORITY \
+                    and (attrs.get('institution_type') or '').strip().lower() == 'mairie' \
+                    and not (attrs.get('commune_code') or '').strip():
+                from .commune_obligatoire import SANS_COMMUNE
+                raise serializers.ValidationError({'commune_code': SANS_COMMUNE})
 
         return attrs
 
@@ -3608,6 +3613,16 @@ class InstitutionSerializer(
         """L'étendue « rayon » exige un rayon en kilomètres ; tout autre échelon l'efface
         (15/12/2026)."""
         attrs = super().validate(attrs)
+        fiche = getattr(self, "instance", None)
+        if fiche is None or "commune_code" in attrs or "type" in attrs:
+            # Une mairie a toujours sa commune, et ne la perd pas ensuite (31/12/2026).
+            from .commune_obligatoire import refus
+            type_vise = attrs.get("type", getattr(fiche, "type", None))
+            code = attrs.get("commune_code", getattr(fiche, "commune_code", None))
+            inchangee = fiche is not None and code and code == fiche.commune_code and type_vise == fiche.type
+            motif = None if inchangee else refus(type_vise, code)
+            if motif:
+                raise serializers.ValidationError({"commune_code": motif})
         if "echelon_intervention" in attrs or "rayon_intervention_km" in attrs:
             from .adhesion_association import ErreurAdhesion, rayon_valide
             from .models import EchelonIntervention

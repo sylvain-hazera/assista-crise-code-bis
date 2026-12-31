@@ -8,6 +8,9 @@ import { RoleOperationnelService } from '../../../services/role-operationnel.ser
 import { InstitutionTypeService } from '../../../services/institution-type.service';
 import { RoleOperationnel, InstitutionType } from '../../../shared/models/institution.model';
 import { AuthService } from '../../services/auth.service';
+import { Commune, LocationService } from '../../../services/location.service';
+import { TagSearchInputComponent } from '../../../shared/components/common/tag-search-input/tag-search-input.component';
+import { messageErreurServeur } from '../../../shared/utils/message-erreur';
 
 type Etape = 'chargement' | 'confirmation' | 'creation' | 'erreur';
 
@@ -28,7 +31,7 @@ const CODES_TYPES_COLLECTIVITE = ['mairie', 'epci', 'sdis'];
 @Component({
   selector: 'app-completer-inscription',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule, RouterLink],
+  imports: [CommonModule, ReactiveFormsModule, RouterLink, TagSearchInputComponent],
   templateUrl: './completer-inscription.component.html',
   styleUrl: './completer-inscription.component.scss',
 })
@@ -57,6 +60,7 @@ export class CompleterInscriptionComponent implements OnInit {
     private roleService: RoleOperationnelService,
     private institutionTypeService: InstitutionTypeService,
     private authService: AuthService,
+    private locationService: LocationService,
   ) {}
 
   ngOnInit(): void {
@@ -118,6 +122,19 @@ export class CompleterInscriptionComponent implements OnInit {
     }
   }
 
+  communeSearchFn = (q: string) => this.locationService.searchCommunesByName(q);
+
+  choisirCommune(c: Commune | null): void {
+    this.creationForm.patchValue({ commune_code: c?.code || '', commune_nom: c?.name || '' });
+  }
+
+  /** Le périmètre d'une mairie se calcule depuis le code de sa commune (31/12/2026). */
+  get communeManquante(): boolean {
+    const v = this.creationForm?.value;
+    const code = this.institutionTypes.find(t => t.id === v?.type)?.code || '';
+    return code.toLowerCase() === 'mairie' && !v?.commune_code;
+  }
+
   /** Bascule vers la création si, finalement, l'institution proposée n'est pas la bonne. */
   passerALaCreation(): void {
     this.etape = 'creation';
@@ -152,6 +169,10 @@ export class CompleterInscriptionComponent implements OnInit {
       this.creationForm.markAllAsTouched();
       return;
     }
+    if (this.communeManquante) {
+      this.errorMessage = 'Choisissez la commune de la mairie dans la liste.';
+      return;
+    }
     if (this.conventionRequisePourCreation && !this.creationForm.value.convention_acceptee) {
       this.errorMessage = "Vous devez accepter la convention de sous-traitance pour continuer.";
       return;
@@ -164,7 +185,7 @@ export class CompleterInscriptionComponent implements OnInit {
       },
       error: (err) => {
         this.submitting = false;
-        this.errorMessage = err.error?.error || err.error?.convention_acceptee || err.error?.nom?.[0] || "Impossible de créer cette institution.";
+        this.errorMessage = messageErreurServeur(err, "Impossible de créer cette institution.");
       },
     });
   }
