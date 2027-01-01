@@ -301,7 +301,8 @@ def _appliquer_evenement_synchronisation(satellite, evenement, request):
 
     # Seulement les champs prévus : tout autre passait par `setattr` (22/12/2026).
     # `catalogue_cle` n'est pas un champ : core/sync_stock.preparer y retrouve le catalogue.
-    prevus = set(CHAMPS_PAR_MODELE[nom_modele]) | ({"catalogue_cle"} if nom_modele == "ArticleStock" else set())
+    from . import sync_liens
+    prevus = set(CHAMPS_PAR_MODELE[nom_modele]) | sync_liens.champs_en_plus(nom_modele) | ({"catalogue_cle"} if nom_modele == "ArticleStock" else set())
     payload = {c: v for c, v in payload.items() if c in prevus}
     # Message radio SORTANT encore EN_ATTENTE (23/12/2026) : laissé tel quel, exprès. En ligne,
     # le pont du satellite ne lit que la file du central ; un message tapé sur le site local doit
@@ -311,6 +312,7 @@ def _appliquer_evenement_synchronisation(satellite, evenement, request):
     try:
         with transaction.atomic():
             existant = ModeleClasse.objects.filter(pk=objet_id).first()
+            payload = sync_liens.recevoir_au_central(nom_modele, payload, existant)
             environnement, refus = _portee_evenement_satellite(satellite, nom_modele, payload, existant)
             if evenement.get("environment") == Environment.DEMO:
                 # Un exercice reste un exercice (23/12/2026) ; se dire en production ne gagne rien.
@@ -1307,6 +1309,7 @@ class SatelliteViewSet(
             | Q(crise__isnull=True, institution=satellite.institution)
             | Q(crise__isnull=True, equipes__institution=satellite.institution)).distinct()
 
+        from . import sync_liens
         from .sync_outbox import construire_payload_pull
         from .sync_referentiel import referentiel_pour_satellite
         # Équipes et radio de l'institution (voir core/sync_referentiel.py) : seulement pour un
@@ -1316,8 +1319,11 @@ class SatelliteViewSet(
             if satellite.profil == ProfilSatellite.FULL else {}
         )
         from . import sync_stock
+        dossiers, missions = list(dossiers_qs.select_related("competence")), list(missions_qs)
         return Response({
             "referentiel": referentiel,
+            # Le nom des équipes et institutions que ces dossiers et missions citent.
+            "structures": sync_liens.structures_citees(dossiers, missions) if satellite.profil == ProfilSatellite.FULL else {},
             # Le stock de l'institution (core/sync_stock.py) : pour un satellite FULL, le seul à
             # avoir une instance locale où le tenir hors connexion.
             "stock": sync_stock.pour_satellite(satellite.institution, env) if satellite.profil == ProfilSatellite.FULL else {},
@@ -1328,7 +1334,7 @@ class SatelliteViewSet(
                 request, Crisis.objects.filter(environment=env, end_date__gte=timezone.now() - datetime.timedelta(days=30)),
                 resolver=_crisis_zone_resolver).values_list("id", "end_date")],
             "demandes": [construire_payload_pull(d, "Request") for d in demandes_qs],
-            "dossiers": [_payload_donnees_mutable(d, "Dossier") for d in dossiers_qs],
+            "dossiers": [_payload_donnees_mutable(d, "Dossier") for d in dossiers],
             # L'évaluation des dégâts hors ligne (core/evaluation_terrain.py) : les biens déjà
             # référencés des crises, et le catalogue des types qu'ils citent.
             "habitations": [_payload_donnees_mutable(h, "Habitation")
@@ -1337,7 +1343,7 @@ class SatelliteViewSet(
                            if satellite.profil == ProfilSatellite.FULL else [],
             "types_bien": [{"id": str(t.id), "nom": t.nom, "cle": t.cle, "a_une_adresse": t.a_une_adresse, "ordre": t.ordre}
                            for t in apps.get_model("core", "TypeBien").objects.filter(actif=True)] if satellite.profil == ProfilSatellite.FULL else [],
-            "missions": [_payload_donnees_mutable(m, "Mission") for m in missions_qs],
+            "missions": [_payload_donnees_mutable(m, "Mission") for m in missions],
             "offres": [construire_payload_pull(o, "Offer") for o in offres_qs],
             "signalements": [construire_payload_pull(s, "Information") for s in signalements_qs],
         })

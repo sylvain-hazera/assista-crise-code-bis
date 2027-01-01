@@ -208,6 +208,7 @@ def enregistrer_evenement(sender, instance, created, **kwargs):
     if nom_modele in APPEND_ONLY and not created:
         return
 
+    from . import sync_liens
     from .models import ActionSynchronisation, EtatEvenementSynchronisation, EvenementSynchronisation
 
     version_de_base = None
@@ -233,7 +234,7 @@ def enregistrer_evenement(sender, instance, created, **kwargs):
         modele=nom_modele,
         objet_id=instance.pk,
         action=ActionSynchronisation.CREATION if created else ActionSynchronisation.MODIFICATION,
-        payload=construire_payload(instance, nom_modele),
+        payload={**construire_payload(instance, nom_modele), **sync_liens.noms(instance, nom_modele)},
         version_de_base=version_de_base,
         auteur_local_email=auteur_email,
         auteur_local_nom=auteur_nom,

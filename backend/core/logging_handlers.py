@@ -42,6 +42,9 @@ class AlerteAdministrateursHandler(logging.Handler):
     def emit(self, record):
         if record.levelno < logging.ERROR or record.name.startswith(IGNORES) or getattr(_local, "actif", False):
             return
+        from .instance import sur_satellite
+        if sur_satellite():
+            return     # pas de file de tâches ici : l'erreur reste dans le journal du conteneur
         _local.actif = True
         try:
             texte = self.format(record)

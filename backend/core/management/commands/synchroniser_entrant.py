@@ -32,20 +32,21 @@ import requests
 from django.conf import settings
 from django.core.management.base import BaseCommand
 
-from core import jeton_central
+from core import jeton_central, sync_liens
 from core.models import EtatEvenementSynchronisation, EvenementSynchronisation
 
 logger = logging.getLogger(__name__)
 
-MODELES_MUTABLES_ENTRANTS = ("Dossier", "Mission")
-MODELES_PULL_SEUL_ENTRANTS = ("Crisis", "Request", "Offer", "Information")
+# L'ordre compte : chacun après ce qu'il cite (un dossier cite une crise, une mission, une demande).
+MODELES_ENTRANTS = ("Crisis", "Mission", "Request", "Offer", "Information", "Dossier")
+MODELES_MUTABLES_ENTRANTS = ("Mission", "Dossier")
 CLES_JSON_PAR_MODELE = {
     "Dossier": "dossiers", "Mission": "missions", "Habitation": "habitations",
     "Crisis": "crises", "Request": "demandes", "Offer": "offres", "Information": "signalements",
 }
 
 
-def appliquer_objet_mutable(apps_get_model, nom_modele, item):
+def appliquer_objet_mutable(apps_get_model, nom_modele, item, competences=None):
     """Renvoie "applique", "ignore_local_en_attente" ou "erreur" — jamais tout ou rien pour le
     lot entier (voir la docstring du module)."""
     objet_id = item["id"]
@@ -55,7 +56,8 @@ def appliquer_objet_mutable(apps_get_model, nom_modele, item):
         return "ignore_local_en_attente"
 
     ModeleClasse = apps_get_model('core', nom_modele)
-    champs = {k: v for k, v in item.items() if k not in ("id", "modifie_le")}
+    champs = sync_liens.recevoir_sur_le_satellite(
+        nom_modele, {k: v for k, v in item.items() if k not in ("id", "modifie_le")}, competences)
     # Une géométrie arrive en GeoJSON : QuerySet.update() ne la convertit pas d'elle-même.
     from django.contrib.gis.db.models import GeometryField
     from django.contrib.gis.geos import GEOSGeometry
@@ -143,24 +145,24 @@ class Command(jeton_central.CommandeEnBoucle, BaseCommand):
 
         compteurs = {"applique": 0, "ignore_local_en_attente": 0, "erreur": 0}
 
-        for nom_modele in MODELES_MUTABLES_ENTRANTS:
+        competences = {}
+        try:
+            competences = sync_liens.inscrire_structures(donnees.get("structures"))
+        except Exception:
+            logger.exception("Échec de l'inscription des structures citées")
+        for nom_modele in MODELES_ENTRANTS:
+            ModeleClasse = apps.get_model('core', nom_modele)
             for item in donnees.get(CLES_JSON_PAR_MODELE[nom_modele], []):
                 try:
-                    resultat = appliquer_objet_mutable(apps.get_model, nom_modele, item)
+                    if nom_modele in MODELES_MUTABLES_ENTRANTS:
+                        resultat = appliquer_objet_mutable(apps.get_model, nom_modele, item, competences)
+                    else:
+                        appliquer_payload_pull(apps.get_model, ModeleClasse, nom_modele, item)
+                        resultat = "applique"
                 except Exception:
                     logger.exception("Échec application entrante %s %s", nom_modele, item.get("id"))
                     resultat = "erreur"
                 compteurs[resultat] += 1
-
-        for nom_modele in MODELES_PULL_SEUL_ENTRANTS:
-            ModeleClasse = apps.get_model('core', nom_modele)
-            for item in donnees.get(CLES_JSON_PAR_MODELE[nom_modele], []):
-                try:
-                    appliquer_payload_pull(apps.get_model, ModeleClasse, nom_modele, item)
-                    compteurs["applique"] += 1
-                except Exception:
-                    logger.exception("Échec application entrante %s %s", nom_modele, item.get("id"))
-                    compteurs["erreur"] += 1
 
         # Crises closes au central (23/12/2026) : closes ici aussi. QuerySet.update : aucun signal,
         # rien qui reparte vers le central. Les données qu'elles portent restent sur le satellite.

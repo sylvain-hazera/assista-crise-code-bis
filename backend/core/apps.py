@@ -68,9 +68,9 @@ class CoreConfig(AppConfig):
         # ont déjà les leurs à la création, voir matrix.provisionner_salons_equipe). Voir
         # core/salons_matrix.py. Pas sur un satellite : le pont Matrix tourne au central, et la
         # mission y arrive par la synchronisation, où le même signal crée son salon.
-        from django.conf import settings
+        from .instance import sur_satellite
 
-        if not getattr(settings, "INSTANCE_SATELLITE_LOCALE", False):
+        if not sur_satellite():
             from django.db.models.signals import m2m_changed
 
             # Référentiel d'adresses (20/11/2026, core/referentiel_adresses.py) : une institution
