@@ -19,6 +19,7 @@ import kotlin.test.assertTrue
 class DepotMeteoTest {
     private val demandes = mutableListOf<HttpRequestData>()
     private var panne = false
+    private var radarMuet = false
     private var basculeAppelee = false
     private val png = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47)
     private val session = Session(MagasinEnMemoire())
@@ -44,6 +45,12 @@ class DepotMeteoTest {
                 {"nom":"BATZ","latitude":48.74,"longitude":-4.01,"mesure_le":"T10","vent_kmh":86.0,"vent_direction":270,"rafale_kmh":132.0},
                 {"nom":"CALME","latitude":45.0,"longitude":4.0,"mesure_le":"T11","vent_kmh":0,"vent_direction":0,"rafale_kmh":null},
                 {"nom":"SANS MESURE","latitude":45.0,"longitude":4.0,"mesure_le":"T11","vent_kmh":null,"vent_direction":null,"rafale_kmh":null}]}""", HttpStatusCode.OK, json)
+            chemin == "cumuls-pluie/" -> respond("""{"legende":[{"a_partir_de_mm":0.2,"couleur":"#a9b8c9"},{"a_partir_de_mm":1,"couleur":"#bfdbfe"}],
+                "tombe":{"source":"Météo-France","perime":$radarMuet,"zone":"METROPOLE","heure":"T11","coins":[[-5.0,51.0],[9.0,51.0],[9.0,41.0],[-5.0,41.0]],
+                  "images":{"1h":12,"3h":36,"24h":144},"attendues":{"1h":12,"3h":36,"24h":288}},
+                "attendu":{"source":"Météo-France (AROME)","calcul":"T6","coins":[[-5.0,51.0],[9.0,51.0],[9.0,41.0],[-5.0,41.0]],
+                  "durees":[{"heures":6,"debut":"T11","fin":"T17"},{"heures":24,"debut":"T11","fin":"T35"}]},"ici":null}""", HttpStatusCode.OK, json)
+            chemin == "cumuls-pluie/image/" -> respond(png, HttpStatusCode.OK)
             chemin == "foudre/" -> respond("""{"source":"EUMETSAT","type":"FeatureCollection","features":[
                 {"type":"Feature","geometry":{"type":"Point","coordinates":[0.5,45.5]},"properties":{"age_min":3}}]}""", HttpStatusCode.OK, json)
             else -> respondError(HttpStatusCode.NotFound)
@@ -91,6 +98,24 @@ class DepotMeteoTest {
         assertNull(depot.lire(setOf(DepotMeteo.Couche.PLUIE), france).pluieIci)
         assertNull(depot.lire(setOf(DepotMeteo.Couche.ECLAIRS), france, 44.84 to -0.58).pluieIci)
         assertTrue(demandes.none { it.url.encodedPath.endsWith("pluie-au-point/") })
+    }
+
+    @Test fun lesCumulsTombesEtAttendus() = runTest {
+        val t = depot.lire(setOf(DepotMeteo.Couche.CUMUL_TOMBE), france, 44.84 to -0.58)
+        assertContentEquals(png, t.cumulTombe!!.image!!.octets)
+        assertEquals("Relevés incomplets : 12,0 h reçues sur 24.", t.cumulTombe!!.note)
+        assertEquals(0.2 to "#a9b8c9", t.cumulTombe!!.legende.first())
+        assertTrue(t.pluieIci != null && t.cumulAttendu == null)
+        assertNull(depot.lire(setOf(DepotMeteo.Couche.CUMUL_TOMBE), france, heuresTombees = 3).cumulTombe!!.note)
+        assertEquals("3h", demandes.last().url.parameters["tombe"])
+        // Une durée que le serveur n'a pas : la plus longue en dessous.
+        val a = depot.lire(setOf(DepotMeteo.Couche.CUMUL_ATTENDU), france, heuresAttendues = 48).cumulAttendu!!
+        assertEquals(24, a.duree); assertEquals(listOf(6, 24), a.durees); assertEquals("T35", a.fin)
+        // Radar muet : pas d'image, et on le dit.
+        radarMuet = true
+        val muet = depot.lire(setOf(DepotMeteo.Couche.CUMUL_TOMBE), france).cumulTombe!!
+        assertNull(muet.image); assertEquals("Radar muet : cumul indisponible.", muet.note)
+        assertTrue(DepotMeteo.Couche.PLUIE in DepotMeteo.exclues(DepotMeteo.Couche.CUMUL_TOMBE) && DepotMeteo.Couche.CUMUL_TOMBE !in DepotMeteo.exclues(DepotMeteo.Couche.CUMUL_TOMBE))
     }
 
     @Test fun uneImageDejaRecueNEstPasRelue() = runTest {

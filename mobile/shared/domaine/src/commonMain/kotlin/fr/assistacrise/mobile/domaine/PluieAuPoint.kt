@@ -15,6 +15,8 @@ data class PluieAuPoint(
     @SerialName("autour_de") val autourDe: String? = null,
     val radar: RadarAuPoint? = null,
     @SerialName("meteo_france") val meteoFrance: PrevisionAuPoint? = null,
+    /** Absent d'un serveur plus ancien : la ligne ne s'affiche pas. */
+    val cumuls: CumulsAuPoint? = null,
 ) {
     val titre: String get() = if (autourDe == null || autourDe == "votre position") "Précipitations à votre position" else "Précipitations · $autourDe"
 
@@ -34,6 +36,13 @@ data class PluieAuPoint(
         meteoFrance == null -> "indisponible à cet endroit"
         meteoFrance.premierePluie != null -> "pluie prévue vers ${heure(meteoFrance.premierePluie)}"
         else -> "pas de pluie prévue d'ici ${heure(meteoFrance.jusqua)}"
+    }
+
+    /** Pluie tombée en 24 h et attendue dans les 24 h (01/01/2027). `jourHeure` : « sam. 13:00 ». */
+    fun ligneCumuls(jourHeure: (String) -> String): String? = cumuls?.let { c ->
+        val tombe = c.tombe?.mm?.get("24h")?.let { "${quantite(it)} tombés en 24 h (radar)" } ?: "pluie tombée indisponible"
+        val attendu = c.attendu.find { it.heures == 24 }?.let { "${quantite(it.mm)} attendus d'ici ${jourHeure(it.fin)} (Météo-France)" } ?: "pluie attendue indisponible"
+        "Cumuls : $tombe · $attendu"
     }
 
     /** « Image de 14:05 · calcul de 14:00 », vide si rien n'a répondu. */
@@ -71,3 +80,13 @@ data class PrevisionAuPoint(
     @SerialName("premiere_pluie") val premierePluie: String? = null,
     val jusqua: String = "",
 )
+
+@Serializable
+data class CumulsAuPoint(val tombe: CumulTombe? = null, val attendu: List<CumulAttendu> = emptyList())
+
+/** `mm` par durée : « 1h », « 3h », « 24h ». */
+@Serializable
+data class CumulTombe(val heure: String = "", val mm: Map<String, Double?> = emptyMap())
+
+@Serializable
+data class CumulAttendu(val heures: Int = 0, val fin: String = "", val mm: Double = 0.0)

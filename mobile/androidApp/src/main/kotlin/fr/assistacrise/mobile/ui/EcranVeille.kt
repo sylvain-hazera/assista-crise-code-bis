@@ -33,6 +33,12 @@ internal fun heureIso(iso: String): String = runCatching {
     java.time.OffsetDateTime.parse(iso).atZoneSameInstant(java.time.ZoneId.systemDefault()).toLocalTime().toString().take(5)
 }.getOrDefault("?")
 
+/** « sam. 13:00 ». */
+internal fun jourHeureIso(iso: String): String = runCatching {
+    java.time.OffsetDateTime.parse(iso).atZoneSameInstant(java.time.ZoneId.systemDefault())
+        .format(java.time.format.DateTimeFormatter.ofPattern("EEE HH:mm", java.util.Locale.FRENCH))
+}.getOrDefault("?")
+
 /**
  * La mini veille du territoire (27/11/2026) : « très léger, texte, peu de couleurs ». Une zone par
  * crise ou manifestation en cours, six rubriques ; la seule couleur est celle de l'alerte.
@@ -60,6 +66,7 @@ fun EcranVeille(modele: ModeleApplication) {
                     Text(p.titre, style = MaterialTheme.typography.titleMedium)
                     Text(p.ligneRadar(::heureIso), style = MaterialTheme.typography.bodyMedium)
                     Text(p.lignePrevision(::heureIso), style = MaterialTheme.typography.bodyMedium)
+                    p.ligneCumuls(::jourHeureIso)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                     p.heures(::heureIso).takeIf { it.isNotEmpty() }?.let {
                         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }

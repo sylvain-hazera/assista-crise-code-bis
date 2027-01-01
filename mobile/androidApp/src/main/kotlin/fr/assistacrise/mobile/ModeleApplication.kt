@@ -1519,8 +1519,9 @@ class ModeleApplication(private val app: Application) : ViewModel() {
     }
 
     /** Couches météo de la carte : rien n'est lu si aucune n'est cochée. */
-    suspend fun lireMeteo(couches: Set<fr.assistacrise.mobile.donnees.DepotMeteo.Couche>, emprise: fr.assistacrise.mobile.donnees.DepotMeteo.Emprise) =
-        app.meteo.lire(couches, emprise, dernierePosition())
+    suspend fun lireMeteo(couches: Set<fr.assistacrise.mobile.donnees.DepotMeteo.Couche>, emprise: fr.assistacrise.mobile.donnees.DepotMeteo.Emprise,
+                           heuresTombees: Int, heuresAttendues: Int) =
+        app.meteo.lire(couches, emprise, dernierePosition(), heuresTombees, heuresAttendues)
 
     fun fermerConversationRadio() {
         aller(origineConversationRadio)

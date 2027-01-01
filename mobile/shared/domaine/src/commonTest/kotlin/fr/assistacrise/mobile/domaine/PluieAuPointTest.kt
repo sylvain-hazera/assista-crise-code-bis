@@ -23,6 +23,16 @@ class PluieAuPointTest {
     }
 
     @Test
+    fun lesCumulsTombesEtAttendus() {
+        val p = veille("""{"cumuls":{"tombe":{"heure":"2027-01-01T12:30:00Z","mm":{"1h":0.1,"3h":0.1,"24h":2.6}},
+            "attendu":[{"heures":6,"debut":"x","fin":"2027-01-01T18:00:00Z","mm":0.0,"max_autour_mm":0.5},
+                       {"heures":24,"debut":"x","fin":"2027-01-02T12:00:00Z","mm":17.0,"max_autour_mm":20.0}]}}""")
+        assertEquals("Cumuls : 2,6 mm tombés en 24 h (radar) · 17 mm attendus d'ici 12:00 (Météo-France)", p.ligneCumuls(heure))
+        assertEquals("Cumuls : pluie tombée indisponible · pluie attendue indisponible", PluieAuPoint(cumuls = CumulsAuPoint()).ligneCumuls(heure))
+        assertNull(PluieAuPoint().ligneCumuls(heure))
+    }
+
+    @Test
     fun auSecEtEnCours() {
         val e = EstimationAuPoint(jusqua = "2026-12-28T15:05:00Z")
         assertEquals("Radar (nos estimations) : pas de pluie d'ici 15:05", PluieAuPoint(radar = RadarAuPoint(estimation = e)).ligneRadar(heure))

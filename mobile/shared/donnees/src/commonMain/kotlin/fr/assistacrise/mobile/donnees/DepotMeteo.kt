@@ -23,7 +23,8 @@ import kotlinx.serialization.json.put
  * - `ORAGES` : contours des cellules orageuses vues par le radar, et le couloir que NOUS
  *   estimons pour l'heure qui vient (une estimation, pas une prévision) ;
  * - `ECLAIRS` : éclairs vus par le satellite MTG sur la dernière heure ;
- * - `VENT` : vent mesuré par les stations Météo-France, mesures de moins d'une heure (01/01/2027).
+ * - `VENT` : vent mesuré par les stations Météo-France, mesures de moins d'une heure (01/01/2027) ;
+ * - `CUMUL_TOMBE`, `CUMUL_ATTENDU` : total de pluie selon le radar, ou prévu par Météo-France.
  *
  * Rien n'est gardé pour le hors réseau : une météo périmée n'a pas sa place sur la carte.
  */
@@ -33,7 +34,7 @@ class DepotMeteo(
     private val lireInstant: (String) -> Long?,
     private val maintenant: () -> Long,
 ) {
-    enum class Couche { PLUIE, RAFALES, ORAGES, ECLAIRS, VENT }
+    enum class Couche { PLUIE, RAFALES, ORAGES, ECLAIRS, VENT, CUMUL_TOMBE, CUMUL_ATTENDU }
 
     /** Une image à poser sur la carte. `coins` : haut-gauche, haut-droite, bas-droite,
      * bas-gauche, en (longitude, latitude). */
@@ -53,6 +54,18 @@ class DepotMeteo(
             }
         }
     }
+
+    /** Une image de cumul, ou pourquoi il n'y en a pas (`note`). `duree` : celle qui est montrée. */
+    class Cumul(
+        val image: ImageMeteo?,
+        val duree: Int,
+        val durees: List<Int>,
+        /** Paliers : à partir de tant de mm, telle couleur (#rrggbb). */
+        val legende: List<Pair<Double, String>> = emptyList(),
+        val note: String? = null,
+        /** Cumul attendu : début, fin et heure du calcul. */
+        val debut: String? = null, val fin: String? = null, val calcul: String? = null,
+    )
 
     class Resultat(
         val pluie: ImageMeteo? = null,
@@ -75,13 +88,17 @@ class DepotMeteo(
         val stationsVent: Int = 0,
         /** La plus récente mesure de vent. */
         val ventLe: String? = null,
+        val cumulTombe: Cumul? = null,
+        val cumulAttendu: Cumul? = null,
     )
 
     private var pluieGardee: ImageMeteo? = null
     private var rafalesGardees: ImageMeteo? = null
+    private var cumulGarde: Pair<String, ImageMeteo>? = null
 
     /** `position` (latitude, longitude) : celle du téléphone, arrondie avant l'envoi. */
-    suspend fun lire(couches: Set<Couche>, emprise: Emprise, position: Pair<Double, Double>? = null): Resultat {
+    suspend fun lire(couches: Set<Couche>, emprise: Emprise, position: Pair<Double, Double>? = null,
+                     heuresTombees: Int = 24, heuresAttendues: Int = 24): Resultat {
         if (couches.isEmpty()) return Resultat()
         val sources = linkedSetOf<String>()
         val manques = mutableListOf<String>()
@@ -112,7 +129,7 @@ class DepotMeteo(
         }
 
         var pluieIci: PluieAuPoint? = null
-        if (Couche.PLUIE in couches && position != null) {
+        if (position != null && couches.any { it in PLUIES }) {
             // Un serveur plus ancien ne connaît pas l'adresse : la ligne manque, sans avertir.
             val r = api.meteo("pluie-au-point/?lat=${arrondi(position.first)}&lon=${arrondi(position.second)}")
             pluieIci = ((r as? Reponse.Ok)?.valeur as? JsonObject)?.get("point")?.takeIf { it is JsonObject }?.let {
@@ -180,8 +197,61 @@ class DepotMeteo(
                 vent = geojsonDuVent(stations)
             }
         }
+        var cumulTombe: Cumul? = null
+        var cumulAttendu: Cumul? = null
+        if (Couche.CUMUL_TOMBE in couches || Couche.CUMUL_ATTENDU in couches) {
+            val r = api.meteo("cumuls-pluie/?bbox=${emprise.bbox}")
+            val o = (r as? Reponse.Ok)?.valeur as? JsonObject
+            if (o == null) noter(r, "cumuls de pluie") else {
+                val legende = (o["legende"] as? JsonArray).orEmpty().mapNotNull { p ->
+                    val palier = p as? JsonObject ?: return@mapNotNull null
+                    (palier.nombre("a_partir_de_mm") ?: return@mapNotNull null) to (palier.texte("couleur") ?: return@mapNotNull null)
+                }
+                suspend fun image(adresse: String, coins: List<Pair<Double, Double>>, heure: String): ImageMeteo? {
+                    cumulGarde?.takeIf { it.first == adresse }?.let { return it.second }
+                    return when (val i = api.imageMeteo("cumuls-pluie/image/?$adresse")) {
+                        is Reponse.Ok -> ImageMeteo(i.valeur, coins, heure).also { cumulGarde = adresse to it }
+                        else -> { noter(i, "image du cumul"); null }
+                    }
+                }
+                if (Couche.CUMUL_TOMBE in couches) (o["tombe"] as? JsonObject)?.let { t ->
+                    t.source()
+                    val coins = coins(t["coins"])
+                    val heure = t.texte("heure")
+                    val recues = (t["images"] as? JsonObject)?.nombre("${heuresTombees}h") ?: 0.0
+                    val voulues = (t["attendues"] as? JsonObject)?.nombre("${heuresTombees}h") ?: 0.0
+                    val perime = (t["perime"] as? JsonPrimitive)?.content == "true"
+                    val montrable = coins != null && heure != null && !perime
+                    cumulTombe = Cumul(
+                        if (montrable) image("tombe=${heuresTombees}h&zone=${(t.texte("zone") ?: "METROPOLE").encodeURLParameter()}&v=${heure!!.encodeURLParameter()}", coins!!, heure) else null,
+                        heuresTombees, DUREES_TOMBEES, legende,
+                        when {
+                            coins == null -> "Pas de radar ici : cumul indisponible."
+                            !montrable -> "Radar muet : cumul indisponible."
+                            // Cinq minutes par image ; on le dit au-delà de 5 % de trous.
+                            recues < voulues * 0.95 -> "Relevés incomplets : ${(kotlin.math.round(recues / 1.2) / 10).toString().replace('.', ',')} h reçues sur $heuresTombees."
+                            else -> null
+                        })
+                }
+                if (Couche.CUMUL_ATTENDU in couches) (o["attendu"] as? JsonObject)?.let { a ->
+                    a.source()
+                    val durees = (a["durees"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.filter { it.nombre("heures") != null }
+                    val d = durees.lastOrNull { it.nombre("heures")!! <= heuresAttendues } ?: durees.firstOrNull()
+                    val coins = coins(a["coins"])
+                    val heures = d?.nombre("heures")?.toInt()
+                    cumulAttendu = if (d == null || heures == null || coins == null)
+                        Cumul(null, heuresAttendues, emptyList(), note = "Prévision indisponible pour le moment.")
+                    else {
+                        val debut = d.texte("debut").orEmpty()
+                        val calcul = a.texte("calcul").orEmpty()
+                        Cumul(image("attendu=$heures&v=${"$debut $calcul".encodeURLParameter()}", coins, debut), heures,
+                            durees.map { it.nombre("heures")!!.toInt() }, legende, null, debut, d.texte("fin"), calcul)
+                    }
+                }
+            }
+        }
         return Resultat(pluie, rafales, orages, nombreCellules, eclairs, nombreEclairs, sources.toList(), manques, injoignable, pluieIci,
-            vent, stationsVent, ventLe)
+            vent, stationsVent, ventLe, cumulTombe, cumulAttendu)
     }
 
     /** Le quart d'heure en cours : la première échéance qui n'est pas passée de plus de
@@ -195,6 +265,17 @@ class DepotMeteo(
 
     companion object {
         private val lecteur = Json { ignoreUnknownKeys = true }
+
+        val DUREES_TOMBEES = listOf(1, 3, 24)
+        private val PLUIES = setOf(Couche.PLUIE, Couche.CUMUL_TOMBE, Couche.CUMUL_ATTENDU)
+
+        /** Cocher une couche : un cumul couvre toute la carte avec les couleurs de la pluie, il ne se
+         * superpose ni à l'autre cumul, ni au radar, ni aux rafales prévues. */
+        fun exclues(couche: Couche): Set<Couche> = when (couche) {
+            Couche.CUMUL_TOMBE, Couche.CUMUL_ATTENDU -> PLUIES + Couche.RAFALES - couche
+            Couche.PLUIE, Couche.RAFALES -> setOf(Couche.CUMUL_TOMBE, Couche.CUMUL_ATTENDU)
+            else -> emptySet()
+        }
 
         private fun JsonObject.texte(cle: String) = (this[cle] as? JsonPrimitive)?.takeIf { it !is JsonNull && it.isString }?.content
 

@@ -126,6 +126,8 @@ internal val COUCHES = listOf(
     CoucheCarte("zones", "Périmètres de crise", 0xFFB91C1C, listOf("zones-fond", "zones-bord")),
     // Météo (27/11/2026), avec Internet : les données publiques de notre serveur.
     CoucheCarte("meteo-pluie", "Pluie (radar)", 0xFF2563EB, listOf("meteo-pluie"), DepotMeteo.Couche.PLUIE),
+    CoucheCarte("meteo-cumul-tombe", "Pluie tombée (cumul)", 0xFF16A34A, listOf("meteo-cumul-tombe"), DepotMeteo.Couche.CUMUL_TOMBE),
+    CoucheCarte("meteo-cumul-attendu", "Pluie attendue (cumul)", 0xFFFACC15, listOf("meteo-cumul-attendu"), DepotMeteo.Couche.CUMUL_ATTENDU),
     CoucheCarte("meteo-rafales", "Rafales prévues", 0xFF0891B2, listOf("meteo-rafales"), DepotMeteo.Couche.RAFALES),
     CoucheCarte("meteo-orages", "Orages (et couloir estimé)", 0xFFDC2626, listOf("meteo-orages-fond", "meteo-orages-bord", "meteo-couloirs"), DepotMeteo.Couche.ORAGES),
     CoucheCarte("meteo-eclairs", "Éclairs (dernière heure)", 0xFFEAB308, listOf("meteo-eclairs"), DepotMeteo.Couche.ECLAIRS),
@@ -186,6 +188,8 @@ fun EcranCarte(modele: ModeleApplication) {
     var menuCouches by remember { mutableStateOf(false) }
     // Couches météo cochées (aucune par défaut) ; ce qu'on en a lu ; où regarde la carte.
     var couchesMeteo by remember { mutableStateOf(reglages.getStringSet("couches-meteo", emptySet())!!.toSet()) }
+    var heuresTombees by remember { mutableStateOf(reglages.getInt("cumul-tombe-heures", 24)) }
+    var heuresAttendues by remember { mutableStateOf(reglages.getInt("cumul-attendu-heures", 24)) }
     var couchesTelechargees by remember { mutableStateOf(reglages.getStringSet("couches-telechargees", emptySet())!!.toSet()) }
     var meteo by remember { mutableStateOf<DepotMeteo.Resultat?>(null) }
     var emprise by remember { mutableStateOf<DepotMeteo.Emprise?>(null) }
@@ -457,13 +461,13 @@ fun EcranCarte(modele: ModeleApplication) {
 
     // Météo (27/11/2026) : relue toutes les deux minutes tant qu'une couche est cochée, et quand
     // la carte se déplace. Sans Internet, les couches se vident plutôt que de montrer du périmé.
-    LaunchedEffect(carte, couchesMeteo, emprise) {
+    LaunchedEffect(carte, couchesMeteo, emprise, heuresTombees, heuresAttendues) {
         val m = carte ?: return@LaunchedEffect
         val voulues = COUCHES.filter { it.cle in couchesMeteo }.mapNotNull { it.meteo }.toSet()
         if (voulues.isEmpty()) { meteo = null; poserMeteo(m, DepotMeteo.Resultat()); return@LaunchedEffect }
         val zone = emprise ?: return@LaunchedEffect
         while (true) {
-            val r = modele.lireMeteo(voulues, zone)
+            val r = modele.lireMeteo(voulues, zone, heuresTombees, heuresAttendues)
             meteo = r
             poserMeteo(m, r)
             kotlinx.coroutines.delay(120_000)
@@ -633,16 +637,25 @@ fun EcranCarte(modele: ModeleApplication) {
                             leadingIcon = { androidx.compose.material3.Checkbox(checked = cochee, onCheckedChange = null) },
                             trailingIcon = { Box(Modifier.size(12.dp).clip(CircleShape).background(androidx.compose.ui.graphics.Color(couche.couleur))) },
                             onClick = {
-                                couchesMeteo = if (cochee) couchesMeteo - couche.cle else couchesMeteo + couche.cle
+                                val exclues = DepotMeteo.exclues(couche.meteo!!)
+                                couchesMeteo = if (cochee) couchesMeteo - couche.cle
+                                    else couchesMeteo - COUCHES.filter { it.meteo in exclues }.map { it.cle }.toSet() + couche.cle
                                 reglages.edit().putStringSet("couches-meteo", couchesMeteo).apply()
                             },
                         )
-                        // Sous la pluie du radar : ce qu'elle donne ici, dans l'heure qui vient (28/12/2026).
-                        if (cochee && couche.meteo == DepotMeteo.Couche.PLUIE) meteo?.pluieIci?.let { p ->
+                        if (cochee && couche.meteo == DepotMeteo.Couche.CUMUL_TOMBE) ReglageCumul(meteo?.cumulTombe, heuresTombees, DepotMeteo.DUREES_TOMBEES) {
+                            heuresTombees = it; reglages.edit().putInt("cumul-tombe-heures", it).apply()
+                        }
+                        if (cochee && couche.meteo == DepotMeteo.Couche.CUMUL_ATTENDU) ReglageCumul(meteo?.cumulAttendu, heuresAttendues, emptyList()) {
+                            heuresAttendues = it; reglages.edit().putInt("cumul-attendu-heures", it).apply()
+                        }
+                        // Sous la pluie : ce qu'elle donne ici, dans l'heure qui vient (28/12/2026).
+                        if (cochee && couche.meteo in setOf(DepotMeteo.Couche.PLUIE, DepotMeteo.Couche.CUMUL_TOMBE, DepotMeteo.Couche.CUMUL_ATTENDU)) meteo?.pluieIci?.let { p ->
                             Column(Modifier.padding(start = 52.dp, end = 16.dp, bottom = 8.dp).widthIn(max = 260.dp)) {
                                 Text("À votre position", style = MaterialTheme.typography.labelMedium)
                                 Text(p.ligneRadar(::heureIso), style = MaterialTheme.typography.bodySmall)
                                 Text(p.lignePrevision(::heureIso), style = MaterialTheme.typography.bodySmall)
+                                p.ligneCumuls(::jourHeureIso)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                                 Text(p.heures(::heureIso), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
@@ -1040,8 +1053,34 @@ private fun LigneMembre(membre: PositionMembre, surClic: () -> Unit) {
     }
 }
 
+/** Sous un cumul coché : sa durée, sa période, ses manques et ses couleurs (01/01/2027). */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+internal fun ReglageCumul(cumul: DepotMeteo.Cumul?, choisie: Int, parDefaut: List<Int>, choisir: (Int) -> Unit) {
+    Column(Modifier.padding(start = 52.dp, end = 16.dp, bottom = 8.dp).widthIn(max = 260.dp)) {
+        val durees = cumul?.durees ?: parDefaut
+        // La durée demandée, sauf si le serveur ne l'a pas.
+        val montree = if (choisie in durees) choisie else cumul?.duree
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            durees.forEach { d -> androidx.compose.material3.FilterChip(selected = d == montree, onClick = { choisir(d) }, label = { Text("$d h") }) }
+        }
+        if (cumul == null) return@Column
+        if (cumul.fin != null) Text("De ${jourHeureIso(cumul.debut.orEmpty())} à ${jourHeureIso(cumul.fin.orEmpty())} · calcul de ${heureIso(cumul.calcul.orEmpty())}", style = MaterialTheme.typography.labelSmall)
+        cumul.note?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error) }
+        if (cumul.image != null) androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            cumul.legende.forEach { (mm, couleur) ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(10.dp).background(androidx.compose.ui.graphics.Color(android.graphics.Color.parseColor(couleur))))
+                    Text(" " + mm.toString().removeSuffix(".0").replace('.', ','), style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            Text("mm", style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
+
 /** Pose sur la carte ce que la météo a donné ; une couche non lue est vidée. */
-private fun poserMeteo(m: MapLibreMap, r: DepotMeteo.Resultat) {
+internal fun poserMeteo(m: MapLibreMap, r: DepotMeteo.Resultat) {
     val style = m.style ?: return
     val vide = FeatureCollection.fromFeatures(emptyList())
     (style.getSource("meteo-orages") as? GeoJsonSource)?.let { s -> r.orages?.let { s.setGeoJson(it) } ?: s.setGeoJson(vide) }
@@ -1049,7 +1088,9 @@ private fun poserMeteo(m: MapLibreMap, r: DepotMeteo.Resultat) {
     (style.getSource("meteo-vent") as? GeoJsonSource)?.let { s -> r.vent?.let { s.setGeoJson(it) } ?: s.setGeoJson(vide) }
     poserImage(style, "meteo-pluie", r.pluie, 0.7f)
     poserImage(style, "meteo-rafales", r.rafales, 0.6f)
-    ReperesCarte.montrerVilles(style, r.pluie != null || r.rafales != null)
+    poserImage(style, "meteo-cumul-tombe", r.cumulTombe?.image, 0.7f)
+    poserImage(style, "meteo-cumul-attendu", r.cumulAttendu?.image, 0.7f)
+    ReperesCarte.montrerVilles(style, listOf(r.pluie, r.rafales, r.cumulTombe?.image, r.cumulAttendu?.image).any { it != null })
 }
 
 /** Une image géoréférencée (radar, rafales), sous la météo vectorielle et tout le reste. La couche
@@ -1085,6 +1126,8 @@ private fun resumeMeteo(r: DepotMeteo.Resultat): String {
     }.getOrDefault("?")
     val parties = listOfNotNull(
         r.pluie?.let { "pluie observée à ${h(it.heure)}" },
+        r.cumulTombe?.let { c -> c.image?.let { "pluie tombée en ${c.duree} h, à ${h(it.heure)}" } ?: c.note?.takeIf { c.image == null }?.trimEnd('.') },
+        r.cumulAttendu?.let { c -> if (c.image != null) "pluie attendue d'ici ${jourHeureIso(c.fin.orEmpty())}" else c.note?.trimEnd('.') },
         r.rafales?.let { "rafales prévues pour ${h(it.heure)}" },
         r.vent?.let { if (r.stationsVent == 0) "vent mesuré : aucune station ici" else "vent mesuré à ${h(r.ventLe.orEmpty())}" },
         r.orages?.let { if (r.nombreCellules == 0) "aucun orage dans la vue" else "${r.nombreCellules} orage" + if (r.nombreCellules > 1) "s" else "" },
