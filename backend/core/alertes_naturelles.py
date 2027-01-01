@@ -491,13 +491,39 @@ def _vigilance_meteo(perimetre, regle, maintenant, contexte):
             evenements.append(Evenement(
                 cle=f"{souche}{niveau['couleur']}", souche=souche,
                 suite=f"vigilance-{ligne.departement_code}-{phenomene}-",
-                valeur=niveau["couleur"], titre=texte.split(" - ", 1)[0],
+                valeur=niveau["couleur"], titre=(f"{texte.split(' - ', 1)[0]} - "
+                       f"{meteo_france.nom_departement(ligne.departement_code)} ({ligne.departement_code})"),
                 detail=texte, nature="prevu", attendu_le=debut, jusqu_le=niveau.get("fin")))
         # Revenu au vert : sous tous les seuils, sert seulement à clore l'alerte en cours.
         evenements += [Evenement(cle=f"vigilance-{ligne.departement_code}-{p}-vert", valeur=1, titre="",
                                  suite=f"vigilance-{ligne.departement_code}-{p}-")
                        for p in meteo_france.PHENOMENES if p not in niveaux]
     return evenements
+
+
+#: Une commune est représentée par son centre : sa limite peut en être à une dizaine de km.
+MARGE_CENTRE_KM = 10
+#: Au-delà, une commune n'est pas citée comme proche du tronçon.
+PROCHE_DU_TRONCON_KM = 5
+
+
+def _communes_du_troncon(perimetre, geometrie):
+    """Les communes du périmètre, de la plus proche du tronçon à la plus éloignée : [(km, commune,
+    latitude, longitude du point du tronçon)]. Distance au centre de la commune."""
+    from django.contrib.gis.geos import Point
+
+    # Degrés de longitude ramenés à l'échelle de ceux de latitude : le plus proche est le bon.
+    echelle = max(0.2, math.cos(math.radians(geometrie.centroid.y)))
+    lignes = [[(x * echelle, y) for x, y, *_ in ligne] for ligne in geometrie.coords]
+    from django.contrib.gis.geos import LineString, MultiLineString
+    trace = MultiLineString([LineString(l) for l in lignes if len(l) > 1])
+    rangees = sorted(((trace.distance(Point(c[3] * echelle, c[2])) * 111.0, c) for c in perimetre.communes),
+                     key=lambda r: r[0])
+    if not rangees:
+        return [], None
+    c = rangees[0][1]
+    x, y = min((p for l in lignes for p in l), key=lambda p: (p[0] - c[3] * echelle) ** 2 + (p[1] - c[2]) ** 2)
+    return rangees, (y, x / echelle)
 
 
 def _crues(perimetre, regle, maintenant, contexte):
@@ -509,9 +535,30 @@ def _crues(perimetre, regle, maintenant, contexte):
         if not _recent(troncon.releve_le, maintenant, datetime.timedelta(hours=12)):
             continue
         couleur = vigilance_crues.COULEURS.get(troncon.niveau, "")
+        commun = dict(cle=f"crue-{troncon.code}-{troncon.niveau}", suite=f"crue-{troncon.code}-",
+                      valeur=troncon.niveau or 0)
+        if (troncon.niveau or 0) < 2:   # vert : sert seulement à clore l'alerte en cours
+            evenements.append(Evenement(titre=f"Vigilance crues {couleur} : {troncon.nom or troncon.code}", **commun))
+            continue
+        # Quel cours d'eau, et où (Sylvain, 01/01/2027 : « je ne sais pas quel secteur est concerné »).
+        rangees, point = _communes_du_troncon(perimetre, troncon.geometrie)
+        # Le rectangle du périmètre déborde chez les voisins (le Célé, à 37 km de la première
+        # commune surveillée, 01/01/2027) : seules comptent les communes elles-mêmes.
+        if rangees and rangees[0][0] > regle.reglage("rayon_km") + MARGE_CENTRE_KM:
+            continue
+        proches = [c for km, c in rangees if km <= PROCHE_DU_TRONCON_KM]
+        citees = proches or [c for _km, c in rangees[:1]]
+        detail = f"Tronçon surveillé : {troncon.nom or troncon.code}. "
+        if proches:
+            detail += f"Communes de votre secteur à moins de {PROCHE_DU_TRONCON_KM} km : " + ", ".join(
+                _nom(c) for c in proches[:8]) + (f" et {len(proches) - 8} autres" if len(proches) > 8 else "") + ". "
+        elif rangees:
+            detail += f"Commune de votre secteur la plus proche : {_nom(citees[0])}, à {rangees[0][0]:.0f} km. "
         evenements.append(Evenement(
-            cle=f"crue-{troncon.code}-{troncon.niveau}", suite=f"crue-{troncon.code}-", valeur=troncon.niveau or 0,
-            titre=f"Vigilance crues {couleur} : {troncon.nom}", detail="Source : Vigicrues."))
+            titre=f"Vigilance crues {couleur} : {troncon.nom or f'tronçon {troncon.code}'}"
+                  + (f", vers {_nom(citees[0])}" if citees else ""),
+            detail=detail + "Source : Vigicrues.",
+            latitude=point[0] if point else None, longitude=point[1] if point else None, **commun))
     return evenements
 
 
@@ -528,7 +575,9 @@ def _montee_eau(perimetre, regle, maintenant, contexte):
         evenements.append(Evenement(
             cle=f"montee-{station.code}", valeur=round(station.variation_3h_cm),
             titre=f"{station.cours_eau or 'Cours d’eau'} à {station.nom} : +{station.variation_3h_cm:.0f} cm en 3 h",
-            detail=f"Hauteur mesurée : {station.hauteur_m:.2f} m. Source : Hub'Eau." if station.hauteur_m is not None else "Source : Hub'Eau.",
+            detail=(f"Station {_lieu(perimetre, station.location.y, station.location.x)}. "
+                    + (f"Hauteur mesurée : {station.hauteur_m:.2f} m. " if station.hauteur_m is not None else "")
+                    + "Source : Hub'Eau."),
             latitude=station.location.y, longitude=station.location.x, nature="observe", observe_le=station.hauteur_le))
     return evenements
 
@@ -546,7 +595,8 @@ def _surcote(perimetre, regle, maintenant, contexte):
         evenements.append(Evenement(
             cle=f"surcote-{maregraphe.code}", valeur=maregraphe.surcote_cm,
             titre=f"Mer au-dessus de la marée prévue à {maregraphe.nom} : +{maregraphe.surcote_cm} cm",
-            detail="Source : Shom, réseau REFMAR.", latitude=maregraphe.location.y, longitude=maregraphe.location.x,
+            detail=f"Marégraphe {_lieu(perimetre, maregraphe.location.y, maregraphe.location.x)}. "
+                   "Source : Shom, réseau REFMAR.", latitude=maregraphe.location.y, longitude=maregraphe.location.x,
             nature="observe", observe_le=maregraphe.niveau_le))
     return evenements
 
@@ -562,7 +612,7 @@ def _restrictions_eau(perimetre, regle, maintenant, contexte):
         rang = restrictions_eau.NIVEAUX.index(ligne.niveau) + 1
         evenements.append(Evenement(
             cle=f"restriction-{ligne.departement_code}-{ligne.niveau}", valeur=rang,
-            titre=f"Restrictions d'eau : {restrictions_eau.LIBELLES.get(ligne.niveau, ligne.niveau)} ({ligne.departement_code})",
+            titre=f"Restrictions d'eau : {restrictions_eau.LIBELLES.get(ligne.niveau, ligne.niveau)}, {nom_departement(ligne.departement_code)}",
             detail="Source : VigiEau."))
     return evenements
 
@@ -692,13 +742,16 @@ def _foudre(perimetre, regle, maintenant, contexte):
                if perimetre.distance_km(i.location.y, i.location.x) <= rayon]
     if not impacts:
         return []
+    proche = min(impacts, key=lambda i: perimetre.distance_km(i.location.y, i.location.x))
+    ici = _lieu(perimetre, proche.location.y, proche.location.x)
     heure = fin.replace(minute=0, second=0, microsecond=0)
     local = fin.astimezone(fuseau_de(perimetre.departements[0] if perimetre.departements else None))
     return [Evenement(cle=f"foudre-{heure:%Y%m%d%H}", souche="foudre-", par_portee=True, valeur=len(impacts),
-                      titre=f"Foudre : {len(impacts)} impact(s) à moins de {rayon:.0f} km en 15 minutes "
+                      titre=f"Foudre : {len(impacts)} impact(s) en 15 minutes, le plus proche {ici} "
                             f"(jusqu'à {local:%H}h{local:%M}, heure locale)",
-                      detail="Source : EUMETSAT (MTG), produits parus 10 à 20 minutes après les éclairs.",
-                      latitude=impacts[0].location.y, longitude=impacts[0].location.x,
+                      detail=f"Impacts à moins de {rayon:.0f} km de votre secteur. Source : EUMETSAT (MTG), produits parus "
+                             "10 à 20 minutes après les éclairs.",
+                      latitude=proche.location.y, longitude=proche.location.x,
                       nature="observe", observe_le=max(i.instant for i in impacts))]
 
 
@@ -861,8 +914,8 @@ def _danger_feu(perimetre, regle, maintenant, contexte):
         souche = f"danger-feu-{ligne.departement_code}-"
         evenements.append(Evenement(
             cle=f"{souche}{ligne.niveau_demain}-{jour:%Y%m%d}", souche=souche, valeur=ligne.niveau_demain,
-            titre=f"Danger de feu de forêt {meteo_forets.NIVEAUX.get(ligne.niveau_demain, '')} {jour_texte} "
-                  f"({ligne.departement_code})",
+            titre=f"Danger de feu de forêt {meteo_forets.NIVEAUX.get(ligne.niveau_demain, '')} {jour_texte}, "
+                  f"{nom_departement(ligne.departement_code)}",
             detail="Source : Météo-France, météo des forêts.", nature="prevu",
             attendu_le=datetime.datetime.combine(jour, datetime.time(0, 0), tzinfo=paris)))
     return evenements
@@ -942,7 +995,7 @@ def _qualite_air(perimetre, regle, maintenant, contexte):
         evenements.append(Evenement(
             cle=f"air-{point.code}-{point.indice}-{maintenant:%Y%m%d}", souche=f"air-{point.code}-", valeur=point.indice,
             titre=f"Qualité de l'air {qualite_air.LIBELLES.get(point.indice, '')} à {point.nom}",
-            detail=f"Source : {qualite_air.ATTRIBUTION}.",
+            detail=f"Point {_lieu(perimetre, point.location.y, point.location.x)}. Source : {qualite_air.ATTRIBUTION}.",
             latitude=point.location.y, longitude=point.location.x))
     return evenements
 
@@ -961,7 +1014,7 @@ def _radioactivite(perimetre, regle, maintenant, contexte):
         evenements.append(Evenement(
             cle=f"radio-{balise.station}-{maintenant:%Y%m%d}", souche=f"radio-{balise.station}-", valeur=rapport,
             titre=f"Radioactivité ambiante ×{rapport} à la balise {balise.nom}",
-            detail=f"{balise.debit_nsv_h:.0f} nSv/h pour un bruit de fond de {balise.bruit_de_fond_nsv_h:.0f}. Source : IRSN, Téléray.",
+            detail=f"Balise {_lieu(perimetre, balise.location.y, balise.location.x)}. {balise.debit_nsv_h:.0f} nSv/h pour un bruit de fond de {balise.bruit_de_fond_nsv_h:.0f}. Source : IRSN, Téléray.",
             latitude=balise.location.y, longitude=balise.location.x))
     return evenements
 

@@ -372,3 +372,26 @@ class TestLesDetecteurs:
                                              geometrie=MultiLineString(LineString((4.3, 45.40), (4.5, 45.47), srid=4326)))
         (crue,) = alertes_naturelles._crues(self._perimetre(mairie), RegleAlerte(institution=mairie, phenomene="CRUES"), MIDI, {})
         assert crue.valeur == 3 and "orange" in crue.titre
+        # Quel cours d'eau, et où (01/01/2027) : le titre se suffit à lui-même.
+        assert "Furan, vers Saint" in crue.titre and "(42)" in crue.titre
+        assert "Tronçon surveillé : Furan" in crue.detail and "secteur" in crue.detail
+        assert 45.40 <= crue.latitude <= 45.47 and 4.3 <= crue.longitude <= 4.5
+
+    def test_un_troncon_dans_le_rectangle_mais_loin_des_communes_est_ignore(self, mairie):
+        from core.models import TronconVigilanceCrues
+        from django.contrib.gis.geos import LineString, MultiLineString
+
+        TronconVigilanceCrues.objects.create(code="TL12", nom="Célé", niveau=3, publie_le=MIDI, releve_le=MIDI,
+                                             geometrie=MultiLineString(LineString((4.0, 46.0), (4.05, 46.0), srid=4326)))
+        perimetre = alertes_naturelles.Perimetre("departement", "42", [
+            ("42218", "Saint-Étienne", 45.43, 4.0, "42"), ("42187", "Roanne", 46.0, 4.6, "42")])
+        assert alertes_naturelles._crues(perimetre, RegleAlerte(institution=mairie, phenomene="CRUES"), MIDI, {}) == []
+
+    def test_un_troncon_sans_nom_donne_son_code(self, mairie):
+        from core.models import TronconVigilanceCrues
+        from django.contrib.gis.geos import LineString, MultiLineString
+
+        TronconVigilanceCrues.objects.create(code="LO1", nom="", niveau=3, publie_le=MIDI, releve_le=MIDI,
+                                             geometrie=MultiLineString(LineString((4.3, 45.40), (4.5, 45.47), srid=4326)))
+        (crue,) = alertes_naturelles._crues(self._perimetre(mairie), RegleAlerte(institution=mairie, phenomene="CRUES"), MIDI, {})
+        assert "tronçon LO1, vers " in crue.titre

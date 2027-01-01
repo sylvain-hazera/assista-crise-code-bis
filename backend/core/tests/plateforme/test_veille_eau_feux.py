@@ -51,6 +51,17 @@ class TestVigilanceCrues:
         assert (troncon["code"], troncon["nom"], troncon["niveau"]) == ("LO12", "Furan", 3)
         assert troncon["geometrie"].geom_type == "MultiLineString" and troncon["geometrie"].srid == 4326
 
+    @pytest.mark.parametrize("champ", ["lbentcru", "LbEntCru", "LBENTCRU"])
+    def test_le_nom_est_lu_quelle_que_soit_la_casse_du_champ(self, champ):
+        """Vigicrues a renommé le champ : 348 tronçons sans nom (01/01/2027)."""
+        element = _troncon("DO10", "", 3)
+        del element["properties"]["lbentcru"]
+        element["properties"][champ] = "Isle amont"
+
+        _publie, (troncon,) = vigilance_crues.analyser(_fichier(element))
+
+        assert troncon["nom"] == "Isle amont"
+
     def test_le_trace_est_allege_sans_etre_perdu(self):
         """Le fichier d'origine porte un point tous les quelques mètres."""
         dense = [(4.38 + i * 0.00001, 45.43) for i in range(500)]

@@ -142,10 +142,12 @@ def _vigilance_proche(lon: float, lat: float) -> dict | None:
     if meilleur_troncon is None or meilleure_distance > _SEUIL_DISTANCE_VIGILANCE_DEGRES:
         return None
 
+    from .vigilance_crues import nom_du_troncon
+
     proprietes = meilleur_troncon["properties"]
     niveau = proprietes.get("NivInfViCr")
     return {
-        "troncon": proprietes.get("lbentcru"),
+        "troncon": nom_du_troncon(proprietes) or None,
         "niveau": niveau,
         "libelle": _LIBELLES_VIGILANCE.get(niveau, "Inconnu"),
         "couleur": _COULEURS_VIGILANCE.get(niveau, "#9ca3af"),

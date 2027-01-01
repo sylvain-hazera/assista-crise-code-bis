@@ -43,6 +43,16 @@ def telecharger():
     return reponse.json()
 
 
+def nom_du_troncon(proprietes):
+    """Le nom publié. Vigicrues a changé la casse du champ (`lbentcru`, puis `LbEntCru`) : les 348
+    noms étaient vides et les alertes ne disaient plus quel cours d'eau (01/01/2027). Il est lu
+    sans tenir compte de la casse."""
+    for champ, valeur in (proprietes or {}).items():
+        if str(champ).lower() == "lbentcru":
+            return str(valeur or "").strip()
+    return ""
+
+
 def analyser(donnees):
     """Fichier Vigicrues -> (heure de publication, [dictionnaires prêts pour
     TronconVigilanceCrues]). Un tronçon sans code, sans tracé ou au niveau illisible est ignoré."""
@@ -66,12 +76,15 @@ def analyser(donnees):
             continue
         troncons.append({
             "code": code[:20],
-            "nom": str(proprietes.get("lbentcru") or "").strip()[:160],
+            "nom": nom_du_troncon(proprietes)[:160],
             "niveau": niveau,
             # Tracé allégé : le fichier d'origine porte un point tous les quelques mètres, ce
             # qui n'apporte rien à l'échelle d'une carte (tolérance ~50 m) et pèse 2 Mo.
             "geometrie": _alleger(geometrie),
         })
+    sans_nom = sum(1 for t in troncons if not t["nom"])
+    if sans_nom:
+        logger.warning("Vigilance crues : %s tronçon(s) sans nom sur %s.", sans_nom, len(troncons))
     return publie_le, troncons
 
 
