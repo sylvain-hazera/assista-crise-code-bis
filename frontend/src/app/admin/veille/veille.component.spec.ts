@@ -404,6 +404,70 @@ describe('VeilleComponent', () => {
     http.match(() => true);                    // le reste (orages, autres blocs) n'est pas l'objet
   }));
 
+  it('nomme l’entité regardée, et la commune du siège pour un département', () => {
+    const fixture = demarrer({ vigilance: { ...VIGILANCE,
+      territoire: { institution: 'Conseil départemental - Loire', commune: 'Saint-Étienne', communal: false } } });
+
+    expect(texte(fixture)).toContain('Territoire regardé : Conseil départemental - Loire');
+    expect(texte(fixture)).toContain('Autour de la commune du siège (Saint-Étienne) :');
+    expect(texte(fixture)).not.toContain('votre commune');
+    fixture.destroy();
+  });
+
+  it('garde « votre commune » pour une mairie', () => {
+    const fixture = demarrer({ vigilance: { ...VIGILANCE,
+      territoire: { institution: 'Mairie du Porge', commune: 'Le Porge', communal: true } } });
+
+    expect(texte(fixture)).toContain('Territoire regardé : Mairie du Porge');
+    expect(texte(fixture)).toContain('Autour de votre commune :');
+    expect(texte(fixture)).not.toContain('commune du siège');
+    fixture.destroy();
+  });
+
+  it('s’ouvre sur tout le département pour une structure départementale, et revient au rayon', () => {
+    const fixture = TestBed.createComponent(VeilleComponent);
+    fixture.detectChanges();
+    const routes = () => http.match(r => r.url === `${api}/evenements-routiers/`).filter(r => !r.cancelled);
+    const ancienne = http.match(r => r.url === `${api}/evenements-routiers/`)[0];
+    expect(ancienne.request.params.get('rayon_km')).toBe('30');
+
+    http.expectOne(`${api}/vigilance-meteo/`).flush({ ...VIGILANCE, territoire: {
+      institution: 'Conseil départemental - Loire', commune: 'Saint-Étienne', communal: false, departemental: true, departement: '42' } });
+
+    expect(ancienne.cancelled).toBeTrue();
+    const nouvelle = routes()[0];
+    expect(nouvelle.request.params.get('etendue')).toBe('departement');
+    expect(nouvelle.request.params.has('rayon_km')).toBeFalse();
+    nouvelle.flush({ ...ROUTES, resultats: [], departementales: [] });
+    fixture.detectChanges();
+    const bouton = Array.from<HTMLButtonElement>(fixture.nativeElement.querySelectorAll('.rayon button'))
+      .find(b => b.textContent!.includes('Tout le département'))!;
+    expect(bouton.getAttribute('aria-pressed')).toBe('true');
+    expect(texte(fixture)).toContain('ni obstacle signalé dans le département');
+
+    fixture.componentInstance.changerRayon(30);
+    expect(routes()[0].request.params.get('rayon_km')).toBe('30');
+    fixture.componentInstance.chargerVigilance();
+    http.expectOne(`${api}/vigilance-meteo/`).flush({ ...VIGILANCE, territoire: {
+      institution: 'Conseil départemental - Loire', commune: 'Saint-Étienne', communal: false, departemental: true, departement: '42' } });
+    expect(fixture.componentInstance.toutLeDepartement).toBeFalse();
+    fixture.destroy();
+    http.match(() => true);
+  });
+
+  it('propose tout le département à une mairie sans le choisir pour elle', () => {
+    const fixture = demarrer({ vigilance: { ...VIGILANCE,
+      territoire: { institution: 'Mairie du Porge', commune: 'Le Porge', communal: true, departemental: false, departement: '33' } } });
+
+    expect(texte(fixture)).toContain('Tout le département');
+    expect(fixture.componentInstance.toutLeDepartement).toBeFalse();
+    fixture.componentInstance.choisirDepartement();
+    const demandes = http.match(() => true).filter(r => !r.cancelled);
+    expect(demandes.length).toBe(15);
+    expect(demandes.every(r => r.request.params.get('etendue') === 'departement')).toBeTrue();
+    fixture.destroy();
+  });
+
   it('ne parle qu’à notre serveur', () => {
     const fixture = TestBed.createComponent(VeilleComponent);
     fixture.detectChanges();

@@ -13,6 +13,7 @@
     color: var(--ac-text, #111827);
     .material-icons { color: var(--brand-primary-lisible, var(--brand-primary)); }
   }
+  .territoire { margin: 4px 0 8px; small { display: block; color: var(--ac-text-muted, #6b7280); } }
   .explication {
     margin: 0 0 20px; max-width: 76ch; line-height: 1.5;
     color: var(--ac-text-muted, #4b5563);

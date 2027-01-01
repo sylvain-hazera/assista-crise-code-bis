@@ -37,7 +37,7 @@ import { pollWhileVisible } from '../../../utils/polling.util';
             <tbody>
               @for (c of visibles; track c.code) {
                 <tr [class.ma-commune]="c.code === e.ma_commune">
-                  <td>{{ c.nom }} ({{ departementDe(c.code) }}) @if (c.code === e.ma_commune) { <small>(votre commune)</small> }</td>
+                  <td>{{ c.nom }} ({{ departementDe(c.code) }}) @if (c.code === e.ma_commune) { <small>(commune de l'institution)</small> }</td>
                   <td>{{ texte(c.episodes[duree].tombe_mm) }}</td>
                   <td>{{ texte(c.episodes[duree].attendu_mm) }}</td>
                   <td><strong>{{ texte(c.episodes[duree].total_mm) }}</strong></td>

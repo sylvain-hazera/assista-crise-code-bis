@@ -34,6 +34,12 @@ export interface VigilanceDepartement {
 }
 
 export interface VigilanceMeteo {
+  /** L'institution regardée, et la commune d'où partent les distances (celle du siège si `communal` est faux). */
+  territoire?: { institution: string; commune: string | null; communal: boolean;
+    /** Structure départementale : la page s'ouvre sur tout le département. */
+    departemental?: boolean;
+    /** Département que l'on peut regarder en entier. */
+    departement?: string | null } | null;
   disponible: boolean;
   source: string;
   releve_le: string | null;

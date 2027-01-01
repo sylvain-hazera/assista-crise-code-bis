@@ -23,7 +23,7 @@ from rest_framework.views import APIView
 import json
 
 from . import (
-    antennes_mobiles, arretes_circulation, avalanche, circulation, hauteurs_eau, meteo_forets, sante_urgences, seismes, meteo_france, niveaux_mer, pluie, precipitations_hiver, qualite_air, rafales, restrictions_eau, routes_departementales, sources_ouvertes, trafic_routier, vent,
+    antennes_mobiles, arretes_circulation, avalanche, circulation, contours_departements, hauteurs_eau, meteo_forets, sante_urgences, seismes, meteo_france, niveaux_mer, pluie, precipitations_hiver, qualite_air, rafales, restrictions_eau, routes_departementales, sources_ouvertes, trafic_routier, vent,
     vigilance_crues,
 )
 from .models import (
@@ -32,6 +32,7 @@ from .models import (
     ImagePluie, Maregraphe, PointQualiteAir, ImagePrecipitationHiver, ImageRafales, IndicateurSante, Institution, ObservationMeteo, ReleveMeteoForets, RestrictionEau, RisqueAvalanche, StationCirculation, StationHydrometrique,
     StationCarburant, TronconVigilanceCrues, ZoneBrulee, UserRole, VigilanceMeteo, VignetteVigilanceMeteo,
 )
+from .perimetre_admin import institution_regardee
 from .permissions import IsInstitutionalActor, get_active_environment, get_effective_role
 from .serializers import (
     ConfigurationAlerteFeuSerializer, ConfigurationAlerteVigilanceSerializer, VigilanceMeteoSerializer,
@@ -46,8 +47,14 @@ RESULTATS_MAX = 500
 
 
 def _institution_de_l_appelant(request):
+    """L'institution dont l'appelant regarde le territoire : celle que l'administrateur a choisie dans
+    la barre du haut, sinon celle pour laquelle la personne travaille en ce moment (01/01/2027 : la
+    page gardait le premier rattachement du compte), sinon son premier rattachement."""
     if not request.user.is_authenticated:
         return None
+    regardee = institution_regardee(request)
+    if regardee is not None:
+        return regardee
     contact = (ContactInstitution.objects
                .filter(utilisateur=request.user, actif=True)
                .select_related("institution").first())
@@ -58,6 +65,22 @@ def _departement_de_l_appelant(request):
     """Département de l'institution à laquelle la personne est rattachée, ou None."""
     institution = _institution_de_l_appelant(request)
     return meteo_france.departement_de(institution) if institution else None
+
+
+def _territoire(request):
+    """Ce que la page regarde, pour le dire en clair : l'institution, et la commune d'où partent les
+    distances. Pour un département ou une intercommunalité, c'est celle de son siège."""
+    institution = _institution_de_l_appelant(request)
+    if institution is None:
+        return None
+    commune = (Commune.objects.filter(code=institution.commune_code).values_list("nom", flat=True).first()
+               if institution.commune_code else None)
+    departement = meteo_france.departement_de(institution)
+    return {"institution": institution.nom_affichage or institution.nom, "commune": commune,
+            "communal": institution.secteur_niveau_effectif in (None, "", "commune"),
+            "departemental": institution.secteur_niveau_effectif == "departement",
+            # Celui que `etendue=departement` donne en entier ; None sans contour connu.
+            "departement": departement if contours_departements.connu(departement) else None}
 
 
 def _nombre(valeur):
@@ -73,6 +96,9 @@ def _emprise(request, rayon_defaut=None):
 
     Trois façons de la donner, dans cet ordre : `bbox=ouest,sud,est,nord` (la carte), `lat` et
     `lon` avec un `rayon_km` facultatif, et à défaut la commune de l'institution de l'appelant.
+    `etendue=departement` donne tout le département de cette institution : pas de rayon alors, et le
+    centre, s'il y en a un, ne sert plus qu'aux distances.
+
     Le rayon devient un rectangle : à cette échelle l'écart avec un cercle est sans effet sur ce
     qu'on affiche, et un rectangle se sert de l'index spatial sans calcul de distance."""
     brut = request.query_params.get("bbox")
@@ -83,6 +109,15 @@ def _emprise(request, rayon_defaut=None):
             if -180 <= ouest < est <= 180 and -90 <= sud < nord <= 90:
                 return Polygon.from_bbox((ouest, sud, est, nord)), None, None
         raise ValidationError({"bbox": "Attendu : ouest,sud,est,nord en degrés."})
+
+    if request.query_params.get("etendue") == "departement":
+        institution = _institution_de_l_appelant(request)
+        contour = contours_departements.contour(meteo_france.departement_de(institution)) if institution else None
+        if contour is not None:
+            siege = Commune.objects.filter(code=institution.commune_code, centre_latitude__isnull=False,
+                                           centre_longitude__isnull=False).first() if institution.commune_code else None
+            return contour, ({"latitude": siege.centre_latitude, "longitude": siege.centre_longitude}
+                             if siege else None), None
 
     latitude, longitude = _nombre(request.query_params.get("lat")), _nombre(request.query_params.get("lon"))
     if latitude is None or longitude is None:
@@ -172,6 +207,7 @@ class VigilanceMeteoView(APIView):
         dernier = max((ligne.releve_le for ligne in lignes.values()), default=None)
         avec_bulletin = {"avec_bulletin": True}
         return Response({
+            "territoire": _territoire(request),
             "disponible": bool(lignes),
             "source": sources_ouvertes.SOURCES["VIGILANCE_METEO"].attribution,
             "releve_le": dernier,

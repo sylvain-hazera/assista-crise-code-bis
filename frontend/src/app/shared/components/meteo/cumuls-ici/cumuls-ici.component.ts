@@ -24,7 +24,7 @@ import { pollWhileVisible } from '../../../utils/polling.util';
             </dl>
             <small>Jusqu'à {{ t.heure | date:'HH:mm' }}.
               @if (incomplet) { Cumul sur 24 h incomplet : il manque des images du radar. }</small>
-          } @else { <p>Indisponible : le radar ne voit pas votre commune ou ne répond plus.</p> }
+          } @else { <p>Indisponible : le radar ne voit pas {{ ici.commune || 'ce lieu' }} ou ne répond plus.</p> }
         </div>
         <div class="attendue">
           <h4>Attendue <small>prévision Météo-France</small></h4>
@@ -37,7 +37,7 @@ import { pollWhileVisible } from '../../../utils/polling.util';
               }
             </dl>
             <small>Compté depuis {{ ici.attendu[0].debut | date:'HH:mm' }}, calcul de {{ cumuls!.attendu.calcul | date:'HH:mm' }}.</small>
-          } @else { <p>Indisponible pour votre commune en ce moment.</p> }
+          } @else { <p>Indisponible pour {{ ici.commune || 'ce lieu' }} en ce moment.</p> }
         </div>
       </div>
       @if (ici.total; as t) {

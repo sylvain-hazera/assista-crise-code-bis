@@ -45,7 +45,7 @@ describe('CumulsIciComponent', () => {
     const t = await texte({ ...base, ici: { commune: 'Cayenne', tombe: null, attendu: [] } });
     expect(t).toContain('Indisponible : le radar');
     expect(t).not.toContain('Total');
-    expect(t).toContain('Indisponible pour votre commune');
+    expect(t).toContain('Indisponible pour Cayenne');
     expect(t).not.toContain('0 mm');
   });
 

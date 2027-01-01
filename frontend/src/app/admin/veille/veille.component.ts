@@ -8,7 +8,7 @@ import { CumulsIciComponent } from '../../shared/components/meteo/cumuls-ici/cum
 
 import { EpisodePluieComponent } from '../../shared/components/meteo/episode-pluie/episode-pluie.component';
 
-import { VeilleService } from '../../services/veille.service';
+import { EmpriseVeille, VeilleService } from '../../services/veille.service';
 import {
   AntennesIndisponibles, QualiteAir, LIBELLES_GRAVITE_ANTENNE, technologiesCoupees,
   ArreteCirculation, ArretesCirculation, Circulation, LIBELLES_ETAT_CIRCULATION, TronconCirculation, sensDeCirculation,
@@ -18,7 +18,7 @@ import {
   VigilanceCrues, ZonesBrulees, StationCarburant, StationsCarburant, VigilanceDepartement, VigilanceMeteo,
   DureeEpisode, OragesRadar,
 } from '../../shared/models/veille.model';
-import { EMPTY, Subscription } from 'rxjs';
+import { EMPTY, Subject, Subscription, takeUntil } from 'rxjs';
 import { pollWhileVisible } from '../../shared/utils/polling.util';
 import { departementDe } from '../../shared/utils/departement';
 import { blocsDeLaPage, enTexte, enregistrerFichier } from '../../shared/utils/export-page';
@@ -139,6 +139,12 @@ export class VeilleComponent implements OnInit, OnDestroy {
 
   readonly RAYONS = [10, 30, 60, 100];
   rayonKm = 30;
+  /** Tout le département au lieu d'un rayon (01/01/2027). */
+  toutLeDepartement = false;
+  /** La personne a choisi elle-même : une relecture ne doit plus changer ce qu'elle regarde. */
+  private etendueChoisie = false;
+  /** Arrête les lectures en cours : une réponse de l'ancienne étendue n'écrase pas la nouvelle. */
+  private readonly autreLecture = new Subject<void>();
 
   /** Travaux et restrictions : nombreux et rarement urgents, masqués tant qu'on ne les demande pas. */
   avecTravaux = false;
@@ -152,6 +158,18 @@ export class VeilleComponent implements OnInit, OnDestroy {
   private readonly SECONDAIRES: CategorieEvenementRoutier[] = ['TRAVAUX', 'RESTRICTION'];
 
   constructor(private service: VeilleService) {}
+
+  /** La commune d'où partent les distances : « votre commune » pour une mairie ; pour un département ou
+   * une intercommunalité, celle du siège, nommée. */
+  get commune(): string {
+    const t = this.vigilance?.territoire;
+    return !t || t.communal || !t.commune ? 'votre commune' : `la commune du siège (${t.commune})`;
+  }
+  get communeDebut(): string { return this.commune[0].toUpperCase() + this.commune.slice(1); }
+  get sansCommune(): string {
+    const t = this.vigilance?.territoire;
+    return t ? `Aucune commune n'est renseignée pour ${t.institution}` : "Votre compte n'est rattaché à aucune commune";
+  }
 
   ngOnInit(): void {
     this.chargerVigilance();
@@ -205,89 +223,114 @@ export class VeilleComponent implements OnInit, OnDestroy {
     });
   }
 
-  ngOnDestroy(): void { this.suiviOrages?.unsubscribe(); this.relecture?.unsubscribe(); }
+  ngOnDestroy(): void { this.autreLecture.next(); this.suiviOrages?.unsubscribe(); this.relecture?.unsubscribe(); }
 
   chargerVigilance(departement?: string): void {
     this.departementVigilance = departement;
     this.erreurVigilance = false;
     this.service.vigilance(departement).subscribe({
-      next: (vigilance) => { this.vigilance = vigilance; },
+      next: (vigilance) => {
+        this.vigilance = vigilance;
+        const t = vigilance.territoire;
+        // Une structure départementale regarde son département, pas trente kilomètres autour du siège.
+        if (t?.departemental && t.departement && !this.etendueChoisie && !this.toutLeDepartement) {
+          this.toutLeDepartement = true;
+          this.chargerTerritoire();
+        }
+      },
       error: () => { this.erreurVigilance = true; },
     });
   }
 
   chargerTerritoire(): void {
     this.derniereLecture = Date.now();
+    this.autreLecture.next();
+    const emprise: EmpriseVeille = this.toutLeDepartement ? { etendue: 'departement' } : { rayon_km: this.rayonKm };
     this.erreurObservations = this.erreurRoutes = this.erreurStations = false;
     this.erreurCrues = this.erreurFeux = false;
-    this.service.vigilanceCrues({ rayon_km: this.rayonKm }).subscribe({
+    this.service.vigilanceCrues(emprise).pipe(takeUntil(this.autreLecture)).subscribe({
       next: (crues) => { this.crues = crues; },
       error: () => { this.erreurCrues = true; },
     });
-    this.service.radioactivite({ rayon_km: this.rayonKm }).subscribe({
+    this.service.radioactivite(emprise).pipe(takeUntil(this.autreLecture)).subscribe({
       next: (radioactivite) => { this.radioactivite = radioactivite; },
       error: () => { this.radioactivite = null; },
     });
     // Sous 1,5, un séisme n'est pas ressenti et la liste se noie dans les tirs de carrière.
-    this.service.seismes({ rayon_km: this.rayonKm }, 1.5).subscribe({
+    this.service.seismes(emprise, 1.5).pipe(takeUntil(this.autreLecture)).subscribe({
       next: (seismes) => { this.seismes = seismes; },
       error: () => { this.seismes = null; },
     });
-    this.service.risqueAvalanche({ rayon_km: this.rayonKm }).subscribe({
+    this.service.risqueAvalanche(emprise).pipe(takeUntil(this.autreLecture)).subscribe({
       next: (avalanche) => { this.avalanche = avalanche; },
       error: () => { this.avalanche = null; },
     });
-    this.service.foyersActifs({ rayon_km: this.rayonKm }).subscribe({
+    this.service.foyersActifs(emprise).pipe(takeUntil(this.autreLecture)).subscribe({
       next: (foyers) => { this.foyers = foyers; },
       error: () => { this.foyers = null; },
     });
-    this.service.zonesBrulees({ rayon_km: this.rayonKm }).subscribe({
+    this.service.zonesBrulees(emprise).pipe(takeUntil(this.autreLecture)).subscribe({
       next: (feux) => { this.feux = feux; },
       error: () => { this.erreurFeux = true; },
     });
-    this.service.observationsMeteo({ rayon_km: this.rayonKm }).subscribe({
+    this.service.observationsMeteo(emprise).pipe(takeUntil(this.autreLecture)).subscribe({
       next: (observations) => { this.observations = observations; },
       error: () => { this.erreurObservations = true; },
     });
-    this.service.qualiteAir({ rayon_km: this.rayonKm }).subscribe({
+    this.service.qualiteAir(emprise).pipe(takeUntil(this.autreLecture)).subscribe({
       next: (air) => { this.air = air; },
       error: () => { this.air = null; },
     });
-    this.service.antennesIndisponibles({ rayon_km: this.rayonKm }).subscribe({
+    this.service.antennesIndisponibles(emprise).pipe(takeUntil(this.autreLecture)).subscribe({
       next: (antennes) => { this.antennes = antennes; },
       error: () => { this.antennes = null; },
     });
-    this.service.niveauxMer({ rayon_km: this.rayonKm }).subscribe({
+    this.service.niveauxMer(emprise).pipe(takeUntil(this.autreLecture)).subscribe({
       next: (mer) => { this.mer = mer; },
       error: () => { this.mer = null; },
     });
-    this.service.hauteursEau({ rayon_km: this.rayonKm }).subscribe({
+    this.service.hauteursEau(emprise).pipe(takeUntil(this.autreLecture)).subscribe({
       next: (hauteurs) => { this.hauteursEau = hauteurs; },
       error: () => { this.hauteursEau = null; },
     });
-    this.service.circulation({ rayon_km: this.rayonKm }).subscribe({
+    this.service.circulation(emprise).pipe(takeUntil(this.autreLecture)).subscribe({
       next: (circulation) => { this.circulation = circulation; },
       error: () => { this.circulation = null; },
     });
-    this.service.arretesCirculation({ rayon_km: this.rayonKm }).subscribe({
+    this.service.arretesCirculation(emprise).pipe(takeUntil(this.autreLecture)).subscribe({
       next: (arretes) => { this.arretes = arretes; },
       error: () => { this.arretes = null; },
     });
-    this.service.evenementsRoutiers({ rayon_km: this.rayonKm }).subscribe({
+    this.service.evenementsRoutiers(emprise).pipe(takeUntil(this.autreLecture)).subscribe({
       next: (routes) => { this.routes = routes; },
       error: () => { this.erreurRoutes = true; },
     });
-    this.service.stationsCarburant({ rayon_km: this.rayonKm }).subscribe({
+    this.service.stationsCarburant(emprise).pipe(takeUntil(this.autreLecture)).subscribe({
       next: (stations) => { this.stations = stations; },
       error: () => { this.erreurStations = true; },
     });
   }
 
   changerRayon(rayon: number): void {
-    if (rayon === this.rayonKm) return;
+    if (rayon === this.rayonKm && !this.toutLeDepartement) return;
     this.rayonKm = rayon;
+    this.toutLeDepartement = false;
+    this.etendueChoisie = true;
     this.chargerTerritoire();
   }
+
+  choisirDepartement(): void {
+    this.etendueChoisie = true;
+    if (this.toutLeDepartement) return;
+    this.toutLeDepartement = true;
+    this.chargerTerritoire();
+  }
+
+  /** « dans ce rayon » ou « dans le département », pour les phrases des blocs. */
+  get dansLEtendue(): string { return this.toutLeDepartement ? 'dans le département' : 'dans ce rayon'; }
+  get deLEtendue(): string { return this.toutLeDepartement ? 'du département' : 'de ce rayon'; }
+  /** Conseil ajouté à une liste coupée. */
+  get reduire(): string { return this.toutLeDepartement ? 'choisissez un rayon' : 'réduisez le rayon'; }
 
   vignetteUrl(echeance: string): string {
     return this.service.vignetteUrl(echeance);

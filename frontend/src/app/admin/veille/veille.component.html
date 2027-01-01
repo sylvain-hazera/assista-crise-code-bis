@@ -1,6 +1,10 @@
 <div class="page">
   <header class="entete">
     <h1><span class="material-icons">radar</span> Veille du territoire</h1>
+    @if (vigilance?.territoire; as t) {
+      <p class="territoire">Territoire regardé : <strong>{{ t.institution }}</strong>
+        @if (!t.communal && t.commune) { <small>distances comptées depuis {{ t.commune }}, commune du siège</small> }</p>
+    }
     <p class="explication" data-hors-export>
       Ce que les services publics publient en ce moment pour votre territoire : vigilance
       météorologique, mesures des stations, cours d'eau, restrictions d'eau, feux, routes,
@@ -188,7 +192,7 @@
       @if (orages.couvert === false) {
         <p class="message avertissement" role="status">
           <span class="material-icons">visibility_off</span>
-          Votre commune n'est pas couverte par le radar en ce moment : l'absence d'orage ci-dessous
+          {{ communeDebut }} n'est pas couverte par le radar en ce moment : l'absence d'orage ci-dessous
           ne veut pas dire qu'il n'y en a pas.
         </p>
       }
@@ -196,7 +200,7 @@
         <app-cellule-orage [cellule]="c" />
       } @empty {
         @if (orages.couvert !== false && !orages.perime) {
-          <p class="calme">Aucune cellule de pluie intense (30 mm/h ou plus) à moins de {{ orages.rayon_km }} km de votre commune.</p>
+          <p class="calme">Aucune cellule de pluie intense (30 mm/h ou plus) à moins de {{ orages.rayon_km }} km de {{ commune }}.</p>
         }
       }
       @if (orages.foudre; as f) {
@@ -236,7 +240,7 @@
               <tbody>
                 @if (cumuls.ma_commune; as m) {
                   <tr class="ma-commune">
-                    <td>{{ m.nom }} ({{ departementDe(m.code) }}) <small>(votre commune)</small></td>
+                    <td>{{ m.nom }} ({{ departementDe(m.code) }}) <small>({{ vigilance?.territoire?.communal === false ? 'commune du siège' : 'votre commune' }})</small></td>
                     @for (f of FENETRES_CUMUL; track f) { <td [class.fort]="m.fort.includes(f)">{{ m.mm[f] | number:'1.0-1' }} mm</td> }
                     <td class="estime"><app-pluie-qui-vient [estimation]="m.estimation" /></td>
                   </tr>
@@ -313,12 +317,12 @@
         <span class="rafales-ici" [class.fort]="rafalePrevue?.forte">
           @if (rafalePrevue; as rafale) {
             <span class="material-icons">air</span>
-            Sur votre commune, rafales prévues de <strong>{{ rafale.libelle }}</strong>
+            Sur {{ commune }}, rafales prévues de <strong>{{ rafale.libelle }}</strong>
             vers {{ rafale.echeance | date:'HH:mm' }}
           } @else if (!ici.couvert) {
             La prévision de rafales ne couvre que la métropole.
           } @else if (ici.paliers.length) {
-            Sur votre commune, aucune rafale de {{ rafales!.legende[0].a_partir_de_kmh }} km/h ou plus
+            Sur {{ commune }}, aucune rafale de {{ rafales!.legende[0].a_partir_de_kmh }} km/h ou plus
             n'est prévue d'ici trois heures
           }
           @if (ici.couvert && ici.paliers.length) {
@@ -332,7 +336,7 @@
       @if (hiverPrevu; as prevu) {
         <span class="rafales-ici hiver-ici" [class.fort]="prevu.grave">
           <span class="material-icons">ac_unit</span>
-          Sur votre commune, <strong>{{ prevu.libelle }}</strong> prévu(e) vers {{ prevu.echeance | date:'HH:mm' }}
+          Sur {{ commune }}, <strong>{{ prevu.libelle }}</strong> prévu(e) vers {{ prevu.echeance | date:'HH:mm' }}
           <small [class.ancien]="hiver!.perime">
             — prévision {{ hiver!.source }}, calcul de {{ hiver!.calcul | date:'HH:mm' }}@if (hiver!.perime) {, <strong>relevé ancien</strong>}.
             Le type de ce qui tombe, pas la quantité ni la tenue au sol.
@@ -343,11 +347,15 @@
   </p>
 
   <!-- ════ Rayon commun aux blocs du territoire (mesures, cours d'eau, feux, routes, carburant) ════ -->
-  <div class="rayon" role="group" aria-label="Rayon autour de votre commune">
-    <span>Autour de votre commune :</span>
+  <div class="rayon" role="group" [attr.aria-label]="'Rayon autour de ' + commune">
+    <span>Autour de {{ commune }} :</span>
     @for (rayon of RAYONS; track rayon) {
-      <button type="button" [class.actif]="rayon === rayonKm" [attr.aria-pressed]="rayon === rayonKm"
+      <button type="button" [class.actif]="!toutLeDepartement && rayon === rayonKm" [attr.aria-pressed]="!toutLeDepartement && rayon === rayonKm"
               (click)="changerRayon(rayon)">{{ rayon }} km</button>
+    }
+    @if (vigilance?.territoire?.departement) {
+      <button type="button" [class.actif]="toutLeDepartement" [attr.aria-pressed]="toutLeDepartement"
+              (click)="choisirDepartement()">Tout le département</button>
     }
   </div>
 
@@ -366,7 +374,7 @@
     } @else if (!observations) {
       <p class="attente">Lecture en cours…</p>
     } @else if (!observations.emprise_connue) {
-      <p class="attente">Votre compte n'est rattaché à aucune commune : impossible de savoir où regarder.</p>
+      <p class="attente">{{ sansCommune }} : impossible de savoir où regarder.</p>
     } @else {
       @if (observations.perime) {
         <p class="message avertissement" role="alert">
@@ -423,9 +431,9 @@
           </table>
         </div>
       } @else {
-        <p class="calme">Aucune station de mesure dans ce rayon : élargissez-le.</p>
+        <p class="calme">Aucune station de mesure {{ dansLEtendue }}@if (!toutLeDepartement) { : élargissez-le}.</p>
       }
-      @if (observations.tronque) { <p class="note">Liste limitée aux 500 premières stations : réduisez le rayon.</p> }
+      @if (observations.tronque) { <p class="note">Liste limitée aux 500 premières stations : {{ reduire }}.</p> }
 
       <p class="note">
         Source : {{ observations.source }}@if (observations.releve_le) {, relevé le {{ observations.releve_le | date:'dd/MM à HH:mm' }}}.
@@ -454,7 +462,7 @@
     } @else if (!crues) {
       <p class="attente">Lecture en cours…</p>
     } @else if (!crues.emprise_connue) {
-      <p class="attente">Votre compte n'est rattaché à aucune commune : impossible de savoir où regarder.</p>
+      <p class="attente">{{ sansCommune }} : impossible de savoir où regarder.</p>
     } @else {
       @if (crues.perime) {
         <p class="message avertissement" role="alert">
@@ -473,7 +481,7 @@
           }
         </ul>
       } @else {
-        <p class="calme">Aucun cours d'eau surveillé par Vigicrues dans ce rayon.</p>
+        <p class="calme">Aucun cours d'eau surveillé par Vigicrues {{ dansLEtendue }}.</p>
       }
       <p class="note">
         Source : {{ crues.source }}@if (crues.releve_le) {, relevé le {{ crues.releve_le | date:'dd/MM à HH:mm' }}}.
@@ -515,9 +523,9 @@
           }
         </ul>
       } @else if (stationsEauMesurees) {
-        <p class="calme">Aucune hausse marquée sur les {{ stationsEauMesurees }} stations mesurées dans ce rayon.</p>
+        <p class="calme">Aucune hausse marquée sur les {{ stationsEauMesurees }} stations mesurées {{ dansLEtendue }}.</p>
       } @else {
-        <p class="calme">Les stations de ce rayon n'ont pas de mesure récente.</p>
+        <p class="calme">Les stations {{ deLEtendue }} n'ont pas de mesure récente.</p>
       }
       @if (stationsEauMesurees > stationsEnHausse.length) {
         <button type="button" class="discret" (click)="toutesLesHauteurs = !toutesLesHauteurs" [attr.aria-pressed]="toutesLesHauteurs">
@@ -605,7 +613,7 @@
       <p class="note">
         Source : {{ eau.source }}, données du {{ eau.date_donnees | date:'dd/MM/yyyy' }}.
         C'est le niveau <strong>le plus élevé</strong> en vigueur dans le département : il ne
-        s'applique pas forcément à votre commune. Pour une adresse précise et le détail des
+        s'applique pas forcément à {{ commune }}. Pour une adresse précise et le détail des
         usages interdits :
         <a href="https://vigieau.gouv.fr" target="_blank" rel="noopener noreferrer">vigieau.gouv.fr</a>.
         {{ eau.departements.length }} département(s) ont au moins une restriction en vigueur.
@@ -657,7 +665,7 @@
     @if (!foyers) {
       <p class="attente">Lecture en cours…</p>
     } @else if (!foyers.emprise_connue) {
-      <p class="attente">Votre compte n'est rattaché à aucune commune : impossible de savoir où regarder.</p>
+      <p class="attente">{{ sansCommune }} : impossible de savoir où regarder.</p>
     } @else {
       @if (foyers.perime) {
         <p class="message avertissement" role="alert">
@@ -677,7 +685,7 @@
           }
         </ul>
       } @else {
-        <p class="calme">Aucun foyer détecté dans ce rayon depuis 48 heures.</p>
+        <p class="calme">Aucun foyer détecté {{ dansLEtendue }} depuis 48 heures.</p>
       }
       <p class="note">
         Source : {{ foyers.source }}@if (foyers.releve_le) {, relevé le {{ foyers.releve_le | date:'dd/MM à HH:mm' }}}.
@@ -685,7 +693,7 @@
         passage du satellite. <strong>Ce n'est pas forcément un feu de forêt</strong> : écobuage,
         feu de chaume et brûlage donnent le même signal.
         @if (foyers.sources_fixes) {
-          {{ foyers.sources_fixes }} détection(s) dans ce rayon reviennent au même endroit jour
+          {{ foyers.sources_fixes }} détection(s) {{ dansLEtendue }} reviennent au même endroit jour
           après jour (usine, torchère) : elles sont écartées de cette liste et grisées sur la carte.
         }
         Et l'inverse est vrai : sous les nuages ou entre deux passages, un feu réel n'est pas vu.
@@ -701,7 +709,7 @@
     } @else if (!feux) {
       <p class="attente">Lecture en cours…</p>
     } @else if (!feux.emprise_connue) {
-      <p class="attente">Votre compte n'est rattaché à aucune commune : impossible de savoir où regarder.</p>
+      <p class="attente">{{ sansCommune }} : impossible de savoir où regarder.</p>
     } @else {
       @if (feux.resultats.length) {
         <ul class="troncons">
@@ -714,7 +722,7 @@
           }
         </ul>
       } @else {
-        <p class="calme">Aucune surface brûlée repérée dans ce rayon depuis trente jours.</p>
+        <p class="calme">Aucune surface brûlée repérée {{ dansLEtendue }} depuis trente jours.</p>
       }
       <p class="note">
         Source : {{ feux.source }}@if (feux.releve_le) {, relevé le {{ feux.releve_le | date:'dd/MM à HH:mm' }}}.
@@ -749,14 +757,14 @@
           </table>
         </div>
       } @else {
-        <p class="calme">Aucun séisme de magnitude 1,5 ou plus dans ce rayon depuis trente jours.</p>
+        <p class="calme">Aucun séisme de magnitude 1,5 ou plus {{ dansLEtendue }} depuis trente jours.</p>
       }
       <p class="note">
         Source : {{ seismes!.source }}@if (seismes!.releve_le) {, relevé le {{ seismes!.releve_le | date:'dd/MM à HH:mm' }}}.
         Magnitude 1,5 et plus ; à partir de 3, un séisme est en général ressenti (ligne surlignée).
         @if (autresSecousses.length) {
           Le réseau a aussi enregistré {{ autresSecousses.length }} tir(s) de carrière ou explosion(s)
-          dans ce rayon : ils ne sont pas dans ce tableau, et se voient sur la carte.
+          {{ dansLEtendue }} : ils ne sont pas dans ce tableau, et se voient sur la carte.
         }
         L'alerte sismique, elle, se règle dans la fiche de l'institution.
       </p>
@@ -948,7 +956,7 @@
       </h2>
       <p class="message avertissement" role="note">
         <span class="material-icons">warning_amber</span>
-        <span><strong>Aucune mesure de circulation dans ce rayon — cela ne veut pas dire que ça roule.</strong>
+        <span><strong>Aucune mesure de circulation {{ dansLEtendue }} — cela ne veut pas dire que ça roule.</strong>
           Soit aucune route nationale n'y est équipée, soit la source ne situe pas ses stations :
           c'est le cas dans le Nord, l'Est, l'Ouest et en Île-de-France. Consultez
           <a href="https://www.bison-fute.gouv.fr" target="_blank" rel="noopener noreferrer">bison-fute.gouv.fr</a>.</span>
@@ -986,13 +994,13 @@
           }
         </ul>
       } @else if (tronconsMesures) {
-        <p class="calme">Aucun ralentissement sur les {{ tronconsMesures }} tronçons mesurés dans ce rayon.</p>
+        <p class="calme">Aucun ralentissement sur les {{ tronconsMesures }} tronçons mesurés {{ dansLEtendue }}.</p>
       } @else {
-        <p class="calme">Les {{ circulation!.resultats.length }} tronçons de ce rayon n'ont pas de mesure exploitable pour l'instant.</p>
+        <p class="calme">Les {{ circulation!.resultats.length }} tronçons {{ deLEtendue }} n'ont pas de mesure exploitable pour l'instant.</p>
       }
       <p class="note">
         Source : {{ circulation!.source }}@if (circulation!.releve_le) {, relevé le {{ circulation!.releve_le | date:'dd/MM à HH:mm' }}}.
-        Dans ce rayon : {{ circulation!.bilan.FLUIDE }} tronçon(s) fluide(s), {{ circulation!.bilan.DENSE }} dense(s),
+        {{ toutLeDepartement ? 'Dans le département' : 'Dans ce rayon' }} : {{ circulation!.bilan.FLUIDE }} tronçon(s) fluide(s), {{ circulation!.bilan.DENSE }} dense(s),
         {{ circulation!.bilan.SATURE + circulation!.bilan.BLOQUE }} saturé(s) ou bloqué(s), {{ circulation!.bilan.INCONNU }} sans mesure.
         <strong>Seules les routes nationales et autoroutes de l'État portent des stations de comptage</strong> :
         ni les autoroutes concédées, ni les départementales, ni les rues ne figurent ici, et leur
@@ -1019,7 +1027,7 @@
       <p class="attente">Lecture en cours…</p>
     } @else if (!routes.emprise_connue) {
       <p class="attente">
-        Votre compte n'est rattaché à aucune commune : impossible de savoir où regarder. Les
+        {{ sansCommune }} : impossible de savoir où regarder. Les
         événements routiers restent visibles sur la <a routerLink="/admin/carte">carte</a>.
       </p>
     } @else {
@@ -1061,7 +1069,7 @@
           }
         </ul>
       } @else if (routes.departementales?.length) {
-        <p class="calme">Aucune route départementale signalée coupée ou dangereuse dans ce rayon.</p>
+        <p class="calme">Aucune route départementale signalée coupée ou dangereuse {{ dansLEtendue }}.</p>
       }
       @for (page of routes.departementales; track page.departement) {
         <p class="note">
@@ -1096,7 +1104,7 @@
           }
         </ul>
       } @else {
-        <p class="calme">Aucune fermeture, aucun accident ni obstacle signalé dans ce rayon.</p>
+        <p class="calme">Aucune fermeture, aucun accident ni obstacle signalé {{ dansLEtendue }}.</p>
       }
 
       @if (nombreSecondaires) {
@@ -1104,7 +1112,7 @@
           {{ avecTravaux ? 'Masquer' : 'Afficher aussi' }} les travaux et restrictions ({{ nombreSecondaires }})
         </button>
       }
-      @if (routes.tronque) { <p class="note">Liste limitée aux 500 premiers événements : réduisez le rayon.</p> }
+      @if (routes.tronque) { <p class="note">Liste limitée aux 500 premiers événements : {{ reduire }}.</p> }
 
       @if (arretes?.emprise_connue) {
         <h3>Routes locales : arrêtés des collectivités</h3>
@@ -1126,11 +1134,11 @@
             }
           </ul>
         } @else {
-          <p class="calme">Aucune fermeture temporaire publiée dans ce rayon.</p>
+          <p class="calme">Aucune fermeture temporaire publiée {{ dansLEtendue }}.</p>
         }
         <p class="note">
           Source : {{ arretes!.source }}@if (arretes!.releve_le) {, relevé le {{ arretes!.releve_le | date:'dd/MM à HH:mm' }}}.
-          Dans ce rayon : {{ arretes!.bilan.FERMETURE }} voie(s) interdite(s) à la circulation,
+          {{ toutLeDepartement ? 'Dans le département' : 'Dans ce rayon' }} : {{ arretes!.bilan.FERMETURE }} voie(s) interdite(s) à la circulation,
           {{ arretes!.bilan.POIDS_LOURDS }} interdite(s) aux poids lourds,
           {{ arretes!.bilan.ALTERNAT }} en circulation alternée — permanentes comprises, à voir sur
           la <a routerLink="/admin/carte">carte</a>, calque « Arrêtés de circulation ».
@@ -1178,7 +1186,7 @@
       }
       <p class="note">
         {{ air!.source }}@if (air!.releve_le) {, relevé le {{ air!.releve_le | date:'dd/MM à HH:mm' }}}.
-        @if (point.distance_km != null) { Point d'estimation : {{ point.nom }}, à {{ point.distance_km | number:'1.0-0' }} km de votre commune. }
+        @if (point.distance_km != null) { Point d'estimation : {{ point.nom }}, à {{ point.distance_km | number:'1.0-0' }} km de {{ commune }}. }
         <strong>Une estimation par modèle, pas la mesure d'une station</strong> : elle donne le fond de
         l'air à l'échelle d'une agglomération et ne voit ni un panache d'incendie, ni un axe routier.
         L'indice (1 à 5) est celui d'OpenWeather, pas l'indice ATMO français. Les épisodes de
@@ -1203,7 +1211,7 @@
       }
       @if (nombreAntennes) {
         <p class="operateurs">
-          Antennes déclarées en panne ou en maintenance dans ce rayon :
+          Antennes déclarées en panne ou en maintenance {{ dansLEtendue }} :
           @for (ligne of antennesParOperateur; track ligne.operateur) {
             <span class="etiquette">{{ ligne.operateur }} : {{ ligne.nombre }}</span>
           }
@@ -1226,13 +1234,13 @@
           <p class="calme">… et {{ antennes!.resultats.length - ANTENNES_LISTEES }} autres, à voir sur la carte.</p>
         }
       } @else {
-        <p class="calme">Aucune panne récente déclarée dans ce rayon.</p>
+        <p class="calme">Aucune panne récente déclarée {{ dansLEtendue }}.</p>
       }
       @for (ecart of antennesEcartees; track ecart.operateur) {
         <p class="note ecartees">
           <strong>{{ ecart.operateur }}</strong> : {{ ecart.nombre }} déclaration(s) de plus de six mois, non affichée(s).
           @if (ecart.toutes) {
-            Toutes ses déclarations dans ce rayon sont anciennes : cela ne dit pas que son réseau fonctionne.
+            Toutes ses déclarations {{ dansLEtendue }} sont anciennes : cela ne dit pas que son réseau fonctionne.
           }
         </p>
       }
@@ -1259,7 +1267,7 @@
     } @else if (!stations) {
       <p class="attente">Lecture en cours…</p>
     } @else if (!stations.emprise_connue) {
-      <p class="attente">Votre compte n'est rattaché à aucune commune : impossible de savoir où regarder.</p>
+      <p class="attente">{{ sansCommune }} : impossible de savoir où regarder.</p>
     } @else {
       @if (stations.perime) {
         <p class="message avertissement" role="alert">
@@ -1273,7 +1281,7 @@
       }
 
       <dl class="bilan">
-        <div><dt>Stations dans le rayon</dt><dd>{{ stations.bilan.total }}</dd></div>
+        <div><dt>Stations {{ toutLeDepartement ? 'du département' : 'dans le rayon' }}</dt><dd>{{ stations.bilan.total }}</dd></div>
         <div [class.alerte]="stations.bilan.en_rupture > 0">
           <dt>Avec un carburant en rupture</dt><dd>{{ stations.bilan.en_rupture }}</dd>
         </div>
@@ -1316,7 +1324,7 @@
           </table>
         </div>
       } @else if (!toutesLesStations) {
-        <p class="calme">Aucune station ne déclare de rupture dans ce rayon.</p>
+        <p class="calme">Aucune station ne déclare de rupture {{ dansLEtendue }}.</p>
       }
 
       @if (stations.bilan.total) {
@@ -1324,7 +1332,7 @@
           {{ toutesLesStations ? 'Ne montrer que les stations en rupture' : 'Montrer toutes les stations' }}
         </button>
       }
-      @if (stations.tronque) { <p class="note">Liste limitée aux 500 premières stations : réduisez le rayon.</p> }
+      @if (stations.tronque) { <p class="note">Liste limitée aux 500 premières stations : {{ reduire }}.</p> }
 
       <p class="note">
         Source : {{ stations.source }}@if (stations.releve_le) {, relevé le {{ stations.releve_le | date:'dd/MM à HH:mm' }}}.

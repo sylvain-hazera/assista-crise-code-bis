@@ -1061,6 +1061,91 @@ class TestLectures:
 
         assert corps["mon_departement"]["departement_code"] == "42"
 
+    def _administrateur_de(self, institution, create_user):
+        admin = create_user(username="admin-veille@test.fr", email="admin-veille@test.fr", type="ADMIN")
+        admin.institution = institution
+        admin.save(update_fields=["institution"])
+        ContactInstitution.objects.create(institution=institution, utilisateur=admin, actif=True)
+        client = APIClient()
+        client.force_authenticate(user=admin)
+        return client
+
+    @pytest.fixture
+    def gironde(self, db):
+        Commune.objects.create(code="33063", nom="Bordeaux", departement_code="33", region_code="75",
+                               epci_code="243300316", centre_latitude=44.84, centre_longitude=-0.58)
+        itype, _ = InstitutionType.objects.get_or_create(code="CG", defaults={"libelle": "Conseil départemental"})
+        return Institution.objects.create(nom="Conseil départemental de la Gironde", type=itype,
+                                          commune_code="33063", commune_nom="Bordeaux", departement_code="33")
+
+    def test_l_administrateur_voit_le_territoire_de_l_entite_choisie(self, mairie, gironde, create_user):
+        """01/01/2027 : en choisissant la Loire, la page gardait la collectivité du compte."""
+        client = self._administrateur_de(mairie, create_user)
+        self._evenement("stephanois", 4.40, 45.45)
+        self._evenement("bordelais", -0.57, 44.85)
+
+        def lire(nom, **entetes):
+            return client.get(reverse(nom), **entetes).json()
+
+        for choix, institution, commune, communal, evenement, departement in (
+                ("MIENNE", mairie.nom, "Saint-Étienne", True, "stephanois", "42"),
+                ("TOUT", mairie.nom, "Saint-Étienne", True, "stephanois", "42"),
+                (str(gironde.id), gironde.nom, "Bordeaux", False, "bordelais", "33")):
+            assert lire("vigilance_meteo", HTTP_X_PERIMETRE=choix)["territoire"] == {
+                "institution": institution, "commune": commune, "communal": communal,
+                "departemental": not communal, "departement": departement}
+            routes = lire("evenements_routiers", HTTP_X_PERIMETRE=choix)
+            assert [e["reference"] for e in routes["resultats"]] == [evenement]
+            assert lire("cumuls_pluie_episode", HTTP_X_PERIMETRE=choix)["departement"] == departement
+            assert lire("cumuls_pluie", HTTP_X_PERIMETRE=choix)["ici"]["commune"] == commune
+
+    def test_tout_le_departement_suit_son_contour(self, gironde, create_user):
+        client = self._administrateur_de(gironde, create_user)
+        self._evenement("lesparre", -0.94, 45.31)      # Gironde, à plus de 30 km de Bordeaux
+        self._evenement("soulac", -1.13, 45.51)        # la pointe du Médoc
+        self._evenement("royan", -1.02, 45.63)         # dans le rectangle, mais en Charente-Maritime
+        self._evenement("mont-de-marsan", -0.50, 43.89)
+
+        corps = client.get(reverse("evenements_routiers"), {"etendue": "departement"}).json()
+
+        assert {e["reference"] for e in corps["resultats"]} == {"lesparre", "soulac"}
+        assert corps["rayon_km"] is None and corps["centre"]["latitude"] == 44.84
+        for nom in ("vigilance_crues", "stations_carburant", "observations_meteo", "risque_avalanche"):
+            assert client.get(reverse(nom), {"etendue": "departement"}).json()["emprise_connue"] is True
+
+    def test_chaque_departement_a_un_contour_lisible(self):
+        from core import contours_departements
+        from core.models import Departement
+
+        codes = list(contours_departements._anneaux())
+        assert len([c for c in codes if len(c) == 2]) == 96
+        assert all(contours_departements.contour(c).valid for c in codes)
+        assert contours_departements.contour("XX") is None and not contours_departements.connu(None)
+        assert set(Departement.objects.values_list("code", flat=True)) <= set(codes)
+
+    def test_une_entite_sans_commune_ne_montre_pas_celle_du_compte(self, mairie, create_user):
+        client = self._administrateur_de(mairie, create_user)
+        sans = Institution.objects.create(nom="Association nationale", type=InstitutionType.objects.get_or_create(
+            code="AASC", defaults={"libelle": "AASC"})[0])
+        entete = {"HTTP_X_PERIMETRE": str(sans.id)}
+
+        assert client.get(reverse("evenements_routiers"), **entete).json()["emprise_connue"] is False
+        territoire = client.get(reverse("vigilance_meteo"), **entete).json()["territoire"]
+        assert territoire["institution"] == sans.nom and territoire["commune"] is None
+
+    def test_seul_l_administrateur_choisit_et_le_contexte_de_travail_est_suivi(self, mairie, gironde, create_user):
+        agent = create_user(username="agent-deux@test.fr", email="agent-deux@test.fr", type="AUT_LOCALE")
+        for institution in (mairie, gironde):
+            ContactInstitution.objects.create(institution=institution, utilisateur=agent, actif=True)
+        agent.institution = gironde
+        agent.save(update_fields=["institution"])
+        client = APIClient()
+        client.force_authenticate(user=agent)
+
+        corps = client.get(reverse("vigilance_meteo"), HTTP_X_PERIMETRE=str(mairie.id)).json()
+
+        assert corps["territoire"]["institution"] == gironde.nom
+
     def test_sans_releve_la_page_le_dit(self, api_client):
         corps = api_client.get(reverse("vigilance_meteo")).json()
 

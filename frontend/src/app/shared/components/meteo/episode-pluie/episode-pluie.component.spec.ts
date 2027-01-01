@@ -38,7 +38,7 @@ describe('Épisode pluvieux par commune (01/01/2027)', () => {
   it('sa commune d’abord, puis les totaux du plus fort au plus faible', async () => {
     const fixture = await creer('24');
     const page = fixture.nativeElement as HTMLElement;
-    expect(noms(page)).toEqual(['Bordeaux (33) (votre commune)', 'Louchats (33)', 'Peu touchée (33)']);
+    expect(noms(page)).toEqual(["Bordeaux (33) (commune de l'institution)", 'Louchats (33)', 'Peu touchée (33)']);
     expect([...page.querySelectorAll('tbody tr:nth-child(2) td')].map(c => c.textContent!.trim())).toEqual(['Louchats (33)', '36', '141', '177']);
     expect(page.textContent).not.toContain('incomplètes');
     fixture.componentRef.setInput('duree', '48');

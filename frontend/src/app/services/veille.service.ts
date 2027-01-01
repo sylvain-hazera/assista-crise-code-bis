@@ -15,6 +15,8 @@ export interface EmpriseVeille {
   lat?: number;
   lon?: number;
   rayon_km?: number;
+  /** Tout le département de l'institution regardée, au lieu d'un rayon. */
+  etendue?: 'departement';
 }
 
 /** Lecture de la veille du territoire. Tout vient de NOTRE serveur, qui tient une copie des
@@ -288,6 +290,7 @@ export class VeilleService {
       params['lat'] = String(emprise.lat);
       params['lon'] = String(emprise.lon);
     }
+    if (emprise.etendue) params['etendue'] = emprise.etendue;
     if (emprise.rayon_km != null) params['rayon_km'] = String(emprise.rayon_km);
     return params;
   }
