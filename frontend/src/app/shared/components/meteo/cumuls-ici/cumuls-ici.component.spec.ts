@@ -14,6 +14,7 @@ describe('CumulsIciComponent', () => {
     attendu: [
       { heures: 6, debut: '2027-01-01T12:00:00Z', fin: '2027-01-01T18:00:00Z', mm: 0.4, max_autour_mm: 3.1 },
       { heures: 24, debut: '2027-01-01T12:00:00Z', fin: '2027-01-02T12:00:00Z', mm: 64.1, max_autour_mm: 82.4 }],
+    total: { mm: 95, tombe_mm: 31, attendu_mm: 64, debut: '2027-01-01T12:00:00Z', fin: '2027-01-02T12:00:00Z' },
   };
   const texte = async (reponse: unknown) => {
     TestBed.configureTestingModule({
@@ -37,11 +38,13 @@ describe('CumulsIciComponent', () => {
     expect(t).toMatch(/0[,.]4 mm/);
     expect(t).not.toContain('jusqu\'à 3');
     expect(t).not.toContain('incomplet');
+    expect(t).toMatch(/Total de l'épisode : 95 mm ?31 mm tombés en 24 h jusqu'à \d\d:00, 64 mm attendus/);
   });
 
   it('dit indisponible, jamais zéro', async () => {
     const t = await texte({ ...base, ici: { commune: 'Cayenne', tombe: null, attendu: [] } });
     expect(t).toContain('Indisponible : le radar');
+    expect(t).not.toContain('Total');
     expect(t).toContain('Indisponible pour votre commune');
     expect(t).not.toContain('0 mm');
   });

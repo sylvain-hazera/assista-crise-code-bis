@@ -872,6 +872,53 @@ def _pluie(perimetre, regle, maintenant, contexte):
                       ou=f"à {_nom(commune)}")]
 
 
+def _cumul_pluie(perimetre, regle, maintenant, contexte):
+    """La pluie tombée en 24 h PLUS celle attendue dans les 24 h (01/01/2027, « en prenant les
+    cumuls passés et à venir ») : la même averse ne fait pas les mêmes dégâts sur un sol déjà
+    gorgé. Un seul événement par périmètre, pour la commune la plus touchée."""
+    from . import cumuls_pluie
+
+    episodes = cumuls_pluie.episodes(perimetre.communes, maintenant, contexte)
+    seuil = regle.seuil(ALERTE)
+    touchees = sorted((e for e in episodes if round(e["total"]) >= seuil), key=lambda e: -e["total"])
+    if not touchees:
+        return []
+    pire = touchees[0]
+    commune, total = pire["commune"], round(pire["total"])
+    a_venir = min(total, round(pire["attendu"][24]))
+    debut, fin = _heure(pire["debut"], maintenant), _heure(pire["fin"], maintenant)
+    autour = max((a["max_autour_mm"] for a in cumuls_pluie._attendu_au_point(commune[2], commune[3], maintenant)
+                  if a["heures"] == 24), default=0)
+    if pire["tombe"] is None:
+        parts, releves = f"{a_venir} mm attendus", ["Déjà tombé : inconnu, le radar ne répond plus. Le total réel peut être plus élevé."]
+    else:
+        parts = f"{total - a_venir} tombés, {a_venir} attendus"
+        releves = [f"Déjà tombé en 24 h, jusqu'à {debut} : {total - a_venir} mm (radar)."]
+        from .models import ImageRadarOrage
+        from .orages import FENETRES_CUMUL
+        recues = ((ImageRadarOrage.objects.filter(zone="METROPOLE").order_by("-heure").only("images_par_fenetre").first()
+                   or ImageRadarOrage()).images_par_fenetre or {}).get("24h")
+        if recues is not None and recues < FENETRES_CUMUL["24h"] * 0.95:
+            releves.append("Il manque des images du radar : il est peut-être tombé davantage.")
+    releves.append(f"Attendu de {debut} à {fin} : {a_venir} mm (Météo-France)"
+                   + (f", jusqu'à {autour:.0f} mm à moins de 10 km." if autour >= pire["attendu"][24] + 5 else "."))
+    if pire["tombe"] is not None and pire["tombe"] >= seuil:
+        franchi = "déjà dépassés"
+    else:
+        heures = next(h for h in sorted(pire["attendu"]) if round((pire["tombe"] or 0) + pire["attendu"][h]) >= seuil)
+        franchi = f"atteints d'ici {_heure(pire['debut'] + datetime.timedelta(hours=heures), maintenant)}"
+    detail = "L'endroit exact des plus fortes pluies reste incertain. Sources : radars et prévision Météo-France."
+    if len(touchees) > 1:
+        suite = ", ".join(f"{_nom(e['commune'])} {round(e['total'])} mm" for e in touchees[:8])
+        detail = (f"{len(touchees)} communes à {seuil:.0f} mm ou plus : {suite}"
+                  + (f" et {len(touchees) - 8} autres" if len(touchees) > 8 else "") + f". {detail}")
+    return [Evenement(cle=f"cumul-pluie-{maintenant:%Y%m%d%H}", souche="cumul-pluie-", par_portee=True, valeur=total,
+                      titre=f"Fort cumul de pluie à {_nom(commune)} : {total} mm ({parts})", detail=detail,
+                      latitude=commune[2], longitude=commune[3], nature="prevu", attendu_le=pire["debut"],
+                      jusqu_le=pire["fin"], ou=f"à {_nom(commune)}", declencheurs=releves,
+                      cause=f"{seuil:.0f} mm {franchi}, pluie tombée et pluie attendue additionnées")]
+
+
 def _foyers(perimetre, regle, maintenant, contexte):
     from .models import FoyerActif
 
@@ -1100,6 +1147,8 @@ CATALOGUE = [
        type_crise="CATASTROPHE_NATURELLE", memoire_h=12),
     _p("PLUIE", "Pluie intense (cumul radar)", "Météo", "ORAGES_RADAR", "mm en 1 h", 30, 50, 10, 150, _pluie,
        type_crise="INONDATION", rapide=True, memoire_h=3),
+    _p("CUMUL_PLUIE", "Fort cumul de pluie (tombée et attendue)", "Météo", "CUMULS_PLUIE", "mm en 48 h", 80, 150, 30, 400,
+       _cumul_pluie, pas=5, type_crise="INONDATION", memoire_h=24),
     _p("HIVER", "Neige, verglas, grêle prévus", "Météo", "PRECIPITATIONS_HIVER", "gravité", 2, 4, 1, 4,
        _precipitations_hiver, echelle={1: "grésil, neige humide", 2: "neige", 3: "verglas", 4: "grêle"},
        type_crise="CATASTROPHE_NATURELLE", memoire_h=12),
@@ -1165,6 +1214,10 @@ DECLARES_PAR_DEPARTEMENT = {
 }
 
 
+#: Sans source hors de la métropole et de la Corse (01/01/2027).
+METROPOLE_SEULE = {"CUMUL_PLUIE"}
+
+
 def catalogue_de(institution):
     """Les phénomènes proposés à une structure, selon son territoire."""
     return catalogue_du_departement(departement_de(institution) if institution is not None else None)
@@ -1174,7 +1227,8 @@ def catalogue_du_departement(dep):
     if dep in PHENOMENES_PAR_TERRITOIRE:
         return [p for p in CATALOGUE if p.code in PHENOMENES_PAR_TERRITOIRE[dep]]
     declares = DECLARES_PAR_DEPARTEMENT.get(dep, set())
-    return [p for p in CATALOGUE if p.code not in PHENOMENES_DECLARES or p.code in declares]
+    return [p for p in CATALOGUE if (p.code not in PHENOMENES_DECLARES or p.code in declares)
+            and not (p.code in METROPOLE_SEULE and (dep or "").startswith(("97", "98")))]
 
 
 def valeurs_conseillees(phenomene):
@@ -1497,12 +1551,13 @@ def pourquoi(regle, alerte):
 
 
 def _pourquoi_seuils(alerte, regle, valeur, seuil_a, seuil_e):
+    mot = "Prévu" if (alerte.tempo or {}).get("nature") == "prevu" else "Relevé"
     if alerte.niveau == EXCEPTIONNEL and alerte.valeur is not None and alerte.valeur < regle.seuil(EXCEPTIONNEL):
-        return (f"Relevé : {valeur}, au-dessus de votre seuil d'alerte ({seuil_a}). Exceptionnelle sans atteindre "
+        return (f"{mot} : {valeur}, au-dessus de votre seuil d'alerte ({seuil_a}). Exceptionnelle sans atteindre "
                 f"votre seuil exceptionnel ({seuil_e}) : un signe de violence a été relevé (voir ci-dessous).")
     if alerte.niveau == EXCEPTIONNEL:
-        return f"Relevé : {valeur}, au-delà de votre seuil exceptionnel ({seuil_e})."
-    return f"Relevé : {valeur}, au-delà de votre seuil d'alerte ({seuil_a}) ; exceptionnel à partir de {seuil_e}."
+        return f"{mot} : {valeur}, au-delà de votre seuil exceptionnel ({seuil_e})."
+    return f"{mot} : {valeur}, au-delà de votre seuil d'alerte ({seuil_a}) ; exceptionnel à partir de {seuil_e}."
 
 
 def quand(alerte):
@@ -1525,7 +1580,7 @@ def _corps_courriel(regle, alerte, lien, carte_jointe):
     if raison:
         lignes.append(raison)
     if alerte.declencheurs:
-        lignes += ["", "Ce qui a été relevé :"] + [f"- {d}" for d in alerte.declencheurs]
+        lignes += ["", "Ce qui a été relevé et prévu :" if (alerte.tempo or {}).get("nature") == "prevu" else "Ce qui a été relevé :"] + [f"- {d}" for d in alerte.declencheurs]
     if alerte.detail:
         lignes += ["", alerte.detail]
     if alerte.lieu is not None:

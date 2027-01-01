@@ -52,12 +52,17 @@ EMPRISE_IMAGE = (OUEST - PAS_AROME / 2, SUD - PAS_AROME / 2, EST + PAS_AROME / 2
 #: Durées attendues, et le nom que le service donne à celles d'AROME.
 DUREES_AROME = {6: "PT6H", 12: "PT12H", 24: "P1D"}
 DUREES = (6, 12, 24, 48)
+#: Durées des cumuls tombés.
+FENETRES = ("1h", "3h", "24h")
 CALCULS_ESSAYES_AROME, CALCULS_ESSAYES_ARPEGE = 5, 4
 #: Au-delà, une durée qui commençait il y a trop longtemps n'est plus « à venir ».
 RETARD_MAX = datetime.timedelta(hours=3)
 #: Rayon où l'on cherche le plus fort cumul attendu : un modèle place rarement une averse au
 #: kilomètre près.
 RAYON_AUTOUR_KM = 10
+
+#: En dessous, rien de notable n'est attendu : un gros cumul déjà tombé n'annonce plus rien.
+ATTENDU_MIN_MM = 10
 
 ABSENT = 65535
 CUMUL_MAX_PLAUSIBLE_MM = 2000
@@ -269,10 +274,70 @@ def _tombe_au_point(zone, latitude, longitude, maintenant):
     return {"heure": heure, "mm": {"1h": c.mm_1h if c else 0, "3h": c.mm_3h if c else 0, "24h": c.mm_24h if c else 0}}
 
 
+# ── L'épisode : ce qui est tombé, plus ce qui arrive ─────────────────────────
+
+def tombe_avant(mm, debut, heure):
+    """Ce qui est tombé AVANT le début de la prévision. Elle part du début de l'heure, le radar va
+    jusqu'à maintenant : sans ce retrait, la même pluie serait comptée deux fois. `mm` : cumuls
+    1 h, 3 h et 24 h à `heure`."""
+    minutes = (heure - debut).total_seconds() / 60
+    if minutes <= 0:
+        return mm["24h"]
+    depuis = (mm["1h"] * minutes / 60 if minutes <= 60
+              else mm["1h"] + (mm["3h"] - mm["1h"]) * min(minutes - 60, 120) / 120)
+    return max(0.0, mm["24h"] - depuis)
+
+
+def additionner(tombe, attendu_24):
+    """{"mm", "tombe_mm", "attendu_mm", "debut", "fin"} : 24 h passées et 24 h à venir, ou None s'il
+    manque l'un des deux. En mm entiers, dont la somme tombe juste."""
+    if tombe is None or attendu_24 is None:
+        return None
+    total = round(tombe_avant(tombe["mm"], attendu_24["debut"], tombe["heure"]) + attendu_24["mm"])
+    a_venir = min(total, round(attendu_24["mm"]))
+    return {"mm": total, "tombe_mm": total - a_venir, "attendu_mm": a_venir,
+            "debut": attendu_24["debut"], "fin": attendu_24["fin"]}
+
+
+def episodes(communes, maintenant, memoire=None):
+    """Pour chaque commune (code, nom, latitude, longitude, …) où il est attendu au moins
+    `ATTENDU_MIN_MM` en 24 h : {"commune", "tombe" (mm, None si le radar se tait), "attendu" {6, 12,
+    24: mm}, "total", "debut", "fin"}. `memoire` garde les grilles lues d'un périmètre à l'autre."""
+    from . import orages
+    from .models import CumulPluieCommune
+
+    memoire = {} if memoire is None else memoire
+    if "cumuls" not in memoire:
+        memoire["cumuls"] = {c.heures: (c, decoder(c.grille)) for c in attendus(maintenant, avec_grille=True)}
+    prevus = {h: v for h, v in memoire["cumuls"].items() if h <= 24}
+    if 24 not in prevus:
+        return []
+    heure = orages.derniere_image_pluie()
+    radar = heure is not None and maintenant - heure <= orages.FRAICHEUR_MAX
+    tombes = {code: {"1h": m1, "3h": m3, "24h": m24} for code, m1, m3, m24 in CumulPluieCommune.objects.filter(
+        commune_code__in=[c[0] for c in communes]).values_list("commune_code", "mm_1h", "mm_3h", "mm_24h")} if radar else {}
+    debut, fin = prevus[24][0].debut, prevus[24][0].fin
+    resultat = []
+    for commune in communes:
+        latitude, longitude = commune[2], commune[3]
+        if not (OUEST <= longitude <= EST and SUD <= latitude <= NORD):
+            continue
+        ligne, colonne = round((NORD - latitude) / PAS_AROME), round((longitude - OUEST) / PAS_AROME)
+        mm = {h: float(grille[ligne, colonne]) for h, (_c, grille) in prevus.items()}
+        if not mm[24] >= ATTENDU_MIN_MM:          # NaN compris
+            continue
+        tombe = tombe_avant(tombes.get(commune[0]) or dict.fromkeys(FENETRES, 0.0), debut, heure) if radar else None
+        resultat.append({"commune": commune, "tombe": tombe, "attendu": mm, "total": (tombe or 0.0) + mm[24],
+                         "debut": debut, "fin": fin})
+    return resultat
+
+
 def au_point(zone, latitude, longitude, maintenant=None):
     maintenant = maintenant or timezone.now()
-    return {"tombe": _tombe_au_point(zone, latitude, longitude, maintenant),
-            "attendu": _attendu_au_point(latitude, longitude, maintenant)}
+    tombe = _tombe_au_point(zone, latitude, longitude, maintenant)
+    attendu = _attendu_au_point(latitude, longitude, maintenant)
+    return {"tombe": tombe, "attendu": attendu,
+            "total": additionner(tombe, next((a for a in attendu if a["heures"] == 24), None))}
 
 
 # ── Images ───────────────────────────────────────────────────────────────────

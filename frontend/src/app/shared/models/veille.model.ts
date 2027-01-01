@@ -719,6 +719,8 @@ export type FenetreCumul = '1h' | '3h' | '24h';
 export interface CumulsAuPoint {
   tombe: { heure: string; mm: Record<FenetreCumul, number> } | null;
   attendu: { heures: number; debut: string; fin: string; mm: number; max_autour_mm: number }[];
+  /** 24 h passées et 24 h à venir, sans compter deux fois l'heure en cours ; null s'il manque l'un des deux. */
+  total?: { mm: number; tombe_mm: number; attendu_mm: number; debut: string; fin: string } | null;
 }
 
 /** Les deux couches de cumuls de la carte (GET /api/cumuls-pluie/). */

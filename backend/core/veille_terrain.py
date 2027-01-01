@@ -34,7 +34,7 @@ APPROCHE = "APPROCHE"
 #: Rubriques, dans l'ordre de l'écran, et les phénomènes qu'elles rassemblent.
 RUBRIQUES = [
     ("METEO", "Vigilance météo", ["VIGILANCE_METEO"]),
-    ("ORAGES", "Orages, foudre, pluie intense", ["ORAGES", APPROCHE, "FOUDRE", "PLUIE"]),
+    ("ORAGES", "Orages, foudre, pluie intense", ["ORAGES", APPROCHE, "FOUDRE", "PLUIE", "CUMUL_PLUIE"]),
     ("PREVISIONS", "Rafales, neige, verglas, grêle", ["RAFALES", "HIVER"]),
     ("EAU", "Crues et inondation", ["CRUES", "MONTEE_EAU", "SURCOTE"]),
     ("SEISMES", "Séismes", ["SEISME"]),

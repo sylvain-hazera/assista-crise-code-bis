@@ -40,6 +40,10 @@ import { pollWhileVisible } from '../../../utils/polling.util';
           } @else { <p>Indisponible pour votre commune en ce moment.</p> }
         </div>
       </div>
+      @if (ici.total; as t) {
+        <p class="total"><strong>Total de l'épisode : {{ t.mm }} mm</strong>
+          <small>{{ t.tombe_mm }} mm tombés en 24 h jusqu'à {{ t.debut | date:'HH:mm' }}, {{ t.attendu_mm }} mm attendus d'ici {{ t.fin | date:'EEE HH:mm' }}</small></p>
+      }
     }
   `,
   styles: [`
@@ -53,6 +57,8 @@ import { pollWhileVisible } from '../../../utils/polling.util';
     dd { margin: 0; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
     dd small { display: block; }
     p { margin: 0; font-size: .85rem; }
+    .total { margin-top: 10px; }
+    .total small { display: block; }
   `],
 })
 export class CumulsIciComponent implements OnInit, OnDestroy {
