@@ -3,6 +3,7 @@
 L'écran envoie ce qu'il affiche, en blocs (titres, textes, tableaux) ; le serveur ne fait que la mise
 en page. Le document dit ainsi la même chose que la page, heure des relevés comprise. Rien n'est gardé."""
 import io
+import json
 from xml.sax.saxutils import escape
 
 from django.http import HttpResponse
@@ -11,7 +12,8 @@ from rest_framework import permissions
 from rest_framework.exceptions import ValidationError
 from rest_framework.views import APIView
 
-BLOCS_MAX, TEXTE_MAX, LIGNES_MAX, COLONNES_MAX, CARACTERES_MAX = 4000, 6000, 1500, 12, 800_000
+BLOCS_MAX, TEXTE_MAX, LIGNES_MAX, COLONNES_MAX, CARACTERES_MAX = 6000, 20_000, 1500, 15, 1_200_000
+FICHIER_MAX = 4 * 1024 * 1024
 POLICES = ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")
 
 
@@ -71,6 +73,7 @@ def composer(blocs, maintenant=None):
     styles = {2: style("v2", gras, 13, 5, 2, keepWithNext=1), 3: style("v3", gras, 10.5, 3, 1.5, keepWithNext=1),
               4: style("v4", gras, 9.5, 2, 1, keepWithNext=1)}
     corps, cellule, entete = style("vc"), style("vt", taille=8, apres=0), style("ve", gras, 8, apres=0)
+    puce = style("vp", leftIndent=4 * mm, bulletIndent=1 * mm)
     largeur = 180 * mm
     suite = [Paragraph("Veille du territoire", style("v1", gras, 18, 0, 1)),
              Paragraph(f"Édité le {edite} (heure de Paris) avec Assista-Crise, d'après la page affichée.", corps), Spacer(1, 2 * mm)]
@@ -78,7 +81,7 @@ def composer(blocs, maintenant=None):
         if b["genre"] == "titre":
             suite.append(Paragraph(escape(b["texte"]), styles[b["niveau"]]))
         elif b["genre"] == "texte":
-            suite.append(Paragraph(escape(b["texte"]), corps))
+            suite.append(Paragraph(escape(b["texte"]), puce, bulletText="•") if b.get("puce") else Paragraph(escape(b["texte"]), corps))
         else:
             n = max(map(len, b["lignes"]))
             # Largeur selon le texte le plus long, sans qu'une colonne en écrase une autre.
@@ -104,11 +107,19 @@ def composer(blocs, maintenant=None):
 
 
 class ExportVeillePdfView(APIView):
-    """POST {blocs: [{genre: titre|texte|tableau, niveau?, texte?, lignes?}]} : le PDF."""
+    """POST, pièce jointe `page` : [{genre: titre|texte|tableau, niveau?, texte?, puce?, lignes?}] en
+    JSON. En pièce jointe et non dans le corps : le pare-feu s'arrête à mille valeurs JSON."""
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
-        reponse = HttpResponse(composer(valider(request.data.get("blocs"))), content_type="application/pdf")
+        fichier = request.FILES.get("page")
+        if fichier is None or fichier.size > FICHIER_MAX:
+            raise ValidationError({"page": "Rien à exporter, ou page trop longue."})
+        try:
+            blocs = json.loads(fichier.read().decode("utf-8"))
+        except (ValueError, RecursionError):
+            raise ValidationError({"page": "Page illisible."}) from None
+        reponse = HttpResponse(composer(valider(blocs)), content_type="application/pdf")
         reponse["Content-Disposition"] = 'attachment; filename="veille-du-territoire.pdf"'
         reponse["Cache-Control"] = "no-store"
         return reponse

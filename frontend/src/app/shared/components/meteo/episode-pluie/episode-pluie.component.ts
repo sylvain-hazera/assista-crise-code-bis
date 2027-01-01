@@ -5,6 +5,7 @@ import { Subscription } from 'rxjs';
 
 import { VeilleService } from '../../../../services/veille.service';
 import { DureeEpisode, EpisodePluie } from '../../../models/veille.model';
+import { departementDe } from '../../../utils/departement';
 import { pollWhileVisible } from '../../../utils/polling.util';
 
 /** L'épisode pluvieux, commune par commune (01/01/2027) : ce qui est tombé (radar), ce qui est
@@ -36,7 +37,7 @@ import { pollWhileVisible } from '../../../utils/polling.util';
             <tbody>
               @for (c of visibles; track c.code) {
                 <tr [class.ma-commune]="c.code === e.ma_commune">
-                  <td>{{ c.nom }} @if (c.code === e.ma_commune) { <small>(votre commune)</small> }</td>
+                  <td>{{ c.nom }} ({{ departementDe(c.code) }}) @if (c.code === e.ma_commune) { <small>(votre commune)</small> }</td>
                   <td>{{ texte(c.episodes[duree].tombe_mm) }}</td>
                   <td>{{ texte(c.episodes[duree].attendu_mm) }}</td>
                   <td><strong>{{ texte(c.episodes[duree].total_mm) }}</strong></td>
@@ -76,6 +77,7 @@ import { pollWhileVisible } from '../../../utils/polling.util';
   `],
 })
 export class EpisodePluieComponent implements OnInit, OnDestroy {
+  readonly departementDe = departementDe;
   @Input({ required: true }) duree!: DureeEpisode;
   readonly PREMIERES = 15;
   episode: EpisodePluie | null = null;

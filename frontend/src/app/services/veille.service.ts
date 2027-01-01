@@ -127,7 +127,11 @@ export class VeilleService {
 
   /** Met en page ce que l'écran affiche. */
   exporterPdf(blocs: BlocExport[]): Observable<Blob> {
-    return this.http.post(`${this.api}/veille/export-pdf/`, { blocs }, { responseType: 'blob' });
+    // En pièce jointe : le pare-feu refuse un envoi de plus de mille valeurs, et un tableau de
+    // communes les dépasse vite (panne du 01/01/2027).
+    const envoi = new FormData();
+    envoi.append('page', new Blob([JSON.stringify(blocs)], { type: 'application/json' }), 'page.json');
+    return this.http.post(`${this.api}/veille/export-pdf/`, envoi, { responseType: 'blob' });
   }
 
   /** Pluie tombée, attendue et totale des communes d'un département (le sien par défaut). */

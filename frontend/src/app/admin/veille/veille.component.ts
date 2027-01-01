@@ -20,6 +20,7 @@ import {
 } from '../../shared/models/veille.model';
 import { EMPTY, Subscription } from 'rxjs';
 import { pollWhileVisible } from '../../shared/utils/polling.util';
+import { departementDe } from '../../shared/utils/departement';
 import { blocsDeLaPage, enTexte, enregistrerFichier } from '../../shared/utils/export-page';
 import { sourceCouverte } from '../../shared/utils/territoire';
 
@@ -74,6 +75,8 @@ export class VeilleComponent implements OnInit, OnDestroy {
       error: () => { this.exportEnCours = false; this.erreurExport = "Le PDF n'a pas pu être préparé. Réessayez, ou exportez en texte."; },
     });
   }
+
+  readonly departementDe = departementDe;
 
   /** Source nationale disponible sur le territoire de l'instance (19/12/2026 : hors métropole,
    * Vigilance, Vigicrues, VigiEau, Bison Futé… ne couvrent rien). */

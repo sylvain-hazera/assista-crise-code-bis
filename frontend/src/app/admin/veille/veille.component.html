@@ -1,7 +1,7 @@
 <div class="page">
   <header class="entete">
     <h1><span class="material-icons">radar</span> Veille du territoire</h1>
-    <p class="explication">
+    <p class="explication" data-hors-export>
       Ce que les services publics publient en ce moment pour votre territoire : vigilance
       météorologique, mesures des stations, cours d'eau, restrictions d'eau, feux, routes,
       carburant. Ces données sont relevées par le serveur à intervalle
@@ -236,7 +236,7 @@
               <tbody>
                 @if (cumuls.ma_commune; as m) {
                   <tr class="ma-commune">
-                    <td>{{ m.nom }} <small>(votre commune)</small></td>
+                    <td>{{ m.nom }} ({{ departementDe(m.code) }}) <small>(votre commune)</small></td>
                     @for (f of FENETRES_CUMUL; track f) { <td [class.fort]="m.fort.includes(f)">{{ m.mm[f] | number:'1.0-1' }} mm</td> }
                     <td class="estime"><app-pluie-qui-vient [estimation]="m.estimation" /></td>
                   </tr>
@@ -244,7 +244,7 @@
                 @for (c of cumuls.plus_arrosees; track c.code) {
                   @if (c.code !== cumuls.ma_commune?.code) {
                     <tr>
-                      <td>{{ c.nom }}</td>
+                      <td>{{ c.nom }} ({{ departementDe(c.code) }})</td>
                       @for (f of FENETRES_CUMUL; track f) { <td [class.fort]="c.fort.includes(f)">{{ c.mm[f] | number:'1.0-1' }} mm</td> }
                       <td class="estime"><app-pluie-qui-vient [estimation]="c.estimation" /></td>
                     </tr>
@@ -258,7 +258,7 @@
               <span class="libelle-nature">Nos estimations (qui ne sont pas des prévisions)</span>
               Pluie intense (30 mm/h ou plus) attendue :
               @for (c of cumuls.pluie_intense_attendue; track c.code; let dernier = $last) {
-                {{ c.nom }} dans ~{{ c.estimation?.intense_dans_min }} min@if (!dernier) {, }
+                {{ c.nom }} ({{ departementDe(c.code) }}) dans ~{{ c.estimation?.intense_dans_min }} min@if (!dernier) {, }
               }.
             </p>
           }

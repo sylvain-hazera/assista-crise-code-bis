@@ -38,12 +38,12 @@ describe('Épisode pluvieux par commune (01/01/2027)', () => {
   it('sa commune d’abord, puis les totaux du plus fort au plus faible', async () => {
     const fixture = await creer('24');
     const page = fixture.nativeElement as HTMLElement;
-    expect(noms(page)).toEqual(['Bordeaux (votre commune)', 'Louchats', 'Peu touchée']);
-    expect([...page.querySelectorAll('tbody tr:nth-child(2) td')].map(c => c.textContent!.trim())).toEqual(['Louchats', '36', '141', '177']);
+    expect(noms(page)).toEqual(['Bordeaux (33) (votre commune)', 'Louchats (33)', 'Peu touchée (33)']);
+    expect([...page.querySelectorAll('tbody tr:nth-child(2) td')].map(c => c.textContent!.trim())).toEqual(['Louchats (33)', '36', '141', '177']);
     expect(page.textContent).not.toContain('incomplètes');
     fixture.componentRef.setInput('duree', '48');
     fixture.detectChanges();
-    expect(noms(page)[1]).toBe('Peu touchée');
+    expect(noms(page)[1]).toBe('Peu touchée (33)');
     expect(page.textContent).toContain('48 heures passées sont incomplètes');
     fixture.destroy();
   });
@@ -52,7 +52,7 @@ describe('Épisode pluvieux par commune (01/01/2027)', () => {
     const fixture = await creer('24', episode({ heure_radar: null, communes: [
       { code: '33251', nom: 'Louchats', episodes: { '24': v(null, 141), '48': v(null, null) } }] }));
     const page = fixture.nativeElement as HTMLElement;
-    expect([...page.querySelectorAll('tbody td')].map(c => c.textContent!.trim())).toEqual(['Louchats', 'indisponible', '141', 'indisponible']);
+    expect([...page.querySelectorAll('tbody td')].map(c => c.textContent!.trim())).toEqual(['Louchats (33)', 'indisponible', '141', 'indisponible']);
     expect(page.querySelector('.attention')!.textContent).toContain('radar ne répond plus');
     fixture.destroy();
   });
