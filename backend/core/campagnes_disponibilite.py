@@ -19,8 +19,7 @@ logger = logging.getLogger(__name__)
 ACCROCHES = {
     "CRISE_A_VENIR": "Une situation à risque est annoncée sur notre territoire et nous "
                      "préparons notre dispositif.",
-    "CRISE_EN_COURS": "Nous sommes engagés sur une crise en cours et devons organiser la "
-                      "relève.",
+    "CRISE_EN_COURS": "Une crise est en cours et nous organisons nos équipes.",
     "RETABLISSEMENT": "La phase d'urgence est passée, mais le rétablissement va demander une "
                       "présence sur la durée.",
     "EXERCICE": "Nous organisons un exercice et avons besoin de connaître vos disponibilités.",

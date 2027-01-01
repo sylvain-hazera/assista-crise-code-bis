@@ -13,7 +13,7 @@ from rest_framework.permissions import AllowAny
 from django.db.models import Q, Prefetch
 from django.utils import timezone
 import uuid
-from .alertes_pcs import preparer_checklist_pcs, envoyer_notifications
+from .alertes_pcs import envoyer_notifications, preparer_checklist_pcs, prevenir_de_la_reponse
 from .audit import audit_log
 from .perimetre_admin import admin_sans_filtre, institutions_visibles
 from .permissions import (
@@ -641,6 +641,9 @@ class NotificationAlertePCSViewSet(EnvironmentScopedViewSetMixin, viewsets.ReadO
         (canal TELEPHONE/SMS/API_TIERCE, ou un contact email/Matrix finalement relancé par
         téléphone). Distinct de CONFIRME_PAR_CONTACT (voir AccuserReceptionAlertePCSPublicView)."""
         notification = self.get_object()
+        if notification.statut == StatutNotificationPCS.CONFIRME_PAR_CONTACT:
+            # Il a répondu lui-même entre-temps : sa réponse reste.
+            return Response(self.get_serializer(notification).data)
         notification.statut = StatutNotificationPCS.CONFIRME_MANUEL
         notification.confirme_par = request.user
         notification.date_confirmation = timezone.now()
@@ -652,7 +655,8 @@ class NotificationAlertePCSViewSet(EnvironmentScopedViewSetMixin, viewsets.ReadO
         """Envoi explicite (email/Matrix), déclenché par l'utilisateur après relecture --
         jamais automatique à la déclaration de la crise (voir core.alertes_pcs). Le message est
         celui fourni ici, choisi/modifié "pour cette fois uniquement" -- jamais persisté comme
-        nouveau modèle par défaut ailleurs."""
+        nouveau modèle par défaut ailleurs. `relancer: true` réécrit aussi aux contacts partis
+        sans réponse ; `ignorees` : lignes relancées depuis moins de cinq minutes, ou confirmées."""
         crise_id = request.data.get('crise')
         notification_ids = request.data.get('notification_ids') or []
         message = (request.data.get('message') or '').strip()
@@ -663,9 +667,12 @@ class NotificationAlertePCSViewSet(EnvironmentScopedViewSetMixin, viewsets.ReadO
             )
 
         notifications = list(self.get_queryset().filter(crise_id=crise_id, id__in=notification_ids))
-        traitees = envoyer_notifications(request, notifications, message)
+        relancer = request.data.get('relancer') is True
+        traitees = envoyer_notifications(request, notifications, message, relancer=relancer)
+        notifications = list(self.get_queryset().filter(pk__in=[n.pk for n in notifications]))
         return Response({
             "traitees": traitees,
+            "ignorees": len(notifications) - traitees,
             "notifications": self.get_serializer(notifications, many=True).data,
         })
 
@@ -1080,6 +1087,11 @@ class AccuserReceptionAlertePCSPublicView(APIView):
         if reponse not in ReponseContactPCS.values:
             return Response({"detail": "Réponse invalide."}, status=status.HTTP_400_BAD_REQUEST)
 
+        # Un seul envoi l'emporte (double appui, lien rejoué) : la commune n'est prévenue qu'une fois.
+        if not NotificationAlertePCS.objects.filter(pk=notification.pk).exclude(
+                statut__in=(StatutNotificationPCS.CONFIRME_PAR_CONTACT, StatutNotificationPCS.CONFIRME_MANUEL),
+        ).update(statut=StatutNotificationPCS.CONFIRME_PAR_CONTACT):
+            return Response({"detail": "Cette alerte a déjà été accusée réception."}, status=status.HTTP_400_BAD_REQUEST)
         notification.statut = StatutNotificationPCS.CONFIRME_PAR_CONTACT
         notification.reponse_contact = reponse
         notification.commentaire_contact = (request.data.get('commentaire') or '').strip() or None
@@ -1089,6 +1101,7 @@ class AccuserReceptionAlertePCSPublicView(APIView):
             # Circuit points d'eau : la tâche « appeler le CODIS » se coche d'elle-même.
             from . import circuit_eau
             circuit_eau.accuse_codis(notification)
+        prevenir_de_la_reponse(notification)
         return Response(self._serialize(notification))
 
 

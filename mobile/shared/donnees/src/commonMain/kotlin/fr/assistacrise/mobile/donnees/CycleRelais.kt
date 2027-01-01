@@ -71,6 +71,9 @@ class CycleRelais(
         etat = etat.copy(enAttente = entrants.size)
     }
 
+    /** La radio a dit qui elle est : un tour peut appeler le serveur. */
+    val pret: Boolean get() = radio.identite() != null
+
     private fun designation(): JsonObject? {
         val identite = radio.identite() ?: return null
         return buildJsonObject {

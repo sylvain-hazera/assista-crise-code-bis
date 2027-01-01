@@ -12,6 +12,8 @@ export interface Offer {
   title: string;
   description?: string | null;
   has_photo: boolean;
+  /** Réponse de création d'un dépôt sans compte seulement : à joindre aux photos et créneaux. */
+  jeton_depot?: string;
   location: GeoPoint | null;            // null si l'offreur n'a pas indiqué d'adresse,
                                          // ou si l'adresse est masquée pour ce lecteur (public)
   latitude?: number | null;

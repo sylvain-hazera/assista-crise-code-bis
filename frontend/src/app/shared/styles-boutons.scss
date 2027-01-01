@@ -1,0 +1,15 @@
+// Boutons des pages qui n'ont pas leur propre style (31/12/2026) : ils s'affichaient avec
+// l'apparence brute du navigateur. À importer par `@use` en tête du style du composant.
+.btn-primary, .btn-secondary {
+  display: inline-flex; align-items: center; justify-content: center; gap: .4rem;
+  padding: .5rem .95rem; border: 1px solid transparent; border-radius: 6px;
+  font: inherit; font-weight: 600; line-height: 1.3; text-decoration: none; cursor: pointer;
+  &.sm { padding: .32rem .7rem; font-size: .88rem; }
+  &:disabled { opacity: .55; cursor: not-allowed; }
+  &:focus-visible { outline: 2px solid var(--ac-primary, #1d4ed8); outline-offset: 2px; }
+}
+.btn-primary { background: #1d4ed8; color: #fff; &:hover:not(:disabled) { background: #1e40af; } }
+.btn-secondary {
+  background: var(--ac-surface, #fff); color: var(--ac-text, #1f2937); border-color: var(--ac-border, #cbd5e1);
+  &:hover:not(:disabled) { background: var(--ac-surface-2, #f3f4f6); }
+}

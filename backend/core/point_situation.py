@@ -162,6 +162,14 @@ def construire(crise, institution, environment, nommer=None) -> dict:
             chiffres["animaux"].append((nom, detail))
         chiffres["animaux"].append(("Voyages de transport d'animaux", animaux["transferts"]))
     from .models import LivraisonAnimaux
+    from .suivi_elevage import ouverts
+    conduites = list(ouverts(environment).filter(crise=crise, lot__in=lots).values_list("conduite", flat=True))
+    if conduites:
+        chiffres.setdefault("animaux", [])
+        chiffres["animaux"] += [("Élevages suivis", len(conduites)),
+                                ("dont à évacuer", conduites.count("EVACUER")),
+                                ("dont nourris sur place", conduites.count("NOURRIR")),
+                                ("dont sans décision", conduites.count("A_DECIDER"))]
     maintenus = elevage.maintenus(lots.prefetch_related("livraisons"))
     livrees = LivraisonAnimaux.objects.filter(crise=crise, environment=environment, statut="LIVREE", lot__in=lots)
     if maintenus or livrees.exists():

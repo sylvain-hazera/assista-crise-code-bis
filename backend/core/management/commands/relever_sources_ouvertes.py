@@ -101,3 +101,29 @@ class Command(BaseCommand):
 
         detail = ", ".join(f"{code} {resultat}" for code, resultat in resultats.items())
         self.stdout.write(f"Veille : {detail} ; {len(alertes)} alerte(s) automatique(s).")
+        if not options["source"]:
+            self._completer_communes()
+            self._rappeler_les_elevages()
+
+    def _rappeler_les_elevages(self):
+        """Élevages sans décision ou à ravitailler (31/12/2026, core/suivi_elevage.py)."""
+        from core import suivi_elevage
+        try:
+            rappeles = suivi_elevage.rappeler()
+        except Exception as erreur:   # noqa: BLE001 - la veille est déjà relevée
+            self.stdout.write(f"Suivi des élevages : en échec ({erreur}).")
+            return
+        if rappeles:
+            self.stdout.write(f"Suivi des élevages : {rappeles} rappelé(s).")
+
+    def _completer_communes(self):
+        """Les fiches enregistrées sans commune, retentées au même rythme (31/12/2026)."""
+        from core import communes_manquantes
+        try:
+            bilan = communes_manquantes.completer()
+        except Exception as erreur:   # noqa: BLE001 - la veille est déjà relevée
+            self.stdout.write(f"Communes manquantes : en échec ({erreur}).")
+            return
+        if any(bilan.values()):
+            self.stdout.write(f"Communes manquantes : {bilan['completees']} complétée(s), "
+                              f"{bilan['sans_commune']} restante(s).")

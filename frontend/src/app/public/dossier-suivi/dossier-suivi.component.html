@@ -84,6 +84,14 @@
         </div>
       }
 
+      @if (dossier.consignes_acces) {
+        <div class="logistique-box">
+          <h3><span class="material-icons">key</span> Consignes d'accès</h3>
+          <div class="logistique-row demande-origine">{{ dossier.consignes_acces }}</div>
+          <p class="logistique-row"><small>À ne pas recopier ni lire à la radio. Effacées à la clôture du dossier.</small></p>
+        </div>
+      }
+
       @if (dossier.commune || dossier.latitude != null || (dossier.regulateurs?.length ?? 0) > 0) {
         <div class="logistique-box">
           <h3><span class="material-icons">info</span> Rappel logistique</h3>

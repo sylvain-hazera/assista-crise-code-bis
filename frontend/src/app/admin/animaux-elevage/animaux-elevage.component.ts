@@ -17,6 +17,7 @@ import {
   MaintenuSynthese, NatureLivraison, autonomieEvacuation, dureeLisible, etapeLivraisonSuivante, uniteLivraison,
   accueilDisponible, depuisJours, TYPES_AVEC_PRE, TYPES_AVEC_BATIMENT, estimationPre,
 } from '../../services/elevage.service';
+import { SuivisElevageComponent } from '../../shared/components/common/suivis-elevage/suivis-elevage.component';
 import { BadgeAutonomieComponent } from '../../shared/components/common/carte-animaux/badge-autonomie.component';
 import { reponsePerdue } from '../../shared/utils/reponse-perdue';
 
@@ -140,7 +141,7 @@ export function aAppeler(l: LigneOrdre): boolean { return !l.prevenu_le && !l.re
 @Component({
   selector: 'app-animaux-elevage',
   standalone: true,
-  imports: [CommonModule, FormsModule, PointPickerComponent, CarteAnimauxComponent, BadgeAutonomieComponent],
+  imports: [CommonModule, FormsModule, PointPickerComponent, CarteAnimauxComponent, BadgeAutonomieComponent, SuivisElevageComponent],
   templateUrl: './animaux-elevage.component.html',
   styleUrl: './animaux-elevage.component.scss',
 })
@@ -257,6 +258,15 @@ export class AnimauxElevageComponent implements OnInit {
     return this.transferts.filter(t => t.statut === 'PREVU' || t.statut === 'CHARGE' || t.statut === 'EN_ROUTE');
   }
   get maintenus(): MaintenuSynthese[] { return this.synthese?.maintenus ?? []; }
+  /** L'élevage à livrer : ceux maintenus sur place, plus celui qu'on a choisi depuis son suivi. */
+  get choixLivraison(): { lot: string; libelle: string }[] {
+    const liste = this.maintenus.map(m => ({ lot: m.lot, libelle: `${m.nom || m.espece_libelle} · ${m.detenteur_nom}` }));
+    const choisi = this.lotsCrise.find(l => l.id === this.formLivraison.lot);
+    if (choisi && !liste.some(l => l.lot === choisi.id)) {
+      liste.push({ lot: choisi.id, libelle: `${choisi.nom || choisi.espece_libelle} · ${choisi.detenteur_nom}` });
+    }
+    return liste;
+  }
   get livraisonsEnCours(): LivraisonAnimaux[] {
     return this.livraisons.filter(l => l.statut === 'PREVUE' || l.statut === 'EN_ROUTE');
   }
@@ -506,7 +516,11 @@ export class AnimauxElevageComponent implements OnInit {
     this.chargerCrise();
   }
 
+  /** Relit aussi le suivi des élevages (composant enfant). */
+  versionSuivis = 0;
+
   chargerCrise(): void {
+    this.versionSuivis++;
     const crise = this.criseId;
     if (!crise) { this.synthese = null; this.ordres = []; this.transferts = []; this.signalements = []; return; }
     // La réponse d'une crise quittée entre-temps ne s'affiche pas sous la crise choisie.
@@ -707,6 +721,24 @@ export class AnimauxElevageComponent implements OnInit {
       next: () => { this.enCours = null; this.info = 'Demande de groupe électrogène ouverte.'; },
       error: e => { this.enCours = null; this.erreur = messageErreurElevage(e); },
     });
+  }
+
+  /** Depuis le suivi des élevages : le voyage (aller ou retour) ou le ravitaillement qui manque. */
+  gesteDuSuivi(g: { lot: string; code: string }): void {
+    if (g.code === 'RAVITAILLER') {
+      this.formLivraison = formulaireLivraisonVide(g.lot, 'FOURRAGE');
+      this.formLivraison.quantite = this.lotsCrise.find(l => l.id === g.lot)?.besoins?.nourriture_kg_jour ?? null;
+      this.formulaireLivraisonOuvert = true;
+      if (!this.equipes.length) this.teamService.getAll().subscribe({ next: e => this.equipes = e, error: () => {} });
+      return;
+    }
+    const lot = this.lotsCrise.find(l => l.id === g.lot);
+    this.ouvrirTransfert(lot);
+    this.formTransfert.lot = g.lot;
+    if (g.code === 'VOYAGE_RETOUR') {
+      this.formTransfert.sens = 'RETOUR';
+      this.formTransfert.tetes_prevues = lot?.effectifs?.accueillis ?? null;
+    }
   }
 
   /** « Prévoir une rotation » : la nature par défaut est ce qui manque le plus vite. */

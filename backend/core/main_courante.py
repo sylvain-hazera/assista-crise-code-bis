@@ -222,7 +222,7 @@ TYPES_FICHES = {
     'Offer': ("Offre", ('title',), ('title',),
               ('first_name_offer', 'last_name_offer', 'email_offer', 'phone_offer')),
     'Request': ("Demande", ('title',), ('title',),
-                ('first_name_request', 'last_name_request', 'email_request', 'phone_request')),
+                ('first_name_request', 'last_name_request', 'email_request', 'phone_request', 'consignes_acces')),
     'Information': ("Information", ('title',), ('title',),
                     ('first_name_information', 'last_name_information', 'email_information', 'phone_information')),
     'Crisis': ("Crise", ('name',), ('name',), ()),

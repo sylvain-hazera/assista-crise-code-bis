@@ -87,6 +87,9 @@ class Evenement:
     #: « secteur » ne parlant pas du même endroit. Un événement identifié (séisme, vigilance
     #: d'un département…) reste dit une fois par collectivité.
     par_portee: bool = False
+    #: Pour une vigilance (31/12/2026) : ce qu'elle a de commun d'une couleur à l'autre (même
+    #: phénomène, même département ou même tronçon). Une nouvelle couleur remplace l'ancienne.
+    suite: str | None = None
 
 
 @dataclass
@@ -202,6 +205,11 @@ ANCIENNE_APRES = datetime.timedelta(hours=2)
 def etat(alerte, maintenant=None):
     """(« en_cours » | « terminee » | « ancienne », fin, minutes depuis la fin)."""
     maintenant = maintenant or timezone.now()
+    remplacee = (alerte.tempo or {}).get("remplacee")
+    if remplacee:
+        fin = datetime.datetime.fromisoformat(remplacee["le"])
+        depuis = max(maintenant - fin, datetime.timedelta(0))
+        return ("terminee" if depuis <= ANCIENNE_APRES else "ancienne"), fin, round(depuis.total_seconds() / 60)
     fin = alerte.fin_le
     if fin is None:
         tempo = alerte.tempo or {}
@@ -220,6 +228,10 @@ def texte_etat(alerte, maintenant=None):
     code, fin, minutes = etat(alerte, maintenant)
     if code == "en_cours":
         return f"En cours (relevé de {_heure(fin, maintenant)})" if alerte.suivi_le else "En cours"
+    remplacee = (alerte.tempo or {}).get("remplacee")
+    if remplacee:
+        geste = "Remplacée par la vigilance" if remplacee.get("hausse") else "Vigilance redescendue à"
+        return f"{geste} {COULEURS_VIGILANCE.get(remplacee.get('couleur'), 'vert')} ({_heure(fin, maintenant)})"
     return f"Terminée depuis {_duree(minutes)} (dernier relevé {_heure(fin, maintenant)})"
 
 
@@ -469,7 +481,8 @@ def _vigilance_meteo(perimetre, regle, maintenant, contexte):
     for ligne in VigilanceMeteo.objects.filter(pk__in=perimetre.departements):
         if not _recent(ligne.releve_le, maintenant, meteo_france.FRAICHEUR_MAX):
             continue
-        for phenomene, niveau in meteo_france.niveaux_en_cours(ligne.detail, maintenant).items():
+        niveaux = meteo_france.niveaux_en_cours(ligne.detail, maintenant)
+        for phenomene, niveau in niveaux.items():
             debut = niveau.get("debut")
             texte = meteo_france.texte_alerte(ligne.departement_code, phenomene, niveau, maintenant)
             # La couleur dans la clé (23/12/2026) : elle sert aussi aux canaux radio, où rouge
@@ -477,8 +490,13 @@ def _vigilance_meteo(perimetre, regle, maintenant, contexte):
             souche = f"vigilance-{ligne.departement_code}-{phenomene}-{debut.date() if debut else maintenant.date()}-"
             evenements.append(Evenement(
                 cle=f"{souche}{niveau['couleur']}", souche=souche,
+                suite=f"vigilance-{ligne.departement_code}-{phenomene}-",
                 valeur=niveau["couleur"], titre=texte.split(" - ", 1)[0],
                 detail=texte, nature="prevu", attendu_le=debut, jusqu_le=niveau.get("fin")))
+        # Revenu au vert : sous tous les seuils, sert seulement à clore l'alerte en cours.
+        evenements += [Evenement(cle=f"vigilance-{ligne.departement_code}-{p}-vert", valeur=1, titre="",
+                                 suite=f"vigilance-{ligne.departement_code}-{p}-")
+                       for p in meteo_france.PHENOMENES if p not in niveaux]
     return evenements
 
 
@@ -492,7 +510,7 @@ def _crues(perimetre, regle, maintenant, contexte):
             continue
         couleur = vigilance_crues.COULEURS.get(troncon.niveau, "")
         evenements.append(Evenement(
-            cle=f"crue-{troncon.code}-{troncon.niveau}", valeur=troncon.niveau or 0,
+            cle=f"crue-{troncon.code}-{troncon.niveau}", suite=f"crue-{troncon.code}-", valeur=troncon.niveau or 0,
             titre=f"Vigilance crues {couleur} : {troncon.nom}", detail="Source : Vigicrues."))
     return evenements
 
@@ -1104,6 +1122,101 @@ def valider_seuils(phenomene, seuils):
     return propres
 
 
+def regler_toutes(institution, actif, environment, par=None, portee="SECTEUR") -> int:
+    """« Tout activer » (valeurs conseillées ; les seuils déjà réglés sont gardés) ou « Tout
+    couper ». Une ligne est écrite même en coupant (31/12/2026) : c'est elle qui dit qu'une
+    collectivité a choisi de ne rien recevoir, et qu'on ne doit pas la réactiver."""
+    from .models import RegleAlerte
+
+    lignes = 0
+    for p in catalogue_de(institution):
+        regle, creee = RegleAlerte.objects.get_or_create(
+            institution=institution, phenomene=p.code, portee=portee, environment=environment,
+            defaults={"seuils": valeurs_conseillees(p), "actif": actif, "modifie_par": par})
+        if not creee:
+            regle.actif, regle.modifie_par = actif, par
+            regle.save()
+        lignes += 1
+    return lignes
+
+
+def compte_des_regles(institution, environment) -> dict:
+    """L'état réel, pour « Démarrer mon plan » : actives, réglées (même coupées), proposées."""
+    from .models import RegleAlerte
+
+    proposes = {p.code for p in catalogue_de(institution)}
+    regles = dict(RegleAlerte.objects.filter(institution=institution, environment=environment, portee="SECTEUR")
+                  .values_list("phenomene", "actif"))
+    return {"actives": sum(1 for code, actif in regles.items() if actif and code in proposes),
+            "reglees": len(regles), "total": len(proposes)}
+
+
+def mairies_sans_regle():
+    """Les mairies actives dont personne n'a jamais réglé les alertes : aucune règle, et aucun
+    réglage au journal (avant le 31/12/2026, « Tout couper » sans règle ne laissait que cette
+    trace)."""
+    from .models import AuditLog, Institution, RegleAlerte
+
+    reglees = RegleAlerte.objects.values("institution_id")
+    au_journal = AuditLog.objects.filter(objet_type="RegleAlerte", institution__isnull=False).values("institution_id")
+    return (Institution.objects.filter(type__code__iexact="mairie", actif=True)
+            .exclude(commune_code__isnull=True).exclude(commune_code="")
+            .exclude(pk__in=reglees).exclude(pk__in=au_journal).select_related("type").order_by("commune_code", "nom"))
+
+
+def mairie_creee(sender, instance, created, raw=False, **kwargs):
+    """post_save d'Institution (31/12/2026) : une nouvelle mairie reçoit les alertes aux valeurs
+    conseillées, sans attendre que quelqu'un ouvre la page. Les fiches créées en nombre (amorçage
+    d'un département, import) n'ont encore personne à prévenir : leur parcours « Démarrer mon
+    plan » montre l'étape à faire."""
+    from django.db import transaction
+
+    from .notifications_admin import creation_en_nombre
+
+    if not created or raw or creation_en_nombre():
+        return
+    identifiant = instance.pk
+    transaction.on_commit(lambda: _activer_a_la_creation(identifiant))
+
+
+def premier_membre_arrive(sender, instance, created, raw=False, **kwargs):
+    """post_save de ContactInstitution (31/12/2026) : la plupart des mairies existent d'avance
+    (amorçage d'un département), sans personne à prévenir. Leurs alertes conseillées s'activent
+    quand leur premier membre arrive. Une mairie qui a déjà des membres garde ses choix."""
+    from django.db import transaction
+
+    if not created or raw or not instance.actif:
+        return
+    identifiant, contact = instance.institution_id, instance.pk
+    transaction.on_commit(lambda: _activer_au_premier_membre(identifiant, contact))
+
+
+def _activer_au_premier_membre(institution_id, contact_id):
+    from .models import ContactInstitution
+
+    try:
+        if ContactInstitution.objects.filter(institution_id=institution_id).exclude(pk=contact_id).exists():
+            return
+        mairie = mairies_sans_regle().filter(pk=institution_id).first()
+        if mairie is not None:
+            regler_toutes(mairie, True, mairie.environment)
+    except Exception:  # l'arrivée du membre est faite : elle ne tombe pas pour les alertes
+        logger.exception("Alertes automatiques non activées à l'arrivée du premier membre (%s).", institution_id)
+
+
+def _activer_a_la_creation(institution_id):
+    from .amorcage_commune import est_commune
+    from .models import Institution, RegleAlerte
+
+    try:
+        mairie = Institution.objects.select_related("type").filter(pk=institution_id).first()
+        if not est_commune(mairie) or RegleAlerte.objects.filter(institution=mairie).exists():
+            return
+        regler_toutes(mairie, True, mairie.environment)
+    except Exception:  # la création de la mairie est faite : elle ne tombe pas pour ses alertes
+        logger.exception("Alertes automatiques non activées pour la nouvelle mairie %s.", institution_id)
+
+
 # ── Le moteur ─────────────────────────────────────────────────────────────────
 
 def niveau_de(phenomene, regle, evenement):
@@ -1157,6 +1270,45 @@ def _deja_dit(regle, phenomene, evenement, niveau, maintenant):
     if niveau == ALERTE:
         return connues.exists()
     return connues.filter(niveau=EXCEPTIONNEL).exists()
+
+
+def _tenir_a_jour_les_couleurs(regle, phenomene, evenements, maintenant):
+    """Une seule couleur de vigilance en cours par phénomène et par lieu (31/12/2026) : l'alerte
+    d'une autre couleur n'est plus « en cours » mais reste dans l'historique ; celle de la couleur
+    revenue l'est de nouveau. Ne prévient personne. Rend le nombre d'alertes changées."""
+    from .models import AlerteNaturelle
+
+    suivis = [e for e in evenements if e.suite]
+    if not suivis:
+        return 0
+    alertes = list(AlerteNaturelle.objects.filter(
+        institution_id=regle.institution_id, phenomene=phenomene.code, environment=regle.environment,
+        emise_le__gte=maintenant - datetime.timedelta(hours=phenomene.memoire_h)))
+    changees = 0
+    for alerte in alertes:
+        evenement = next((e for e in suivis if alerte.cle.startswith(e.suite)), None)
+        if evenement is None:
+            continue
+        couleur, tempo = int(evenement.valeur or 0), dict(alerte.tempo or {})
+        if alerte.valeur == couleur:
+            if tempo.pop("remplacee", None) is None:
+                # Toujours là au dernier relevé : sa fin est repoussée. Une crue de plusieurs jours
+                # s'affichait « terminée » un quart d'heure après l'alerte.
+                fin = fin_de(evenement, maintenant)
+                if alerte.fin_le is None or fin > alerte.fin_le:
+                    alerte.fin_le = fin
+                    alerte.save(update_fields=["fin_le"])
+                continue
+            alerte.fin_le = fin_de(evenement, maintenant)
+        elif etat(alerte, maintenant)[0] == "en_cours":
+            tempo["remplacee"] = {"le": maintenant.isoformat(), "couleur": couleur,
+                                  "hausse": couleur > (alerte.valeur or 0)}
+        else:
+            continue
+        alerte.tempo = tempo
+        alerte.save(update_fields=["tempo", "fin_le"])
+        changees += 1
+    return changees
 
 
 def destinataires(regle):
@@ -1470,6 +1622,11 @@ def dire_les_retenues(maintenant=None) -> list:
         regle = _regle_de(alerte)
         if regle is None:
             continue
+        # Remplacée dans la nuit par une couleur plus forte, qui a sa propre alerte (31/12/2026).
+        if ((alerte.tempo or {}).get("remplacee") or {}).get("hausse"):
+            alerte.bilan = {"personnes": 0, "remplacee": True}
+            alerte.save(update_fields=["bilan"])
+            continue
         # Encore la nuit : on attend, sauf si la règle ne demande plus le silence.
         if regle.silence_nuit and de_nuit(maintenant, departement_de(alerte.institution)):
             continue
@@ -1547,6 +1704,10 @@ def evaluer(phenomenes=None, maintenant=None, contexte=None):
         except Exception:
             logger.exception("Alerte naturelle : détecteur %s en échec.", phenomene.code)
             continue
+        try:
+            _tenir_a_jour_les_couleurs(regle, phenomene, evenements, maintenant)
+        except Exception:
+            logger.exception("Alerte naturelle : couleur précédente non close (%s).", phenomene.code)
         for evenement in evenements:
             niveau = niveau_de(phenomene, regle, evenement)
             if niveau is None or _deja_dit(regle, phenomene, evenement, niveau, maintenant):

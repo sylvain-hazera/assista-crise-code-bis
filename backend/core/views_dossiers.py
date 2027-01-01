@@ -67,6 +67,7 @@ from .models import (
     DossierCommentaire,
     DossierHistorique,
     Dossier,
+    Status,
     RequestType,
     Team,
     BienSinistre,
@@ -242,6 +243,8 @@ class DossierViewSet(AccesParDomaineMixin, EnvironmentScopedViewSetMixin, viewse
         from . import role_crise
         # Voir vue_mairie : les équipes de ses institutions, pas le siège dans sa zone.
         miennes = role_crise.institutions_de(self.request)
+        from .mobilisations import dossiers_rendus_pour
+        rendus = dossiers_rendus_pour(self.request.user, miennes)
 
         def dossier_zone_resolver(niveau, code):
             champ = SECTEUR_CHAMP_PAR_NIVEAU[niveau]
@@ -256,7 +259,8 @@ class DossierViewSet(AccesParDomaineMixin, EnvironmentScopedViewSetMixin, viewse
             return (
                 Q(**{f"demande__{champ}": code})
                 | Q(information__in=Information.objects.filter(_information_zone_resolver(niveau, code)))
-                | Q(equipe__institution_id__in=miennes) | Q(equipe__institution_delegataire_id__in=miennes)
+                | ((Q(equipe__institution_id__in=miennes) | Q(equipe__institution_delegataire_id__in=miennes))
+                   & ~Q(pk__in=rendus.values('pk')))
             )
         from .requetes import sans_doublons_de
         qs = self.queryset.filter(environment=environment)
@@ -370,10 +374,15 @@ class DossierViewSet(AccesParDomaineMixin, EnvironmentScopedViewSetMixin, viewse
         # Un chef d'équipe de terrain (leader/régulateur d'une équipe) doit voir TOUS les
         # dossiers de cette équipe, pas seulement ceux où il est lui-même participant — sinon
         # aucune vue d'ensemble possible pour coordonner plusieurs équipes à la fois.
+        # Son équipe rentrée de mission, il n'en lit plus les dossiers (31/12/2026).
+        from .mobilisations import dossiers_rendus_pour
         from .requetes import sans_doublons
+        menees = Team.objects.filter(Q(leader=user) | Q(regulateur=user)).values_list('institution_id', flat=True)
         return sans_doublons(
             base.filter(environment=environment),
-            Q(participants__utilisateur=user) | Q(equipe__leader=user) | Q(equipe__regulateur=user),
+            Q(participants__utilisateur=user) | (
+                (Q(equipe__leader=user) | Q(equipe__regulateur=user))
+                & ~Q(pk__in=dossiers_rendus_pour(user, menees).values('pk'))),
         )
 
     def get_serializer_context(self):
@@ -726,6 +735,8 @@ class DossierViewSet(AccesParDomaineMixin, EnvironmentScopedViewSetMixin, viewse
                 {"error": "Ce dossier est clos : la régulation seule peut le rouvrir."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        if nouveau_statut == ancien_statut:   # double appui : ni trace ni notification en double
+            return Response(DossierSerializer(dossier, context=self.get_serializer_context()).data)
         dossier.statut = nouveau_statut
         dossier.save(update_fields=['statut'])
 
@@ -743,9 +754,11 @@ class DossierViewSet(AccesParDomaineMixin, EnvironmentScopedViewSetMixin, viewse
         # personne, contrairement à marquer_important/cloturer sur le même ViewSet — même
         # motif que DossierCommentaireViewSet.perform_create (tous les participants, sauf
         # l'auteur du changement).
-        for participant in dossier.participants.all():
-            if participant.utilisateur_id == request.user.id:
+        prevenus = {request.user.id}
+        for participant in dossier.participants.select_related('utilisateur'):
+            if participant.utilisateur_id in prevenus:
                 continue
+            prevenus.add(participant.utilisateur_id)
             Notification.objects.create(
                 utilisateur=participant.utilisateur,
                 dossier=dossier,
@@ -753,6 +766,45 @@ class DossierViewSet(AccesParDomaineMixin, EnvironmentScopedViewSetMixin, viewse
                 message=f"Le dossier {dossier.numero} ({dossier.titre}) est passé au statut « {dossier.get_statut_display()} ».",
                 environment=dossier.environment,
             )
+        if nouveau_statut == Dossier.Statut.EN_COURS:
+            # La collectivité, même quand personne chez elle ne participe au dossier (31/12/2026).
+            from .suivi_demandeur import prevenir_la_regulation
+            prevenir_la_regulation(
+                dossier, f"Dossier {dossier.numero} en cours",
+                "L'équipe est à l'œuvre sur ce dossier"
+                + (f" ({dossier.equipe.name})." if dossier.equipe_id else "."), sauf=prevenus)
+        return Response(DossierSerializer(dossier, context=self.get_serializer_context()).data)
+
+    @action(detail=True, methods=["post"], url_path="terminer-terrain", permission_classes=[permissions.IsAuthenticated])
+    def terminer_terrain(self, request, pk=None):
+        """« Terminé sur le terrain » (31/12/2026) : le chef de l'équipe le signale, le dossier passe
+        « résolu », en attente de clôture, et la collectivité est prévenue. Elle garde la clôture ;
+        l'habitant n'est averti qu'à ce moment-là."""
+        dossier = self.get_object()
+        if not self._peut_faire_avancer(dossier):
+            return Response({"error": "Seul le chef ou le régulateur de l'équipe affectée peut le signaler."},
+                            status=status.HTTP_403_FORBIDDEN)
+        if dossier.statut == Dossier.Statut.RESOLU:   # rejeu
+            return Response(DossierSerializer(dossier, context=self.get_serializer_context()).data)
+        if dossier.equipe_id is None or dossier.statut not in (Dossier.Statut.AFFECTE, Dossier.Statut.EN_COURS):
+            return Response({"error": "Ce dossier n'est pas en cours d'intervention."},
+                            status=status.HTTP_400_BAD_REQUEST)
+        ancien_statut = dossier.statut
+        dossier.statut, dossier.date_resolution = Dossier.Statut.RESOLU, timezone.now()
+        dossier.save(update_fields=['statut', 'date_resolution'])
+        DossierHistorique.objects.create(
+            dossier=dossier, auteur=request.user, evenement="Terminé sur le terrain, en attente de clôture",
+            commentaire=(request.data.get("commentaire") or "").strip() or None, environment=dossier.environment)
+        audit_log(request=request, action_code="MODIFICATION", objet_type="Dossier", objet_id=dossier.id,
+                  crise=dossier.crise, ancien_etat=ancien_statut, nouvel_etat=dossier.statut,
+                  commentaire=f"Dossier {dossier.numero} signalé terminé sur le terrain")
+        from .suivi_demandeur import prevenir_la_regulation
+        from .suivi_elevage import dossier_termine_sur_le_terrain
+        dossier_termine_sur_le_terrain(dossier)
+        prevenir_la_regulation(
+            dossier, f"Dossier {dossier.numero} terminé sur le terrain",
+            f"L'équipe {dossier.equipe.name} a fini son intervention. Vérifiez, puis clôturez le dossier.",
+            sauf={request.user.id})
         return Response(DossierSerializer(dossier, context=self.get_serializer_context()).data)
 
     @action(detail=True, methods=["post"], permission_classes=[IsInstitutionalActor])
@@ -776,6 +828,8 @@ class DossierViewSet(AccesParDomaineMixin, EnvironmentScopedViewSetMixin, viewse
             return Response({"error": "Statut de clôture invalide."}, status=status.HTTP_400_BAD_REQUEST)
 
         ancien_statut = dossier.statut
+        if ancien_statut == nouveau_statut:   # double appui : l'habitant n'est pas prévenu deux fois
+            return Response({"status": "ok", "statut": dossier.statut})
         dossier.statut = nouveau_statut
         if nouveau_statut == Dossier.Statut.CLOTURE:
             dossier.date_cloture = timezone.now()
@@ -801,7 +855,10 @@ class DossierViewSet(AccesParDomaineMixin, EnvironmentScopedViewSetMixin, viewse
             commentaire=f"Dossier {dossier.numero} {dossier.get_statut_display().lower()} par {user.email}",
         )
 
+        from .suivi_demandeur import poser_statut, prevenir_de_la_cloture
+        poser_statut(dossier.demande, Status.PROCESSED)
         _notify_dossier_closure(dossier, request)
+        prevenir_de_la_cloture(dossier, user)
 
         return Response({"status": "ok", "statut": dossier.statut})
 
@@ -817,7 +874,8 @@ def _contribue_au_dossier(user, dossier) -> bool:
     terrain, c'est celui qui est devant la maison qui doit pouvoir photographier."""
     if dossier is None or not user.is_authenticated:
         return False
-    equipe = dossier.equipe
+    from .mobilisations import equipe_rentree
+    equipe = dossier.equipe if not equipe_rentree(dossier) else None
     if equipe is not None and (
         user.id in (equipe.leader_id, equipe.regulateur_id)
         or equipe.members.filter(id=user.id).exists()
@@ -854,9 +912,11 @@ def _dossiers_consultables(request):
         | Q(pk__in=ImplicationInstitution.objects.filter(
             institution_id__in=publiques, actif=True, renfort=False,
             statut=StatutImplication.VALIDEE).values('crise_id'))).values('pk')
+    from .mobilisations import dossiers_rendus_pour
     return base.filter(
         Q(pk__in=vue._dans_la_zone(environment).values('pk'))
-        | Q(equipe__institution_id__in=miennes) | Q(equipe__institution_delegataire_id__in=miennes)
+        | ((Q(equipe__institution_id__in=miennes) | Q(equipe__institution_delegataire_id__in=miennes))
+           & ~Q(pk__in=dossiers_rendus_pour(request.user, miennes).values('pk')))
         | Q(crise_id__in=crises))
 
 
@@ -1201,7 +1261,8 @@ class DocumentViewSet(DepotUniqueMixin, EnvironmentScopedViewSetMixin, viewsets.
                     utilisateur=participant.utilisateur,
                     dossier=document.dossier,
                     titre="Nouvelle photo",
-                    message=document.commentaire or "",
+                    message=f"Dossier {document.dossier.numero}"
+                            + (f" : {document.commentaire}" if document.commentaire else ""),
                     environment=document.environment,
                 )
 
@@ -1341,6 +1402,9 @@ class DossierCommentaireViewSet(DepotUniqueMixin, EnvironmentScopedViewSetMixin,
             commentaire=commentaire.commentaire,
             environment=commentaire.environment,
         )
+
+        from .suivi_elevage import message_au_dossier
+        message_au_dossier(commentaire)
 
         participants = (
             commentaire.dossier

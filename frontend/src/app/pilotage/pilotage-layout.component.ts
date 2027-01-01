@@ -289,6 +289,7 @@ interface Onglet { lien: string; libelle: string; icone: string; avecCrise?: boo
       .plus { display: flex; }
       .contenu { order: 1; padding: 12px 12px 16px; }
     }
+    @media print { .entete, .rail, .bandeau-releve { display: none !important; } .pilotage, .corps, .contenu { display: block !important; height: auto !important; overflow: visible !important; padding: 0 !important; } }
   `],
 })
 export class PilotageLayoutComponent implements OnInit, OnDestroy {
@@ -309,6 +310,7 @@ export class PilotageLayoutComponent implements OnInit, OnDestroy {
     // Animaux d'élevage (12/12/2026) : par espèce, réponses à l'ordre, transferts en cours.
     { lien: 'animaux', libelle: 'Animaux', icone: 'pets' },
     { lien: 'decisions', libelle: 'Décisions', icone: 'gavel' },
+    { lien: 'sitac', libelle: 'SITAC', icone: 'draw' },
     { lien: 'carte', libelle: 'Carte', icone: 'map' },
     { lien: 'dossiers', libelle: 'Dossiers', icone: 'folder_open' },
     // C'est le standard téléphonique de la crise (« Quelqu'un appelle pour… ») : nommé ainsi.

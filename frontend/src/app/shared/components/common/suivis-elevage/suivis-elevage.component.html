@@ -1,0 +1,78 @@
+<section class="suivis" aria-label="Suivi des élevages">
+  <h2><span class="material-icons">assignment</span> Suivi des animaux
+    @if (aDecider) { <span class="pastille">{{ aDecider }} à décider</span> }</h2>
+  <p class="meta">Un dossier par élevage ou par animal resté au domicile, partagé avec son propriétaire. Décidez, puis suivez le prochain geste indiqué.</p>
+  @if (erreur) { <p class="erreur" role="alert">{{ erreur }}</p> }
+
+  @for (s of suivis; track s.id) {
+    <article class="suivi" [class.presse]="s.prochain_geste.presse">
+      <header>
+        <strong>{{ s.lot_resume.nom || s.lot_resume.espece_libelle }}</strong>
+        <span>{{ s.lot_resume.nombre_tetes }} {{ s.lot_resume.au_domicile ? 'animal(aux) seul(s) au domicile' : 'tête(s)' }}@if (s.lot_resume.lieu_dit) { · {{ s.lot_resume.lieu_dit }} }</span>
+        <span class="conduite" [attr.data-conduite]="s.conduite">{{ s.conduite_libelle }}</span>
+      </header>
+      <p class="prochain"><span class="material-icons">{{ s.prochain_geste.presse ? 'priority_high' : 'schedule' }}</span>
+        {{ s.prochain_geste.libelle }}</p>
+      <p class="meta">
+        {{ s.lot_resume.detenteur_nom || 'Détenteur inconnu' }}
+        @if (s.lot_resume.detenteur_telephone) { · <a [href]="'tel:' + s.lot_resume.detenteur_telephone">{{ s.lot_resume.detenteur_telephone }}</a> }
+        @if (!s.lot_resume.a_un_compte) { · sans compte, à appeler }
+        @if (s.lot_resume.au_domicile) { · {{ s.lot_resume.adresse }} } @else { · {{ s.lot_resume.autonomie_libelle }} }
+        · par jour : {{ s.lot_resume.besoins.eau_litres_jour }} L d'eau, {{ s.lot_resume.besoins.nourriture_kg_jour }} kg
+        @if (s.dernier_ravitaillement_le) { · ravitaillés le {{ s.dernier_ravitaillement_le | date:'dd/MM à HH:mm' }} }
+      </p>
+      <p class="meta">Dossier {{ s.dossier_numero }} · {{ s.dossier_statut }}@if (s.equipe_nom) { · équipe {{ s.equipe_nom }} }
+        @if (s.note) { · « {{ s.note }} » }</p>
+
+      <div class="actions">
+        <button type="button" [class]="s.conduite === 'A_DECIDER' ? 'btn-primary sm' : 'btn-secondary sm'" (click)="ouvrirDecision(s)"
+                [attr.aria-expanded]="ouvert === s.id">{{ s.conduite === 'A_DECIDER' ? 'Décider' : 'Changer la décision' }}</button>
+        @if (avecFormulaires && !s.lot_resume.au_domicile && s.prochain_geste.code === 'VOYAGE') {
+          <button type="button" class="btn-primary sm" (click)="geste.emit({ lot: s.lot, code: 'VOYAGE' })">Prévoir le voyage</button> }
+        @if (avecFormulaires && s.prochain_geste.code === 'VOYAGE_RETOUR') {
+          <button type="button" class="btn-primary sm" (click)="geste.emit({ lot: s.lot, code: 'VOYAGE_RETOUR' })">Prévoir le retour</button> }
+        @if (s.conduite === 'NOURRIR') {
+          @if (avecFormulaires && !s.lot_resume.au_domicile) { <button type="button" class="btn-secondary sm" (click)="geste.emit({ lot: s.lot, code: 'RAVITAILLER' })">Prévoir une livraison</button> }
+          <button type="button" class="btn-secondary sm" [disabled]="enCours === s.id" (click)="ravitaille(s)">Ravitaillement fait</button>
+        }
+        @if (s.conduite !== 'A_DECIDER') {
+          <button type="button" class="btn-secondary sm" (click)="demanderCloture(s)" [attr.aria-expanded]="aCloreId === s.id">Clore</button> }
+      </div>
+
+      @if (ouvert === s.id) {
+        <div class="decision">
+          <div class="choix" role="group" aria-label="Décision">
+            @for (c of conduites; track c.code) {
+              <button type="button" [class.choisi]="choix === c.code" [attr.aria-pressed]="choix === c.code" (click)="choix = c.code">
+                <span class="material-icons">{{ c.icone }}</span> {{ libelleConduite(c, s) }}</button>
+            }
+          </div>
+          @if (effet(s); as texte) { <p class="meta">{{ texte }}</p> }
+          <label>Consigne pour le propriétaire et l'équipe (facultatif)
+            <textarea rows="2" maxlength="1000" [(ngModel)]="note" [name]="'note-' + s.id"></textarea></label>
+          <button type="button" class="btn-primary sm" [disabled]="!choix || enCours === s.id" (click)="decider(s)">Enregistrer la décision</button>
+        </div>
+      }
+      @if (aCloreId === s.id) {
+        <div class="decision">
+          <label>Motif de la clôture (facultatif)
+            <textarea rows="2" maxlength="1000" [(ngModel)]="note" [name]="'motif-' + s.id" placeholder="Animaux revenus, danger passé…"></textarea></label>
+          <button type="button" class="btn-primary sm" [disabled]="enCours === s.id" (click)="clore(s)">Clore le dossier et prévenir le propriétaire</button>
+        </div>
+      }
+    </article>
+  } @empty {
+    <p class="meta">{{ chargement ? 'Chargement…' : "Aucun animal suivi. Un ordre d'évacuation ou une déclaration pendant la crise ouvre le suivi." }}</p>
+  }
+
+  @if (lotsSansSuivi.length) {
+    <div class="actions ajout">
+      <label>Suivre un autre élevage
+        <select [(ngModel)]="lotAOuvrir" name="lot_a_suivre">
+          <option value="">— Choisir —</option>
+          @for (l of lotsSansSuivi; track l.id) { <option [value]="l.id">{{ l.nom || l.espece_libelle }} · {{ l.nombre_tetes }} tête(s) · {{ l.detenteur_nom }}</option> }
+        </select></label>
+      <button type="button" class="btn-secondary sm" [disabled]="!lotAOuvrir || enCours === 'nouveau'" (click)="ouvrirSuivi()">Ouvrir le suivi</button>
+    </div>
+  }
+</section>

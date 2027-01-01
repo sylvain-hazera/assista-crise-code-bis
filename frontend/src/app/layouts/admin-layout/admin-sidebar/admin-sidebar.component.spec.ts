@@ -4,7 +4,7 @@ import { CanActivateFn, provideRouter } from '@angular/router';
 import { AdminSidebarComponent } from './admin-sidebar.component';
 import { AuthService } from '../../../auth/services/auth.service';
 import { UserRole } from '../../../shared/models/user.model';
-import { GROUPES_NAV, NAV_ITEMS, SOUS_GROUPES_NAV } from '../admin-nav.config';
+import { ESSENTIELS_NAV, GROUPES_NAV, NAV_ITEMS, SOUS_GROUPES_NAV } from '../admin-nav.config';
 import { ADMIN_ROUTES } from '../../../admin/admin.routes';
 import {
   accountValidationGuard, adminPlateformeGuard, institutionalEffectiveGuard, sysAdminGuard, vulnerabilitesGuard, autoriteLocaleGuard,
@@ -20,7 +20,7 @@ describe('AdminSidebarComponent', () => {
 
   beforeEach(async () => {
     // Les replis enregistrés par un essai ne doivent pas déborder sur le suivant.
-    localStorage.removeItem('admin-sidebar-groupes-ouverts');
+    localStorage.removeItem('admin-sidebar-groupes-choisis');
     localStorage.removeItem('admin-sidebar-sous-groupes-ouverts');
     auth = jasmine.createSpyObj<AuthService>('AuthService', [
       'isSysAdmin', 'isAdminPlateforme', 'getEffectiveRole', 'isAutoriteLocaleCommunale', 'getCurrentUser', 'isInstitutionalEffective',
@@ -252,16 +252,13 @@ describe('AdminSidebarComponent', () => {
       signalements: n, messages_a_relire: n, demandes_mobilisation: null, crise_ouverte: crise,
     });
 
-    it('hors crise, « Préparer » passe devant « Crise en cours » et s\'ouvre', () => {
+    it('hors crise, « Préparer » passe devant « Crise en cours »', () => {
       component.appliquerSituation(situation(false));
       const ordre = component.groupesNav.map(g => g.id);
       expect(ordre.indexOf('preparation')).toBeLessThan(ordre.indexOf('crise'));
-      expect(component.estGroupeOuvert('preparation')).toBeTrue();
-      expect(component.estGroupeOuvert('crise')).toBeFalse();
       component.appliquerSituation(situation(true));
       const enCrise = component.groupesNav.map(g => g.id);
       expect(enCrise.indexOf('crise')).toBeLessThan(enCrise.indexOf('preparation'));
-      expect(component.estGroupeOuvert('crise')).toBeTrue();
     });
 
     it('une association hors crise ne voit pas les écrans de crise, sauf à les demander (26/11/2026)', () => {
@@ -309,17 +306,92 @@ describe('AdminSidebarComponent', () => {
       expect(item('Messages à relire').groupe).toBe('crise');
     });
 
-    it("ouvre le cadre de la page affichée, sans refermer les autres", () => {
-      component.groupesOuverts = { crise: true };
+    it('seul le cadre de la page affichée est ouvert, plus ceux ouverts à la main', () => {
+      const ouverts = () => GROUPES_NAV.map(g => g.id).filter(id => component.estGroupeOuvert(id));
+      auth.isInstitutionalEffective.and.returnValue(true);
       component.sousGroupesOuverts = {};
       component.ouvrirLeCadreDe('/admin/pcs-fiches?x=1');
-      expect(component.groupesOuverts['preparation']).toBeTrue();
-      expect(component.groupesOuverts['crise']).toBeTrue();
+      expect(ouverts()).toEqual(['preparation']);
       component.ouvrirLeCadreDe('/admin/meshtastic-canaux/12');
-      expect(component.groupesOuverts['communications']).toBeTrue();
+      expect(ouverts()).toEqual(['communications']);
       expect(component.sousGroupesOuverts['meshtastic']).toBeTrue();
+      component.toggleGroupe('administration');
       component.ouvrirLeCadreDe('/admin/dashboard');
-      expect(Object.keys(component.groupesOuverts).sort()).toEqual(['communications', 'crise', 'preparation']);
+      expect(ouverts()).toEqual(['administration']);
+      expect(JSON.parse(localStorage.getItem('admin-sidebar-groupes-choisis')!)).toEqual({ administration: true });
+    });
+
+    it('le cadre de la page affichée se replie, et se rouvre quand on y revient', () => {
+      component.ouvrirLeCadreDe('/admin/pcs-fiches');
+      component.toggleGroupe('preparation');
+      expect(component.estGroupeOuvert('preparation')).toBeFalse();
+      component.ouvrirLeCadreDe('/admin/plans');
+      expect(component.estGroupeOuvert('preparation')).toBeTrue();
+    });
+  });
+
+  describe('essentiel et recherche (31/12/2026)', () => {
+    beforeEach(() => {
+      auth.isInstitutionalEffective.and.returnValue(true);
+      auth.isAutoriteLocaleCommunale.and.returnValue(true);
+      auth.getCurrentUser.and.returnValue({ institution_type_code: 'MAIRIE' } as any);
+    });
+    const situation = (crise: boolean) => ({
+      signalements: 2, messages_a_relire: 0, demandes_mobilisation: null, crise_ouverte: crise,
+    });
+
+    it('chaque page essentielle existe au menu, six au plus', () => {
+      const routes = new Set(NAV_ITEMS.map(i => i.route));
+      for (const { crise, horsCrise } of Object.values(ESSENTIELS_NAV)) {
+        for (const liste of [crise, horsCrise]) {
+          expect(liste.length).toBeLessThanOrEqual(6);
+          expect(liste.filter(r => !routes.has(r))).toEqual([]);
+        }
+      }
+    });
+
+    it('suit la situation, le rôle et les droits', () => {
+      component.appliquerSituation(situation(true));
+      expect(component.essentiels.map(i => i.label)).toContain('Standard de crise');
+      component.appliquerSituation(situation(false));
+      expect(component.essentiels.map(i => i.label)).toContain('Mon plan de sauvegarde');
+      // Pas d'accès au registre : pas de raccourci vers lui.
+      expect(component.essentiels.map(i => i.label)).not.toContain('Personnes vulnérables');
+      auth.isAdminPlateforme.and.returnValue(true);
+      expect(component.essentiels.map(i => i.label)).toContain('Institutions');
+    });
+
+    it('un compte aux quelques entrées n\'a ni raccourcis ni recherche', () => {
+      auth.isInstitutionalEffective.and.returnValue(false);
+      auth.isAutoriteLocaleCommunale.and.returnValue(false);
+      auth.getCurrentUser.and.returnValue(null);
+      expect(component.essentiels).toEqual([]);
+      expect(component.menuCourt).toBeTrue();
+      expect(component.estGroupeOuvert('mon-activite')).toBeTrue();
+      component.toggleGroupe('mon-activite');
+      expect(component.estGroupeOuvert('mon-activite')).toBeFalse();
+    });
+
+    it('trouve une page sans accents, par son nom ou son cadre, jamais une page interdite', () => {
+      component.recherche = 'equipe';
+      expect(component.resultats.map(i => i.label)).toContain('Équipes');
+      component.recherche = 'moyens stock';
+      expect(component.resultats.map(i => i.label)).toEqual(['Stocks']);
+      component.recherche = 'mqtt';
+      expect(component.resultats).toEqual([]);
+      component.recherche = '  ';
+      expect(component.resultats).toEqual([]);
+    });
+
+    it('affiche les résultats à la place du menu', () => {
+      const vue = TestBed.createComponent(AdminSidebarComponent);
+      vue.componentInstance.recherche = 'astreinte';
+      vue.detectChanges();
+      const liens = [...vue.nativeElement.querySelectorAll('.sidebar-nav a')] as HTMLElement[];
+      expect(liens.length).toBe(1);
+      expect(liens[0].textContent).toContain('Astreinte');
+      vue.componentInstance.choisir();
+      expect(vue.componentInstance.recherche).toBe('');
     });
   });
 });

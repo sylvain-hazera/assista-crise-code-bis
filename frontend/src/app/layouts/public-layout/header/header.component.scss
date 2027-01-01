@@ -572,22 +572,34 @@
 // RESPONSIVE BREAKPOINTS
 // ============================================
 
-// Tablette
-@media (max-width: 1024px) {
+// Compte connecté (31/12/2026) : l'en-tête complet ne tient qu'au-delà de 1500 px ; en dessous,
+// « Mon compte » sortait de l'écran. On resserre, puis on range dans les menus ce qui y est déjà.
+@media (max-width: 1500px) {
   .header {
-    .container {
-      padding: 1rem 1.5rem;
-    }
+    .header-right { gap: 1rem; }
+    .navigation.desktop-nav { gap: 0; a { padding: 0.5rem 0.7rem; } }
 
-    .navigation.desktop-nav {
-      gap: 1.5rem;
-
-      a {
-        padding: 0.5rem 0.75rem;
-        font-size: 0.95rem;
-      }
+    .user-button.logged-in {
+      .user-button-label, .dropdown-caret { display: none; }
     }
   }
+}
+
+@media (max-width: 1300px) {
+  .header .quick-links { display: none; }
+}
+
+@media (max-width: 1024px) {
+  .header {
+    .navigation.desktop-nav { display: none; }
+    .hamburger-button { display: flex; }
+    .mobile-nav { display: block; }
+  }
+}
+
+// Tablette
+@media (max-width: 1024px) {
+  .header .container { padding: 1rem 1.5rem; }
 }
 
 // Mobile
@@ -683,7 +695,7 @@
       display: none;
     }
 
-    .user-button.logged-in {
+    .user-wrapper .user-button.logged-in {
       width: 40px;
       height: 40px;
       padding: 0;
@@ -713,7 +725,8 @@
 
       .logo-icon {
         width: 30px;
-        height: 30px;;
+        height: 30px;
+        flex-shrink: 0;
       }
     }
 
@@ -769,6 +782,11 @@
       }
     }
   }
+}
+
+// Avec le bouton « Menu d'administration », le nom se coupait à deux lettres : le logo suffit.
+@media (max-width: 480px) {
+  .header:has(.admin-menu-link) .logo-text { display: none; }
 }
 
 .setup-reminder-banner {

@@ -87,6 +87,8 @@ export interface CentrePilotage {
   sur_place_creneau: number;
   responsables: { nom: string; telephone: string | null }[];
   peut_gerer: boolean; accepte_animaux: boolean;
+  /** Il accueille déjà sans avoir été déclaré ouvert (31/12/2026). */
+  ouverture_a_proposer?: boolean;
 }
 export interface ListeCentres {
   crise: string; alertes: number; centres: CentrePilotage[];

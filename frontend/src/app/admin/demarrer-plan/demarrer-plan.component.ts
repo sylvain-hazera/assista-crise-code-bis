@@ -13,6 +13,8 @@ export interface EtapeDemarrage {
   route: string;
   fait: boolean;
   reste: string;
+  /** Une étape faite peut dire son état réel (alertes automatiques : combien sont actives). */
+  etat?: string;
 }
 
 /** Une étape de la préparation des données publiques de la commune (backend/core/amorcage_commune.py). */
@@ -42,7 +44,7 @@ export interface Demarrage {
 
 /**
  * Démarrer mon plan en une heure (12/12/2026) : le minimum pour tenir une première nuit de
- * crise, en sept étapes. Chaque étape lit l'état réel du plan : rien ne se coche à la main, il
+ * crise, en huit étapes. Chaque étape lit l'état réel du plan : rien ne se coche à la main, il
  * suffit de faire la chose sur l'écran indiqué et de revenir.
  */
 @Component({

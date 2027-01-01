@@ -232,6 +232,22 @@ export class MesInterventionsComponent implements OnInit, OnDestroy {
       });
   }
 
+  peutTerminer(dossier: Dossier): boolean {
+    return !!dossier.je_dirige && ['AFFECTE', 'EN_COURS'].includes(dossier.statut);
+  }
+
+  terminer(dossier: Dossier): void {
+    if (!confirm(`Dossier ${dossier.numero} : intervention terminée ? La collectivité est prévenue et clôture le dossier.`)) return;
+    this.savingDossierId = dossier.id;
+    this.erreurAction = '';
+    this.dossierService.terminerTerrain(dossier.id)
+      .pipe(finalize(() => { this.savingDossierId = null; }))
+      .subscribe({
+        next: (updated) => { dossier.statut = updated.statut; },
+        error: (err) => this.echecAction(dossier, 'la fin d\'intervention', err),
+      });
+  }
+
   toggleImportant(dossier: Dossier): void {
     this.savingDossierId = dossier.id;
     this.erreurAction = '';

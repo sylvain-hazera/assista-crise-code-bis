@@ -8,6 +8,7 @@ import {
   messageErreurElevage, LIBELLES_ELECTRICITE, LIBELLES_NATURE_LIVRAISON, LIBELLE_ETAPE_LIVRAISON, LivraisonAnimaux,
   MaintenuSynthese, dureeLisible, etapeLivraisonSuivante, uniteLivraison, ESPECES_PAR_DEFAUT,
 } from '../../services/elevage.service';
+import { SuivisElevageComponent } from '../../shared/components/common/suivis-elevage/suivis-elevage.component';
 import { BadgeAutonomieComponent } from '../../shared/components/common/carte-animaux/badge-autonomie.component';
 
 /**
@@ -19,7 +20,7 @@ import { BadgeAutonomieComponent } from '../../shared/components/common/carte-an
 @Component({
   selector: 'app-pilotage-animaux',
   standalone: true,
-  imports: [DatePipe, FormsModule, BadgeAutonomieComponent],
+  imports: [DatePipe, FormsModule, BadgeAutonomieComponent, SuivisElevageComponent],
   template: `
     <h1><span class="material-icons" aria-hidden="true">pets</span> Chevaux, troupeaux et basse-cour</h1>
     @if (!pilotage.criseId()) {
@@ -34,7 +35,10 @@ import { BadgeAutonomieComponent } from '../../shared/components/common/carte-an
         <span><strong>{{ s.tetes_transportees }}</strong> tête(s) transportée(s)</span>
         <span [class.alerte]="s.signalements_ouverts"><strong>{{ s.signalements_ouverts }}</strong> signalement(s)</span>
       </p>
-      <!-- Maintenus sur place (12/12/2026) : le plus urgent, en tête. -->
+      <!-- Nourrir ou évacuer (31/12/2026) : la décision, élevage par élevage. Les voyages et les
+           livraisons se créent dans l'administration. -->
+      <app-suivis-elevage [crise]="pilotage.criseId()" [version]="version()" [avecFormulaires]="false" (change)="charger()" />
+      <!-- Maintenus sur place (12/12/2026). -->
       @if (maintenus().length) {
         <h2><span class="material-icons" aria-hidden="true">bolt</span> Maintenus sur place</h2>
         @if (s.livraisons; as b) {
@@ -222,6 +226,9 @@ export class PilotageAnimauxComponent {
   tetes: Record<string, number | null> = {};
   personnes: Record<string, string> = {};
 
+  /** Relit le suivi des élevages (composant enfant) avec le reste. */
+  readonly version = signal(0);
+
   constructor() {
     effect(() => {
       const crise = this.pilotage.criseId();
@@ -279,6 +286,7 @@ export class PilotageAnimauxComponent {
 
   charger(crise: string | null = this.pilotage.criseId()): void {
     if (!crise) { this.synthese.set(null); this.ordre.set(null); this.transferts.set([]); this.livraisons.set([]); return; }
+    this.version.update(v => v + 1);
     // Une réponse arrivée après un changement de crise n'est plus la bonne : elle est ignorée.
     const suivie = () => this.pilotage.criseId() === crise;
     this.service.synthese(crise).subscribe({

@@ -28,6 +28,9 @@ export interface NotificationAlertePCS {
   commentaire_contact: string | null;
   date_creation: string;
   date_envoi_auto: string | null;
+  /** Combien de fois on lui a écrit (31/12/2026) ; `peut_relancer` : partie, sans réponse. */
+  nombre_envois?: number;
+  peut_relancer?: boolean;
   date_confirmation: string | null;
   confirme_par: string | null;
   confirme_par_nom: string | null;

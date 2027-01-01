@@ -317,6 +317,20 @@
   &:hover { text-decoration: underline; }
 }
 
+.btn-termine {
+  display: block;
+  margin-top: 6px;
+  padding: 4px 8px;
+  border: 1px solid #667eea;
+  border-radius: 6px;
+  background: none;
+  color: #667eea;
+  font-size: 0.8rem;
+  cursor: pointer;
+
+  &:disabled { opacity: 0.5; cursor: default; }
+}
+
 .col-important { text-align: center; }
 
 .btn-icon-important {

@@ -341,13 +341,16 @@ def grant_institution_and_demo_access(user, institution, request=None):
     rattacher_sans_echouer(user, institution_ids=[institution.id], request=request)
 
 
-def attach_user_with_role(user, institution, role_code, request=None, fonction='Membre', contact_principal=False):
+def attach_user_with_role(user, institution, role_code, request=None, fonction='Membre', contact_principal=False,
+                          accepte_par=None):
     """Rattache explicitement l'utilisateur à `institution` avec le rôle qu'il a choisi — appelé
     une fois qu'il a confirmé lui-même la correspondance proposée par
     find_institution_for_pending_user (UserViewSet.confirmer_institution), ou juste après avoir
     créé sa propre institution (UserViewSet.creer_mon_institution — `fonction`/`contact_principal`
     ajustés dans ce cas pour refléter qu'il en est le créateur). Nettoie les pending_* dans tous
-    les cas. Lève ValueError si `role_code` ne correspond à aucun RoleOperationnel connu (à
+    les cas. `accepte_par` : un responsable a accepté la demande et choisi le rôle
+    (core/rattachements_mairie.py) ; les membres ne sont alors pas alertés d'une arrivée
+    spontanée. Lève ValueError si `role_code` ne correspond à aucun RoleOperationnel connu (à
     l'appelant de traduire ça en 400)."""
     role = RoleOperationnel.objects.filter(code=role_code).first()
     if not role:
@@ -360,7 +363,8 @@ def attach_user_with_role(user, institution, role_code, request=None, fonction='
             action_code="CREATION",
             objet_type="ContactInstitution",
             objet_id=contact.id,
-            commentaire=f"Rattachement de {user.email} à l'institution {institution.nom} (confirmé par l'utilisateur)",
+            commentaire=f"Rattachement de {user.email} à l'institution {institution.nom} "
+                        f"({'accepté par un responsable' if accepte_par else 'confirmé par l’utilisateur'})",
         )
     grant_institution_and_demo_access(user, institution, request)
 
@@ -374,11 +378,12 @@ def attach_user_with_role(user, institution, role_code, request=None, fonction='
             action_code="CREATION",
             objet_type="AffectationRoleOperationnel",
             objet_id=affectation.id,
-            commentaire=f"Rôle {role.libelle} attribué à {user.email} pour {institution.nom} (choisi par l'utilisateur)",
+            commentaire=f"Rôle {role.libelle} attribué à {user.email} pour {institution.nom} "
+                        f"({'choisi par un responsable' if accepte_par else 'choisi par l’utilisateur'})",
         )
 
     _clear_pending_institution_fields(user)
-    if contact_created or affectation_created:
+    if accepte_par is None and (contact_created or affectation_created):
         _prevenir_les_membres(user, institution, role, request)
     return contact
 

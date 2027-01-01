@@ -63,10 +63,13 @@ class TestEmailDeBienvenue:
         assert "immédiatement utilisable" in corps
         assert "aucune validation" in corps.lower()
 
-    def test_l_accuse_porte_un_lien_de_reconnexion(self):
+    def test_l_accuse_porte_l_adresse_de_connexion(self):
+        """31/12/2026 : le lien personnel promis pour sept jours s'éteignait à la première connexion."""
         APIClient().post(URL, _payload("lien-retour@exemple.fr"), format="json")
 
-        assert "connexion-magique" in mail.outbox[0].body
+        corps = mail.outbox[0].body
+        assert "/login" in corps
+        assert "connexion-magique" not in corps and "7 jours" not in corps
 
     def test_l_email_ne_bloque_jamais_la_creation(self, monkeypatch):
         """Le compte est créé et utilisable ; l'email n'est qu'un accusé. Un relais SMTP en

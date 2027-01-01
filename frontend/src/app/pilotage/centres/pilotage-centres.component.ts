@@ -69,6 +69,10 @@ export function niveauJauge(c: CentrePilotage): 'ok' | 'presque' | 'plein' | 'in
               @for (e of c.equipes; track e.id) { · {{ e.nom }} ({{ e.effectif }}) }
               @if (c.sur_place_creneau) { · {{ c.sur_place_creneau }} au planning maintenant }
             </p>
+            @if (c.ouverture_a_proposer) {
+              <p class="a-ouvrir" role="status">Ce centre accueille déjà du monde sans être déclaré ouvert.
+                {{ c.peut_gerer ? 'Déclarez-le ouvert.' : 'Demandez à son responsable de l\'ouvrir.' }}</p>
+            }
             @if (c.peut_gerer) {
               <div class="gestes">
                 @if (c.etat === 'OUVERT') {
@@ -112,6 +116,7 @@ export function niveauJauge(c: CentrePilotage): 'ok' | 'presque' | 'plein' | 'in
     .chiffres { margin: 6px 0 2px; }
     .manques { display: flex; gap: 4px; align-items: flex-start; color: #b45309; font-size: .85rem; margin: 4px 0;
       .material-icons { font-size: 18px; } }
+    .a-ouvrir { margin: 6px 0; padding: 6px 10px; border-radius: 8px; background: #fef3c7; color: #92400e; font-size: .85rem; }
     .gestes { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
     .gestes button, .gestes a { border: none; border-radius: 8px; padding: 8px 12px; min-height: 40px; font: inherit; font-weight: 600;
       cursor: pointer; background: var(--brand-primary, #2563eb); color: #fff; text-decoration: none; display: inline-flex; align-items: center;

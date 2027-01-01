@@ -27,6 +27,7 @@ class EspeceElevage(models.TextChoices):
     LAPINS = "LAPINS", "Lapins"
     CAMELIDES = "CAMELIDES", "Camélidés (lamas, alpagas)"
     APICULTURE = "APICULTURE", "Ruches"
+    COMPAGNIE = "COMPAGNIE", "Chien, chat, petit animal"
     AUTRES = "AUTRES", "Autres animaux"
 
 
@@ -36,6 +37,7 @@ CATEGORIE_PAR_ESPECE = {
     "EQUIDES": "EQUIDES", "BOVINS": "BETAIL", "OVINS": "BETAIL", "CAPRINS": "BETAIL",
     "PORCINS": "BETAIL", "VOLAILLES": "VOLAILLES", "LAPINS": "VOLAILLES",
     "CAMELIDES": "AUTRES", "APICULTURE": "AUTRES", "AUTRES": "AUTRES",
+    "COMPAGNIE": "COMPAGNIE",
 }
 
 
@@ -96,6 +98,14 @@ class LotAnimaux(EnvironmentScopedModel):
     detenteur_email = EncryptedTextField(blank=True, default="")
     second_contact = EncryptedTextField(blank=True, default="", help_text="Voisin, salarié : nom et téléphone.")
     identifiants = EncryptedTextField(blank=True, default="", help_text="N° EDE, SIRE, boucles.")
+
+    # Animal resté au domicile (31/12/2026) : la personne est partie, son chien ou son chat est
+    # chez elle. Pas d'ordre d'évacuation à lui envoyer : quelqu'un doit y aller. Fiche du moment,
+    # retirée à la clôture, et ses consignes d'accès effacées (core/consignes_acces.py).
+    au_domicile = models.BooleanField(default=False, db_index=True)
+    adresse = EncryptedTextField(blank=True, default="")
+    consignes_acces = EncryptedTextField(blank=True, default="", help_text="Clé, digicode, alarme, étage.")
+    seul_depuis = models.DateTimeField(null=True, blank=True)
 
     autonomie = models.CharField(max_length=15, choices=AutonomieEvacuation.choices, default=AutonomieEvacuation.INCONNUE)
     moyens_propres = EncryptedTextField(blank=True, default="", help_text="Van, bétaillère, nombre de places.")
@@ -386,3 +396,35 @@ class LivraisonAnimaux(EnvironmentScopedModel):
 
     class Meta:
         ordering = ["prevue_pour", "-date_creation"]
+
+
+class ConduiteAnimaux(models.TextChoices):
+    A_DECIDER = "A_DECIDER", "À décider"
+    NOURRIR = "NOURRIR", "Nourrir sur place"
+    EVACUER = "EVACUER", "Évacuer"
+    SURVEILLER = "SURVEILLER", "Laisser sur place, à surveiller"
+
+
+class SuiviAnimaux(EnvironmentScopedModel):
+    """Le suivi d'un élevage pendant une crise (31/12/2026) : un seul par lot et par crise. Il
+    porte la décision de la collectivité (nourrir, évacuer, surveiller) et son dossier, que
+    l'éleveur partage avec elle. Règles : core/suivi_elevage.py."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    lot = models.ForeignKey(LotAnimaux, on_delete=models.CASCADE, related_name="suivis")
+    crise = models.ForeignKey("Crisis", on_delete=models.CASCADE, related_name="suivis_animaux")
+    dossier = models.OneToOneField("Dossier", on_delete=models.SET_NULL, null=True, blank=True, related_name="suivi_animaux")
+    conduite = models.CharField(max_length=12, choices=ConduiteAnimaux.choices, default=ConduiteAnimaux.A_DECIDER, db_index=True)
+    # Le métier demandé à une équipe par ce dossier (EVAC, NOUR, SOIN) ; vide : aucune équipe.
+    famille = models.CharField(max_length=10, blank=True, default="")
+    note = EncryptedTextField(blank=True, default="")
+    decide_par = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    decide_le = models.DateTimeField(null=True, blank=True)
+    dernier_ravitaillement_le = models.DateTimeField(null=True, blank=True)
+    dernier_rappel_le = models.DateTimeField(null=True, blank=True)
+    clos_le = models.DateTimeField(null=True, blank=True)
+    date_creation = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["date_creation"]
+        constraints = [models.UniqueConstraint(fields=["lot", "crise"], name="uq_suivi_lot_crise")]

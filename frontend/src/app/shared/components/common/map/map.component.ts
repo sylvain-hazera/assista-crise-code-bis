@@ -6,6 +6,8 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { styleCarte } from '../../../utils/carte-style';
+import { moyensEnCarte, poserSurLaCarte } from '../../../utils/carte-sitac';
+import { MoyenEngage, SitacService } from '../../../../services/sitac.service';
 import maplibregl from 'maplibre-gl';
 import * as turf from '@turf/turf';
 import { CrisisService } from '../../../../services/crisis.service';
@@ -50,6 +52,8 @@ interface LayerVisibility {
   offers: boolean;
   informations: boolean;
   positions: boolean;
+  /** Équipes engagées sur les crises suivies (31/12/2026) : voir la SITAC. */
+  moyens: boolean;
   personnelSecourisme: boolean;
   centresTous: boolean;
   centresHebergement: boolean;
@@ -202,6 +206,7 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
     offers: true,
     informations: true,
     positions: true,
+    moyens: true,
     personnelSecourisme: true,
     centresTous: true,
     centresHebergement: true,
@@ -319,6 +324,7 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
     }
     if (this.isInstitutional) {
       this.loadTeamPositions();
+      this.chargerMoyensEngages();
       this.loadCentres();
       // Annuaire de bénévoles chargé à la demande (onLayerToggle) : jusqu'à ~1300 fiches.
     }
@@ -466,6 +472,7 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
     }
     this.applyClusterVisibility();
     this.applyLayerVisibility('team-positions-layer', this.layerVisibility.positions);
+    this.applyLayerVisibility('sitac-moyens-symboles', this.layerVisibility.moyens);
     this.applyLayerVisibility('team-positions-label', this.layerVisibility.positions);
     this.applyLayerVisibility('noeuds-meshcore-layer', this.layerVisibility.noeudsMeshCore);
     this.applyLayerVisibility('noeuds-meshcore-label', this.layerVisibility.noeudsMeshCore);
@@ -2423,6 +2430,41 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
       },
       error: (err) => console.error('Erreur chargement positions équipes:', err)
     });
+  }
+
+  /** Les équipes engagées, y compris sans téléphone localisé : centre tenu, pose à la main,
+   * intervention en cours (31/12/2026, core/sitac.py). */
+  private chargerMoyensEngages(): void {
+    this.sitacService.moyens().subscribe({
+      next: moyens => {
+        this.moyensEngages = moyens;
+        this.runWhenMapReady(() => {
+          const nouvelle = !this.map!.getSource('sitac-moyens');
+          poserSurLaCarte(this.map!, { type: 'FeatureCollection', features: moyensEnCarte(moyens) }, 'sitac-moyens');
+          if (!nouvelle) return;
+          this.applyLayerVisibility('sitac-moyens-symboles', this.layerVisibility.moyens);
+          this.map!.on('click', 'sitac-moyens-symboles', e => {
+            const m = this.moyensEngages.find(x => x.id === e.features?.[0]?.properties?.['id']);
+            if (m) new maplibregl.Popup().setLngLat(e.lngLat).setDOMContent(this.bulleMoyen(m)).addTo(this.map!);
+          });
+        });
+      },
+      error: err => console.error('Erreur chargement moyens engagés:', err),
+    });
+  }
+  private readonly sitacService = inject(SitacService);
+  private moyensEngages: MoyenEngage[] = [];
+
+  private bulleMoyen(m: MoyenEngage): HTMLElement {
+    const bulle = document.createElement('div');
+    const lignes = [m.nom, `${m.institution} · ${m.effectif} personne(s)`, m.vehicules.join(', '), m.mission, m.crise ?? '',
+      `Position : ${m.source_libelle}${m.horodatage ? ', ' + new Date(m.horodatage).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : ''}`];
+    lignes.filter(Boolean).forEach((texte, i) => {
+      const l = document.createElement(i ? 'div' : 'strong');
+      l.textContent = texte;
+      bulle.appendChild(l);
+    });
+    return bulle;
   }
 
   private addOrUpdateTeamPositionsLayer(): void {

@@ -40,6 +40,18 @@ describe('CrisesComponent — droits sur la crise', () => {
 
   afterEach(() => http.match(() => true));
 
+  it('dit ce qui est encore en cours avant de clore', () => {
+    ouvrir(droits('GESTIONNAIRE'));
+    const demande = spyOn(window, 'confirm').and.returnValue(false);
+    composant.cloturerCrisis();
+    expect(demande).not.toHaveBeenCalled();
+    http.expectOne(r => r.url.endsWith('/crises/c1/reste-en-cours/'))
+      .flush({ dossiers_ouverts: 2, equipes_engagees: 0, personnes_en_centre: 14 });
+    expect(demande.calls.mostRecent().args[0]).toContain('2 dossiers encore ouverts');
+    expect(demande.calls.mostRecent().args[0]).toContain('14 personnes présentes en centre');
+    http.expectNone(r => r.url.endsWith('/crises/c1/cloturer/'));
+  });
+
   it('une association sans rôle ne pilote rien et peut proposer son aide', () => {
     ouvrir(droits('AUCUN'));
     expect(composant.gere).toBeFalse();

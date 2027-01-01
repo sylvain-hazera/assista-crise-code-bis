@@ -134,6 +134,8 @@ export const NAV_ITEMS: NavItem[] = [
 
   // ── Crise en cours › Comprendre ──────────────────────────────────────
   { icon: 'local_fire_department', label: 'Crises', route: '/admin/crises', groupe: 'crise', sousGroupe: 'crise-comprendre' },
+  // Secteurs, routes barrées et moyens engagés sur une carte partagée (core/sitac.py).
+  { icon: 'draw', label: 'SITAC', route: '/admin/sitac', groupe: 'crise', sousGroupe: 'crise-comprendre' },
   // Vigilance, routes, carburant : relevés par le serveur (core/sources_ouvertes.py).
   { icon: 'radar', label: 'Veille du territoire', route: '/admin/veille', groupe: 'crise', sousGroupe: 'crise-comprendre' },
   // Seuils par phénomène naturel, et ce qui part quand ils sont franchis (core/alertes_naturelles.py).
@@ -193,7 +195,7 @@ export const NAV_ITEMS: NavItem[] = [
   // ── Préparer ─────────────────────────────────────────────────────────
   // Dans l'ordre du plan communal de sauvegarde (16/11/2026 : « chaque paragraphe du PCS doit
   // avoir son menu ») : le plan et son document d'abord, puis les quatre temps.
-  // Le minimum pour une première nuit de crise, en sept étapes (core/demarrage_pcs.py).
+  // Le minimum pour une première nuit de crise, en huit étapes (core/demarrage_pcs.py).
   { icon: 'rocket_launch', label: 'Démarrer mon plan', route: '/admin/demarrer-mon-plan', groupe: 'preparation', visibilite: 'autorite-locale' },
   { icon: 'policy', label: 'Mon plan de sauvegarde', route: '/admin/plans', groupe: 'preparation' },
   // Vue filtrée sur la commune de l'institution, hors crise.
@@ -336,3 +338,36 @@ export const NAV_ITEMS: NavItem[] = [
   // Un compte par passerelle radio du site (CompteMqtt).
   { icon: 'vpn_key', label: 'Comptes MQTT', route: '/admin/comptes-mqtt', groupe: 'administration', visibilite: 'admin-plateforme' },
 ];
+
+/** Pour qui le menu met en avant ses pages essentielles (31/12/2026). */
+export type ProfilNav = 'plateforme' | 'association' | 'commune' | 'service';
+
+/** « Essentiel » : les quelques pages dont chacun a besoin d'abord, selon son rôle et selon qu'une
+ * crise est ouverte. Ce sont des raccourcis : chaque page garde sa place dans son cadre, et une
+ * page à laquelle le compte n'a pas droit n'y paraît pas. Six au plus. */
+export const ESSENTIELS_NAV: Record<ProfilNav, { crise: string[]; horsCrise: string[] }> = {
+  commune: {
+    crise: ['/admin/standard-crise', '/admin/signalements', '/admin/alerte-habitants', '/admin/dossiers',
+            '/admin/centres', '/admin/point-de-situation'],
+    horsCrise: ['/admin/demarrer-mon-plan', '/admin/plans', '/admin/pcs-annuaire', '/admin/pcs-astreinte',
+                '/admin/personnes-vulnerables', '/admin/personnel'],
+  },
+  service: {
+    crise: ['/admin/crises', '/admin/point-de-situation', '/admin/activations-pcs', '/admin/signalements',
+            '/admin/demandes-mobilisation', '/admin/dossiers'],
+    horsCrise: ['/admin/veille', '/admin/activations-pcs', '/admin/pcs-annuaire', '/admin/suivi-departement',
+                '/admin/equipes', '/admin/personnel'],
+  },
+  association: {
+    crise: ['/admin/mobilisations', '/mes-interventions', '/admin/membres-association', '/admin/dispositifs',
+            '/admin/stocks', '/mon-releve'],
+    horsCrise: ['/admin/membres-association', '/manifestations', '/admin/dispositifs', '/admin/stocks',
+                '/admin/campagnes-disponibilite', '/mon-releve'],
+  },
+  plateforme: {
+    crise: ['/admin/crises', '/admin/supervision-pc-crise', '/admin/validations-comptes', '/admin/institutions',
+            '/admin/sante-sources', '/admin/monitoring'],
+    horsCrise: ['/admin/validations-comptes', '/admin/institutions', '/admin/utilisateurs',
+                '/admin/adhesions-associations', '/admin/sante-sources', '/admin/monitoring'],
+  },
+};

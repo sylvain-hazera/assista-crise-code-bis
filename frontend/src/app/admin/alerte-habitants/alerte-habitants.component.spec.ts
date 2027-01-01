@@ -62,7 +62,8 @@ describe('AlerteHabitantsComponent', () => {
     expect(confirmer.calls.mostRecent().args[0]).toContain('3 personnes');
     const requete = http.expectOne(r => r.url === `${api}/alertes-population/` && r.method === 'POST');
     expect(requete.request.body).toEqual({ titre: 'Crue du Gier', message: 'Évacuez le quartier bas.',
-                                           canaux: ['MATRIX', 'APPLICATION'], urgent: true, terrain: [], relayer: [] });
+                                           canaux: ['MATRIX', 'APPLICATION'], urgent: true, terrain: [], relayer: [],
+                                           identifiant_client: jasmine.any(String) });
     requete.flush({ id: 'a1', titre: 'Crue du Gier', message: 'Évacuez le quartier bas.', urgent: true, crise: null, crise_nom: null,
                     canaux: ['MATRIX', 'APPLICATION'], destinataires: 3, auteur: 'Agent', date: '2026-11-16T18:00:00Z',
                     bilan: { MATRIX: { partis: 3, echecs: 0, note: '' }, APPLICATION: { partis: 1, echecs: 0, note: '' } } });
@@ -71,6 +72,25 @@ describe('AlerteHabitantsComponent', () => {
 
     expect((fixture.nativeElement as HTMLElement).textContent).toContain('Alerte envoyée à 3 personnes');
     expect(composant.titre).toBe('');
+  });
+
+  it('un nouvel essai du même contenu garde son identifiant, un contenu changé en prend un autre', () => {
+    demarrer();
+    const composant = fixture.componentInstance;
+    composant.titre = 'Crue';
+    composant.message = 'Texte';
+    spyOn(window, 'confirm').and.returnValue(true);
+    const essai = () => {
+      composant.envoyer();
+      composant.envoyer();     // second appui pendant l'envoi : une seule requête
+      const requete = http.expectOne(r => r.method === 'POST');
+      requete.error(new ProgressEvent('error'));
+      return requete.request.body.identifiant_client;
+    };
+    const premier = essai();
+    expect(essai()).toBe(premier);
+    composant.message = 'Texte corrigé';
+    expect(essai()).not.toBe(premier);
   });
 
   it('n’envoie rien sans titre, sans message, sans canal, ou si la personne renonce', () => {

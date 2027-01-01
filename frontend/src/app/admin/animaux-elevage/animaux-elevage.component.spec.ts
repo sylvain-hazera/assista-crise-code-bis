@@ -44,6 +44,17 @@ describe("Animaux d'élevage — administration (12/12/2026)", () => {
     return fixture;
   }
 
+  it('le suivi prérempli le voyage de retour et la livraison de fourrage', () => {
+    const c = creer().componentInstance;
+    c.lotsCrise = [lotDeTest({ effectifs: { total: 6, sur_place: 0, en_route: 0, accueillis: 6, revenus: 0, morts: 0, perdus: 0, ecart: 0 } })];
+    c.gesteDuSuivi({ lot: 'l1', code: 'VOYAGE_RETOUR' });
+    expect(c.formulaireTransfertOuvert).toBeTrue();
+    expect([c.formTransfert.lot, c.formTransfert.sens, c.formTransfert.tetes_prevues]).toEqual(['l1', 'RETOUR', 6]);
+    c.gesteDuSuivi({ lot: 'l1', code: 'RAVITAILLER' });
+    expect([c.formLivraison.nature, c.formLivraison.quantite]).toEqual(['FOURRAGE', 72]);
+    expect(c.choixLivraison.map(l => l.lot)).toEqual(['l1']);
+  });
+
   it('le registre : liste, besoins, et déclaration pour un éleveur (pour_autrui)', () => {
     const fixture = creer();
     const texte = fixture.nativeElement.textContent as string;

@@ -323,3 +323,60 @@
     line-height: 1.25;
   }
 }
+
+// Recherche et pages essentielles (31/12/2026).
+.menu-recherche {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.75rem 1rem 0;
+  padding: 0 0.75rem;
+  border: 1px solid var(--ac-border, #d5d8dd);
+  border-radius: 8px;
+  color: var(--ac-text-muted, #5b616b);
+
+  input {
+    flex: 1;
+    min-width: 0;
+    height: 40px;
+    border: none;
+    outline: none;
+    background: none;
+    color: var(--ac-text, #333);
+    font: inherit;
+  }
+
+  &:focus-within { border-color: #667eea; }
+}
+
+.sidebar-nav {
+  .resultat .nav-label {
+    white-space: normal;
+
+    small {
+      display: block;
+      color: var(--ac-text-muted, #5b616b);
+      font-weight: 400;
+    }
+  }
+
+  .aucun-resultat { padding: 0.75rem 1.5rem; color: var(--ac-text-muted, #5b616b); }
+
+  .nav-essentiel {
+    margin: 0.25rem 0 0.5rem;
+    padding-bottom: 0.5rem;
+    border-bottom: 1px solid var(--ac-border, #e0e0e0);
+  }
+
+  .nav-essentiel-titre {
+    margin: 0;
+    padding: 0.75rem 1.5rem 0.25rem;
+    color: var(--ac-text-muted, #5b616b);
+    font-size: 0.8rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .nav-essentiel .nav-item { padding-top: 0.6rem; padding-bottom: 0.6rem; }
+}

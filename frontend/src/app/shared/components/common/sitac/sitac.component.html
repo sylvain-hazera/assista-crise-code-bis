@@ -1,0 +1,231 @@
+<div class="sitac ecran">
+  @if (!crise()) {
+    <p class="vide">Aucune crise en cours à afficher.</p>
+  }
+  <div class="barre" [hidden]="!crise()">
+    @if (ecrit()) {
+      <button type="button" class="principal" [attr.aria-expanded]="paletteOuverte()" (click)="paletteOuverte.set(!paletteOuverte())">
+        <span class="material-icons" aria-hidden="true">draw</span> Ajouter
+      </button>
+      <button type="button" (click)="figer.set(figer() ? null : { titre: '', commentaire: '' })">
+        <span class="material-icons" aria-hidden="true">photo_camera</span> Figer une version
+      </button>
+    }
+    <button type="button" (click)="imprimer()"><span class="material-icons" aria-hidden="true">print</span> Imprimer</button>
+    <button type="button" (click)="exporter()"><span class="material-icons" aria-hidden="true">download</span> Exporter (SIG)</button>
+    @if (versions().length) {
+      <label class="versions">Version
+        <select [ngModel]="version()?.id ?? ''" (ngModelChange)="revoir($event)">
+          <option value="">Situation actuelle</option>
+          @for (v of versions(); track v.id) {
+            <option [value]="v.id">n° {{ v.numero }} · {{ v.figee_le | date:'dd/MM HH:mm' }}{{ v.titre ? ' · ' + v.titre : '' }}</option>
+          }
+        </select>
+      </label>
+    }
+    @if (situation(); as s) { <span class="heure">Situation à {{ s.etablie_le | date:'HH:mm' }}</span> }
+  </div>
+
+  @if (version(); as v) {
+    <p class="bandeau fige" role="status"><span class="material-icons" aria-hidden="true">history</span>
+      Version n° {{ v.numero }} du {{ v.figee_le | date:'dd/MM/yyyy à HH:mm' }}, figée par {{ v.figee_par || 'un compte supprimé' }}. {{ v.commentaire }}
+      <button type="button" (click)="revoir('')">Revenir à la situation actuelle</button></p>
+  }
+  @if (erreur()) { <p class="bandeau erreur" role="alert">{{ erreur() }}</p> }
+  @if (info()) { <p class="bandeau info" role="status">{{ info() }}</p> }
+
+  @if (figer(); as f) {
+    <section class="formulaire" aria-label="Figer une version">
+      <p class="aide">La carte est gardée telle qu’elle est maintenant, numérotée, et ne changera plus. Un point de situation en garde une aussi.</p>
+      <label>Titre <input type="text" maxlength="200" [(ngModel)]="f.titre" placeholder="Ex. relève de 18 h"></label>
+      <label>Commentaire <textarea rows="2" [(ngModel)]="f.commentaire"></textarea></label>
+      <div class="gestes"><button type="button" class="principal" [disabled]="occupe()" (click)="enregistrerVersion()">Figer</button>
+        <button type="button" (click)="figer.set(null)">Annuler</button></div>
+    </section>
+  }
+
+  @if (paletteOuverte() && ecrit()) {
+    <section class="palette" aria-label="Que placer sur la carte ?">
+      @for (f of familles; track f.forme) {
+        <h3>{{ f.titre }}</h3>
+        <div class="choix">
+          @for (g of genresDe(f.forme); track g.code) {
+            <button type="button" (click)="choisir(g)"><i [class]="'pastille ' + f.forme.toLowerCase()" [style.--c]="g.couleur">{{ g.sigle }}</i> {{ g.libelle }}</button>
+          }
+        </div>
+      }
+    </section>
+  }
+
+  <div class="corps" [hidden]="!crise()">
+    <div class="colonne">
+    <div class="carte">
+      <div #cadre class="cadre" role="region" aria-label="Carte de la situation"></div>
+      @if (carteIndisponible()) {
+        <p class="sans-carte">La carte ne peut pas s’afficher sur cet ordinateur (accélération graphique absente). Les listes restent à jour.</p>
+      }
+      @if (aPlacer(); as m) {
+        <p class="consigne" role="status">Placer {{ m.nom }}. {{ consignes['POINT'] }} <button type="button" (click)="annuler()">Annuler</button></p>
+      } @else if (brouillon(); as b) {
+        @if (!b.geometrie) {
+          <p class="consigne" role="status"><strong>{{ b.genre.libelle }}.</strong> {{ consignes[b.genre.forme] }} <button type="button" (click)="annuler()">Annuler</button></p>
+        }
+      }
+    </div>
+    <div class="calques" role="group" aria-label="Ce que la carte montre">
+      @for (c of calques; track c.code) {
+        <label><input type="checkbox" [checked]="visibles()[c.code]" (change)="basculer(c.code)"> {{ c.libelle }}</label>
+      }
+      <button type="button" (click)="cadrer()">Tout voir</button>
+    </div>
+    </div>
+
+    <aside>
+      @if (brouillon(); as b) {
+        @if (b.geometrie) {
+          <section class="formulaire" [attr.aria-label]="b.genre.libelle">
+            <h3>{{ b.genre.libelle }}</h3>
+            <div class="bascule" role="group" aria-label="État">
+              <button type="button" [class.actif]="b.etat === 'EN_PLACE'" [attr.aria-pressed]="b.etat === 'EN_PLACE'" (click)="changer({ etat: 'EN_PLACE' })">En place</button>
+              <button type="button" [class.actif]="b.etat === 'PREVU'" [attr.aria-pressed]="b.etat === 'PREVU'" (click)="changer({ etat: 'PREVU' })">Prévu</button>
+            </div>
+            <label>{{ b.genre.code === 'TEXTE' ? 'Texte' : 'Nom' }}
+              <input type="text" maxlength="120" [ngModel]="b.libelle" (ngModelChange)="changer({ libelle: $event })" placeholder="Ex. secteur nord, rue du Port"></label>
+            @if (b.genre.code === 'SECTEUR' || b.genre.code === 'PC') {
+              <label>Responsable <input type="text" maxlength="120" [ngModel]="b.responsable" (ngModelChange)="changer({ responsable: $event })"></label>
+              <label>Canal radio ou téléphone <input type="text" maxlength="120" [ngModel]="b.canal" (ngModelChange)="changer({ canal: $event })"></label>
+            }
+            <label>Note <textarea rows="2" maxlength="2000" [ngModel]="b.note" (ngModelChange)="changer({ note: $event })"></textarea></label>
+            @if (b.genre.publiable && b.etat === 'EN_PLACE' && !b.marqueur) {
+              <label class="case"><input type="checkbox" [ngModel]="b.publier" (ngModelChange)="changer({ publier: $event })">
+                <span>Créer aussi un signalement : carte générale, équipes, radio{{ b.genre.forme === 'LIGNE' ? ' et itinéraires' : '' }}</span></label>
+            }
+            @if (b.marqueur) { <p class="aide">Relié au signalement reçu : si le terrain le lève, le tracé se retire.</p> }
+            <div class="gestes">
+              <button type="button" class="principal" [disabled]="occupe()" (click)="enregistrer()">Enregistrer</button>
+              <button type="button" (click)="retracer()">Refaire le tracé</button>
+              <button type="button" (click)="annuler()">Annuler</button>
+            </div>
+          </section>
+        }
+      } @else if (fiche(); as f) {
+        <section class="fiche" aria-label="Élément choisi">
+          <button type="button" class="fermer" aria-label="Fermer" (click)="fiche.set(null)"><span class="material-icons" aria-hidden="true">close</span></button>
+          @switch (f.sorte) {
+            @case ('dessin') {
+              <h3>{{ f.o.libelle || f.o.genre_libelle }}</h3>
+              <p>{{ f.o.genre_libelle }} · {{ f.o.etat_libelle.toLowerCase() }}@if (f.o.publie) { · signalé }</p>
+              @if (f.o.responsable) { <p>Responsable : {{ f.o.responsable }}</p> }
+              @if (f.o.canal) { <p>Canal : {{ f.o.canal }}</p> }
+              @if (f.o.note) { <p class="note">{{ f.o.note }}</p> }
+              <p class="aide">{{ f.o.institution }} · posé le {{ f.o.cree_le | date:'dd/MM à HH:mm' }}@if (f.o.modifie_le.slice(0, 16) !== f.o.cree_le.slice(0, 16)) {, modifié à {{ f.o.modifie_le | date:'HH:mm' }}}</p>
+              @if (ecrit() && f.o.modifiable) {
+                @if (aRetirer() === f.o.id) {
+                  <p>Retirer de la carte ?{{ f.o.publie ? (f.o.forme === 'LIGNE' ? ' La route sera annoncée libérée.' : ' Le signalement sera fermé.') : '' }}</p>
+                  <div class="gestes"><button type="button" class="danger" [disabled]="occupe()" (click)="retirer(f.o)">Retirer</button>
+                    <button type="button" (click)="aRetirer.set(null)">Garder</button></div>
+                } @else {
+                  <div class="gestes"><button type="button" (click)="modifier(f.o)">Modifier</button>
+                    <button type="button" class="danger" (click)="aRetirer.set(f.o.id)">{{ f.o.genre.startsWith('ROUTE_') ? 'Route libérée' : 'Retirer' }}</button></div>
+                }
+              }
+            }
+            @case ('moyens') {
+              <h3>{{ f.m.nom }}</h3>
+              <p>{{ f.m.institution }} · {{ f.m.effectif }} personne(s) · {{ f.m.statut === 'EN_INTERVENTION' ? 'en intervention' : 'disponible' }}</p>
+              @if (f.m.mission) { <p>Mission : {{ f.m.mission }}</p> }
+              @if (f.m.vehicules.length) { <p>Véhicules : {{ f.m.vehicules.join(', ') }}</p> }
+              @if (f.m.dossiers) { <p>{{ f.m.dossiers }} dossier(s) en charge</p> }
+              <p class="aide">Position : {{ f.m.source_libelle }}@if (f.m.horodatage) {, {{ f.m.horodatage | date:'dd/MM HH:mm' }}}</p>
+              @if (ecrit()) {
+                <div class="gestes"><button type="button" (click)="placer(f.m)">Placer à la main</button>
+                  @if (f.m.source === 'POSEE') { <button type="button" (click)="retirerPose(f.m)">Retirer cette position</button> }</div>
+              }
+            }
+            @case ('points') { <h3>{{ f.p.nom }}</h3><p>{{ f.p.type }} · {{ f.p.ouvert ? 'ouvert' : 'pas ouvert' }}</p> }
+            @case ('signalements') {
+              <h3>{{ f.s.emoji }} {{ f.s.libelle }}</h3>
+              @if (f.s.note) { <p class="note">{{ f.s.note }}</p> }
+              <p class="aide">{{ f.s.source }}, le {{ f.s.cree_le | date:'dd/MM à HH:mm' }}</p>
+              @if (ecrit() && genreDuSignalement(f.s); as g) {
+                <div class="gestes"><button type="button" class="principal" (click)="choisir(g, f.s)">Tracer « {{ g.libelle }} »</button></div>
+              }
+            }
+          }
+        </section>
+      }
+
+      @if (situation(); as s) {
+        <section>
+          <h3>Moyens engagés <small>{{ s.moyens.length }} équipe(s), {{ effectifTotal() }} personne(s)</small></h3>
+          @if (nonSitues().length) {
+            <p class="aide alerte">Sans position connue :</p>
+            <ul>
+              @for (m of nonSitues(); track m.id) {
+                <li><button type="button" class="ligne" (click)="voir(null, 'moyens', m.id)"><strong>{{ m.nom }}</strong> <span>{{ m.effectif }} pers.</span></button>
+                  @if (ecrit()) { <button type="button" (click)="placer(m)">Placer</button> }</li>
+              }
+            </ul>
+          }
+          <ul>
+            @for (m of situes(); track m.id) {
+              <li><button type="button" class="ligne" (click)="voir(m.position, 'moyens', m.id)"><strong>{{ m.nom }}</strong>
+                <span>{{ m.effectif }} pers. · {{ m.source_libelle }}@if (m.horodatage) { {{ m.horodatage | date:'HH:mm' }} }</span></button></li>
+            } @empty { @if (!nonSitues().length) { <li class="vide">Aucune équipe engagée.</li> } }
+          </ul>
+        </section>
+        <section>
+          <h3>Dessin <small>{{ s.objets.length }}</small></h3>
+          <ul>
+            @for (o of s.objets; track o.id) {
+              <li><button type="button" class="ligne" (click)="voirObjet(o)">
+                <i [class]="'pastille ' + o.forme.toLowerCase()" [class.prevu]="o.etat === 'PREVU'" [style.--c]="o.couleur">{{ o.sigle }}</i>
+                <strong>{{ o.libelle || o.genre_libelle }}</strong> <span>{{ o.libelle ? o.genre_libelle : '' }}{{ o.etat === 'PREVU' ? ' (prévu)' : '' }}</span></button></li>
+            } @empty { <li class="vide">Rien de dessiné.{{ ecrit() ? ' « Ajouter » pour poser un secteur, une route barrée, un point.' : '' }}</li> }
+          </ul>
+        </section>
+        @if (s.signalements.length) {
+          <section>
+            <h3>Signalements <small>{{ s.signalements.length }}</small></h3>
+            <ul>
+              @for (m of s.signalements; track m.id) {
+                <li><button type="button" class="ligne" (click)="voir(m.position, 'signalements', m.id)">{{ m.emoji }} <strong>{{ m.libelle }}</strong>
+                  <span>{{ m.cree_le | date:'dd/MM HH:mm' }}</span></button></li>
+              }
+            </ul>
+          </section>
+        }
+        <p class="aide">SITAC de la collectivité, distincte de celle du commandant des opérations de secours. Trait plein : en place. Tireté : prévu.</p>
+      }
+    </aside>
+  </div>
+</div>
+
+<!-- La feuille imprimée : la carte telle qu'elle est cadrée, la légende et les moyens. -->
+@if (situation(); as s) {
+  <div class="papier" aria-hidden="true">
+    <h1>SITAC — {{ s.crise.nom }}</h1>
+    <p>Situation au {{ s.etablie_le | date:'dd/MM/yyyy à HH:mm' }}@if (version(); as v) { · version n° {{ v.numero }} {{ v.titre }} }
+      @if (s.crise.essai) { · EXERCICE } · imprimée le {{ imprimeLe() | date:'dd/MM/yyyy à HH:mm' }}</p>
+    @if (imageCarte()) { <img [src]="imageCarte()" alt=""><p class="credit">Fond de carte © OpenStreetMap</p> }
+    <p class="legende">
+      @for (o of legende(); track o.genre) { <span><i [class]="'pastille ' + o.forme.toLowerCase()" [style.--c]="o.couleur">{{ o.sigle }}</i> {{ o.genre_libelle }}</span> }
+      <span><i class="pastille moyen"></i> Moyen engagé</span> <span>Tireté : prévu</span>
+    </p>
+    @if (s.moyens.length) {
+      <table><thead><tr><th>Moyen</th><th>Structure</th><th>Effectif</th><th>Véhicules</th><th>Mission</th><th>Position</th></tr></thead><tbody>
+        @for (m of s.moyens; track m.id) {
+          <tr><td>{{ m.nom }}</td><td>{{ m.institution }}</td><td>{{ m.effectif }}</td><td>{{ m.vehicules.join(', ') }}</td><td>{{ m.mission }}</td>
+            <td>{{ m.source_libelle }}@if (m.horodatage) { {{ m.horodatage | date:'HH:mm' }} }</td></tr>
+        }
+      </tbody></table>
+    }
+    @if (s.objets.length) {
+      <table><thead><tr><th>Élément</th><th>Nom</th><th>État</th><th>Responsable</th><th>Canal</th><th>Depuis</th></tr></thead><tbody>
+        @for (o of s.objets; track o.id) {
+          <tr><td>{{ o.genre_libelle }}</td><td>{{ o.libelle }}</td><td>{{ o.etat_libelle }}</td><td>{{ o.responsable }}</td><td>{{ o.canal }}</td><td>{{ o.cree_le | date:'dd/MM HH:mm' }}</td></tr>
+        }
+      </tbody></table>
+    }
+  </div>
+}

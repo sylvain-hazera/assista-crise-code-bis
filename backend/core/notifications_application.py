@@ -117,18 +117,24 @@ def notifier(utilisateur, genre, titre, corps="", *, urgent=False, institution=N
     return notification
 
 
-def deposer_sur_le_site(utilisateur, titre, corps="", *, lien="", crise=None, environment=None) -> None:
+def titre_de_crise(titre, crise) -> str:
+    """Le titre d'une notification née d'une crise, marqué comme exercice si c'est une crise d'essai."""
+    from .alerte_population import MARQUE_EXERCICE, est_exercice
+    return f"{MARQUE_EXERCICE} {titre}" if est_exercice(crise) and not titre.startswith(MARQUE_EXERCICE) else titre
+
+
+def deposer_sur_le_site(utilisateur, titre, corps="", *, lien="", crise=None, environment=None, dossier=None) -> None:
     """La cloche du site seule. Ne lève jamais."""
     from .models import Notification
     try:
-        Notification.objects.create(utilisateur=utilisateur, titre=titre, message=corps or "", crise=crise,
+        Notification.objects.create(utilisateur=utilisateur, titre=titre, message=corps or "", crise=crise, dossier=dossier,
                                     lien=lien_relatif(lien, defaut="") if lien else "", environment=environment)
     except Exception:
         logger.exception("Notification du site non déposée (destinataire %s).", getattr(utilisateur, "id", None))
 
 
 def prevenir(utilisateur, titre, corps="", *, urgent=False, lien="", institution=None, crise=None,
-             environment=None):
+             environment=None, dossier=None):
     """Prévenir une personne : la notification du site (cloche, et poussée vers le site installé
     sur son téléphone) ET l'application Android si elle l'a.
 
@@ -140,7 +146,7 @@ def prevenir(utilisateur, titre, corps="", *, urgent=False, lien="", institution
 
     environment = environment or getattr(crise, "environment", None) or Environment.PROD
     titre = (titre or "Notification").strip()[:200]
-    deposer_sur_le_site(utilisateur, titre, corps, lien=lien, crise=crise, environment=environment)
+    deposer_sur_le_site(utilisateur, titre, corps, lien=lien, crise=crise, environment=environment, dossier=dossier)
     try:
         return notifier(utilisateur, GenreNotification.INFORMATION, titre, corps, urgent=urgent,
                         institution=institution, environment=environment) is not None

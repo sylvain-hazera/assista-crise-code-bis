@@ -1,0 +1,41 @@
+@use '../../../styles-boutons';
+
+.suivis {
+  display: flex; flex-direction: column; gap: .6rem; padding: .9rem; border-radius: 8px;
+  border: 1px solid var(--ac-border, #e5e7eb); background: var(--ac-surface, #fff); color: var(--ac-text, #111827);
+}
+h2 { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin: 0; font-size: 1.1rem; }
+.pastille { padding: .1rem .5rem; border-radius: 999px; background: #b45309; color: #fff; font-size: .75rem; font-weight: 700; }
+.meta { margin: 0; font-size: .85rem; color: var(--ac-text-muted, #6b7280); overflow-wrap: anywhere; }
+.erreur { margin: 0; padding: .5rem .7rem; border-radius: 6px; background: var(--ac-red-bg, #fef2f2); color: var(--ac-red-text, #991b1b); }
+
+.suivi {
+  display: flex; flex-direction: column; gap: .35rem; padding: .7rem .8rem; border-radius: 8px;
+  border: 1px solid var(--ac-border, #e5e7eb);
+  &.presse { border-color: #dc2626; .prochain { color: var(--ac-red-text, #991b1b); } }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem; }
+}
+.conduite {
+  margin-left: auto; padding: .1rem .55rem; border-radius: 999px; border: 1px solid currentColor; font-size: .78rem; font-weight: 600;
+  &[data-conduite='A_DECIDER'] { color: #b45309; }
+  &[data-conduite='EVACUER'] { color: #dc2626; }
+  &[data-conduite='NOURRIR'] { color: #15803d; }
+}
+.prochain { display: flex; align-items: center; gap: .3rem; margin: 0; font-weight: 600; .material-icons { font-size: 18px; } }
+.actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: flex-end; }
+.decision { display: flex; flex-direction: column; align-items: flex-start; gap: .5rem; padding-top: .5rem; border-top: 1px solid var(--ac-border, #e5e7eb); }
+.choix {
+  display: flex; flex-wrap: wrap; gap: .5rem;
+  button {
+    display: inline-flex; align-items: center; gap: .35rem; min-height: 44px; padding: .5rem .8rem; border-radius: 8px; cursor: pointer;
+    border: 2px solid var(--ac-border, #cbd5e1); background: var(--ac-surface, #fff); color: inherit; font: inherit;
+    &.choisi { border-color: #1d4ed8; font-weight: 700; }
+    &:focus-visible { outline: 2px solid var(--ac-primary, #1d4ed8); outline-offset: 2px; }
+  }
+}
+label { display: flex; flex-direction: column; gap: .2rem; font-size: .85rem; max-width: 100%; }
+.decision label { width: 100%; }
+textarea, select {
+  width: 100%; box-sizing: border-box; padding: .4rem .6rem; border: 1px solid var(--ac-border, #d1d5db); border-radius: 6px;
+  background: var(--ac-surface, #fff); color: inherit; font: inherit;
+}

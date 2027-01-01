@@ -3470,6 +3470,12 @@ second donne l'espèce, sur deux lettres. Le message devient un signalement
 - La relance annuelle (`manage.py relancer_eleveurs`, `scripts/114/relancer-eleveurs.sh`, une
   fois par jour) touche chaque détenteur au plus une fois par an.
 
+**Fiches sans commune (31/12/2026, `core/communes_manquantes.py`).** Si le géocodage ne répond pas à
+l'enregistrement, la fiche (animaux, demande, offre, signalement…) n'a pas de commune et aucune
+mairie ne la voit. Chaque passage de `relever_sources_ouvertes` la retente, vingt appels au plus, et
+prévient la mairie quand la commune est trouvée. Au bout d'un jour sans résultat, l'auteur et les
+administrateurs sont prévenus une fois. À la main : `manage.py completer_communes`.
+
 ### 6.1 Rôles, zone DEMO et gardes
 
 `AuthService` garde la session (JWT d'accès + refresh, utilisateur) dans `localStorage`. Le
@@ -3670,8 +3676,11 @@ layouts/admin-layout/
 route, cadre, `visibilite`) ; sinon elle n'est atteignable que par son URL. Les entrées
 `permanent` sont toujours en haut ; les autres sont rangées dans des cadres repliables groupés
 **par moment d'usage** dans le cycle d'une crise (crise en cours, post-critique, préparation),
-sauf deux cadres transversaux (Communications / Radio, Administration). L'état replié est une
-préférence locale (`localStorage`).
+sauf deux cadres transversaux (Communications / Radio, Administration). Seul le cadre
+de la page affichée est ouvert, plus ceux que l'utilisateur ouvre lui-même (mémorisés dans
+`localStorage`). Au-dessus, « Essentiel » reprend six pages au plus selon le rôle et la situation
+(`ESSENTIELS_NAV`), et un champ cherche une page par son nom ou son cadre. Un compte qui voit dix
+entrées ou moins n'a ni l'un ni l'autre.
 
 `visibilite` décide qui voit l'entrée : `institutionnel` (défaut, rôle effectif, § 6.1),
 `tous` (ex. « Mes interventions », route publique pour un chef d'équipe non institutionnel),

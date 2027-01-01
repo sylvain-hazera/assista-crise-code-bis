@@ -70,7 +70,9 @@
 
 .pcs-nom { font-weight: 600; }
 .pcs-organisme { color: var(--ac-text-muted, #6b7280); font-size: .85rem; }
-.pcs-reponse-contact { color: var(--ac-text-muted, #4b5563); font-size: .85rem; font-style: italic; }
+.pcs-reponse-contact { color: var(--ac-text-muted, #4b5563); font-size: .85rem; font-style: italic;
+  &.a-rappeler { color: #b91c1c; font-style: normal; font-weight: 700; } }
+.pcs-envois { color: var(--ac-text-muted, #6b7280); font-size: .8rem; }
 
 .pcs-statut {
   font-size: .75rem;

@@ -137,4 +137,26 @@ describe('MobilisationsComponent', () => {
     requete.flush({ ...mobilisation('PREPARATION'), equipage_manquant: [{ role: 'Conducteur', qualifications: ['Permis de conduire B'], manque: 1 }] });
     expect(composant.erreur).toContain('1 Conducteur (Permis de conduire B)');
   });
+
+  it("l'appel part par l'application et le courriel, le SMS seulement s'il est coché (31/12/2026)", () => {
+    spyOn(window, 'confirm').and.returnValue(true);
+    composant.courante = mobilisation('PREPARATION');
+    composant.lancerAppel();
+    const premier = http.expectOne(r => r.url.endsWith('/mobilisations/m1/appel/'));
+    expect(premier.request.body.canaux).toEqual(['APPLICATION', 'BREVO_EMAIL']);
+    premier.flush(mobilisation('PREPARATION'));
+    composant.canauxAppel.BREVO_SMS = true;
+    composant.lancerAppel();
+    expect(http.expectOne(r => r.url.endsWith('/mobilisations/m1/appel/')).request.body.canaux).toContain('BREVO_SMS');
+  });
+
+  it('au départ, une équipe sans compétence est signalée (31/12/2026)', () => {
+    spyOn(window, 'confirm').and.returnValue(true);
+    composant.courante = mobilisation('ACCEPTEE');
+    composant.valider();
+    http.expectOne(r => r.url.endsWith('/mobilisations/m1/valider/'))
+      .flush({ ...mobilisation('ENGAGEE'), bilan: { ordres: 2, suggestions: 0, equipes_sans_competence: ['Équipe 1'] } });
+    expect(composant.succes).toContain('2 ordre(s)');
+    expect(composant.succes).toContain('Équipe 1 ne sera pas proposée');
+  });
 });

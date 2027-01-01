@@ -45,6 +45,8 @@ export class MobilisationsComponent implements OnInit {
 
   // Appel
   texteAppel = '';
+  /** Par où part l'appel. Le SMS se paie : il ne part que coché. */
+  canauxAppel = { APPLICATION: true, BREVO_EMAIL: true, BREVO_SMS: false };
   periodeDebut = jourLocal();
   periodeFin = jourLocal(new Date(Date.now() + 3 * 86400000));
   // Équipe
@@ -195,15 +197,20 @@ export class MobilisationsComponent implements OnInit {
   }
 
   // ── Appel ──
+  get canauxChoisis(): string[] {
+    return Object.entries(this.canauxAppel).filter(([, choisi]) => choisi).map(([code]) => code);
+  }
+
   lancerAppel(): void {
     const m = this.courante;
-    if (!m || this.enCours) return;
+    if (!m || this.enCours || !this.canauxChoisis.length) return;
     // Chaque envoi crée un nouvel appel et écrit à tous les membres : pas au premier clic.
     if (!confirm("Envoyer l'appel à disponibilité à tous les membres ?\n"
         + `Période du ${this.periodeDebut} au ${this.periodeFin}. Chaque envoi crée un nouvel appel.`)) return;
     this.executer(this.mobilisationService.appel(m.id, {
       texte: this.texteAppel.trim() || undefined, periode_debut: this.periodeDebut, periode_fin: this.periodeFin,
-    }), r => this.succes = `Appel envoyé${r.bilan ? ` à ${r.bilan['envoyes'] ?? 0} membre(s)` : ''}.`);
+      canaux: this.canauxChoisis,
+    }), r => this.succes = `Appel envoyé${r.bilan ? ` à ${r.bilan.envoyes ?? 0} membre(s)` : ''}.`);
   }
 
   // ── Équipes ──
@@ -244,14 +251,14 @@ export class MobilisationsComponent implements OnInit {
     this.executer(this.mobilisationService.composerEquipe(m.id, {
       nom: this.nomEquipe.trim(), membres: Array.from(this.selectionMembres), chef, depuis: this.depuis || null,
       nature: this.natureEquipe,
-    }), () => {
+    }), r => {
       this.natureEquipe = 'TERRAIN';
       this.enCours = false;
       this.nomEquipe = '';
       this.depuis = '';
       this.selectionMembres.clear();
       this.chef = null;
-      this.succes = 'Équipe de mission composée.';
+      this.succes = 'Équipe de mission composée.' + (r.avertissement ? ` ${r.avertissement}` : '');
     });
   }
 
@@ -362,14 +369,22 @@ export class MobilisationsComponent implements OnInit {
     const membres = m.equipes.reduce((n, e) => n + e.membres.length, 0);
     if (!confirm(`Valider la mobilisation ?\n\n${membres} bénévole(s) recevront leur ordre de départ, et le matériel sortira du stock.`)) return;
     this.executer(this.mobilisationService.valider(m.id, this.pointRendezVous, this.lieuRendezVous.trim()),
-      r => this.succes = `Mobilisation engagée : ${r.bilan?.['ordres'] ?? 0} ordre(s) de départ envoyé(s).`);
+      r => {
+        this.succes = `Mobilisation engagée : ${r.bilan?.ordres ?? 0} ordre(s) de départ envoyé(s).`;
+        const sans = r.bilan?.equipes_sans_competence ?? [];
+        if (sans.length) {
+          this.succes += ` Sans compétence renseignée, ${sans.join(', ')} ne ${sans.length > 1 ? 'seront pas proposées' : 'sera pas proposée'}`
+            + " d'office sur les dossiers : ajoutez ses compétences sur sa fiche, ou laissez la mairie l'affecter.";
+        }
+      });
   }
 
   demobiliser(equipe?: string): void {
     const m = this.courante;
     if (!m) return;
-    if (!confirm(equipe ? 'Faire revenir cette équipe ?' : 'Démobiliser toute l\'association ? Le matériel revient au stock.')) return;
-    this.executer(this.mobilisationService.demobiliser(m.id, equipe));
+    const suite = ' Les dossiers encore ouverts sont rendus à la collectivité, qui est prévenue.';
+    if (!confirm((equipe ? 'Faire revenir cette équipe ?' : 'Démobiliser toute l\'association ? Le matériel revient au stock.') + suite)) return;
+    this.executer(this.mobilisationService.demobiliser(m.id, equipe), () => this.succes = 'Retour enregistré.');
   }
 
   annuler(): void {

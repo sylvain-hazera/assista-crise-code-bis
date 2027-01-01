@@ -4,6 +4,7 @@ import json
 import os
 import re
 from django.conf import settings
+from django.contrib.gis.db.models import GeometryField
 from django.db.models import Q, Sum
 from django.utils import timezone
 from rest_framework import serializers
@@ -311,35 +312,47 @@ class SaisieStandardMixin:
                         self.fields[champ].allow_null = False
 
 
-class PositionValideeMixin:
-    """Refuse proprement une position illisible.
+class ChampGeometrie(serializers.ModelField):
+    """Une position ou un contour illisible est une erreur de saisie (400), jamais une panne.
 
-    `location` est un champ de géométrie rendu tel quel par `fields = '__all__'` : DRF ne le
-    valide pas. Un objet GeoJSON envoyé à la place du texte attendu arrivait donc jusqu'à la
-    création, et le serveur répondait par une erreur 500 (vu le 18/11/2026). On accepte ce que
-    le site envoie déjà (texte « POINT(lon lat) »), un GeoJSON en texte ou en objet, et on
-    refuse le reste par une erreur de saisie."""
+    DRF rend un champ de géométrie tel quel, sans le lire : une valeur mal formée arrivait
+    jusqu'à la base et le serveur répondait 500 (demandes le 18/11/2026, crises le 31/12/2026).
+    Posé pour tous les sérialiseurs d'un coup, ci-dessous. On accepte ce que le site envoie (texte
+    « POINT(lon lat) ») et un GeoJSON en texte ou en objet."""
 
-    def validate_location(self, valeur):
+    def to_internal_value(self, data):
         from django.contrib.gis.gdal import GDALException
         from django.contrib.gis.geos import GEOSException, GEOSGeometry
 
-        if valeur in (None, ""):
-            return None
-        if isinstance(valeur, GEOSGeometry):
-            return valeur
-        try:
-            geometrie = GEOSGeometry(json.dumps(valeur) if isinstance(valeur, dict) else str(valeur))
-        except (GEOSException, GDALException, ValueError, TypeError):
+        if data == "":
+            if self.allow_null:
+                return None
+            self.fail("required")
+        attendu = self.model_field.geom_type
+        if isinstance(data, GEOSGeometry):
+            geometrie = data
+        else:
+            try:
+                geometrie = GEOSGeometry(json.dumps(data) if isinstance(data, dict) else str(data))
+            except (GEOSException, GDALException, ValueError, TypeError):
+                raise serializers.ValidationError(
+                    "Position illisible : attendu « POINT(longitude latitude) » ou un point GeoJSON."
+                    if attendu == "POINT" else "Contour illisible : attendu un texte WKT ou un GeoJSON.")
+        if attendu != "GEOMETRY" and geometrie.geom_type.upper() != attendu:
             raise serializers.ValidationError(
-                "Position illisible : attendu « POINT(longitude latitude) » ou un point GeoJSON.")
-        if geometrie.geom_type != "Point":
-            raise serializers.ValidationError("La position doit être un point.")
+                "La position doit être un point." if attendu == "POINT" else "Ce contour n'a pas la forme attendue.")
         if geometrie.srid is None:
             geometrie.srid = 4326
-        if not (-180 <= geometrie.x <= 180 and -90 <= geometrie.y <= 90):
-            raise serializers.ValidationError("Position hors du globe : longitude puis latitude, en degrés.")
+        if geometrie.empty:
+            raise serializers.ValidationError("Position vide.")
+        if geometrie.srid == 4326:
+            ouest, sud, est, nord = geometrie.extent
+            if not (-180 <= ouest and est <= 180 and -90 <= sud and nord <= 90):
+                raise serializers.ValidationError("Position hors du globe : longitude puis latitude, en degrés.")
         return geometrie
+
+
+serializers.ModelSerializer.serializer_field_mapping[GeometryField] = ChampGeometrie
 
 
 class SansIndexAveugleMixin:
@@ -1123,7 +1136,7 @@ class CrisisSerializer(serializers.ModelSerializer):
         # .filter().exists() qui ignorerait le cache et relancerait une requête par crise.
         return any(i.responsable_id and i.actif for i in obj.implications.all())
 
-class RequestSerializer(SaisieStandardMixin, PositionValideeMixin, SansIndexAveugleMixin, serializers.ModelSerializer):
+class RequestSerializer(SaisieStandardMixin, SansIndexAveugleMixin, serializers.ModelSerializer):
     """Demande d'aide. La localisation n'est visible que de la mairie, des secours et des
     bénévoles affectés au dossier ; null pour les autres."""
     latitude = serializers.SerializerMethodField()
@@ -1192,6 +1205,11 @@ class RequestSerializer(SaisieStandardMixin, PositionValideeMixin, SansIndexAveu
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
+        # Ce qui ouvre une porte se lit dans le dossier, par qui intervient (core/consignes_acces.py).
+        # Le déposant relit ici ce qu'il a écrit.
+        moi = getattr(getattr(self.context.get('request'), 'user', None), 'pk', None)
+        if not moi or instance.author_id != moi:
+            data.pop('consignes_acces', None)
         if not self._location_visible(instance):
             # Hors zone ou anonyme : aucune donnée personnelle (le masquage DEMO ne concerne que
             # les acteurs autorisés).
@@ -1271,7 +1289,7 @@ class RequestPhotoSerializer(serializers.ModelSerializer):
         return attrs
 
 
-class OfferSerializer(SaisieStandardMixin, PositionValideeMixin, SansIndexAveugleMixin, serializers.ModelSerializer):
+class OfferSerializer(SaisieStandardMixin, SansIndexAveugleMixin, serializers.ModelSerializer):
     """Offre d'aide. La localisation n'est visible que des acteurs institutionnels de la zone ;
     null pour les autres."""
     latitude = serializers.SerializerMethodField()
@@ -1749,15 +1767,16 @@ class AffectationPointBenevoleSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = AffectationPointBenevole
-        fields = '__all__'
-        read_only_fields = ['statut', 'token_confirmation', 'date_reponse', 'affecte_par']
+        # Le jeton vaut réponse à la place de la personne : il ne part que dans son courriel.
+        exclude = ['token_confirmation', 'token_confirmation_empreinte']
+        read_only_fields = ['statut', 'date_reponse', 'affecte_par']
 
     def get_benevole_nom(self, obj):
         full_name = nom_affichable(obj.benevole, self.context.get("request"))
         return full_name or obj.benevole.email
 
 
-class InformationSerializer(SaisieStandardMixin, PositionValideeMixin, SansIndexAveugleMixin, serializers.ModelSerializer):
+class InformationSerializer(SaisieStandardMixin, SansIndexAveugleMixin, serializers.ModelSerializer):
     """Signalement. La localisation n'est visible que de la mairie, des secours et des bénévoles
     affectés au dossier ; null pour les autres."""
     latitude = serializers.SerializerMethodField()
@@ -2092,11 +2111,23 @@ class InterlocuteurAlertePCSSerializer(serializers.ModelSerializer):
 class NotificationAlertePCSSerializer(serializers.ModelSerializer):
     """Lecture seule ; écritures par envoyer_lot/confirmer ou l'accusé de réception public."""
     confirme_par_nom = serializers.SerializerMethodField()
+    #: Combien de fois on lui a écrit ; le dernier envoi est `date_envoi_auto`.
+    nombre_envois = serializers.SerializerMethodField()
+    peut_relancer = serializers.SerializerMethodField()
 
     class Meta:
         model = NotificationAlertePCS
-        fields = "__all__"
-        read_only_fields = [f.name for f in NotificationAlertePCS._meta.fields]
+        # Le jeton vaut réponse à la place du partenaire : il ne part que dans son message.
+        exclude = ["token_confirmation", "token_confirmation_empreinte"]
+        read_only_fields = [f.name for f in NotificationAlertePCS._meta.fields if not f.name.startswith("token_")]
+
+    def get_nombre_envois(self, obj):
+        from .alertes_pcs import dates_des_envois
+        return len(dates_des_envois(obj))
+
+    def get_peut_relancer(self, obj):
+        from .alertes_pcs import peut_etre_relancee
+        return peut_etre_relancee(obj)
 
     def get_confirme_par_nom(self, obj):
         if not obj.confirme_par:
@@ -2667,16 +2698,37 @@ class DossierSerializer(serializers.ModelSerializer):
     contact_telephone = serializers.SerializerMethodField()
     contact_email = serializers.SerializerMethodField()
     description_origine = serializers.SerializerMethodField()
+    #: Dans la fiche ouverte seulement : None en liste ou pour qui n'intervient pas.
+    consignes_acces = serializers.SerializerMethodField()
     regulateurs = serializers.SerializerMethodField()
+    #: L'appelant mène l'équipe affectée : l'écran lui propose « Terminé sur le terrain ».
+    je_dirige = serializers.SerializerMethodField()
     #: Le poste de la cellule à qui revient le dossier (core/cellule_coordination.py), et qui l'y
     #: a transmis s'il vient d'un autre poste (29/11/2026).
     poste = serializers.SerializerMethodField()
     poste_transmis_par_nom = serializers.SerializerMethodField()
 
+    #: En liste : dit seulement qu'elles existent, à qui pourrait les lire en ouvrant la fiche.
+    a_consignes_acces = serializers.SerializerMethodField()
+
+    def get_a_consignes_acces(self, obj):
+        from .consignes_acces import lisibles
+        return bool(obj.demande_id and obj.demande.consignes_acces) and lisibles(self.context.get("request"), obj)
+
+    def get_consignes_acces(self, obj):
+        from .consignes_acces import lisibles
+        if getattr(self.context.get("view"), "action", None) != "retrieve" or not lisibles(self.context.get("request"), obj):
+            return None
+        return obj.demande.consignes_acces or None
+
     def get_poste(self, obj):
         from .cellule_coordination import poste_du_dossier
         nature = obj.besoin.nature if obj.besoin_id and obj.besoin else None
         return poste_du_dossier(obj.poste_cellule, bool(obj.information_id), nature)
+
+    def get_je_dirige(self, obj):
+        moi = getattr(getattr(self.context.get("request"), "user", None), "pk", None)
+        return bool(moi and obj.equipe_id and moi in (obj.equipe.leader_id, obj.equipe.regulateur_id))
 
     def get_poste_transmis_par_nom(self, obj):
         if not obj.poste_transmis_par_id:
@@ -3428,6 +3480,28 @@ class RecherchePersonneSerializer(
         extra_kwargs = {
             "photo": {"write_only": True},
         }
+
+
+class RecherchePersonneProcheSerializer(serializers.ModelSerializer):
+    """Sa propre fiche, relue par le proche qui l'a déposée : ce qu'il a écrit et où en est la
+    recherche. Les commentaires des équipes et les circonstances n'y sont pas."""
+
+    crise_nom = serializers.CharField(source="crise.name", read_only=True, default=None)
+    has_photo = serializers.SerializerMethodField()
+    vue_proche = serializers.SerializerMethodField()
+
+    class Meta:
+        model = RecherchePersonne
+        fields = ["id", "nom", "prenom", "age", "description", "source", "ville", "adresse", "ehpad_nom",
+                  "ehpad_adresse", "contact_nom", "contact_email", "contact_telephone", "statut", "date_creation",
+                  "date_retrouvee", "crise", "crise_nom", "has_photo", "vue_proche"]
+        read_only_fields = fields
+
+    def get_has_photo(self, obj):
+        return bool(obj.photo)
+
+    def get_vue_proche(self, obj):
+        return True
 
 
 class RecherchePersonneCommentaireSerializer(

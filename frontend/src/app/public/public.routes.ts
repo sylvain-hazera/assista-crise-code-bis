@@ -288,8 +288,9 @@ export const PUBLIC_ROUTES: Routes = [
         component: RecherchePersonneCreateComponent
       },
       {
+        // Le proche relit la fiche qu'il a déposée ; le serveur refuse celles des autres (31/12/2026).
         path: 'recherches-personnes/:id',
-        canActivate: [institutionalEffectiveGuard],
+        canActivate: [authGuard],
         component: RecherchePersonneDetailComponent
       },
       {

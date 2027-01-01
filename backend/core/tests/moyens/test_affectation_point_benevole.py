@@ -92,6 +92,7 @@ class TestInviterBenevole:
         assert created["statut"] == "EN_ATTENTE"
         assert created["benevole_nom"]
         assert created["point_transit_nom"] == point_transit.nom
+        assert "token_confirmation" not in created
 
         affectation = AffectationPointBenevole.objects.get(id=created["id"])
         assert affectation.benevole.email == "camille-benevole-affectation@test.fr"

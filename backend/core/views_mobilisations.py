@@ -88,7 +88,8 @@ class MobilisationSerializer(serializers.ModelSerializer):
             return {"acceptees": [], "refusees": []}
         from .accords_communes import lisible
         implication = obj.implication
-        refusees = list(implication.communes_refusees or [])
+        from .zone_scoping import _nommer
+        refusees = [c["nom"] for c in _nommer(set(implication.communes_refusees or []))]
         return {"acceptees": lisible(implication), "refusees": refusees}
 
 
@@ -208,10 +209,11 @@ class MobilisationViewSet(viewsets.ReadOnlyModelViewSet):
                 return Response({"error": "Le chef d'équipe doit être membre de l'association."},
                                 status=status.HTTP_400_BAD_REQUEST)
         try:
-            mobilisations.ajouter_equipe(mobilisation, equipe, chef)
+            ajoutee = mobilisations.ajouter_equipe(mobilisation, equipe, chef)
         except RefusMobilisation as refus:
             return Response({"error": str(refus)}, status=status.HTTP_400_BAD_REQUEST)
-        return self._rendu(mobilisation)
+        return self._rendu(mobilisation, avertissement=mobilisations.avertir_indisponibles(
+            mobilisation, {str(pk) for pk in ajoutee.members.values_list("pk", flat=True)}))
 
     @action(detail=True, methods=["post"])
     def composer(self, request, pk=None):
@@ -234,7 +236,8 @@ class MobilisationViewSet(viewsets.ReadOnlyModelViewSet):
                                           chef=chef, depuis=depuis, nature=request.data.get("nature") or "TERRAIN")
         except RefusMobilisation as refus:
             return Response({"error": str(refus)}, status=status.HTTP_400_BAD_REQUEST)
-        return self._rendu(mobilisation)
+        choisis = {str(u.pk) for u in membres} | ({str(chef.pk)} if chef else set())
+        return self._rendu(mobilisation, avertissement=mobilisations.avertir_indisponibles(mobilisation, choisis))
 
     @action(detail=True, methods=["post"], url_path="deplacer-membre")
     def deplacer_membre(self, request, pk=None):
@@ -504,7 +507,7 @@ class MobilisationViewSet(viewsets.ReadOnlyModelViewSet):
             return Response({"error": str(refus)}, status=status.HTTP_400_BAD_REQUEST)
         _prevenir_equipe(request, equipe, f"Votre équipe renforce « {accueil.name} »",
                          f"Sur la crise « {mobilisation.crise.name} », votre équipe rejoint « {accueil.name} ». "
-                         f"Votre chef d'équipe reste le vôtre.")
+                         f"Votre chef d'équipe reste le vôtre.", crise=mobilisation.crise)
         return Response({"ok": True})
 
     @action(detail=True, methods=["post"])
@@ -541,7 +544,8 @@ class MobilisationViewSet(viewsets.ReadOnlyModelViewSet):
             point.equipe = equipe
             point.save(update_fields=["equipe"])
             _notifier_membres_equipe(request, equipe, "Point rattaché à votre équipe",
-                                     f"Rendez-vous au point « {point.nom} ».")
+                                     f"Rendez-vous au point « {point.nom} ».", lien="/terrain/missions",
+                                     crise=mobilisation.crise)
         return Response({"ok": True})
 
     @action(detail=True, methods=["post"], url_path="affecter-materiel")
@@ -569,6 +573,6 @@ class MobilisationViewSet(viewsets.ReadOnlyModelViewSet):
         return Response(mobilisations.pool(visibles))
 
 
-def _prevenir_equipe(request, equipe, titre, corps):
+def _prevenir_equipe(request, equipe, titre, corps, crise=None):
     from .views import _notifier_membres_equipe
-    _notifier_membres_equipe(request, equipe, titre, corps)
+    _notifier_membres_equipe(request, equipe, titre, corps, lien="/terrain/missions", crise=crise)

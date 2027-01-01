@@ -33,6 +33,13 @@
   @if (message) { <p class="bandeau succes" role="status">{{ message }}</p> }
 
   @if (matrice) {
+    @for (s of matrice.sources_muettes ?? []; track s.source) {
+      <p class="bandeau erreur source-muette" role="alert">
+        <strong>{{ s.source }} ne répond plus</strong>
+        @if (s.depuis) { depuis le {{ s.depuis | date:"dd/MM/yyyy 'à' HH:mm" }}. } @else { : aucun relevé reçu à ce jour. }
+        Ces alertes ne sont plus déclenchées : {{ s.phenomenes.join(', ') }}. Suivez la situation par vos moyens habituels.
+      </p>
+    }
     <p class="resume">
       <strong>{{ matrice.institution.nom }}</strong> —
       @if (matrice.perimetre) {

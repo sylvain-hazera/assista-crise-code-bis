@@ -185,6 +185,8 @@ class NotificationAlertePCS(EnvironmentScopedModel):
 
     date_creation = models.DateTimeField(auto_now_add=True)
     date_envoi_auto = models.DateTimeField(null=True, blank=True)
+    #: Les dates (ISO) de tous les envois, relances comprises : le dernier reste dans `date_envoi_auto`.
+    dates_envois = models.JSONField(default=list, blank=True)
     date_confirmation = models.DateTimeField(null=True, blank=True)
 
     # Seulement pour CONFIRME_MANUEL.

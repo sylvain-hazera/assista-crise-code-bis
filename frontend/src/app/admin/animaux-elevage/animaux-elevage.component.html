@@ -94,13 +94,14 @@
             <div class="ligne-titre">
               <span class="material-icons">pets</span>
               <strong>{{ lot.nom || lot.espece_libelle }}</strong>
-              <span>{{ lot.nombre_tetes }} tête(s) · {{ lot.espece_libelle }}</span>
+              <span>{{ lot.nombre_tetes }} {{ lot.au_domicile ? 'animal(aux) seul(s) au domicile' : 'tête(s)' }} · {{ lot.espece_libelle }}</span>
               <span class="etat">{{ lot.etat_libelle }}</span>
             </div>
             <p class="meta">
               {{ lot.detenteur_nom || 'Détenteur inconnu' }}
               @if (lot.detenteur_telephone) { · <a [href]="'tel:' + lot.detenteur_telephone">{{ lot.detenteur_telephone }}</a> }
               @if (lot.lieu_dit) { · {{ lot.lieu_dit }} }
+              @if (lot.au_domicile) { · {{ lot.adresse }}@if (lot.a_consignes_acces) { · consignes d'accès dans le dossier } }
               · commune {{ lot.commune_code || '?' }} · {{ lot.autonomie_libelle }}
             </p>
             <p class="meta">
@@ -291,7 +292,10 @@
     @if (!criseId) {
       <p class="vide">Aucune crise en cours.</p>
     } @else {
-      <!-- Maintenus sur place (12/12/2026) : le plus urgent, donc en tête, du plus pressé au moins pressé. -->
+      <app-suivis-elevage [crise]="criseId" [lots]="lotsCrise" [version]="versionSuivis"
+                          (geste)="gesteDuSuivi($event)" (change)="chargerCrise()" />
+
+      <!-- Maintenus sur place (12/12/2026), du plus pressé au moins pressé. -->
       <section class="bloc maintenus">
         <h2><span class="material-icons">bolt</span> Maintenus sur place</h2>
         @if (synthese?.livraisons; as b) {
@@ -348,7 +352,7 @@
             <div class="grille-champs">
               <label>Élevage
                 <select [(ngModel)]="formLivraison.lot" name="lot_livraison">
-                  @for (m of maintenus; track m.lot) { <option [value]="m.lot">{{ m.nom || m.espece_libelle }} · {{ m.detenteur_nom }}</option> }
+                  @for (m of choixLivraison; track m.lot) { <option [value]="m.lot">{{ m.libelle }}</option> }
                 </select>
               </label>
               <label>Nature

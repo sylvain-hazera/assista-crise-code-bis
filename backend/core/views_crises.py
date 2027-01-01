@@ -357,7 +357,7 @@ class CrisisViewSet(DepotUniqueMixin, AccesParDomaineMixin, EnvironmentScopedVie
             return [IsInstitutionalActor()]
         if self.action == "destroy":
             return [IsAdministrator()]
-        if self.action in ("cloturer", "rapport", "proposer_fermeture", "annuler_fermeture"):
+        if self.action in ("cloturer", "rapport", "proposer_fermeture", "annuler_fermeture", "reste_en_cours"):
             return [IsInstitutionalActor()]
         if self.action == "reouvrir":
             return [IsAdministrator()]
@@ -910,6 +910,17 @@ class CrisisViewSet(DepotUniqueMixin, AccesParDomaineMixin, EnvironmentScopedVie
     def _peut_cloturer(self, request, crise) -> bool:
         from . import role_crise
         return role_crise.est_gestionnaire(request, crise)
+
+    @action(detail=True, methods=["get"], url_path="reste-en-cours")
+    def reste_en_cours(self, request, pk=None):
+        """Dossiers ouverts, équipes engagées, personnes présentes en centre : montrés avant de
+        clore. Mêmes droits que la clôture."""
+        from . import cloture_crise
+
+        crise = self.get_object()
+        if not self._peut_cloturer(request, crise):
+            raise PermissionDenied("Réservé aux collectivités qui pilotent cette crise.")
+        return Response(cloture_crise.reste_en_cours(crise))
 
     @action(detail=True, methods=["post"], url_path="proposer-fermeture")
     def proposer_fermeture(self, request, pk=None):

@@ -1,3 +1,4 @@
+<p *ngIf="introuvable" class="fiche-introuvable" role="alert">Cette fiche n'existe pas ou ne vous est pas ouverte.</p>
 <div
   *ngIf="recherche"
   class="detail-page"
@@ -50,13 +51,14 @@
       </span>
 
       <button
+        *ngIf="!vueProche"
         class="btn-found"
         (click)="retrouverRecherche()">
         Déclarer retrouvée
       </button>
       <button
         *ngIf="
-          currentUser &&
+          !vueProche && currentUser &&
           (
             currentUser.id === recherche.createur ||
             currentUser.type === 'ADMIN'
@@ -68,10 +70,32 @@
       </button>
 
       <button
+        *ngIf="!vueProche"
         class="btn-acknowledge"
         (click)="acquitter()">
         Acquitter
       </button>
+    </div>
+
+    <p *ngIf="vueProche" class="fiche-proche">
+      Voici la fiche que vous avez déposée. Pour la corriger ou apporter une information,
+      adressez-vous à la mairie ou à la cellule de crise.
+    </p>
+
+    <div *ngIf="correspondances as c" class="correspondance" role="status">
+      <h2><span class="material-icons" aria-hidden="true">rule</span> Correspondance possible à vérifier</h2>
+      <p>
+        Une personne du même nom s'est déclarée en sécurité sur cette crise. Il peut s'agir d'un
+        homonyme : vérifiez avant de déclarer la personne retrouvée. Le proche n'a pas été prévenu.
+      </p>
+      <ul>
+        <li *ngFor="let d of c.correspondances">
+          {{ d.situation_libelle }}<ng-container *ngIf="d.centre_accueil_nom"> ({{ d.centre_accueil_nom }})</ng-container>,
+          déclaration du {{ d.date_declaration | date:'dd/MM/yyyy à HH:mm' }}
+        </li>
+        <li *ngIf="c.hors_territoire">{{ c.hors_territoire }} déclaration(s) hors de votre territoire.</li>
+      </ul>
+      <a *ngIf="c.correspondances.length" routerLink="/admin/declarations-securite">Ouvrir les personnes en sécurité</a>
     </div>
 
     <div class="info-grid">
@@ -150,11 +174,11 @@
 
     </div>
 
-    <app-qui-a-consulte [objetId]="recherche.id"></app-qui-a-consulte>
+    <app-qui-a-consulte *ngIf="!vueProche" [objetId]="recherche.id"></app-qui-a-consulte>
 
   </div>
 
-  <div class="comments-card">
+  <div class="comments-card" *ngIf="!vueProche">
 
     <h2>
       Commentaires
@@ -236,7 +260,7 @@
 
   </div>
 
-  <div class="secteurs-section" *ngIf="peutGererSecteurs">
+  <div class="secteurs-section" *ngIf="peutGererSecteurs && !vueProche">
 
     <h2>Secteurs de recherche</h2>
     <p class="secteurs-hint">

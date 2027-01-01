@@ -207,6 +207,8 @@ export interface OptionsAlertes {
 }
 
 export interface MatriceAlertes {
+  /** Sources sans relevé récent dont une alerte active dépend ; `depuis` : dernier relevé reçu. */
+  sources_muettes?: { source: string; depuis: string | null; phenomenes: string[] }[];
   institution: { id: string; nom: string };
   choix: { id: string; nom: string }[];
   perimetre: PerimetreAlertes | null;

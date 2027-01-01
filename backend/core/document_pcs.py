@@ -171,6 +171,23 @@ def activations_reelles(institution, environment) -> list[dict]:
     return sorted(resultat.values(), key=lambda a: a["date"], reverse=True)
 
 
+def lieux_d_accueil(institution, environment):
+    """Les centres d'accueil que tient la collectivité, préparés d'avance ou ouverts sur une crise
+    en cours. Un point n'a pas d'institution à lui : elle vient de son équipe, de sa zone ou de
+    son responsable. Ni les crises d'essai ni les centres fermés : le DICRIM est public."""
+    from django.db.models import Q
+
+    from .models import PointOperationnel
+    a_elle = (Q(equipe__institution=institution) | Q(equipes_gestion__institution=institution)
+              | Q(zone__institution=institution) | Q(responsable__institution=institution)
+              | Q(responsable__institution__isnull=True, responsable__institutions__institution=institution,
+                  responsable__institutions__actif=True))
+    return list(PointOperationnel.objects.filter(a_elle, environment=environment, actif=True, type__code="HEBERGEMENT")
+                .filter(Q(date_fermeture__isnull=True) | Q(date_fermeture__gt=timezone.now()))
+                .filter(Q(crise__isnull=True) | Q(crise__end_date__isnull=True, crise__essai=False))
+                .select_related("type").order_by("nom").distinct())
+
+
 def rassembler(institution, environment, nommer=None) -> dict:
     """Tout ce que le plan de `institution` contient aujourd'hui, et ce qui lui manque.
 
@@ -222,6 +239,15 @@ def rassembler(institution, environment, nommer=None) -> dict:
                 for m in sorted(plan.missions_modeles.all(), key=lambda m: (m.equipe.name.casefold(), m.titre.casefold()))
             ],
         })
+
+    # Les lieux d'accueil de la commune, inscrits ou non à un dispositif (31/12/2026) : un gymnase
+    # créé dans « Centres » manquait au plan et au DICRIM. À nom égal, le lieu préparé d'avance.
+    noms_vus = {(p.nom.strip().casefold(), bool(p.capacite_accueil)) for p in points_vus.values()}
+    for point in sorted(lieux_d_accueil(institution, environment), key=lambda p: p.crise_id is not None):
+        cle = (point.nom.strip().casefold(), bool(point.capacite_accueil))
+        if point.id not in points_vus and cle not in noms_vus:
+            points_vus[point.id] = point
+            noms_vus.add(cle)
 
     organisation = [
         {"nom": nommer(c.utilisateur), "fonction": _texte(c.fonction), "principal": c.contact_principal,
@@ -359,6 +385,7 @@ _ROUTES = (
     ("Vue Ma Collectivité", "/admin/vue-mairie"),
     ("Sites sensibles", "/admin/sites-sensibles"),
     ("Équipes", "/admin/equipes"),
+    ("Centres", "/admin/centres"),
 )
 
 #: Les paragraphes du plan, dans l'ordre du document. Chacun a SON écran (`route`) et dit à quoi
@@ -496,8 +523,7 @@ def _manques(c: dict, categories_presentes: set) -> list[dict]:
         manque("Annuaire de crise", "L'annuaire ne contient pas : " + ", ".join(absentes) + ".",
                "Annuaire de crise")
     if not any(p["capacite"] for p in c["points"]):
-        manque("Soutien de la population", "Aucun lieu d'accueil avec une capacité n'est rattaché à un dispositif.",
-               "Mon plan de sauvegarde, points")
+        manque("Soutien de la population", "Aucun lieu d'accueil avec une capacité n'est déclaré.", "Centres")
     if not c["equipes"]:
         manque("Moyens humains", "Aucune équipe n'est déclarée.", "Équipes")
     return manques
@@ -749,7 +775,7 @@ def _partie_organisation(c):
 
     blocs.append(_p("2.5 — Soutien des populations : lieux d'accueil et de regroupement", _H2))
     if not c["points"]:
-        blocs.append(_vide("Aucun point n'est rattaché à un dispositif.", "Mon plan de sauvegarde, points"))
+        blocs.append(_vide("Aucun lieu d'accueil n'est déclaré.", "Centres"))
     else:
         blocs.append(_tableau(
             ("Lieu", "Type", "Adresse", "Capacité", "Animaux", "Matériel sur place"),

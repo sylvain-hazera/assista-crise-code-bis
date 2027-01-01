@@ -133,12 +133,14 @@ describe('RequestHelpFormComponent', () => {
     it('dit sur l\'écran de confirmation qu\'une photo de la galerie n\'est pas partie', () => {
       const photo = (nom: string) => new File([new Uint8Array(4)], nom, { type: 'image/jpeg' });
       component.onPhotosSelected([photo('a.jpg'), photo('b.jpg'), photo('c.jpg')]);
-      spyOn(service, 'create').and.returnValue(of({ id: 'd1' } as any));
-      spyOn(service, 'addPhoto').and.callFake((_id: string, _f: File, ordre: number) =>
+      spyOn(service, 'create').and.returnValue(of({ id: 'd1', jeton_depot: 'j1' } as any));
+      const ajouter = spyOn(service, 'addPhoto').and.callFake((_id: string, _f: File, ordre: number) =>
         ordre === 0 ? throwError(() => ({ status: 0 })) : of(undefined));
       component.onSubmit();
       expect(naviguer).toHaveBeenCalledWith(['/depot-enregistre'],
         { queryParams: { type: 'demande', photos_manquantes: 1 } });
+      // Sans compte, chaque photo porte le jeton rendu par la création (31/12/2026).
+      expect(ajouter.calls.allArgs().every(args => args[3] === 'j1')).toBeTrue();
     });
 
     it('explique un serveur indisponible sans parler d\'erreur technique', () => {

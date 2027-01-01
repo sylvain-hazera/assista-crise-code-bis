@@ -11,6 +11,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.permissions import AllowAny
 from django.conf import settings
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from .heure_locale import heure_pour
@@ -752,6 +753,56 @@ def _resume_reglage(implication, code) -> str:
     return " ; ".join(m for m in morceaux if m)
 
 
+def _reprendre_accord(request, implication, data, *, contexte, apres):
+    """La relève (31/12/2026) : l'association rentrée revient sous l'accord que les communes lui
+    ont donné. Rien ne s'élargit : un besoin nouveau attend le oui de chaque mairie, une commune
+    qui a refusé ou n'a pas répondu garde sa position, les secteurs ne changent pas."""
+    from . import accords_communes, aides_renfort, mobilisations
+    from .notifications_application import prevenir, titre_de_crise
+
+    try:
+        aides = aides_renfort.nettoyer(data.get("aides"))
+    except ValueError as erreur:
+        return Response({"error": str(erreur)}, status=status.HTTP_400_BAD_REQUEST)
+    accords_communes.figer_themes(implication)
+    implication.themes.set(Besoin.objects.filter(pk__in=data.get("themes") or []))
+    champs = []
+    if aides:
+        implication.aides_proposees = aides
+        champs.append("aides_proposees")
+    if (data.get("message") or "").strip():
+        implication.commentaire = data["message"].strip()
+        champs.append("commentaire")
+    if champs:
+        implication.save(update_fields=champs)
+    apres(implication)
+
+    crise, institution = implication.crise, implication.institution
+    codes = ["*"] if accords_communes.toute_la_crise(implication) else list(implication.communes or [])
+    en_attente = {t for c in codes for t in accords_communes.themes_en_attente(implication, c)}
+    nouveaux = sorted(Besoin.objects.filter(pk__in=en_attente).values_list("nom", flat=True))
+    ou = "toute la crise" if codes == ["*"] else ", ".join(c["nom"] for c in _nommer_communes(codes))
+    corps = f"{institution.nom} prépare une relève, sous l'accord déjà donné ({ou})."
+    corps += (f" Besoins nouveaux, qui attendent votre accord : {', '.join(nouveaux)}." if nouveaux
+              else " Rien à valider de votre part.")
+    audit_log(request=request, action_code="MODIFICATION", objet_type="ImplicationInstitution",
+              objet_id=implication.id, crise=crise,
+              commentaire=f"Relève de {institution.nom} sous l'accord existant ({ou})"
+                          + (f" ; besoins à valider : {', '.join(nouveaux)}" if nouveaux else ""))
+    destinataires = list(_regulateurs_aut_locale_de_la_crise(crise).exclude(pk=request.user.pk))
+
+    def prevenir_les_mairies():
+        for user in destinataires:
+            prevenir(user, titre_de_crise(f"Relève de {institution.nom} — {crise.name}", crise), corps,
+                     lien=f"/admin/crises?id={crise.pk}", institution=institution, crise=crise,
+                     environment=implication.environment)
+    transaction.on_commit(prevenir_les_mairies, robust=True)
+    return Response(
+        ImplicationInstitutionSerializer(implication, context=contexte or {"request": request}).data,
+        status=status.HTTP_200_OK,
+    )
+
+
 def proposer_aide_pour(request, crise, institution, data, *, contexte=None, apres=None):
     """« Nous proposons notre aide sur cette crise », une fois l'appelant reconnu (droits et
     étendue vérifiés par l'appelant). Partagé par `CrisisViewSet.proposer_aide` et la
@@ -761,6 +812,9 @@ def proposer_aide_pour(request, crise, institution, data, *, contexte=None, apre
         crise=crise, institution=institution, actif=True,
         type_implication=TypeImplication.ACTEUR,
     ).first()
+    from . import mobilisations
+    if existante is not None and apres is not None and mobilisations.accord_reutilisable(existante):
+        return _reprendre_accord(request, existante, data, contexte=contexte, apres=apres)
     if existante is not None:
         etats = {
             StatutImplication.EN_ATTENTE: "Votre proposition a déjà été transmise et "
@@ -1156,8 +1210,8 @@ class ImplicationInstitutionViewSet(
         from . import mobilisations
         if not mobilisations.doit_attendre_le_bureau(implication):
             rebrasser(implication.crise)
-        mobilisations.apres_decision(request, implication, list(effet["acceptees"]) or (
-            list(implication.communes or []) if effet["tout"] else []))
+        mobilisations.apres_decision(request, implication, (["*"] if effet["tout"] else [])
+                                     + list(effet["acceptees"]))
 
         _etendre_zone_crise_pour_implication(implication)
         noms = {c["code"]: c["nom"] for c in _nommer_communes(
@@ -1237,6 +1291,12 @@ class ImplicationInstitutionViewSet(
             raise ValidationError({"communes": "Aucune de vos communes n'a accepté cette association."})
         accords_communes.regler(implication, codes, par=request.user, **self._lire_reglage(request))
         rebrasser(implication.crise)
+        # Une relève qui n'attendait que l'accord de cette mairie sur ses nouveaux besoins.
+        from . import mobilisations
+        from .models import StatutMobilisation
+        attendue = getattr(implication, "mobilisation", None)
+        if attendue is not None and attendue.statut == StatutMobilisation.PROPOSEE:
+            mobilisations.apres_decision(request, implication, codes)
         resume = _resume_reglage(implication, codes[0])
         audit_log(request=request, action_code="MODIFICATION", objet_type="ImplicationInstitution",
                   objet_id=implication.id, crise=implication.crise,

@@ -8,6 +8,7 @@ from PIL import Image
 from rest_framework import status
 from rest_framework.test import APIClient
 
+from core.jeton_depot import emettre
 from core.models import (
     ContactInstitution,
     Institution,
@@ -83,7 +84,7 @@ class TestOfferPhotoGalerie:
         client = APIClient()
         response = client.post(
             reverse('offerphoto-list'),
-            {"offer": str(offer.id), "image": _make_test_image(), "ordre": 0},
+            {"offer": str(offer.id), "image": _make_test_image(), "ordre": 0, "jeton_depot": emettre(offer)},
             format='multipart',
         )
         assert response.status_code == status.HTTP_201_CREATED
@@ -96,29 +97,26 @@ class TestOfferPhotoGalerie:
         for i in range(9):
             response = client.post(
                 reverse('offerphoto-list'),
-                {"offer": str(offer.id), "image": _make_test_image(f"photo-{i}.png"), "ordre": i},
+                {"offer": str(offer.id), "image": _make_test_image(f"photo-{i}.png"), "ordre": i, "jeton_depot": emettre(offer)},
                 format='multipart',
             )
             assert response.status_code == status.HTTP_201_CREATED
 
         response = client.post(
             reverse('offerphoto-list'),
-            {"offer": str(offer.id), "image": _make_test_image("photo-10.png"), "ordre": 9},
+            {"offer": str(offer.id), "image": _make_test_image("photo-10.png"), "ordre": 9, "jeton_depot": emettre(offer)},
             format='multipart',
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert OfferPhoto.objects.filter(offer=offer).count() == 9
 
     def test_anonymous_cannot_add_photo_to_someone_elses_deposit(self, offer):
-        """31/12/2026 : ni sur le dépôt d'un compte, ni sur un dépôt anonyme de plus d'une heure."""
-        from datetime import timedelta
-        from django.utils import timezone
-
+        """31/12/2026 : ni sur le dépôt d'un compte, ni sur un dépôt anonyme sans son jeton, même récent."""
         def ajouter():
             return APIClient().post(reverse('offerphoto-list'), {"offer": str(offer.id), "image": _make_test_image(), "ordre": 0},
                                     format='multipart').status_code
         assert ajouter() == 403
-        type(offer).objects.filter(pk=offer.pk).update(author=None, created_at=timezone.now() - timedelta(hours=2))
+        type(offer).objects.filter(pk=offer.pk).update(author=None)
         assert ajouter() == 403
 
     def test_preview_forbidden_for_anonymous(self, offer):
@@ -158,7 +156,7 @@ class TestRequestPhotoGalerie:
         client = APIClient()
         response = client.post(
             reverse('requestphoto-list'),
-            {"request": str(demande.id), "image": _make_test_image(), "ordre": 0},
+            {"request": str(demande.id), "image": _make_test_image(), "ordre": 0, "jeton_depot": emettre(demande)},
             format='multipart',
         )
         assert response.status_code == status.HTTP_201_CREATED
@@ -171,29 +169,26 @@ class TestRequestPhotoGalerie:
         for i in range(9):
             response = client.post(
                 reverse('requestphoto-list'),
-                {"request": str(demande.id), "image": _make_test_image(f"photo-{i}.png"), "ordre": i},
+                {"request": str(demande.id), "image": _make_test_image(f"photo-{i}.png"), "ordre": i, "jeton_depot": emettre(demande)},
                 format='multipart',
             )
             assert response.status_code == status.HTTP_201_CREATED
 
         response = client.post(
             reverse('requestphoto-list'),
-            {"request": str(demande.id), "image": _make_test_image("photo-10.png"), "ordre": 9},
+            {"request": str(demande.id), "image": _make_test_image("photo-10.png"), "ordre": 9, "jeton_depot": emettre(demande)},
             format='multipart',
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert RequestPhoto.objects.filter(request=demande).count() == 9
 
     def test_anonymous_cannot_add_photo_to_someone_elses_deposit(self, demande):
-        """31/12/2026 : ni sur le dépôt d'un compte, ni sur un dépôt anonyme de plus d'une heure."""
-        from datetime import timedelta
-        from django.utils import timezone
-
+        """31/12/2026 : ni sur le dépôt d'un compte, ni sur un dépôt anonyme sans son jeton, même récent."""
         def ajouter():
             return APIClient().post(reverse('requestphoto-list'), {"request": str(demande.id), "image": _make_test_image(), "ordre": 0},
                                     format='multipart').status_code
         assert ajouter() == 403
-        type(demande).objects.filter(pk=demande.pk).update(author=None, created_at=timezone.now() - timedelta(hours=2))
+        type(demande).objects.filter(pk=demande.pk).update(author=None)
         assert ajouter() == 403
 
     def test_preview_forbidden_for_anonymous(self, demande):

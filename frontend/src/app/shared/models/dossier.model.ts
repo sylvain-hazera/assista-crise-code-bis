@@ -19,6 +19,8 @@ export interface Dossier {
 
   equipe?: string;
   equipe_nom?: string;
+  /** Je suis le chef ou le régulateur de l'équipe affectée. */
+  je_dirige?: boolean;
 
   mission?: string | null;
   /** Dossier générique : ouvert pour une mission d'intérêt général, à la demande d'une
@@ -41,6 +43,9 @@ export interface Dossier {
   contact_telephone?: string | null;
   contact_email?: string | null;
   description_origine?: string | null;
+  /** Dans la fiche ouverte seulement, pour qui intervient ; effacées à la clôture. */
+  consignes_acces?: string | null;
+  a_consignes_acces?: boolean;
 
   titre: string;
   description: string;

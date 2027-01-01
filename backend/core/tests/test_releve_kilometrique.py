@@ -16,6 +16,10 @@ from core.models import EngagementPersonnel, FraisDeplacement, Manifestation, Ve
 from core.tests.test_manifestations_benevolat import _client, asso  # noqa: F401  (fixture)
 
 
+#: L'année des trajets de test, partis il y a deux jours : le 1er janvier, c'est la précédente.
+ANNEE = (timezone.localdate() - datetime.timedelta(days=2)).year
+
+
 def _png():
     from PIL import Image
     tampon = io.BytesIO()
@@ -175,7 +179,7 @@ class TestFrais:
 @pytest.mark.django_db
 class TestTarifsEtRecu:
     def _reglages(self, asso, **plus):
-        corps = {"institution": str(asso["fcba"].id), "annee": timezone.localdate().year, "tarif_km_voiture": "0.4",
+        corps = {"institution": str(asso["fcba"].id), "annee": ANNEE, "tarif_km_voiture": "0.4",
                  "tarifs_km_puissance": {"3": "0.529", "5": "0.636", "7": "0.697"}}
         corps.update(plus)
         r = asso["bureau"].put(reverse("benevolat_reglages"), corps, format="json")
@@ -187,7 +191,7 @@ class TestTarifsEtRecu:
         v5 = VehiculePersonnel.objects.create(utilisateur=asso["lea_user"], libelle="A", puissance_cv="5")
         v4 = VehiculePersonnel.objects.create(utilisateur=asso["lea_user"], libelle="B", puissance_cv="4")
         v9 = VehiculePersonnel.objects.create(utilisateur=asso["lea_user"], libelle="C", puissance_cv="9")
-        r = benevolat.reglages(asso["fcba"], timezone.localdate().year, "PROD")
+        r = benevolat.reglages(asso["fcba"], ANNEE, "PROD")
         ligne = EngagementPersonnel(vehicule="VOITURE", kilometres="100")
         for vp, attendu in ((v5, "63.60"), (v4, "40.00"), (v9, "69.70"), (None, "40.00")):
             ligne.vehicule_personnel = vp
@@ -198,7 +202,7 @@ class TestTarifsEtRecu:
         FraisDeplacement.objects.create(engagement=ligne, nature="PEAGE", montant="6.20")
         FraisDeplacement.objects.create(engagement=ligne, nature="STATIONNEMENT", montant="3.00")
         self._reglages(asso, recus_fiscaux=True, signataire_nom="Paul Bureau")
-        annee = timezone.localdate().year
+        annee = ANNEE
         d = asso["bureau"].get(reverse("benevolat"), {"institution": str(asso["fcba"].id), "annee": annee}).data
         assert d["frais"] == Decimal("49.20") and d["frais_annexes"] == Decimal("9.20")
         abandon = asso["lea"].post(reverse("mon_abandon"), {"institution": str(asso["fcba"].id), "annee": annee,
@@ -214,7 +218,7 @@ class TestTarifsEtRecu:
                lieu_arrivee="Floirac", compteur_depart="100", compteur_arrivee="130")
         self._reglages(asso)
         export = asso["bureau"].get(reverse("benevolat_export"), {"institution": str(asso["fcba"].id),
-                                                                  "annee": timezone.localdate().year, "fichier": "csv"})
+                                                                  "annee": ANNEE, "fichier": "csv"})
         texte = export.content.decode("utf-8-sig")
         entete, rang = texte.splitlines()[:2]
         assert "Trajet" in entete and "Compteur départ" in entete and "Péages (€)" in entete
@@ -234,7 +238,7 @@ class TestReleveImprimable:
         assert len(benevolat.lignes_de_deplacement(asso["fcba"], "PROD", asso["lea_user"], aujourdhui - datetime.timedelta(days=10),
                                                    aujourdhui, validees_seulement=False)) == 2
         b = asso["bureau"].get(reverse("benevolat_releve_km"), {"institution": str(asso["fcba"].id),
-                                                               "utilisateur": str(asso["lea_user"].id), "annee": aujourdhui.year})
+                                                               "utilisateur": str(asso["lea_user"].id), "annee": ANNEE})
         assert b.status_code == 200 and b.content[:4] == b"%PDF"
         # Un simple membre ne tire pas le relevé d'un autre ; un intrus pas le sien chez nous.
         assert asso["max"].get(reverse("benevolat_releve_km"), {"institution": str(asso["fcba"].id),

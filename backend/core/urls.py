@@ -1,6 +1,7 @@
 from django.urls import path, include, re_path
 from rest_framework.routers import DefaultRouter
 from rest_framework_simplejwt.views import TokenBlacklistView
+from .views_rattachements_mairie import RattachementsMairieView
 from .views_menu import CompteursMenuView
 from .releve_groupee import ReleveGroupeeView
 from .views_pwa import ClePushView, IconePwaView, ManifestePwaView
@@ -199,8 +200,9 @@ from .views_cellule import (  # noqa: E402
     ActionCelluleViewSet, ChronologieViewSet, DecisionCelluleViewSet, PointSituationViewSet, ReleveCelluleViewSet, RetexViewSet,
 )
 
+from .views_sitac import SitacVersionViewSet, SitacViewSet
 from .views_elevage import (
-    AccueilAnimauxViewSet, LivraisonAnimauxViewSet, LotAnimauxViewSet, OrdreAnimauxViewSet, ReponseOrdreView,
+    AccueilAnimauxViewSet, LivraisonAnimauxViewSet, SuiviAnimauxViewSet, LotAnimauxViewSet, OrdreAnimauxViewSet, ReponseOrdreView,
     SignalementAnimauxViewSet, SyntheseAnimauxView, TransfertAnimauxViewSet,
 )
 router = DefaultRouter()
@@ -210,6 +212,9 @@ router.register(r'animaux/accueils', AccueilAnimauxViewSet, basename='animaux-ac
 router.register(r'animaux/transferts', TransfertAnimauxViewSet, basename='animaux-transfert')
 router.register(r'animaux/livraisons', LivraisonAnimauxViewSet, basename='animaux-livraison')
 router.register(r'animaux/signalements', SignalementAnimauxViewSet, basename='animaux-signalement')
+router.register(r'sitac', SitacViewSet, basename='sitac')
+router.register(r'sitac-versions', SitacVersionViewSet, basename='sitac-version')
+router.register(r'animaux/suivis', SuiviAnimauxViewSet, basename='animaux-suivi')
 router.register(r'animaux/ordres', OrdreAnimauxViewSet, basename='animaux-ordre')
 router.register(r'cellule/decisions', DecisionCelluleViewSet, basename='cellule-decision')
 router.register(r'cellule/actions', ActionCelluleViewSet, basename='cellule-action')
@@ -690,6 +695,7 @@ urlpatterns = [
     # départements voisins. AllowAny par nature du format, désactivée par défaut.
     path('federation/', FederationCarteLiveView.as_view(), name='federation_carte_live'),
     path('imports/apercu/', ImportApercuView.as_view(), name='import_apercu'),
+    path('rattachements-mairie/', RattachementsMairieView.as_view(), name='rattachements_mairie'),
     path('imports/personnel-communal/', ImportPersonnelCommunalView.as_view(), name='import_personnel_communal'),
     path('imports/personnel-communal/exemple/', ImportPersonnelCommunalExempleView.as_view(), name='import_personnel_communal_exemple'),
     path('imports/personnel-communal/saisie/', SaisiePersonnelCommunalView.as_view(), name='saisie_personnel_communal'),

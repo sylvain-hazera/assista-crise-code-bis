@@ -125,7 +125,7 @@ fabriquer("/d/Fiche-1-Debuter-ma-crise.pdf", "Fiche pratique n° 1 pour les mair
           "Fiche n° 1 – Débuter ma crise", p1)
 
 # --------- Fiche 2 : debuter mon PCS ---------
-p2 = bloc(152, 202).replace("f.append(PageBreak())\n", "", 1)
+p2 = bloc(152, 204).replace("f.append(PageBreak())\n", "", 1)
 p2 = p2.replace('titre("2. Préparer son plan communal de sauvegarde")', 'titre("Débuter mon plan communal de sauvegarde")')
 p2 = p2.replace("(partie 3)", "(voir la fiche n° 1)")
 p2 += '''
@@ -139,12 +139,12 @@ f += puces([
 '''
 fabriquer("/d/Fiche-2-Debuter-mon-PCS.pdf", "Fiche pratique n° 2 pour les maires", "Débuter mon",
           "plan de sauvegarde", "Le PCS avec Assista-Crise, en commençant par une heure",
-          ["•  Pourquoi un PCS, et qui doit en avoir un", "•  Démarrer mon plan en une heure : 7 étapes",
+          ["•  Pourquoi un PCS, et qui doit en avoir un", "•  Démarrer mon plan en une heure : 8 étapes",
            "•  Compléter à son rythme", "•  Le jour de la crise"],
           "Fiche n° 2 – Débuter mon plan communal de sauvegarde", p2)
 
 # --------- Fiche 3 : debuter sur Platexco ---------
-p4 = bloc(263, 308).replace("f.append(PageBreak())\n", "", 1)
+p4 = bloc(265, 310).replace("f.append(PageBreak())\n", "", 1)
 p4 = p4.replace('titre("4. Emprunter le matériel des voisins avec Platexco")', 'titre("Pourquoi Platexco")')
 p4 = p4.replace("Avec les bénévoles (partie 3) et le matériel des voisins",
                 "Avec les bénévoles et le matériel des voisins")

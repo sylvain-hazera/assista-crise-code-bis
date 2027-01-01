@@ -37,19 +37,35 @@
                 <span class="pcs-nom">{{ n.nom_snapshot }}@if (motifPCS(n)) { <small class="pcs-motif"> — {{ motifPCS(n) }}</small> }</span>
                 <span class="pcs-organisme">{{ n.organisme_snapshot }}</span>
                 <span class="pcs-statut" [class]="classeStatutPCS(n.statut)">{{ libelleStatutPCS(n.statut) }}</span>
+                @if (n.nombre_envois && n.date_envoi_auto) {
+                  <span class="pcs-envois">{{ n.nombre_envois }} envoi{{ n.nombre_envois > 1 ? 's' : '' }}, dernier le {{ n.date_envoi_auto | date:"dd/MM 'à' HH:mm" }}</span>
+                }
                 @if (n.statut === 'CONFIRME_PAR_CONTACT' && n.reponse_contact) {
-                  <span class="pcs-reponse-contact">« {{ libelleReponseContactPCS(n) }} »</span>
+                  <span class="pcs-reponse-contact" [class.a-rappeler]="n.reponse_contact === 'MERCI_RAPPELER'">« {{ libelleReponseContactPCS(n) }} »</span>
+                }
+                @if (n.statut === 'CONFIRME_PAR_CONTACT' && n.commentaire_contact) {
+                  <span class="pcs-reponse-contact">{{ n.commentaire_contact }}</span>
+                }
+                @if (n.peut_relancer) {
+                  <button type="button" class="btn-secondary sm" [disabled]="envoiPCSEnCours || !messagePCS.trim()"
+                          [attr.aria-label]="'Relancer ' + n.nom_snapshot" (click)="relancerPCS(n)">Relancer</button>
+                }
+                @if (n.statut === 'ENVOYE_AUTO') {
+                  <button type="button" class="btn-secondary sm" [attr.aria-label]="'Marquer prévenu : ' + n.nom_snapshot"
+                          (click)="confirmerNotificationPCS(n)">Marquer prévenu</button>
                 }
               </li>
             }
           </ul>
 
-          @if (notificationsAutoEnAttente.length > 0) {
+          @if (messagePCSUtile) {
             <label class="pcs-message-label">
               Message (modifiable pour cette fois uniquement)
               <textarea [(ngModel)]="messagePCS" rows="3"></textarea>
             </label>
-            @if (erreurEnvoiPCS) { <p class="error-message">{{ erreurEnvoiPCS }}</p> }
+            @if (erreurEnvoiPCS) { <p class="error-message" role="alert">{{ erreurEnvoiPCS }}</p> }
+          }
+          @if (notificationsAutoEnAttente.length > 0) {
             <button type="button" class="btn-primary sm" [disabled]="envoiPCSEnCours || selectionEnvoiPCS.size === 0" (click)="envoyerSelectionPCS()">
               Envoyer à la sélection ({{ selectionEnvoiPCS.size }})
             </button>

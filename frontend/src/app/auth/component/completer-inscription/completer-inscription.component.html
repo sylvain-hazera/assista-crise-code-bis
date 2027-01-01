@@ -62,6 +62,17 @@
       </div>
     }
 
+    @if (etape === 'attente') {
+      <div class="state-block">
+        <h1 class="completer-title">Votre demande est transmise</h1>
+        <p class="completer-text">
+          Votre rattachement doit être validé. Vous serez prévenu(e) par courriel dès que votre
+          demande aura été examinée ; vous n'avez rien d'autre à faire.
+        </p>
+        <div class="actions"><a class="btn-link" routerLink="/accueil">Revenir à l'accueil</a></div>
+      </div>
+    }
+
     @if (etape === 'creation') {
       <div class="state-block">
         <h1 class="completer-title">Créez votre institution</h1>

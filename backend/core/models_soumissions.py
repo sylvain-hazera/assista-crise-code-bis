@@ -170,6 +170,8 @@ class Request(HebergementDetailsMixin, EnvironmentScopedModel):
     beneficiaire = models.CharField(max_length=10, choices=Beneficiaire.choices, null=True, blank=True, db_index=True)
     categorie_animaux = models.CharField(max_length=10, choices=CategorieAnimaux.choices, null=True, blank=True)
     nombre_animaux = models.PositiveIntegerField(null=True, blank=True)
+    #: Comment entrer (31/12/2026) : voir core/consignes_acces.py pour qui les lit et jusqu'à quand.
+    consignes_acces = EncryptedTextField(blank=True, default="")
     # Animaux d'élevage (12/12/2026) : la demande porte sur un troupeau connu du registre
     # (ravitaillement, aide à l'évacuation, soins) — voir core/elevage.py.
     lot_animaux = models.ForeignKey("LotAnimaux", on_delete=models.SET_NULL, null=True, blank=True,

@@ -1316,6 +1316,40 @@ class RattachementHabitationViewSet(EnvironmentScopedViewSetMixin, viewsets.Mode
             objet_id=rattachement.id,
             commentaire=f"Demande de rattachement {rattachement.type_lien} : {email} -> {rattachement.habitation.adresse}",
         )
+        self._prevenir_la_commune(rattachement)
+
+    def _prevenir_la_commune(self, rattachement):
+        """La demande attendait sans que personne le sache (31/12/2026). Sans nom, adresse ni
+        courriel : la notification peut s'afficher sur un écran verrouillé."""
+        from .circuit_eau import MARQUE_ESSAI
+        from .contacts_mairie import contacts_de_la_mairie
+        from .notifications_application import prevenir
+        habitation = rattachement.habitation
+        essai = f"{MARQUE_ESSAI} " if habitation.crise_id and habitation.crise.essai else ""
+        try:
+            for utilisateur, mairie in contacts_de_la_mairie(habitation.commune_code, rattachement.environment,
+                                                             sauf=rattachement.utilisateur):
+                prevenir(utilisateur, f"{essai}Rattachement à une habitation à valider",
+                         f"Une personne se déclare {rattachement.get_type_lien_display().lower()} d'une habitation "
+                         "de votre commune : acceptez ou refusez sa demande sur la fiche de l'habitation.",
+                         lien=f"/referencement-degats?commune={habitation.commune_code}"
+                              + (f"&crise={habitation.crise_id}" if habitation.crise_id else ""), institution=mairie,
+                         crise=habitation.crise, environment=rattachement.environment)
+        except Exception:  # noqa: BLE001 -- la demande est enregistrée
+            _logger_sync.exception("Commune non prévenue du rattachement %s", rattachement.pk)
+
+    def _prevenir_le_demandeur(self, rattachement):
+        """En plus du courriel, pour qui a un compte."""
+        from .notifications_application import prevenir
+        if rattachement.utilisateur is None:
+            return
+        accepte = rattachement.statut == StatutRattachementHabitation.ACCEPTE
+        prevenir(rattachement.utilisateur,
+                 "Rattachement à une habitation accepté" if accepte else "Rattachement à une habitation refusé",
+                 "La commune a accepté votre demande. Vous pouvez suivre l'état de l'habitation." if accepte
+                 else "La commune n'a pas accepté votre demande. Le courriel reçu en donne le motif s'il a été indiqué.",
+                 lien=f"/habitation-suivi/{rattachement.habitation_id}" if accepte else "",
+                 crise=rattachement.habitation.crise, environment=rattachement.environment)
 
     def _traiter(self, request, pk, accepter: bool):
         from .habitations import institution_accede_commune
@@ -1413,6 +1447,7 @@ class RattachementHabitationViewSet(EnvironmentScopedViewSetMixin, viewsets.Mode
             objet_id=rattachement.id,
             commentaire=f"Rattachement {'accepté' if accepter else 'refusé'} : {rattachement.email_demandeur}",
         )
+        self._prevenir_le_demandeur(rattachement)
         return Response(RattachementHabitationSerializer(rattachement, context={'request': request}).data)
 
     @action(detail=True, methods=['post'])

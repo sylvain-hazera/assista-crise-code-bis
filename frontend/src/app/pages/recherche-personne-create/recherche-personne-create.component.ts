@@ -23,6 +23,9 @@ export class RecherchePersonneCreateComponent {
 
   crises: any[] = [];
 
+  /** Les fiches déjà déposées par ce proche, qu'il peut relire. */
+  mesFiches: { id: string; prenom: string; nom: string; statut: string }[] = [];
+
   modele: any = {
     source: 'EHPAD'
   };
@@ -92,6 +95,10 @@ export class RecherchePersonneCreateComponent {
       });
 
     this.saisieStandard = lireSaisieStandard(this.authService);
+
+    if (!this.peutSaisirPourAutrui) {
+      this.service.mesRecherches().subscribe({ next: fiches => { this.mesFiches = fiches; }, error: () => {} });
+    }
 
     const currentUser =
       this.authService.getCurrentUser();
@@ -172,17 +179,17 @@ export class RecherchePersonneCreateComponent {
 
     this.service
       .create(formData)
-      .subscribe({ next: () => {
+      .subscribe({ next: (fiche) => {
         if (this.saisieStandard) { this.router.navigate([RETOUR_STANDARD]); return; }
 
         // Le dépôt est ouvert à tout compte authentifié (voir public.routes.ts), mais la liste
         // /recherches-personnes reste réservée aux acteurs institutionnels (institutional
         // EffectiveGuard) -- y rediriger un simple citoyen qui vient de déposer sa fiche le
         // renvoyait tout droit sur /admin/acces-refuse, juste après un dépôt réussi. Seul un
-        // acteur institutionnel est renvoyé vers le registre ; les autres vers l'accueil.
-        this.router.navigate([
-          this.authService.isInstitutionalEffective() ? '/recherches-personnes' : '/accueil'
-        ]);
+        // acteur institutionnel est renvoyé vers le registre ; les autres vers leur propre fiche,
+        // qu'ils peuvent relire (31/12/2026).
+        if (this.authService.isInstitutionalEffective()) this.router.navigate(['/recherches-personnes']);
+        else this.router.navigate(fiche?.id ? ['/recherches-personnes', fiche.id] : ['/accueil']);
 
       }, error: (err) => {
         this.envoiEnCours = false;

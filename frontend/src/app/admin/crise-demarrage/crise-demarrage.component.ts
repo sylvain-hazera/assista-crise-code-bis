@@ -277,6 +277,11 @@ export class CriseDemarrageComponent implements OnInit {
     return this.notificationsAuto.filter(n => n.statut === 'EN_ATTENTE' || n.statut === 'ECHEC_AUTO');
   }
 
+  /** Le message se montre tant qu'il peut encore servir : premier envoi ou relance. */
+  get messagePCSUtile(): boolean {
+    return this.notificationsAutoEnAttente.length > 0 || this.notificationsAuto.some(n => n.peut_relancer);
+  }
+
   get notificationsManuelles(): NotificationAlertePCS[] {
     return this.notificationsPCS.filter(n => n.canal_tente !== 'EMAIL' && n.canal_tente !== 'MATRIX');
   }
@@ -294,6 +299,31 @@ export class CriseDemarrageComponent implements OnInit {
       next: () => {
         this.envoiPCSEnCours = false;
         this.chargerNotificationsPCS();
+      },
+      error: () => {
+        this.envoiPCSEnCours = false;
+        this.erreurEnvoiPCS = "Échec de l'envoi — réessayez.";
+      },
+    });
+  }
+
+  /** Réécrit à un interlocuteur qui n'a pas répondu, avec le message affiché (31/12/2026). */
+  relancerPCS(notif: NotificationAlertePCS): void {
+    if (this.envoiPCSEnCours || !this.messagePCS.trim()) return;
+    this.envoiPCSEnCours = true;
+    this.erreurEnvoiPCS = '';
+    this.notificationAlertePCSService.envoyerLot(this.criseId, [notif.id], this.messagePCS.trim(), true).subscribe({
+      next: (r) => {
+        this.envoiPCSEnCours = false;
+        const relue = r.notifications.find(n => n.id === notif.id);
+        if (relue) this.notificationsPCS = this.notificationsPCS.map(n => (n.id === relue.id ? relue : n));
+        if (relue?.statut === 'ECHEC_AUTO') {
+          this.erreurEnvoiPCS = `La relance de ${notif.nom_snapshot} n'est pas partie.`;
+        } else if (!r.traitees) {
+          this.erreurEnvoiPCS = relue && !relue.peut_relancer
+            ? `${notif.nom_snapshot} a confirmé entre-temps : pas de relance.`
+            : `${notif.nom_snapshot} a reçu un message il y a moins de cinq minutes : attendez avant de relancer.`;
+        }
       },
       error: () => {
         this.envoiPCSEnCours = false;

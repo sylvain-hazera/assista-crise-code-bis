@@ -224,9 +224,10 @@ class TestDisponibiliteOffreOwnershipPermissions:
             title='Offre', first_name_offer='A', last_name_offer='B',
             email_offer='a@t.fr', offer_type=offer_type,
         )
-        response = api_client.post(
-            reverse('disponibiliteoffre-list'),
-            {'offer': str(offer.id), 'date': '2026-09-01', 'creneau': 'MATIN'},
-            format='json',
-        )
+        # Avec le jeton remis à la création du dépôt (31/12/2026), et seulement avec lui.
+        from core.jeton_depot import emettre
+        corps = {'offer': str(offer.id), 'date': '2026-09-01', 'creneau': 'MATIN'}
+        url = reverse('disponibiliteoffre-list')
+        assert api_client.post(url, corps, format='json').status_code in (401, 403)
+        response = api_client.post(url, {**corps, 'jeton_depot': emettre(offer)}, format='json')
         assert response.status_code == status.HTTP_201_CREATED

@@ -45,9 +45,10 @@ export class OfferService {
   }
 
   /** POST /api/photos-offres/ — ajoute une photo à la galerie d'une offre (OfferPhoto). */
-  addPhoto(offerId: string, file: File, ordre: number): Observable<void> {
+  addPhoto(offerId: string, file: File, ordre: number, jetonDepot?: string): Observable<void> {
     const fd = new FormData();
     fd.append('offer', offerId);
+    if (jetonDepot) fd.append('jeton_depot', jetonDepot);
     fd.append('image', file);
     fd.append('ordre', String(ordre));
     return this.http.post<void>(`${environment.apiUrl}/photos-offres/`, fd);

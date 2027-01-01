@@ -13,6 +13,11 @@
       L'adresse électronique est facultative : sans elle, la personne ne reçoit pas de lien de suivi.</span>
     </div>
 
+    <div class="mes-fiches" *ngIf="mesFiches.length">
+      <strong>Vos fiches déjà déposées</strong>
+      <a *ngFor="let f of mesFiches" [routerLink]="['/recherches-personnes', f.id]">{{ f.prenom }} {{ f.nom }}</a>
+    </div>
+
     <div class="form-header">
 
       <a

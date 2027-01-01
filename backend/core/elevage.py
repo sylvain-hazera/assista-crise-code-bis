@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 BESOINS_PAR_TETE = {
     "EQUIDES": (50, 10), "BOVINS": (80, 15), "OVINS": (8, 2), "CAPRINS": (8, 2),
     "PORCINS": (15, 3), "VOLAILLES": (0.3, 0.12), "LAPINS": (0.5, 0.15), "CAMELIDES": (10, 2),
-    "APICULTURE": (0, 0), "AUTRES": (10, 2),
+    "APICULTURE": (0, 0), "AUTRES": (10, 2), "COMPAGNIE": (1, 0.5),
 }
 
 #: Codes famille du classement (core/classement.py) utilisés par le circuit.
@@ -41,6 +41,8 @@ FAMILLE_RAVITAILLEMENT = "NOUR"
 FAMILLE_EVACUATION = "EVAC"
 FAMILLE_SOINS = "SOIN"
 FAMILLE_AUTRE = "AUTRE"
+LIBELLES_FAMILLE = {FAMILLE_RAVITAILLEMENT: "Eau et nourriture", FAMILLE_EVACUATION: "Aide à l'évacuation",
+                    FAMILLE_SOINS: "Soins vétérinaires"}
 
 
 # ── Localisation ──────────────────────────────────────────────────────────────────────────
@@ -74,8 +76,8 @@ def besoins(lot) -> dict:
     tetes = effectifs(lot)["sur_place"]
     return {
         "tetes": tetes,
-        "eau_litres_jour": lot.eau_litres_jour if lot.eau_litres_jour is not None else round(eau_t * tetes),
-        "nourriture_kg_jour": lot.nourriture_kg_jour if lot.nourriture_kg_jour is not None else round(nourr_t * tetes),
+        "eau_litres_jour": lot.eau_litres_jour if lot.eau_litres_jour is not None else _au_moins_un(eau_t * tetes),
+        "nourriture_kg_jour": lot.nourriture_kg_jour if lot.nourriture_kg_jour is not None else _au_moins_un(nourr_t * tetes),
         "estime": lot.eau_litres_jour is None or lot.nourriture_kg_jour is None,
     }
 
@@ -224,13 +226,19 @@ def creer_demande(lot, famille, auteur=None, note="", crise=None, quantite_texte
     from .views import populate_dossier_participants_and_notify, resolve_besoin_for_request
 
     crise = crise or lot.crise
+    if titre is None and pour_les_animaux:
+        # L'élevage déjà suivi sur cette crise : son dossier sert, pas un second (31/12/2026).
+        from . import suivi_elevage
+        suivi = suivi_elevage.en_cours(lot, crise)
+        reprise = suivi and suivi_elevage.prendre_en_charge(
+            suivi, famille, auteur, "\n".join(x for x in [quantite_texte, note] if x))
+        if reprise:
+            return reprise
     type_ = (RequestType.objects.filter(code=famille, parent__isnull=True, actif=True).first()
              or RequestType.objects.filter(code=FAMILLE_AUTRE, parent__isnull=True).first())
     if type_ is None:
         raise ValueError("Aucun type de demande n'est disponible.")
-    libelles = {FAMILLE_RAVITAILLEMENT: "Eau et nourriture", FAMILLE_EVACUATION: "Aide à l'évacuation",
-                FAMILLE_SOINS: "Soins vétérinaires"}
-    titre = titre or f"{libelles.get(famille, 'Aide')} : {lot.get_espece_display().split(' (')[0].lower()}, {lot.nombre_tetes} têtes"
+    titre = titre or f"{LIBELLES_FAMILLE.get(famille, 'Aide')} : {lot.get_espece_display().split(' (')[0].lower()}, {lot.nombre_tetes} têtes"
     description = "\n".join(x for x in [quantite_texte, note] if x)
     demande = Request.objects.create(
         title=titre[:150], description=description or None,
@@ -241,7 +249,7 @@ def creer_demande(lot, famille, auteur=None, note="", crise=None, quantite_texte
         region_code=lot.region_code,
         beneficiaire="ANIMAUX" if pour_les_animaux else None,
         categorie_animaux=lot.categorie_animaux if pour_les_animaux else None,
-        nombre_animaux=lot.nombre_tetes if pour_les_animaux else None,
+        nombre_animaux=lot.nombre_tetes if pour_les_animaux else None, consignes_acces=lot.consignes_acces,
         lot_animaux=lot, environment=lot.environment,
     )
     if crise is not None:
@@ -269,7 +277,8 @@ def demander_ravitaillement(lot, auteur=None, note="", crise=None):
 def lots_vises(environment, zone=None, perimetre=None, lots=None, communes=None):
     from .models import LotAnimaux
 
-    qs = LotAnimaux.objects.filter(environment=environment, actif=True)
+    # Un animal seul au domicile n'a personne pour répondre à un ordre : il a son propre suivi.
+    qs = LotAnimaux.objects.filter(environment=environment, actif=True, au_domicile=False)
     if lots is not None:   # une liste vide ne vise personne : jamais « tout le monde »
         return list(qs.filter(id__in=lots))
     if perimetre is not None:
@@ -327,17 +336,12 @@ def _prevenir(lot, ordre):
 def emettre_ordre(crise, niveau, *, auteur=None, institution=None, zone=None, perimetre=None,
                   lots=None, message=""):
     """Crée l'ordre, une ligne par lot visé, bascule l'état et prévient chaque détenteur."""
-    from .models import (
-        EtatLotAnimaux, LotOrdreAnimaux, NiveauOrdreAnimaux, OrdreEvacuationAnimaux,
-    )
-
-    from .alerte_population import est_exercice
+    from .models import LotOrdreAnimaux, OrdreEvacuationAnimaux
 
     communes = None if (zone or perimetre or lots is not None) else [c for c in (crise.zone_communes or []) if c]
     vises = lots_vises(crise.environment, zone=zone, perimetre=perimetre, lots=lots, communes=communes)
     # Crise d'essai : l'ordre se lit à la cellule, mais un vrai troupeau ne change pas d'état
     # et ne se rattache pas à l'essai. Seuls les lots de l'auteur de l'essai jouent l'ordre.
-    exercice = est_exercice(crise)
     with transaction.atomic():
         ordre = OrdreEvacuationAnimaux.objects.create(
             crise=crise, niveau=niveau, zone=zone, perimetre=perimetre, message=message or "",
@@ -345,17 +349,116 @@ def emettre_ordre(crise, niveau, *, auteur=None, institution=None, zone=None, pe
         )
         for lot in vises:
             LotOrdreAnimaux.objects.create(ordre=ordre, lot=lot, environment=crise.environment)
-            if exercice and not (auteur is not None and lot.detenteur_id == auteur.id):
-                continue
-            champs = ["crise", "date_maj"]
-            lot.crise = crise
-            if niveau == NiveauOrdreAnimaux.EVACUER and lot.etat == EtatLotAnimaux.EN_PLACE:
-                lot.etat = (EtatLotAnimaux.MIS_A_L_ABRI if lot.autonomie == "NON_EVACUABLE"
-                            else EtatLotAnimaux.A_EVACUER)
-                champs.append("etat")
-            lot.save(update_fields=champs)
+            appliquer_ordre_au_lot(ordre, lot, auteur)
+    from . import suivi_elevage
+    suivi_elevage.ouvrir_pour_l_ordre(ordre)
     _confier_les_avis(ordre)
     return ordre
+
+
+def appliquer_ordre_au_lot(ordre, lot, auteur=None):
+    """L'état réel du troupeau suit l'ordre, sauf pendant un essai."""
+    from .models import EtatLotAnimaux, NiveauOrdreAnimaux
+    if ordre.crise.essai and not (auteur is not None and lot.detenteur_id == auteur.id):
+        return
+    champs = ["crise", "date_maj"]
+    lot.crise = ordre.crise
+    if ordre.niveau == NiveauOrdreAnimaux.EVACUER and (
+            lot.etat == EtatLotAnimaux.EN_PLACE
+            or (lot.etat == EtatLotAnimaux.MIS_A_L_ABRI and lot.autonomie != "NON_EVACUABLE")):
+        lot.etat = (EtatLotAnimaux.MIS_A_L_ABRI if lot.autonomie == "NON_EVACUABLE"
+                    else EtatLotAnimaux.A_EVACUER)
+        champs.append("etat")
+    lot.save(update_fields=champs)
+
+
+def prevenir_une_ligne(ligne):
+    ligne.canaux = _prevenir(ligne.lot, ligne.ordre)
+    ligne.prevenu_le = timezone.now() if ligne.canaux else None
+    ligne.save(update_fields=["canaux", "prevenu_le"])
+
+
+def _au_moins_un(quantite) -> int:
+    """Un chat ne mange pas « 0 kg » : toute quantité non nulle compte au moins pour un."""
+    return max(1, round(quantite)) if 0 < quantite < 1 else round(quantite)
+
+
+def _animal_seul_sans_crise(lot, sauf=None) -> bool:
+    """Une personne hospitalisée, un feu d'appartement : pas de crise ouverte, mais un animal seul.
+    La demande s'ouvre quand même et la mairie est prévenue."""
+    from .contacts_mairie import contacts_de_la_mairie
+    from .notifications_application import prevenir
+
+    creer_demande(lot, FAMILLE_EVACUATION, lot.cree_par, lot.precisions or "")
+    for utilisateur, mairie in contacts_de_la_mairie(lot.commune_code, lot.environment, sauf=sauf):
+        prevenir(utilisateur, "Animal resté seul au domicile",
+                 f"{lot.nombre_tetes} animal(aux) à prendre en charge. L'adresse et le contact sont dans Animaux.",
+                 urgent=True, lien="/admin/animaux-elevage", institution=mairie, environment=lot.environment)
+    return True
+
+
+def avertir_lot_hors_ordre(lot, sauf=None) -> bool:
+    """Des animaux enregistrés pendant la crise (31/12/2026) : leur suivi s'ouvre et la mairie est
+    invitée à décider, nourrir ou évacuer. S'ils arrivent après un ordre, leur détenteur n'a rien
+    reçu : l'avis est urgent. Ne lève jamais : la déclaration prime. Rend vrai si un suivi s'ouvre."""
+    from . import suivi_elevage
+    from .circuit_eau import MARQUE_ESSAI
+    from .contacts_mairie import contacts_de_la_mairie
+    from .models import Crisis, NiveauOrdreAnimaux, OrdreEvacuationAnimaux
+    from .notifications_application import prevenir
+
+    if not lot.commune_code or not lot.actif:
+        return False
+    try:
+        choisie, ordre_manque, vues = None, None, set()
+        for ordre in (OrdreEvacuationAnimaux.objects.select_related("crise", "zone")
+                      .filter(environment=lot.environment, crise__end_date__isnull=True,
+                              crise__zone_communes__contains=[lot.commune_code]).order_by("-date_emission")):
+            if ordre.crise_id in vues:
+                continue
+            if (ordre.zone or ordre.perimetre) and lot not in lots_vises(
+                    lot.environment, zone=ordre.zone, perimetre=ordre.perimetre):
+                continue
+            vues.add(ordre.crise_id)   # seul le dernier ordre de chaque crise vaut
+            if ordre.niveau == NiveauOrdreAnimaux.RETOUR or ordre.lignes.filter(lot=lot).exists():
+                continue
+            choisie, ordre_manque = ordre.crise, ordre
+            break
+        if choisie is None:
+            choisie = (Crisis.objects.filter(environment=lot.environment, end_date__isnull=True, essai=False,
+                                             zone_communes__contains=[lot.commune_code])
+                       .exclude(pk__in=vues).order_by("-start_date").first())
+        if choisie is None:
+            return lot.au_domicile and _animal_seul_sans_crise(lot, sauf)
+        suivi = None
+        try:
+            suivi, nouveau = suivi_elevage.ouvrir(lot, choisie, auteur=lot.cree_par, motif="Enregistré pendant la crise")
+            if not nouveau:
+                return False
+        except Exception:  # noqa: BLE001 - la mairie est avertie même sans dossier
+            logger.exception("Lot %s : suivi de crise non ouvert", lot.pk)
+        if lot.au_domicile:
+            titre, suite, ordre_manque = "Animal resté seul au domicile", ".", None
+        elif ordre_manque is not None:
+            titre = "Animaux à ajouter à l'ordre d'évacuation"
+            suite = (f" : enregistrés après l'ordre « {ordre_manque.get_niveau_display()} », leur détenteur n'a pas été "
+                     "prévenu.")
+        else:
+            titre, suite = "Animaux déclarés pendant la crise", "."
+        marque = f"{MARQUE_ESSAI} " if choisie.essai else ""
+        for utilisateur, mairie in contacts_de_la_mairie(lot.commune_code, lot.environment, sauf=sauf):
+            prevenir(utilisateur, marque + titre,
+                     f"{lot.get_espece_display()}, {lot.nombre_tetes} têtes"
+                     + (f" ({lot.lieu_dit})" if lot.lieu_dit else "") + suite
+                     + (" Décidez s'il faut aller le chercher ou passer le nourrir (" if lot.au_domicile
+                        else " Décidez s'il faut les nourrir sur place ou les évacuer (")
+                     + (f"dossier {suivi.dossier.numero}, " if suivi else "") + f"crise « {choisie.name} »).",
+                     urgent=ordre_manque is not None or lot.au_domicile, lien=suivi_elevage.LIEN.format(crise=choisie.pk),
+                     institution=mairie, crise=choisie, environment=lot.environment)
+        return True
+    except Exception:  # noqa: BLE001
+        logger.exception("Lot %s : mairie non avertie", lot.pk)
+    return False
 
 
 def _confier_les_avis(ordre):
@@ -433,6 +536,9 @@ def repondre(ligne, reponse, *, auteur=None, destination="", commentaire=""):
         lot.destination_prevue = destination
         lot.save(update_fields=["destination_prevue", "date_maj"])
     ligne.save()
+    from . import suivi_elevage
+    suivi_elevage.tracer(lot, ligne.ordre.crise, f"Réponse de l'éleveur : {ligne.get_reponse_display().lower()}",
+                         auteur=auteur, commentaire=" ".join(x for x in (destination, commentaire) if x), avertir=False)
     return ligne
 
 
@@ -457,7 +563,13 @@ def avancer_transfert(transfert, statut, *, tetes=None, personne="", auteur=None
             for champ in ("statut", "tetes_chargees", "tetes_arrivees", "charge_le", "arrive_le",
                           "remis_par", "recu_par"):
                 setattr(transfert, champ, getattr(verrou, champ))
-        return _avancer_transfert(transfert, statut, tetes=tetes, personne=personne)
+        _avancer_transfert(transfert, statut, tetes=tetes, personne=personne)
+    from . import suivi_elevage
+    tetes_dites = transfert.tetes_arrivees if statut == StatutTransfert.ARRIVE else transfert.tetes_chargees
+    suivi_elevage.tracer(transfert.lot, transfert.crise, f"{transfert.get_sens_display()} : "
+                         f"{tetes_dites if tetes_dites is not None else transfert.tetes_prevues} tête(s), "
+                         f"{transfert.get_statut_display().lower()}", auteur=auteur)
+    return transfert
 
 
 def _avancer_transfert(transfert, statut, *, tetes=None, personne=""):
@@ -571,6 +683,8 @@ def purger_crise(crise) -> dict:
     chiffres["livraisons"] = LivraisonAnimaux.objects.filter(crise=crise).count()
     LivraisonAnimaux.objects.filter(crise=crise).delete()
     OrdreEvacuationAnimaux.objects.filter(crise=crise).delete()
+    chiffres["suivis"] = crise.suivis_animaux.count()
+    crise.suivis_animaux.all().delete()
     for s in SignalementAnimaux.objects.filter(crise=crise):
         if s.photo:
             s.photo.delete(save=False)
@@ -595,7 +709,7 @@ def lots_a_relancer(environment, aujourd_hui=None):
     from .models import LotAnimaux
     aujourd_hui = aujourd_hui or timezone.localdate()
     il_y_a_un_an = aujourd_hui.replace(year=aujourd_hui.year - 1)
-    return LotAnimaux.objects.filter(environment=environment, actif=True).filter(
+    return LotAnimaux.objects.filter(environment=environment, actif=True, au_domicile=False).filter(
         Q(date_verification__isnull=True) | Q(date_verification__lt=il_y_a_un_an))
 
 
@@ -793,7 +907,7 @@ class LivraisonRefusee(Exception):
     pass
 
 
-def avancer_livraison(livraison, statut, *, quantite=None, personne=""):
+def avancer_livraison(livraison, statut, *, quantite=None, personne="", auteur=None):
     from .models import EtatElectricite, NatureLivraison, StatutLivraison
 
     ordre = [StatutLivraison.PREVUE, StatutLivraison.EN_ROUTE, StatutLivraison.LIVREE]
@@ -818,6 +932,13 @@ def avancer_livraison(livraison, statut, *, quantite=None, personne=""):
             lot.save(update_fields=["electricite", "date_maj"])
     livraison.statut = statut
     livraison.save()
+    from . import suivi_elevage
+    evenement = f"{livraison.get_nature_display()} : livraison {livraison.get_statut_display().lower()}"
+    if statut == StatutLivraison.LIVREE and livraison.nature in (NatureLivraison.EAU, NatureLivraison.FOURRAGE,
+                                                                 NatureLivraison.ALIMENT):
+        suivi_elevage.ravitaille(livraison.lot, livraison.crise, evenement, auteur)
+    else:
+        suivi_elevage.tracer(livraison.lot, livraison.crise, evenement, auteur=auteur)
     return livraison
 
 

@@ -144,6 +144,7 @@ import { TERRAIN_ROUTES } from './terrain.routes';
     }
     .onglets a.actif { color: var(--brand-primary, #2563eb); font-weight: 600; }
     .onglets a:focus-visible { outline: 2px solid var(--brand-primary, #2563eb); outline-offset: -2px; }
+    @media print { .entete, .onglets { display: none !important; } .terrain, .contenu { display: block !important; height: auto !important; overflow: visible !important; padding: 0 !important; } }
   `],
 })
 export class TerrainLayoutComponent implements OnInit {

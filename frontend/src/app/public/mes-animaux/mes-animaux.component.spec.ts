@@ -26,10 +26,33 @@ describe("Mes animaux d'élevage — compte (12/12/2026)", () => {
     return fixture;
   }
 
+  it('un chat resté seul : adresse et téléphone exigés, consignes d\'accès envoyées', () => {
+    const fixture = creer([]);
+    const c = fixture.componentInstance;
+    c.declarerAuDomicile();
+    fixture.detectChanges();
+    const texte = fixture.nativeElement.textContent as string;
+    expect(texte).toContain('Comment entrer ?');
+    expect(texte).not.toContain('Nombre de têtes');
+    c.placer({ latitude: 45.4, longitude: 4.3 });
+    c.enregistrer();
+    expect(c.erreur).toContain('adresse');
+    Object.assign(c.form, { nom: 'Filou', adresse: '3 rue du Port', detenteur_telephone: '0600000000', consignes_acces: 'Clé chez la voisine' });
+    c.enregistrer();
+    const envoi = http.expectOne(r => r.method === 'POST' && r.url === `${api}/lots/`);
+    expect(envoi.request.body).toEqual(jasmine.objectContaining({ espece: 'COMPAGNIE', nombre_tetes: 1, au_domicile: true, adresse: '3 rue du Port', consignes_acces: 'Clé chez la voisine' }));
+    envoi.flush(lotDeTest({ id: 'f1', nom: 'Filou', espece: 'COMPAGNIE', au_domicile: true, adresse: '3 rue du Port', consignes_acces: 'Clé chez la voisine' }));
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).not.toContain('Maintien sur place');
+    c.recupere(c.lots[0]);
+    http.expectOne(`${api}/lots/f1/recupere/`).flush({ recupere: true });
+    expect(c.lots.length).toBe(0);
+  });
+
   it('déclare un lot : espèce, têtes, place sur la carte ; besoins estimés d\'après l\'espèce', () => {
     const fixture = creer([]);
     const c = fixture.componentInstance;
-    expect(fixture.nativeElement.textContent).toContain("Vous n'avez déclaré aucun animal d'élevage");
+    expect(fixture.nativeElement.textContent).toContain("Vous n'avez déclaré aucun animal");
     c.declarer();
     c.form = { ...c.form, espece: 'OVINS', nombre_tetes: 30, autonomie: 'AIDE_TOTALE' };
     expect(c.besoinsEstimes()).toEqual({ eau: 180, nourriture: 60 });
@@ -43,6 +66,15 @@ describe("Mes animaux d'élevage — compte (12/12/2026)", () => {
     envoi.flush(lotDeTest({ id: 'l9', espece: 'OVINS', nombre_tetes: 30 }));
     expect(c.lots.length).toBe(1);
     expect(c.formulaireOuvert).toBeFalse();
+  });
+
+  it('la décision de la mairie et le lien vers le dossier partagé', () => {
+    const fixture = creer([lotDeTest({ est_a_moi: true, suivi: { id: 's1', crise: 'c1', conduite: 'NOURRIR', conduite_libelle: 'Nourrir sur place',
+      note: 'Accès par le haut', decide_le: '2026-12-31T08:00:00Z', dossier: 'd1', dossier_numero: 'DOS-1234' } })]);
+    const bloc = fixture.nativeElement.querySelector('.suivi-crise') as HTMLElement;
+    expect(bloc.textContent).toContain('Décision de la mairie : nourrir sur place');
+    expect(bloc.textContent).toContain('Accès par le haut');
+    expect(bloc.querySelector('a')?.getAttribute('href')).toBe('/dossier-suivi/d1');
   });
 
   it('les trois demandes partent sur le lot, avec la note', () => {

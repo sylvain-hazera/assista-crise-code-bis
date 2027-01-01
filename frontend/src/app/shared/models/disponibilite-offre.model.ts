@@ -11,4 +11,6 @@ export interface DisponibiliteOffrePayload {
   offer: string;
   date: string;
   creneau: Creneau;
+  /** Dépôt sans compte : reçu à la création de l'offre. */
+  jeton_depot?: string;
 }

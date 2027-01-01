@@ -30,8 +30,8 @@
             }
           </li>
         } @empty {
-          <li class="vide">Aucune crise en cours dans votre périmètre d'intervention.
-            <a routerLink="/admin/membres-association" [queryParams]="{ onglet: 'etendue' }">Voir ou élargir l'étendue d'intervention</a>.</li>
+          <li class="vide"><span>Aucune crise en cours dans votre périmètre d'intervention.
+            <a routerLink="/admin/membres-association" [queryParams]="{ onglet: 'etendue' }">Voir ou élargir l'étendue d'intervention</a>.</span></li>
         }
       </ul>
       @if (crisesHorsPerimetre.length) {
@@ -108,16 +108,21 @@
           <span class="pastille">{{ b.sans_reponse }} sans réponse</span>
         </p>
       } @else {
-        <p class="aide">« Il y a telle crise, que pouvons-nous faire ? » Le message part par l'appli, le mail
-          et le SMS ; chacun répond depuis sa fiche de disponibilités.</p>
+        <p class="aide">« Il y a telle crise, que pouvons-nous faire ? » Chacun répond depuis sa fiche
+          de disponibilités.</p>
       }
       @if (modifiable && !courante.campagne) {
         <label>Message <textarea [(ngModel)]="texteAppel" maxlength="1000"
           placeholder="Une crise est en cours : « {{ courante.crise_nom }} ». Dites-nous si vous êtes disponible, et quand."></textarea></label>
+        <div class="ligne-champs" role="group" aria-label="Envoyer par">
+          <label><input type="checkbox" [(ngModel)]="canauxAppel.APPLICATION"/> Application</label>
+          <label><input type="checkbox" [(ngModel)]="canauxAppel.BREVO_EMAIL"/> Courriel</label>
+          <label><input type="checkbox" [(ngModel)]="canauxAppel.BREVO_SMS"/> SMS (payant, sur le compte de votre structure)</label>
+        </div>
         <div class="ligne-champs">
           <label>Du <input type="date" [(ngModel)]="periodeDebut"/></label>
           <label>au <input type="date" [(ngModel)]="periodeFin"/></label>
-          <button type="button" class="btn-primary sm" [disabled]="enCours" (click)="lancerAppel()">Envoyer l'appel</button>
+          <button type="button" class="btn-primary sm" [disabled]="enCours || !canauxChoisis.length" (click)="lancerAppel()">Envoyer l'appel</button>
         </div>
       }
     </section>
@@ -337,8 +342,9 @@
         <h3><span class="material-icons">how_to_reg</span> Réponses des communes</h3>
         @for (r of courante.reponses_communes.acceptees; track r.commune) {
           <p class="reponse ok">
-            <strong>{{ r.commune }}</strong> accepte :
-            {{ r.themes.length ? noms(r.themes) : 'tous vos thèmes' }}
+            <strong>{{ r.commune_nom || r.commune }}</strong> accepte :
+            {{ r.themes.length ? noms(r.themes) : r.themes_en_attente.length ? 'aucun de ces besoins pour l\'instant' : 'tous vos thèmes' }}
+            @if (r.themes_en_attente.length) { · en attente de sa réponse : {{ noms(r.themes_en_attente) }} }
             · {{ r.mode === 'GESTION' ? 'vous gérez le secteur' : 'la mairie affecte' }}@if (r.zone) { · secteur {{ r.zone.nom }} }
           </p>
         }

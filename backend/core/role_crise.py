@@ -432,17 +432,21 @@ def peut_voir_dossier(request, dossier, dans_ma_zone) -> bool:
     user = request.user
     if dossier.participants.filter(utilisateur=user).exists():
         return True
-    if dossier.equipe_id and (dossier.equipe.leader_id == user.id or dossier.equipe.regulateur_id == user.id):
-        return True
     miennes = set(institutions_de(request))
-    if dossier.equipe_id and {dossier.equipe.institution_id, dossier.equipe.institution_delegataire_id} & miennes:
-        return True
+    # Équipe rentrée de mission : le bureau de l'association garde ses dossiers, l'équipe non.
+    from .mobilisations import equipe_rentree, est_bureau
+    if not equipe_rentree(dossier) or est_bureau(user, dossier.equipe.institution):
+        if dossier.equipe_id and (dossier.equipe.leader_id == user.id or dossier.equipe.regulateur_id == user.id):
+            return True
+        if dossier.equipe_id and {dossier.equipe.institution_id, dossier.equipe.institution_delegataire_id} & miennes:
+            return True
     if dossier.crise_id:
         if est_gestionnaire(request, dossier.crise):
             return True
         commune, _ = _commune_et_point(dossier)
         if commune and any(accords_communes.commune_acceptee(impl, commune) for impl in
-                           ImplicationInstitution.objects.filter(crise_id=dossier.crise_id, institution_id__in=miennes)):
+                           ImplicationInstitution.objects.filter(crise_id=dossier.crise_id, institution_id__in=miennes)
+                           .exclude(mobilisation__statut__in=["DEMOBILISEE", "ANNULEE"])):
             return True
     return dans_ma_zone()
 

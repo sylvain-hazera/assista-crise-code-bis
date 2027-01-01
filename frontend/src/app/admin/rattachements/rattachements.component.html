@@ -8,6 +8,24 @@
     </p>
   </header>
 
+  @if (demandes.length) {
+    <section class="demandes">
+      <h2>Demandes à valider</h2>
+      <p>N'acceptez que les personnes que vous connaissez : elles verront ce que voit la mairie.</p>
+      @for (d of demandes; track d.utilisateur) {
+        <div class="demande">
+          <div><strong>{{ d.nom || d.email }}</strong> <span class="email">{{ d.email }}</span><br>{{ d.institution_nom }}</div>
+          <select [(ngModel)]="roleChoisi[d.utilisateur]" [attr.aria-label]="'Rôle de ' + (d.nom || d.email)">
+            <option [ngValue]="undefined">Rôle…</option>
+            @for (r of roles; track r.id) { <option [ngValue]="r.code">{{ r.libelle }}</option> }
+          </select>
+          <button type="button" [disabled]="decisionEnCours" (click)="decider(d, true)">Accepter</button>
+          <button type="button" [disabled]="decisionEnCours" (click)="decider(d, false)">Refuser</button>
+        </div>
+      }
+    </section>
+  }
+
   <div class="barre">
     <label class="recherche">
       <span class="material-icons">search</span>

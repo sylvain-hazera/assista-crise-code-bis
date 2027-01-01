@@ -16,6 +16,10 @@ from core.models import (
 )
 
 
+#: L'année des trajets de test, partis il y a deux jours : le 1er janvier, c'est la précédente.
+ANNEE = (timezone.localdate() - datetime.timedelta(days=2)).year
+
+
 def _client(user):
     c = APIClient()
     c.force_authenticate(user=user)
@@ -205,7 +209,7 @@ class TestBenevolat:
 
     def test_valorisation_avec_les_taux_de_l_association(self, asso):
         _ligne_validee(asso)
-        annee = timezone.localdate().year
+        annee = ANNEE
         asso["bureau"].put(reverse("benevolat_reglages"), {"institution": str(asso["fcba"].id), "annee": annee,
                                                            "taux_horaire": "12.02", "tarif_km_voiture": "0,4"}, format="json")
         d = asso["bureau"].get(reverse("benevolat"), {"institution": str(asso["fcba"].id), "annee": annee}).data
@@ -216,7 +220,7 @@ class TestBenevolat:
 
     def test_abandon_de_frais_et_recu(self, asso):
         _ligne_validee(asso)
-        annee = timezone.localdate().year
+        annee = ANNEE
         corps = {"institution": str(asso["fcba"].id), "annee": annee, "tarif_km_voiture": "0.4"}
         asso["bureau"].put(reverse("benevolat_reglages"), corps, format="json")
         demande = {"institution": str(asso["fcba"].id), "annee": annee, "adresse": "3 allée des Pins, 33270 Floirac"}

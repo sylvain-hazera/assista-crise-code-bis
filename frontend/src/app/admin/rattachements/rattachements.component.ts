@@ -3,8 +3,11 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Subject, debounceTime, distinctUntilChanged } from 'rxjs';
 
+import { DemandeRattachementMairie, UserService } from '../../services/user.service';
+import { RoleOperationnelService } from '../../services/role-operationnel.service';
+import { messageErreurServeur } from '../../shared/utils/message-erreur';
 import { RattachementService } from '../../services/rattachement.service';
-import { ContactInstitution } from '../../shared/models/institution.model';
+import { ContactInstitution, RoleOperationnel } from '../../shared/models/institution.model';
 
 /** Combien de lignes par page. 25 : ce qu'un écran montre sans faire défiler à l'infini, et ce
  * qui garde la requête rapide quelle que soit la taille de la base. */
@@ -52,9 +55,51 @@ export class RattachementsComponent implements OnInit {
 
   private frappe$ = new Subject<string>();
 
-  constructor(private service: RattachementService) {}
+  constructor(
+    private service: RattachementService,
+    private users: UserService,
+    private rolesService: RoleOperationnelService,
+  ) {}
+
+  /** Agents d'une mairie déjà inscrite, qui attendent la décision d'un responsable (31/12/2026). */
+  demandes: DemandeRattachementMairie[] = [];
+  roles: RoleOperationnel[] = [];
+  roleChoisi: Record<string, string> = {};
+  decisionEnCours = false;
+
+  private chargerDemandes(): void {
+    this.users.rattachementsMairie().subscribe({
+      next: (demandes) => {
+        this.demandes = demandes;
+        if (demandes.length && !this.roles.length) this.rolesService.getAll().subscribe({ next: r => this.roles = r, error: () => {} });
+      },
+      error: () => {},
+    });
+  }
+
+  decider(demande: DemandeRattachementMairie, accepter: boolean): void {
+    const role = this.roleChoisi[demande.utilisateur] || '';
+    if (accepter && !role) { this.erreur = 'Choisissez le rôle de cette personne avant d\'accepter.'; return; }
+    if (!accepter && !confirm(`Refuser le rattachement de ${demande.nom || demande.email} ?`)) return;
+    this.decisionEnCours = true;
+    this.erreur = '';
+    this.users.deciderRattachementMairie(demande.utilisateur, accepter, role).subscribe({
+      next: () => {
+        this.decisionEnCours = false;
+        this.message = accepter ? 'Rattachement accepté, la personne est prévenue.' : 'Demande refusée, la personne est prévenue.';
+        this.chargerDemandes();
+        this.charger();
+      },
+      error: (err) => {
+        this.decisionEnCours = false;
+        this.erreur = messageErreurServeur(err, 'La décision n\'a pas pu être enregistrée.');
+        this.chargerDemandes();
+      },
+    });
+  }
 
   ngOnInit(): void {
+    this.chargerDemandes();
     // 350 ms : assez pour qu'une frappe normale ne déclenche qu'une requête, assez court pour
     // que le résultat paraisse immédiat. Sans cela, chercher « saint-étienne » lancerait
     // treize requêtes serveur.

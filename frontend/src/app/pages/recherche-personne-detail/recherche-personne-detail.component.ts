@@ -1,9 +1,9 @@
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Component, OnDestroy, OnInit } from '@angular/core';
-import { ActivatedRoute } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AuthService } from '../../auth/services/auth.service';
-import { RecherchePersonneService } from '../../services/recherche-personne.service';
+import { CorrespondancesRecherche, RecherchePersonneService } from '../../services/recherche-personne.service';
 import { RecherchePersonneCommentaireService } from '../../services/recherche-personne-commentaire.service';
 import { RecherchePersonneCommentairePhotoService } from '../../services/recherche-personne-commentaire-photo.service';
 import { SecteurRechercheService } from '../../services/secteur-recherche.service';
@@ -23,6 +23,7 @@ import { TelephonePipe } from '../../shared/pipes/telephone.pipe';
     FormsModule,
     ZoneMapComponent,
     QuiAConsulteComponent,
+    RouterLink,
   ],
   templateUrl: './recherche-personne-detail.component.html',
   styleUrls: ['./recherche-personne-detail.component.scss']
@@ -34,6 +35,10 @@ implements OnInit, OnDestroy {
   teamDisplayName = teamDisplayName;
 
   recherche: any;
+  /** Le proche relit sa propre fiche : ni gestes, ni commentaires des équipes. */
+  get vueProche(): boolean { return !!this.recherche?.vue_proche; }
+  correspondances: CorrespondancesRecherche | null = null;
+  introuvable = false;
   currentUser: any;
   commentaires: any[] = [];
   photosCommentaires: any[] = [];
@@ -84,17 +89,24 @@ implements OnInit, OnDestroy {
 
       this.rechercheService
         .getById(id)
-        .subscribe(data => {
+        .subscribe({ error: () => { this.introuvable = true; }, next: data => {
 
           this.recherche = data;
-
-          this.rechercheService
-            .lecture(id)
-            .subscribe();
 
           if (data.has_photo) {
             this.rechercheService.preview(id).subscribe({
               next: (blob) => { this.mainPhotoUrl = URL.createObjectURL(blob); },
+              error: () => {},
+            });
+          }
+          if (this.vueProche) return;
+
+          this.rechercheService
+            .lecture(id)
+            .subscribe();
+          if (data.statut === 'RECHERCHE') {
+            this.rechercheService.correspondances(id).subscribe({
+              next: c => { this.correspondances = c.correspondances.length || c.hors_territoire ? c : null; },
               error: () => {},
             });
           }
@@ -109,7 +121,7 @@ implements OnInit, OnDestroy {
             this.teamService.getAll().subscribe(data => { this.equipes = data; });
           }
 
-        });
+        } });
 
     }
 

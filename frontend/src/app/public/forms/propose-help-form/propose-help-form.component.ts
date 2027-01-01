@@ -764,13 +764,13 @@ export class ProposeHelpFormComponent implements OnInit {
         // de `offers`.
         const rowOffers = offers.slice(0, rowCreations.length);
         rowOffers.forEach((o, i) => {
-          if (realRows[i].value.presencePhysique === true) this.declareDisponibilites(o.id);
+          if (realRows[i].value.presencePhysique === true) this.declareDisponibilites(o);
         });
         // Photos supplémentaires postées après création (lignes standard seulement). On attend
         // leur issue : l'écran de confirmation dit si l'une d'elles n'est pas partie.
         const photosSupplementaires = this.selectedPhotos.slice(1);
         const envois = rowOffers.flatMap(o =>
-          photosSupplementaires.map((file, i) => this.offerService.addPhoto(o.id, file, i)));
+          photosSupplementaires.map((file, i) => this.offerService.addPhoto(o.id, file, i, o.jeton_depot)));
         joindreUnParUn(envois).subscribe(manquees => {
           this.depotTermine = true;
           if (this.saisieStandard) {
@@ -829,12 +829,13 @@ export class ProposeHelpFormComponent implements OnInit {
   }
 
   /** Envoie les créneaux cochés ; un échec n'annule pas l'offre déjà créée. */
-  private declareDisponibilites(offerId: string): void {
+  private declareDisponibilites(offre: Offer): void {
     for (const jour of this.joursDispo) {
       for (const slot of jour.creneaux) {
         if (slot.checked) {
           this.disponibiliteOffreService.create({
-            offer: offerId, date: jour.date, creneau: slot.creneau,
+            offer: offre.id, date: jour.date, creneau: slot.creneau,
+            ...(offre.jeton_depot ? { jeton_depot: offre.jeton_depot } : {}),
           }).subscribe({
             error: (err) => console.error('Erreur enregistrement disponibilité:', err),
           });

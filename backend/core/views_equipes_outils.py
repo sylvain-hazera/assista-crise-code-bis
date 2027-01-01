@@ -51,33 +51,34 @@ from .branding import send_branded_mail_env_aware
 from .crypto_fields import blind_index
 
 
-def _notifier_membres_equipe(request, team, titre, message, exclure_acteur=True):
+def _notifier_membres_equipe(request, team, titre, message, exclure_acteur=True, lien="", crise=None):
     """Angle mort relevé en audit : definir-mission/definir-delegation/retirer-delegation/
     lier-point/delier-point/assigner-crise ne notifiaient jamais personne (contrairement à
     assigner_ressource/provisionner_canal_meshcore sur le même ViewSet). Notifie chaque
-    membre de l'équipe, sauf l'auteur de l'action lui-même."""
-    membres = team.members.all()
+    membre de l'équipe et son chef, sauf l'auteur de l'action lui-même. Par `prevenir`
+    (31/12/2026) : l'application Android ne montrait aucune de ces notifications."""
+    from .notifications_application import prevenir
+    personnes = {u.pk: u for u in team.members.filter(is_active=True)}
+    if team.leader_id and team.leader.is_active:
+        personnes[team.leader_id] = team.leader
     if exclure_acteur:
-        membres = membres.exclude(id=request.user.id)
-    for membre in membres:
-        Notification.objects.create(
-            utilisateur=membre, titre=titre, message=message,
-            environment=get_active_environment(request),
-        )
+        personnes.pop(request.user.id, None)
+    for personne in personnes.values():
+        prevenir(personne, titre, message, lien=lien, institution=team.institution, crise=crise,
+                 environment=get_active_environment(request))
 
 
 def _notifier_contacts_institution(request, institution, titre, message):
     """Notifie chaque contact actif d'une institution (ex: institution délégataire) —
     variante de _notifier_membres_equipe pour les notifications qui concernent une
     institution entière plutôt que les seuls membres d'une équipe."""
-    contacts = ContactInstitution.objects.filter(institution=institution, actif=True)
+    from .notifications_application import prevenir
+    contacts = ContactInstitution.objects.filter(institution=institution, actif=True).select_related("utilisateur")
     for contact in contacts:
         if contact.utilisateur_id == request.user.id:
             continue
-        Notification.objects.create(
-            utilisateur=contact.utilisateur, titre=titre, message=message,
-            environment=get_active_environment(request),
-        )
+        prevenir(contact.utilisateur, titre, message, institution=institution,
+                 environment=get_active_environment(request))
 
 
 def _refuser_equipe_homonyme(nom, institution, environment, sauf=None):
@@ -611,6 +612,7 @@ def _definir_mission(request, team, titre, crise=None):
         request, team, "Nouvelle mission",
         f"Votre équipe a une nouvelle mission : « {mission.titre} »"
         + (f" (crise : {crise.name})" if crise else "") + ".",
+        lien="/terrain/missions", crise=crise,
     )
 
     audit_log(

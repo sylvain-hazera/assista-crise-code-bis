@@ -133,6 +133,7 @@
                   } @else {
                     <span class="muted">—</span>
                   }
+                  @if (dossier.a_consignes_acces) { <a [href]="'/dossier-suivi/' + dossier.id">Consignes d'accès</a> }
                 </td>
                 <td>
                   @if (dossier.contact_nom) {
@@ -206,6 +207,10 @@
                 </td>
                 <td>
                   <a [routerLink]="['/dossier-suivi', dossier.id]" class="btn-detail">Détail</a>
+                  @if (peutTerminer(dossier)) {
+                    <button type="button" class="btn-termine" [disabled]="savingDossierId === dossier.id"
+                            (click)="terminer(dossier)">Terminé sur le terrain</button>
+                  }
                 </td>
               </tr>
             }

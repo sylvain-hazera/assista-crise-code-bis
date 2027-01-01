@@ -28,6 +28,8 @@ export const ADMIN_ROUTES: Routes = [
   { path: 'recherches-personnes', loadComponent: () => import('../pages/recherches-personnes/recherches-personnes.component').then(m => m.RecherchesPersonnesComponent), canActivate: [institutionalEffectiveGuard] },
   { path: 'recherches-personnes/new', loadComponent: () => import('../pages/recherche-personne-create/recherche-personne-create.component').then(m => m.RecherchePersonneCreateComponent), canActivate: [institutionalEffectiveGuard] },
   { path: 'recherches-personnes/:id', loadComponent: () => import('../pages/recherche-personne-detail/recherche-personne-detail.component').then(m => m.RecherchePersonneDetailComponent), canActivate: [institutionalEffectiveGuard] },
+  // La situation dessinée et partagée d'une crise, moyens compris (31/12/2026).
+  { path: 'sitac', loadComponent: () => import('./sitac/sitac-page.component').then(m => m.SitacPageComponent), canActivate: [institutionalEffectiveGuard] },
   { path: 'carte', loadComponent: () => import('../shared/components/common/map/map.component').then(m => m.MapComponent), canActivate: [institutionalEffectiveGuard] },
   // Ce que l'Etat publie en ce moment pour le territoire : vigilance meteo, routes, carburant.
   { path: 'veille', loadComponent: () => import('./veille/veille.component').then(m => m.VeilleComponent), canActivate: [institutionalEffectiveGuard] },

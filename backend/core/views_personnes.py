@@ -33,8 +33,9 @@ from .permissions import (
 )
 from .geo_lookup import commune_code_from_point, commune_secteur_codes
 from .zone_scoping import _institution_commune_or_400, filter_queryset_to_viewer_zone
-from .views_socle import TagLikeViewSetMixin, EnvironmentScopedViewSetMixin, _filter_actif
+from .views_socle import TagLikeViewSetMixin, EnvironmentScopedViewSetMixin, _filter_actif, logger
 from .views_implications import _notifier_institutions_impliquees_crise
+from .pilotage_centres import suivre_occupation
 from .models import (
     UserRole,
     DelegationCompetence,
@@ -64,6 +65,7 @@ from .models import (
 from .serializers import (
     RecherchePersonnePhotoSerializer,
     RecherchePersonneSerializer,
+    RecherchePersonneProcheSerializer,
     RecherchePersonneCommentaireSerializer,
     RecherchePersonneCommentairePhotoSerializer,
     RegistrePresenceSerializer,
@@ -874,20 +876,68 @@ def _delegation_registre_active(institution, environment=None) -> bool:
 
 
 def _notifier_lecteurs_et_createur_recherche(request, recherche, titre, message):
-    """Notifie le créateur de la fiche et toute personne l'ayant consultée
-    (RecherchePersonneLecture), sauf l'auteur de l'action — utilisé par retrouver/archiver
-    (angles morts relevés en audit : jusqu'ici, seul l'historique interne était mis à jour)."""
+    """Notifie toute personne ayant consulté la fiche (RecherchePersonneLecture), sauf l'auteur de
+    l'action et le proche, prévenu à part et sans détail (_prevenir_le_proche)."""
     destinataires_ids = set(
         RecherchePersonneLecture.objects.filter(recherche=recherche)
         .values_list('utilisateur_id', flat=True)
     )
-    if recherche.createur_id:
-        destinataires_ids.add(recherche.createur_id)
-    destinataires_ids.discard(request.user.id)
+    destinataires_ids -= {request.user.id, recherche.createur_id}
     for user_id in destinataires_ids:
         Notification.objects.create(
             utilisateur_id=user_id, titre=titre, message=message, environment=recherche.environment,
         )
+
+
+def _prevenir_le_proche(request, recherche, titre, corps, courriel=False):
+    """Le proche qui a déposé la fiche, ou pour qui une structure l'a déposée : cloche et
+    application, puis courriel si demandé (31/12/2026). Ni nom, ni lieu, ni état de santé : la
+    suite se dit de vive voix. Ne lève jamais."""
+    from .alerte_population import MARQUE_EXERCICE
+    from .notifications_application import prevenir
+
+    essai = bool(recherche.crise_id and recherche.crise.essai)
+    if essai:
+        titre = f"{MARQUE_EXERCICE} {titre}"
+    createur = recherche.createur
+    pour_autrui = bool(recherche.enregistre_pour_autrui_par_id)
+    page = f"/recherches-personnes/{recherche.pk}"
+    if createur is not None and createur.pk != request.user.pk:
+        prevenir(createur, titre, corps, urgent=courriel and not essai, lien=page, crise=recherche.crise,
+                 environment=recherche.environment)
+    if not courriel:
+        return
+    # Saisie par une structure : le proche n'a pas de compte, son adresse est sur la fiche. Un
+    # essai n'écrit jamais à quelqu'un d'extérieur.
+    adresse = recherche.contact_email if pour_autrui else getattr(createur, "email", "")
+    if not adresse or (essai and pour_autrui) or (not pour_autrui and createur.pk == request.user.pk):
+        return
+    try:
+        from django.conf import settings
+
+        from .branding import send_branded_mail_env_aware
+        suite = "" if pour_autrui else (
+            f"\n\nVotre fiche reste consultable, une fois connecté :\n{settings.SERVER_URL.rstrip('/')}{page}")
+        send_branded_mail_env_aware(
+            request, getattr(request.user, "institution", None), subject=titre,
+            message=f"Bonjour,\n\n{corps}{suite}\n\n{{signature}}",
+            recipient_list=[adresse], fail_silently=True)
+    except Exception:
+        logger.exception("Proche non prévenu par courriel (recherche %s).", recherche.pk)
+
+
+class _InstitutionOuAuteurDeLaFiche(IsInstitutionalActor):
+    """Le proche relit la fiche qu'il a déposée, elle seule (31/12/2026)."""
+
+    def has_permission(self, request, view):
+        if super().has_permission(request, view):
+            return True
+        if not request.user.is_authenticated or not request.user.enabled:
+            return False
+        try:
+            return RecherchePersonne.objects.filter(pk=view.kwargs.get("pk"), createur=request.user).exists()
+        except (DjangoValidationError, ValueError):
+            return False
 
 
 def recherches_visibles(request, fiches):
@@ -951,9 +1001,43 @@ class RecherchePersonneViewSet(DepotUniqueMixin, AccesParDomaineMixin, Environme
     # qu'est la donnée sensible sur un tiers (photo, description physique) qui a motivé le
     # correctif RGPD initial, pas le fait de signaler sa propre recherche.
     def get_permissions(self):
-        if self.action == 'create':
+        if self.action in ('create', 'mes_recherches'):
             return [permissions.IsAuthenticated()]
+        if self.action in ('retrieve', 'preview'):
+            return [_InstitutionOuAuteurDeLaFiche()]
         return [IsInstitutionalActor()]
+
+    def get_serializer_class(self):
+        # Le proche ne lit que ce qu'il a déposé et où en est la recherche : ni commentaires des
+        # équipes, ni circonstances.
+        if self.action in ('retrieve', 'mes_recherches') \
+                and effective_role_or_none(self.request) not in INSTITUTIONAL_TYPES:
+            return RecherchePersonneProcheSerializer
+        return super().get_serializer_class()
+
+    @action(detail=False, methods=["get"], url_path="mes-recherches")
+    def mes_recherches(self, request):
+        """Les fiches que l'appelant a déposées, quel que soit son compte."""
+        fiches = self.queryset.filter(environment=get_active_environment(request), createur=request.user)
+        return Response(RecherchePersonneProcheSerializer(
+            fiches, many=True, context=self.get_serializer_context()).data)
+
+    @action(detail=True, methods=["get"])
+    def correspondances(self, request, pk=None):
+        """Les déclarations « en sécurité » de la même crise au même nom : à vérifier, jamais une
+        conclusion. Hors du territoire de l'appelant, on en donne seulement le nombre."""
+        from .rapprochement_personnes import declarations_correspondantes
+
+        trouvees = declarations_correspondantes(self.get_object())
+        visibles = set(filter_queryset_to_viewer_zone(
+            request, DeclarationSecurite.objects.filter(pk__in=[d.pk for d in trouvees])).values_list("pk", flat=True))
+        return Response({
+            "correspondances": [{
+                "id": str(d.pk), "date_declaration": d.date_declaration, "situation_libelle": d.get_situation_display(),
+                "centre_accueil_nom": d.centre_accueil.nom if d.centre_accueil_id else None,
+            } for d in trouvees if d.pk in visibles],
+            "hors_territoire": sum(1 for d in trouvees if d.pk not in visibles),
+        })
 
     def _exiger_la_main(self, fiche, supprimer=False):
         """Réécrire ou supprimer une fiche : celui qui l'a créée, une institution de la crise
@@ -972,8 +1056,13 @@ class RecherchePersonneViewSet(DepotUniqueMixin, AccesParDomaineMixin, Environme
             "signaler la personne retrouvée, utilisez « Retrouvée ».")
 
     def perform_update(self, serializer):
+        from .rapprochement_personnes import apres_recherche, cle
+
         self._exiger_la_main(serializer.instance)
-        serializer.save()
+        avant = (serializer.instance.crise_id, cle(serializer.instance.prenom, serializer.instance.nom))
+        recherche = serializer.save()
+        if (recherche.crise_id, cle(recherche.prenom, recherche.nom)) != avant:
+            apres_recherche(recherche)
 
     def perform_destroy(self, instance):
         self._exiger_la_main(instance, supprimer=True)
@@ -1031,6 +1120,8 @@ class RecherchePersonneViewSet(DepotUniqueMixin, AccesParDomaineMixin, Environme
             _notifier_institutions_impliquees_crise(
                 self.request, recherche.crise, "Nouvelle personne recherchée",
                 f"Une fiche de recherche vient d'être déposée sur la crise « {recherche.crise.name} ».")
+            from .rapprochement_personnes import apres_recherche
+            apres_recherche(recherche)
 
     @action(detail=True, methods=["post"])
     def archiver(self, request, pk=None):
@@ -1059,6 +1150,10 @@ class RecherchePersonneViewSet(DepotUniqueMixin, AccesParDomaineMixin, Environme
             request, recherche, f"Recherche archivée : {recherche.prenom} {recherche.nom}",
             f"La fiche de recherche concernant {recherche.prenom} {recherche.nom} a été archivée.",
         )
+        if ancien_statut != "ARCHIVEE":
+            _prevenir_le_proche(request, recherche, "Votre fiche de recherche a été archivée",
+                                "La fiche de recherche que vous avez déposée a été archivée. Pour toute question, "
+                                "adressez-vous à la mairie ou à la cellule de crise.")
         return Response({"status": "ok"})
 
     @action(
@@ -1114,6 +1209,11 @@ class RecherchePersonneViewSet(DepotUniqueMixin, AccesParDomaineMixin, Environme
             request, recherche, f"{recherche.prenom} {recherche.nom} a été retrouvé(e)",
             f"La recherche concernant {recherche.prenom} {recherche.nom} est close : la personne a été retrouvée.",
         )
+        if ancien_statut != RecherchePersonne.Statut.RETROUVEE:
+            _prevenir_le_proche(
+                request, recherche, "Une réponse à votre recherche de personne",
+                "La personne que vous recherchez a été signalée retrouvée. Ce message ne donne aucun autre "
+                "renseignement : la mairie ou la cellule de crise vous dira la suite.", courriel=True)
 
         return Response(
             {"status": "ok"}
@@ -1500,6 +1600,7 @@ class RegistrePresenceViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewS
             crise=entree.point.crise,
             commentaire=f"Arrivée « {entree.get_type_personne_display()} » ({entree.nombre}) sur le point {entree.point.nom}",
         )
+        suivre_occupation(entree.point, arrivee=True)
 
     def perform_update(self, serializer):
         if not self._can_manage(self.request, serializer.instance.point):
@@ -1507,7 +1608,11 @@ class RegistrePresenceViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewS
                 "Seul le responsable, un membre de l'équipe du point, ou un administrateur "
                 "peut modifier le registre."
             )
-        serializer.save()
+        ancien_point = serializer.instance.point
+        entree = serializer.save()
+        suivre_occupation(entree.point)
+        if ancien_point.pk != entree.point_id:
+            suivre_occupation(ancien_point)
 
     def perform_destroy(self, instance):
         if not self._can_manage(self.request, instance.point):
@@ -1515,7 +1620,9 @@ class RegistrePresenceViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewS
                 "Seul le responsable, un membre de l'équipe du point, ou un administrateur "
                 "peut modifier le registre."
             )
+        point = instance.point
         instance.delete()
+        suivre_occupation(point)
 
     @action(detail=True, methods=["post"])
     def sortie(self, request, pk=None):
@@ -1540,6 +1647,7 @@ class RegistrePresenceViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewS
             crise=entree.point.crise,
             commentaire=f"Sortie « {entree.get_type_personne_display()} » du point {entree.point.nom}",
         )
+        suivre_occupation(entree.point)
         return Response(RegistrePresenceSerializer(entree, context={'request': request}).data)
 
 
@@ -1605,6 +1713,7 @@ class DeclarationSecuriteViewSet(DepotUniqueMixin, AccesParDomaineMixin, Environ
         )
         declaration.registre_presence = registre
         declaration.save(update_fields=['registre_presence'])
+        suivre_occupation(centre, arrivee=True)
 
     def perform_create(self, serializer):
         centre = serializer.validated_data.get('centre_accueil')
@@ -1673,6 +1782,8 @@ class DeclarationSecuriteViewSet(DepotUniqueMixin, AccesParDomaineMixin, Environ
                 + (f" — centre {centre.nom}" if centre else " — auto-déclaration")
             ),
         )
+        from .rapprochement_personnes import apres_declaration
+        apres_declaration(declaration)
         _notifier_institutions_impliquees_crise(
             self.request, declaration.crise, "Nouvelle déclaration de sécurité",
             f"{declaration.prenom_referent} {declaration.nom_referent} s'est déclaré(e) en sécurité"
@@ -1686,8 +1797,12 @@ class DeclarationSecuriteViewSet(DepotUniqueMixin, AccesParDomaineMixin, Environ
         declaration_avant = serializer.instance
         ancien_registre = declaration_avant.registre_presence
         ancien_centre_id = declaration_avant.centre_accueil_id
+        from .rapprochement_personnes import apres_declaration, cle
+        ancien_nom = cle(declaration_avant.prenom_referent, declaration_avant.nom_referent)
 
         declaration = serializer.save()
+        if cle(declaration.prenom_referent, declaration.nom_referent) != ancien_nom:
+            apres_declaration(declaration)
 
         nouveau_centre = declaration.centre_accueil
         quitte_le_centre = (
@@ -1698,6 +1813,7 @@ class DeclarationSecuriteViewSet(DepotUniqueMixin, AccesParDomaineMixin, Environ
         if quitte_le_centre:
             ancien_registre.date_depart = timezone.now()
             ancien_registre.save(update_fields=['date_depart'])
+            suivre_occupation(ancien_registre.point)
 
         arrive_en_centre = (
             declaration.situation == SituationDeclarant.EN_CENTRE

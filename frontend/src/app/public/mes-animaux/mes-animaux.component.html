@@ -11,9 +11,29 @@
     <button type="button" class="btn-principal" (click)="declarer()">
       <span class="material-icons">add</span> Déclarer des animaux
     </button>
+    <button type="button" class="btn-principal" (click)="declarerAuDomicile()">
+      <span class="material-icons">home</span> Mon animal est resté seul chez moi
+    </button>
   } @else {
     <section class="formulaire" aria-label="Mes animaux">
-      <h3>{{ lotEnEdition ? 'Modifier' : 'Déclarer des animaux' }}</h3>
+      <h3>{{ lotEnEdition ? 'Modifier' : form.au_domicile ? 'Mon animal est resté seul chez moi' : 'Déclarer des animaux' }}</h3>
+      @if (form.au_domicile) {
+        <p class="aide">Chien, chat ou petit animal que vous n'avez pas pu emmener. La mairie est prévenue tout de suite.</p>
+        <div class="champs">
+          <label>Combien d'animaux ? <input type="number" min="1" [(ngModel)]="form.nombre_tetes" name="tetes"></label>
+          <label>Lequel, et son nom <input type="text" [(ngModel)]="form.nom" name="nom" placeholder="Ex. Filou, chat roux"></label>
+          <label>Adresse <input type="text" [(ngModel)]="form.adresse" name="adresse" autocomplete="street-address" placeholder="Numéro, rue, étage, commune"></label>
+          <label>Seul depuis <input type="datetime-local" [(ngModel)]="form.seul_depuis" name="seul_depuis"></label>
+          <label>Téléphone où vous joindre <input type="tel" [(ngModel)]="form.detenteur_telephone" name="telephone" autocomplete="tel"></label>
+          <label>Autre contact <input type="text" [(ngModel)]="form.second_contact" name="second_contact" placeholder="Voisin, famille…"></label>
+        </div>
+        <label class="large">Comment entrer ? <textarea rows="3" [(ngModel)]="form.consignes_acces" name="consignes_acces"
+          placeholder="Qui a la clé, digicode, alarme, étage, porte de derrière…"></textarea></label>
+        <p class="aide">Lu seulement par la mairie qui gère la crise et par l'équipe envoyée chez vous. Jamais dans un message ni à la radio, et effacé une fois l'animal pris en charge.</p>
+        <label class="large">L'animal <textarea rows="2" [(ngModel)]="form.precisions" name="precisions"
+          placeholder="Craintif, mord, se cache sous le lit, traitement en cours, où est sa nourriture…"></textarea></label>
+        <p class="aide">Touchez la carte à l'endroit du logement.</p>
+      } @else {
       <div class="champs">
         <label>Espèce
           <select [(ngModel)]="form.espece" name="espece">
@@ -43,6 +63,7 @@
       <label class="large">Précisions <textarea rows="2" [(ngModel)]="form.precisions" name="precisions"
         placeholder="Animaux difficiles à charger, jeunes, femelles pleines…"></textarea></label>
       <p class="aide">Touchez la carte à l'endroit du champ ou du bâtiment.</p>
+      }
       <app-point-picker [latitude]="form.latitude" [longitude]="form.longitude" [zoom]="13" (positionChange)="placer($event)"></app-point-picker>
       <div class="actions">
         <button type="button" class="btn-principal" [disabled]="enCours === 'formulaire'" (click)="enregistrer()">Enregistrer</button>
@@ -59,7 +80,7 @@
         <header>
           <span class="material-icons">pets</span>
           <strong>{{ lot.nom || lot.espece_libelle }}</strong>
-          <span>{{ lot.nombre_tetes }} tête(s) · {{ lot.espece_libelle }}</span>
+          <span>{{ lot.nombre_tetes }} {{ lot.au_domicile ? 'animal(aux) au domicile' : 'tête(s)' }} · {{ lot.espece_libelle }}</span>
           <span class="etat">{{ lot.etat_libelle }}</span>
         </header>
 
@@ -90,6 +111,24 @@
             }
           </div>
         }
+
+        <!-- La décision de la collectivité et le dossier partagé (31/12/2026). -->
+        @if (lot.suivi; as s) {
+          <div class="suivi-crise" [attr.data-conduite]="s.conduite">
+            <p><strong>{{ s.conduite === 'A_DECIDER' ? 'La mairie étudie la situation de vos animaux' : 'Décision de la mairie : ' + s.conduite_libelle.toLowerCase() }}</strong></p>
+            @if (s.note) { <p>{{ s.note }}</p> }
+            @if (s.dossier) { <a [href]="'/dossier-suivi/' + s.dossier">Suivre le dossier {{ s.dossier_numero }} et écrire à la mairie</a> }
+          </div>
+        }
+
+        @if (lot.au_domicile) {
+          <p class="meta">{{ lot.adresse }}@if (lot.seul_depuis) { · seul depuis le {{ lot.seul_depuis | date:'dd/MM à HH:mm' }} }</p>
+          <p class="meta">Consignes d'accès : {{ lot.consignes_acces ? 'transmises' : 'aucune — ajoutez-les si quelqu\'un doit entrer' }}</p>
+          <div class="actions secondaires">
+            <button type="button" class="btn-principal" [disabled]="enCours === lot.id" (click)="recupere(lot)">J'ai récupéré mon animal</button>
+            <button type="button" class="btn-secondaire" (click)="modifier(lot)">Modifier ou compléter</button>
+          </div>
+        } @else {
 
         <p class="suivi">
           Sur place : <strong>{{ lot.effectifs.sur_place }}</strong>
@@ -178,9 +217,10 @@
             }
           </ul>
         }
+        }
       </article>
     } @empty {
-      @if (!formulaireOuvert) { <p class="vide">Vous n'avez déclaré aucun animal d'élevage.</p> }
+      @if (!formulaireOuvert) { <p class="vide">Vous n'avez déclaré aucun animal.</p> }
     }
   }
 

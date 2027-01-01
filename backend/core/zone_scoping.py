@@ -294,6 +294,8 @@ def _calculer_communes_accordees(request) -> list:
             # acceptée pendant un exercice en DEMO voyait la vraie commune en PROD (22/12/2026).
             crise__environment=environment,
         )
+        # Association rentrée de mission : l'accord reste acquis pour une relève, il n'ouvre plus rien.
+        .exclude(mobilisation__statut__in=["DEMOBILISEE", "ANNULEE"])
         .values_list("communes", "crise__zone_communes", "crise__zone_departements", "renfort")
     )
     for communes, zone_communes, zone_departements, renfort in implications:

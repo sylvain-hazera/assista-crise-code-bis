@@ -62,6 +62,7 @@ from .models import (
     Environment,
     UserRole,
     Institution,
+    InstitutionType,
     AffectationRoleOperationnel,
     ContactInstitution,
     User,
@@ -444,7 +445,9 @@ class UserViewSet(viewsets.ModelViewSet):
                 {"error": "Aucune institution en attente de rattachement pour ce compte."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        institution = find_institution_for_pending_user(user, request)
+        from .rattachements_mairie import demande_en_cours
+        en_attente = demande_en_cours(user) is not None
+        institution = None if en_attente else find_institution_for_pending_user(user, request)
         from .convention_sous_traitance import institution_necessite_convention
         return Response({
             "institution": InstitutionSerializer(institution, context=self.get_serializer_context()).data if institution else None,
@@ -453,6 +456,8 @@ class UserViewSet(viewsets.ModelViewSet):
             # case à cocher que quand elle est réellement requise (jamais si déjà acceptée par
             # un membre précédent de la même institution).
             "convention_requise": institution_necessite_convention(institution),
+            # Demande déjà posée auprès de sa mairie, pas encore examinée (31/12/2026).
+            "rattachement_en_attente": en_attente,
             # Pour préremplir le formulaire de création si rien n'est trouvé (voir
             # creer_mon_institution) — ces champs sont write_only sur UserSerializer, donc pas
             # récupérables autrement par le frontend une fois soumis à l'inscription.
@@ -522,6 +527,20 @@ class UserViewSet(viewsets.ModelViewSet):
         role_code = request.data.get('role_code')
         if not role_code:
             return Response({"error": "role_code est requis."}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Avant la validation du formulaire : le nom de la mairie, déjà pris, y serait refusé.
+        from . import rattachements_mairie
+        from .liens_comptes import MAIRIE_DEJA_INSCRITE
+        commune_code = str(request.data.get('commune_code') or '').strip()
+        type_mairie = InstitutionType.objects.filter(code__iexact='mairie').values_list('pk', flat=True)
+        if str(request.data.get('type') or '') in {str(pk) for pk in type_mairie} and (
+                rattachements_mairie.demande_en_cours(user) is not None
+                or _refus_de_creer_son_institution(user, InstitutionType.objects.get(pk=request.data['type']),
+                                                   commune_code, str(request.data.get('nom') or ''))
+                == MAIRIE_DEJA_INSCRITE):
+            rattachements_mairie.demander(user, commune_code, request)
+            return Response({"rattachement_en_attente": True, "message": rattachements_mairie.MESSAGE_ATTENTE},
+                            status=status.HTTP_202_ACCEPTED)
 
         # transaction.atomic() : si la convention de sous-traitance est refusée (ValidationError
         # levée par _traiter_acceptation_convention) ou que le rattachement échoue, la création

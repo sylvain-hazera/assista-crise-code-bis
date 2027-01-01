@@ -123,6 +123,21 @@ class TestEnvoi:
         notification = NotificationApplication.objects.get(utilisateur=avec_appli)
         assert notification.urgent and notification.titre == "Crue du Gier"
 
+    def test_un_second_envoi_identique_rend_la_premiere_alerte(self, agent, mairie, habitant, envois):
+        """31/12/2026 : un double clic écrivait deux fois aux habitants."""
+        import uuid
+
+        from django.core import mail
+        _abonner(habitant("double"), mairie)
+        corps = {"titre": "Crue", "message": "Texte", "canaux": ["EMAIL"], "identifiant_client": str(uuid.uuid4())}
+        premier, second = (agent.post(URL, corps, format="json") for _ in range(2))
+        assert (premier.status_code, second.status_code) == (201, 200)
+        assert second.data["id"] == premier.data["id"] and second.data["titre"] == "Crue"
+        assert AlertePopulation.objects.count() == 1 and len(mail.outbox) == 1
+        # Une autre alerte porte un autre identifiant : elle part.
+        assert agent.post(URL, {**corps, "identifiant_client": str(uuid.uuid4())}, format="json").status_code == 201
+        assert AlertePopulation.objects.count() == 2
+
     def test_le_message_nest_pas_stocke_en_clair_et_la_trace_ne_le_recopie_pas(self, agent, mairie, habitant, envois):
         from django.db import connection
 

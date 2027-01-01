@@ -1,9 +1,7 @@
 """Permissions DRF réutilisables liées au type de compte (User.type)."""
 import hashlib
-from datetime import timedelta
 
 from django.db.models import Q
-from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 
@@ -232,9 +230,11 @@ def peut_gerer_depot(request, depot) -> bool:
 
 
 def peut_completer_depot(request, depot) -> bool:
-    """Joindre une photo ou un créneau à un dépôt. Le formulaire public les envoie juste après le
-    dépôt lui-même : sans compte, il n'y a pas d'auteur à reconnaître, d'où le délai d'une heure."""
-    if depot.author_id is None and depot.created_at >= timezone.now() - timedelta(hours=1):
+    """Joindre une photo ou un créneau à un dépôt. Sans compte, il n'y a pas d'auteur à
+    reconnaître : le déposant présente le jeton reçu à la création (core/jeton_depot.py)."""
+    from .jeton_depot import prouve
+
+    if depot.author_id is None and prouve(request, depot):
         return True
     return peut_gerer_depot(request, depot)
 

@@ -134,9 +134,16 @@ def matrice(request, institution):
     for alerte in alertes:
         dernieres.setdefault(alerte.phenomene, alerte.emise_le)
     perimetre = alertes_naturelles.perimetre_de(institution)
-    lignes = []
+    lignes, muettes = [], {}
     for p in alertes_naturelles.catalogue_de(institution):
-        source = sources_ouvertes.resume(p.source) if p.source in sources_ouvertes.SOURCES else {}
+        # La source qui couvre ce périmètre (outre-mer compris), celle que lit le moteur.
+        code_source = alertes_naturelles.source_de(p, perimetre) if perimetre is not None else p.source
+        source = sources_ouvertes.resume(code_source) if code_source in sources_ouvertes.SOURCES else {}
+        actives = [r for r in (regles.get((p.code, "SECTEUR")), regles.get((p.code, "DEPARTEMENT"))) if r and r.actif]
+        if source.get("perime") and actives:
+            muette = muettes.setdefault(code_source, {"source": source["source"], "depuis": source["releve_le"],
+                                                      "phenomenes": []})
+            muette["phenomenes"].append(p.libelle)
         lignes.append({
             "code": p.code, "libelle": p.libelle, "famille": p.famille, "unite": p.unite,
             "conseille": alertes_naturelles.valeurs_conseillees(p), "minimum": p.minimum, "maximum": p.maximum,
@@ -157,6 +164,9 @@ def matrice(request, institution):
         "perimetre_departement": _perimetre_en_dict(alertes_naturelles.perimetre_de(institution, "DEPARTEMENT")),
         "options": _options(institution),
         "phenomenes": lignes,
+        # Une source muette dont une alerte dépend (31/12/2026) : dite en tête de page, `depuis` =
+        # son dernier relevé (vide : jamais relevée).
+        "sources_muettes": list(muettes.values()),
         # 18/12/2026 : seules les alertes des douze dernières heures sont affichées ; les autres
         # restent lisibles dans l'historique (AlertesHistoriqueView), ouvert par un lien.
         "alertes": [alerte_en_dict(a, complet=False) for a in alertes if a.emise_le >= _limite_recente()],
@@ -286,19 +296,8 @@ class ToutesReglesAlerteView(APIView):
     def post(self, request):
         institution = _institution(request, request.data.get("institution"), ecriture=True)
         actif = bool(request.data.get("actif"))
-        environment = get_active_environment(request)
-        portee = _portee(request)
-        for p in alertes_naturelles.catalogue_de(institution):
-            regle = RegleAlerte.objects.filter(institution=institution, phenomene=p.code, portee=portee,
-                                               environment=environment).first()
-            if regle is None:
-                if not actif:
-                    continue
-                regle = RegleAlerte(institution=institution, phenomene=p.code, portee=portee, environment=environment,
-                                    seuils=alertes_naturelles.valeurs_conseillees(p))
-            regle.actif = actif
-            regle.modifie_par = request.user
-            regle.save()
+        alertes_naturelles.regler_toutes(institution, actif, get_active_environment(request), par=request.user,
+                                         portee=_portee(request))
         audit_log(request=request, action_code="MODIFICATION", objet_type="RegleAlerte",
                   commentaire=f"Toutes les alertes automatiques {'activées' if actif else 'désactivées'} pour {institution.nom}",
                   institution=institution)

@@ -5,6 +5,14 @@ import { Observable } from 'rxjs';
 import { environment } from '../../environments/environment';
 import { Form } from '@angular/forms';
 
+export interface DemandeRattachementMairie {
+  utilisateur: string;
+  nom: string;
+  email: string;
+  institution: string;
+  institution_nom: string;
+}
+
 @Injectable({
   providedIn: 'root'
 })
@@ -81,6 +89,8 @@ export class UserService {
     // True si l'institution (mairie/EPCI/SDIS) doit encore accepter la convention de
     // sous-traitance RGPD.
     convention_requise: boolean;
+    /** La mairie est déjà inscrite : ma demande attend la décision d'un responsable. */
+    rattachement_en_attente?: boolean;
     pending_institution_name: string | null;
     pending_commune_name: string | null;
     pending_commune_code: string | null;
@@ -109,8 +119,19 @@ export class UserService {
     nom: string; type: string; description?: string; telephone?: string;
     email?: string; adresse?: string; commune_code?: string; commune_nom?: string;
     role_code: string; convention_acceptee?: boolean;
-  }): Observable<User> {
-    return this.http.post<User>(`${this.apiUrl}/users/creer-mon-institution/`, data);
+  }): Observable<User | { rattachement_en_attente: true; message: string }> {
+    return this.http.post<User | { rattachement_en_attente: true; message: string }>(
+      `${this.apiUrl}/users/creer-mon-institution/`, data);
+  }
+
+  /** GET /api/rattachements-mairie/ — les demandes sur lesquelles je peux décider. */
+  rattachementsMairie(): Observable<DemandeRattachementMairie[]> {
+    return this.http.get<DemandeRattachementMairie[]>(`${this.apiUrl}/rattachements-mairie/`);
+  }
+
+  deciderRattachementMairie(utilisateur: string, accepter: boolean, roleCode = ''): Observable<{ status: string }> {
+    return this.http.post<{ status: string }>(`${this.apiUrl}/rattachements-mairie/`,
+      { utilisateur, accepter, role_code: roleCode });
   }
 
   /** POST /api/users/actualiser-risques/ — rafraîchit les risques du territoire (sans cache). */

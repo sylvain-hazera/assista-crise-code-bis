@@ -191,10 +191,9 @@ CATALOGUE = {m.cle: m for m in [
             "Il est encore inactif : cliquez sur le lien ci-dessous pour confirmer que vous "
             "êtes bien le propriétaire de cette adresse email et activer votre compte.\n\n"
             "- Activation du compte : [LIEN_ACTIVATION]\n\n"
-            "Vous pourrez ensuite vous reconnecter à tout moment via : [LIEN_CONNEXION]\n\n"
-            "Ces liens sont valables pendant 7 jours.\n\n"
-            "Une fois votre rattachement à l'institution effectué, vous recevrez un second "
-            "message avec les instructions d'accès à la messagerie de votre équipe.\n\n"
+            "Ce lien est valable 7 jours et ne sert qu'une fois.\n\n"
+            "Ensuite, connectez-vous avec votre adresse email et votre mot de passe : "
+            "[LIEN_CONNEXION]\n\n"
             "[SIGNATURE]"
         ),
         placeholders=("INSTITUTION", "LIEN_ACTIVATION", "LIEN_CONNEXION", "SIGNATURE"),
@@ -309,11 +308,9 @@ CATALOGUE = {m.cle: m for m in [
             "- Activation : [LIEN_ACTIVATION]\n\n"
             "Vous arriverez ensuite sur votre fiche de bénévole. Prenez un instant pour "
             "relire ce qu'elle contient, la compléter, et y déposer vos justificatifs "
-            "(permis, diplômes, attestations de formation). Vous pourrez aussi y choisir un "
-            "mot de passe — c'est facultatif : le lien reçu par email suffit pour vous "
-            "connecter.\n\n"
-            "Vous reconnecter à tout moment : [LIEN_CONNEXION]\n\n"
-            "Ces liens sont valables 7 jours.\n\n"
+            "(permis, diplômes, attestations de formation). Choisissez aussi votre mot de "
+            "passe : le lien ci-dessus est valable 7 jours et ne sert qu'une fois.\n\n"
+            "Ensuite, connectez-vous ici : [LIEN_CONNEXION]\n\n"
             "[SIGNATURE]"
         ),
         placeholders=("PRENOM", "INSTITUTION", "LIEN_ACTIVATION", "LIEN_CONNEXION",

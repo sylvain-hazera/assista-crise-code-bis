@@ -37,6 +37,9 @@ class TestActivationEmailAutoriteLocale:
         assert len(mail.outbox) == 1
         assert mail.outbox[0].to == ["contact@collectivite-register-test.fr"]
         assert "activation" in mail.outbox[0].body.lower()
+        corps = mail.outbox[0].body
+        assert "valable 7 jours et ne sert qu'une fois" in corps and "/login" in corps
+        assert "connexion-magique" not in corps and "messagerie" not in corps
 
         user = User.objects.get(email_bidx=blind_index("contact@collectivite-register-test.fr"))
         log = filtrer_chiffre(AuditLog.objects.filter(action__code="ENVOI_EMAIL"), commentaire__icontains=user.email).first()

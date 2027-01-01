@@ -5,7 +5,7 @@ from django.db import transaction
 import csv
 from pathlib import Path
 
-from core import elevage
+from core import elevage, sitac
 from core.models import Crisis, Request, Offer, Information
 
 class Command(BaseCommand):
@@ -123,6 +123,7 @@ class Command(BaseCommand):
 
                 # Animaux d'élevage : voyages, ordres et signalements ; le registre des lots reste.
                 animaux = elevage.purger_crise(crise)
+                sitac.purger(crise)   # le dessin reste, les textes libres partent
                 self.stdout.write(f"   animaux d'élevage : {animaux}")
 
                 crise.donnees_habitants_purgees_le = timezone.now()

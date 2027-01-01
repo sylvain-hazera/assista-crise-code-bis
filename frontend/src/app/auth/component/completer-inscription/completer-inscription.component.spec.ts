@@ -31,4 +31,17 @@ describe('CompleterInscriptionComponent — commune de la mairie', () => {
     c.creer();
     expect(creer).toHaveBeenCalledWith(jasmine.objectContaining({ commune_code: '40295' }));
   });
+
+  it('affiche la demande en attente quand la mairie est déjà inscrite', () => {
+    TestBed.configureTestingModule({ imports: [CompleterInscriptionComponent], providers: fournisseursDeTest() });
+    spyOn(TestBed.inject(RoleOperationnelService), 'getAll').and.returnValue(of([]));
+    spyOn(TestBed.inject(InstitutionTypeService), 'getAll').and.returnValue(of([]));
+    spyOn(TestBed.inject(UserService), 'institutionSuggestion').and.returnValue(of({
+      institution: null, convention_requise: false, rattachement_en_attente: true, pending_institution_name: 'Mairie X',
+      pending_commune_name: null, pending_commune_code: null }));
+    const vue = TestBed.createComponent(CompleterInscriptionComponent);
+    vue.detectChanges();
+    expect(vue.nativeElement.textContent).toContain('Votre demande est transmise');
+    expect(vue.nativeElement.querySelector('form')).toBeNull();
+  });
 });

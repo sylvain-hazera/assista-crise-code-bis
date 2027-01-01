@@ -72,6 +72,7 @@ export interface ImplicationInstitutionPayload {
 /** Les réglages d'une mairie sur une commune acceptée (backend/core/accords_communes.lisible). */
 export interface ReglageAccord {
   commune: string;
+  commune_nom?: string;
   themes: { id: string; nom: string }[];
   themes_en_attente: { id: string; nom: string }[];
   mode: 'AFFECTATION' | 'GESTION';

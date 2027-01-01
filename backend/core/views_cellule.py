@@ -561,6 +561,9 @@ class PointSituationViewSet(viewsets.GenericViewSet):
                 DecisionCellule.objects.filter(pk__in=ids, crise=crise, institution=institution, point__isnull=True).update(point=point)
         audit_log(request=request, action_code="CREATION", objet_type="PointSituation", objet_id=point.id, crise=crise,
                   commentaire=f"Compte rendu d'actions communales n° {numero} diffusé ({institution.nom})")
+        # La carte du moment est gardée avec le point (31/12/2026, core/sitac.py).
+        from .sitac import figer_avec_le_point
+        figer_avec_le_point(crise, request, institution, numero)
         # Les partenaires abonnés reçoivent le point (05/12/2026, core/diffusion_pcs.py).
         from .diffusion_pcs import annoncer
         from .models import EvenementPCS

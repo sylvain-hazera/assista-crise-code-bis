@@ -1,9 +1,9 @@
 <section class="page">
   <h1><span class="material-icons" aria-hidden="true">flag</span> Démarrer mon plan en une heure</h1>
   <p class="chapeau">
-    Sept étapes pour tenir une première nuit de crise : qui décide, qui répond, qui appeler, quoi faire,
-    où accueillir, comment prévenir, et l'avoir essayé une fois. Chaque étape se coche toute seule quand
-    votre plan la contient.
+    Huit étapes pour tenir une première nuit de crise : qui décide, qui répond, qui appeler, quoi faire,
+    où accueillir, comment prévenir, être alerté des vigilances, et l'avoir essayé une fois. Chaque étape
+    se coche toute seule quand votre plan la contient.
   </p>
 
   @if (erreur) { <p class="erreur" role="alert">{{ erreur }}</p> }
@@ -66,6 +66,7 @@
                  [routerLink]="e.route">{{ e === prochaine ? 'Faire maintenant' : 'Ouvrir' }}</a>
             } @else {
               <span class="sr-only">Fait.</span>
+              @if (e.etat) { <p>{{ e.etat }}</p> }
             }
           </div>
         </li>

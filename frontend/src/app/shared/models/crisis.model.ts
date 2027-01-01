@@ -129,3 +129,10 @@ export interface CandidaturesCrises {
   aides: AideRenfort[];
   crises: CriseACandidater[];
 }
+
+/** GET /api/crises/<id>/reste-en-cours/ : ce qui n'est pas fini au moment de clore. */
+export interface ResteEnCours {
+  dossiers_ouverts: number;
+  equipes_engagees: number;
+  personnes_en_centre: number;
+}

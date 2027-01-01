@@ -5,14 +5,35 @@ information (`Cannot set Information SpatialProxy (POINT) with value of type: di
 import pytest
 from rest_framework import serializers
 
-from core.serializers import InformationSerializer, OfferSerializer, PositionValideeMixin, RequestSerializer
+from core.models import Request
+from core.serializers import (
+    ChampGeometrie, CrisisSerializer, DeclarationSecuriteSerializer, HabitationSerializer, InformationSerializer,
+    OfferSerializer, PointOperationnelSerializer, RequestSerializer, ZoneSerializer,
+)
 
-valider = PositionValideeMixin().validate_location
+valider = ChampGeometrie(model_field=Request._meta.get_field("location"), allow_null=True).run_validation
 
 
-def test_les_trois_depots_publics_valident_leur_position():
-    for classe in (RequestSerializer, OfferSerializer, InformationSerializer):
-        assert issubclass(classe, PositionValideeMixin)
+@pytest.mark.parametrize("classe, champ", [
+    (RequestSerializer, "location"), (OfferSerializer, "location"), (InformationSerializer, "location"),
+    (CrisisSerializer, "location"), (CrisisSerializer, "zone"), (DeclarationSecuriteSerializer, "location"),
+    (HabitationSerializer, "location"), (PointOperationnelSerializer, "location"), (ZoneSerializer, "zone_precise"),
+])
+def test_toute_geometrie_saisie_est_lue_avant_la_base(classe, champ):
+    """31/12/2026 : `crises/` répondait encore 500."""
+    assert isinstance(classe().fields[champ], ChampGeometrie)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("champs", [{"location": "n'importe quoi"}, {"location": ""}, {"location": "LINESTRING(0 0, 1 1)"},
+                                    {"zone": "POLYGON(("}, {"zone": "POINT(1 2)"}])
+def test_une_crise_mal_placee_est_refusee_sans_panne(champs, create_user):
+    from rest_framework.test import APIClient
+    client = APIClient()
+    client.force_authenticate(user=create_user(username="mairie-pos@essai.test", email="mairie-pos@essai.test", type="AUT_LOCALE"))
+    r = client.post("/api/crises/", {"name": "Crue", "type": "INONDATION", "location": "POINT(-0.6 44.8)", **champs},
+                    format="json", HTTP_X_ENVIRONMENT="PROD")
+    assert r.status_code == 400 and next(iter(champs)) in r.data
 
 
 @pytest.mark.parametrize("valeur", [

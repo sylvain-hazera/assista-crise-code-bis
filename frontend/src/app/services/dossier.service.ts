@@ -63,6 +63,12 @@ export class DossierService {
     return this.http.post<{ status: string; statut: string }>(`${this.url}/${id}/cloturer/`, { statut });
   }
 
+  /** POST /api/dossiers/<id>/terminer-terrain/ — le chef a fini : le dossier attend la clôture,
+   * que la collectivité garde. */
+  terminerTerrain(id: string): Observable<Dossier> {
+    return this.http.post<Dossier>(`${this.url}/${id}/terminer-terrain/`, {});
+  }
+
   /** Réservé au chef/régulateur de l'équipe affectée (ou institutionnel) : ne touche jamais
    * qu'aux champs priorite/ordre, jamais au reste du dossier. */
   definirPriorite(id: string, changes: { priorite?: string; ordre?: number }): Observable<Dossier> {

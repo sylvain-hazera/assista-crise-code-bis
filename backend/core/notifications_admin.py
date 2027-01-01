@@ -82,6 +82,11 @@ def notifications_institution_suspendues():
         _notifications_institution_suspendues.reset(jeton)
 
 
+def creation_en_nombre() -> bool:
+    """Vrai pendant un import ou l'amorçage d'un département (contexte ci-dessus)."""
+    return bool(_notifications_institution_suspendues.get())
+
+
 def _lien_admin(chemin):
     base = (getattr(settings, "SERVER_URL", "") or "").rstrip("/")
     return f"{base}{chemin}" if base else chemin

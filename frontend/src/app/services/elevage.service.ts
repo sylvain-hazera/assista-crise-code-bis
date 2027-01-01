@@ -13,7 +13,7 @@ import { environment } from '../../environments/environment';
 
 export type EspeceElevage =
   | 'EQUIDES' | 'BOVINS' | 'OVINS' | 'CAPRINS' | 'PORCINS' | 'VOLAILLES' | 'LAPINS' | 'CAMELIDES'
-  | 'APICULTURE' | 'AUTRES';
+  | 'APICULTURE' | 'AUTRES' | 'COMPAGNIE';
 export type AutonomieEvacuation = 'AUTONOME' | 'AIDE_PARTIELLE' | 'AIDE_TOTALE' | 'NON_EVACUABLE' | 'INCONNUE';
 export type EtatLot = 'EN_PLACE' | 'A_EVACUER' | 'EN_COURS' | 'EVACUE' | 'MIS_A_L_ABRI' | 'RETOURNE';
 export type NiveauOrdre = 'PREPARER' | 'EVACUER' | 'RETOUR';
@@ -85,6 +85,31 @@ export interface OrdreEnCours {
   demande: string | null;
 }
 
+export type ConduiteAnimaux = 'A_DECIDER' | 'NOURRIR' | 'EVACUER' | 'SURVEILLER';
+export type CodeGeste = 'DECIDER' | 'APPELER' | 'VOYAGE' | 'VOYAGE_RETOUR' | 'RAVITAILLER' | 'ATTENDRE' | 'CLORE';
+
+/** Ce que l'éleveur lit sur sa fiche : la décision de la collectivité et son dossier (31/12/2026). */
+export interface SuiviDuLot {
+  id: string; crise: string; conduite: ConduiteAnimaux; conduite_libelle: string; note: string;
+  decide_le: string | null; dossier: string | null; dossier_numero: string;
+}
+
+/** Le suivi d'un élevage pendant une crise, vu de la cellule : décision, prochain geste, dossier. */
+export interface SuiviAnimaux extends Omit<SuiviDuLot, 'dossier'> {
+  lot: string;
+  lot_resume: {
+    espece_libelle: string; nom: string; lieu_dit: string; commune_code: string | null; nombre_tetes: number;
+    autonomie: AutonomieEvacuation; autonomie_libelle: string; etat_libelle: string; detenteur_nom: string;
+    detenteur_telephone: string; a_un_compte: boolean; au_domicile?: boolean; adresse?: string; besoins: BesoinsLot;
+  };
+  dossier: string | null;
+  dossier_statut: string;
+  equipe_nom: string | null;
+  dernier_ravitaillement_le: string | null;
+  prochain_geste: { code: CodeGeste; libelle: string; presse: boolean };
+  date_creation: string;
+}
+
 /** Un lot d'animaux (un troupeau, une écurie, un rucher) au même endroit, chez un détenteur. */
 export interface LotAnimaux {
   id: string;
@@ -128,6 +153,14 @@ export interface LotAnimaux {
   besoins: BesoinsLot;
   ordre_en_cours: OrdreEnCours | null;
   est_a_moi: boolean;
+  suivi?: SuiviDuLot | null;
+  /** Chien, chat resté chez son propriétaire absent (31/12/2026). */
+  au_domicile?: boolean;
+  adresse?: string;
+  /** Rendues au seul propriétaire ; les autres savent seulement qu'elles existent. */
+  consignes_acces?: string;
+  a_consignes_acces?: boolean;
+  seul_depuis?: string | null;
   // ── Maintien sur place (12/12/2026) ──
   electricite?: EtatElectricite;
   groupe_puissance_kva?: number | null;
@@ -295,6 +328,10 @@ export interface SaisieLot {
   destination_prevue?: string;
   eau_litres_jour?: number | null;
   nourriture_kg_jour?: number | null;
+  au_domicile?: boolean;
+  adresse?: string;
+  consignes_acces?: string;
+  seul_depuis?: string | null;
   /** Une collectivité déclare pour un éleveur. */
   pour_autrui?: boolean;
   declare_par?: 'TERRAIN' | 'MAIRIE';
@@ -619,7 +656,7 @@ export const ESPECES_PAR_DEFAUT: ChoixElevage[] = [
   { code: 'OVINS', libelle: 'Ovins' }, { code: 'CAPRINS', libelle: 'Caprins' }, { code: 'PORCINS', libelle: 'Porcins' },
   { code: 'VOLAILLES', libelle: 'Volailles' }, { code: 'LAPINS', libelle: 'Lapins' },
   { code: 'CAMELIDES', libelle: 'Camélidés (lamas, alpagas)' }, { code: 'APICULTURE', libelle: 'Ruches' },
-  { code: 'AUTRES', libelle: 'Autres animaux' },
+  { code: 'COMPAGNIE', libelle: 'Chien, chat, petit animal' }, { code: 'AUTRES', libelle: 'Autres animaux' },
 ];
 
 /** Les étapes d'un transfert, dans l'ordre : chacune propose la suivante. */
@@ -692,6 +729,11 @@ export class ElevageService {
 
   modifierLot(id: string, saisie: Partial<SaisieLot>): Observable<LotAnimaux> {
     return this.http.patch<LotAnimaux>(`${this.url}/lots/${id}/`, saisie);
+  }
+
+  /** « J'ai récupéré mon animal » : clôt le suivi et prévient l'équipe et la mairie. */
+  animalRecupere(id: string): Observable<unknown> {
+    return this.http.post(`${this.url}/lots/${id}/recupere/`, {});
   }
 
   /** Retire le lot du registre (actif = false, conservé un an). */
@@ -826,6 +868,27 @@ export class ElevageService {
   /** Par le détenteur, ou la mairie pour lui après l'avoir eu au téléphone. */
   repondreOrdre(saisie: SaisieReponseOrdre): Observable<{ reponse: ReponseOrdre; demande: string | null }> {
     return this.http.post<{ reponse: ReponseOrdre; demande: string | null }>(`${this.url}/reponse-ordre/`, saisie);
+  }
+
+  // ── Suivi des élevages (31/12/2026) ──
+  suivis(crise: string): Observable<SuiviAnimaux[]> {
+    return this.http.get<SuiviAnimaux[]>(`${this.url}/suivis/`, { params: { crise } });
+  }
+
+  ouvrirSuivi(lot: string, crise: string): Observable<SuiviAnimaux> {
+    return this.http.post<SuiviAnimaux>(`${this.url}/lots/${lot}/ouvrir-suivi/`, { crise });
+  }
+
+  decider(suivi: string, conduite: ConduiteAnimaux, note = ''): Observable<SuiviAnimaux> {
+    return this.http.post<SuiviAnimaux>(`${this.url}/suivis/${suivi}/decider/`, { conduite, note });
+  }
+
+  ravitaillementFait(suivi: string): Observable<SuiviAnimaux> {
+    return this.http.post<SuiviAnimaux>(`${this.url}/suivis/${suivi}/ravitaille/`, {});
+  }
+
+  cloreSuivi(suivi: string, motif = ''): Observable<SuiviAnimaux> {
+    return this.http.post<SuiviAnimaux>(`${this.url}/suivis/${suivi}/clore/`, { motif });
   }
 
   // ── Synthèse ──

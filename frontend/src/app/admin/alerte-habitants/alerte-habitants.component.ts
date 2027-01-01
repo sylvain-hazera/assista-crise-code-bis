@@ -7,6 +7,7 @@ import { RouterLink } from '@angular/router';
 import { AlerteHabitants, AlerteHabitantsService, CanalAlerte, MoyenTerrain } from '../../services/alerte-habitants.service';
 import { CrisisService } from '../../services/crisis.service';
 import { Crisis } from '../../shared/models/crisis.model';
+import { identifiantClient } from '../../shared/utils/envoi-public';
 
 /**
  * Alerter les habitants : le message de la commune à ceux qui ont demandé à le recevoir, et aux
@@ -48,6 +49,9 @@ export class AlerteHabitantsComponent implements OnInit, OnDestroy {
   envoi = false;
   erreur = '';
   derniere: AlerteHabitants | null = null;
+
+  /** L'envoi en cours d'essai : son contenu et l'identifiant tiré pour lui (31/12/2026). */
+  private tentative: { contenu: string; identifiant: string } | null = null;
 
   constructor(private service: AlerteHabitantsService, private crisisService: CrisisService) {}
 
@@ -135,15 +139,21 @@ export class AlerteHabitantsComponent implements OnInit, OnDestroy {
     if (!confirm(numerique + terrain + '\n\nUne alerte partie ne se rattrape pas.')) return;
     this.envoi = true;
     this.erreur = '';
-    this.service.envoyer({
+    const alerte = {
       titre: this.titre.trim(), message: this.message.trim(), canaux: this.canauxChoisis, urgent: this.urgent,
       terrain: this.terrainRetenu.map(m => m.id),
       relayer: this.terrainRetenu.filter(m => this.relayer[m.id] && m.peut_relayer).map(m => m.id),
       ...(this.criseId ? { crise: this.criseId } : {}),
-    }).subscribe({
-      next: (alerte) => {
+    };
+    // Le même contenu renvoyé (réponse perdue, second appui) garde son identifiant : le serveur
+    // rend l'alerte déjà partie au lieu de récrire aux habitants. Un contenu changé en prend un autre.
+    const contenu = JSON.stringify(alerte);
+    if (this.tentative?.contenu !== contenu) this.tentative = { contenu, identifiant: identifiantClient() };
+    this.service.envoyer({ ...alerte, identifiant_client: this.tentative.identifiant }).subscribe({
+      next: (envoyee) => {
         this.envoi = false;
-        this.derniere = alerte;
+        this.tentative = null;
+        this.derniere = envoyee;
         this.titre = this.message = '';
         this.terrainChoisi = {}; this.relayer = {};
         this.charger();

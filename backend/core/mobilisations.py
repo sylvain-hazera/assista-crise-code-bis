@@ -185,7 +185,14 @@ def lancer_appel(request, mobilisation, *, texte="", periode_debut, periode_fin,
                  echelon=None, territoire_code="", rayon_km=None, canaux=None):
     """Crée la campagne de disponibilité liée à la crise et l'envoie. Rend le bilan d'envoi."""
     from .campagnes_disponibilite import constituer_les_cibles, envoyer_campagne
+    from .canaux_campagne import CANAL_APPLICATION, CANAL_EMAIL, CANAUX, sans_matrix
     from .models import CampagneDisponibilite, EchelonCiblage, MotifCampagne, StatutMobilisation
+
+    if canaux is not None and not isinstance(canaux, list):
+        raise RefusMobilisation("Liste de canaux attendue.")
+    inconnus = [c for c in sans_matrix(canaux or []) if c not in {connu["code"] for connu in CANAUX}]
+    if inconnus:
+        raise RefusMobilisation(f"Canal inconnu : {', '.join(map(str, inconnus))}.")
 
     if mobilisation.statut not in (StatutMobilisation.PREPARATION, StatutMobilisation.PROPOSEE,
                                    StatutMobilisation.ACCEPTEE, StatutMobilisation.ENGAGEE):
@@ -203,9 +210,9 @@ def lancer_appel(request, mobilisation, *, texte="", periode_debut, periode_fin,
         # Un appel de crise joint aussi les membres dont la fiche n'est pas remplie : les oublier
         # sans le dire faisait croire que toute l'association avait été appelée (31/12/2026).
         ciblage_large=True,
+        # Rien de précisé : l'application et le courriel. Le SMS se paie, il se choisit.
+        canaux=sans_matrix(canaux or [CANAL_APPLICATION, CANAL_EMAIL]),
     )
-    if canaux is not None and hasattr(CampagneDisponibilite, "canaux"):
-        champs["canaux"] = list(canaux)
     with transaction.atomic():
         # Un appel vient de partir : le second (double appui) solliciterait chaque bénévole deux
         # fois, par l'application, le courriel et le SMS.
@@ -252,6 +259,15 @@ def presents(mobilisation) -> dict:
         else:
             resultat["sans_reponse"].append(ligne)
     return resultat
+
+
+def avertir_indisponibles(mobilisation, membres) -> str:
+    """Un avertissement, pas un refus : la personne a pu se raviser de vive voix."""
+    noms = [p["nom"] for p in presents(mobilisation)["indisponibles"] if p["utilisateur"] in membres]
+    if not noms:
+        return ""
+    return (f"{', '.join(noms)} : réponse « indisponible » à l'appel. "
+            "Vérifiez avant de valider la mobilisation.")
 
 
 # ── 3. Équipes et matériel ──────────────────────────────────────────────────────────────────
@@ -566,10 +582,32 @@ def _synchroniser_implication(mobilisation):
 
 # ── 4. La proposition ──────────────────────────────────────────────────────────────────────
 
+def accord_reutilisable(implication) -> bool:
+    """L'accord des communes donné pour une mobilisation finie depuis : il vaut pour la relève
+    (31/12/2026 ; jusque-là, une association rentrée ne pouvait plus revenir sur la crise)."""
+    from .models import STATUTS_MOBILISATION_OUVERTS, StatutImplication
+    precedente = getattr(implication, "mobilisation", None)
+    return (implication.actif and implication.statut == StatutImplication.VALIDEE
+            and precedente is not None and precedente.statut not in STATUTS_MOBILISATION_OUVERTS)
+
+
+def _accord_utilisable(implication) -> bool:
+    """Au moins une commune accepte l'association pour l'un des besoins qu'elle propose."""
+    from . import accords_communes
+    from .models import StatutImplication
+    if implication.statut != StatutImplication.VALIDEE:
+        return False
+    if accords_communes.toute_la_crise(implication):
+        return accords_communes.themes_acceptes(implication, "*") != set()
+    return any(accords_communes.themes_acceptes(implication, c) != set() for c in implication.communes or [])
+
+
 def rattacher_proposition(mobilisation, implication):
-    from .models import StatutMobilisation, StatutImplication
+    from .models import Mobilisation, StatutMobilisation
+    # La relève reprend l'accord : la mobilisation finie le lui laisse.
+    Mobilisation.objects.filter(implication=implication).exclude(pk=mobilisation.pk).update(implication=None)
     mobilisation.implication = implication
-    mobilisation.statut = (StatutMobilisation.ACCEPTEE if implication.statut == StatutImplication.VALIDEE
+    mobilisation.statut = (StatutMobilisation.ACCEPTEE if _accord_utilisable(implication)
                            else StatutMobilisation.PROPOSEE)
     mobilisation.save(update_fields=["implication", "statut"])
     _synchroniser_implication(mobilisation)
@@ -612,7 +650,7 @@ def apres_decision(request, implication, acceptees):
         return
     if not acceptees:
         return
-    if mobilisation.statut == StatutMobilisation.PROPOSEE and implication.communes:
+    if mobilisation.statut == StatutMobilisation.PROPOSEE and _accord_utilisable(implication):
         mobilisation.statut = StatutMobilisation.ACCEPTEE
         mobilisation.save(update_fields=["statut"])
     if mobilisation.statut not in (StatutMobilisation.ACCEPTEE, StatutMobilisation.ENGAGEE):
@@ -623,7 +661,7 @@ def apres_decision(request, implication, acceptees):
             continue
         themes = ", ".join(t["nom"] for t in reglage["themes"]) or "tous vos thèmes"
         secteur = f", secteur {reglage['zone']['nom']}" if reglage.get("zone") else ""
-        details.append(f"{reglage['commune']} : {themes}{secteur}")
+        details.append(f"{reglage['commune_nom']} : {themes}{secteur}")
     corps = ("Votre aide est acceptée — " + " ; ".join(details) + "." if details else "Votre aide est acceptée.")
     if mobilisation.statut == StatutMobilisation.ACCEPTEE:
         corps += " Validez la mobilisation pour envoyer les ordres de départ."
@@ -670,6 +708,8 @@ def valider(request, mobilisation, *, point=None, lieu=""):
     # 1. Les équipes entrent dans la crise, avec leurs spécialités.
     for equipe in mobilisation.equipes.all():
         equipe.assigned_crises.add(crise)
+        # Spécialités closes à un retour précédent (_rendre_les_dossiers).
+        equipe.affectations.filter(crise=crise, active=False, date_fin__isnull=False).update(active=True, date_fin=None)
         affecter_competences_aux_crises(equipe, request)
 
     # 2. Le matériel réservé sort du stock.
@@ -729,12 +769,13 @@ def valider(request, mobilisation, *, point=None, lieu=""):
 
     # 4. Les équipes apparaissent en suggestion sur les dossiers.
     suggestions = rebrasser(crise)
+    sans_competence = [e.name for e in mobilisation.equipes.all() if not e.competences.exists()]
 
     # 5. Les collectivités qui l'ont acceptée sont prévenues.
     _prevenir_collectivites(mobilisation)
     return {"equipes": mobilisation.equipes.count(), "ordres": ordres,
             "materiel": mobilisation.materiel.count(), "vehicules": mobilisation.vehicules.count(),
-            "suggestions": suggestions}
+            "suggestions": suggestions, "equipes_sans_competence": sans_competence}
 
 
 def _confier_attestations(request, demande_ids):
@@ -802,12 +843,14 @@ def _envoyer_attestation(request, demande):
     destinataire = email_cible(demande)
     if not destinataire:
         return None
+    lieu = (demande.point_operationnel.nom if demande.point_operationnel_id else demande.lieu_texte) or ""
+    rendez_vous = f"Rendez-vous : {lieu}.\n\n" if lieu else ""
     try:
         pdf = generer_pdf_demande_mobilisation(demande, settings.SERVER_URL)
         send_mail_with_attachment_logged(
             request, subject=f"Ordre de départ — {demande.crise.name}",
             message=(f"Bonjour,\n\n{demande.institution_emettrice.nom} vous mobilise sur la crise "
-                     f"« {demande.crise.name} ». Votre attestation est jointe.\n\n"
+                     f"« {demande.crise.name} ». Votre attestation est jointe.\n\n{rendez_vous}"
                      f"Cordialement,\n{demande.institution_emettrice.nom}"),
             from_email=None, recipient_list=[destinataire],
             attachment_filename="ordre_de_depart.pdf", attachment_content=pdf,
@@ -819,27 +862,38 @@ def _envoyer_attestation(request, demande):
         return False
 
 
-def _prevenir_collectivites(mobilisation):
-    from .models import ContactInstitution, ImplicationInstitution, Institution
-    from .notifications_application import prevenir
+def _contacts_des_collectivites(mobilisation) -> list:
+    """Les contacts des collectivités chez qui l'association est acceptée ; acceptée sur toute la
+    crise, ceux des collectivités publiques qui y sont engagées. Une ligne par personne."""
+    from .models import ContactInstitution, Institution
+    from .role_crise import _publique
 
     implication = mobilisation.implication
     if implication is None:
-        return
+        return []
+    institutions = Institution.objects.filter(
+        implications_crises__crise=mobilisation.crise, implications_crises__actif=True,
+        implications_crises__statut="VALIDEE", implications_crises__renfort=False,
+    ).exclude(pk=mobilisation.institution_id).select_related("type").distinct()
     communes = set(implication.communes or [])
+    if communes:
+        institutions = institutions.filter(commune_code__in=communes)
+    contacts = {}
+    for contact in ContactInstitution.objects.filter(
+            institution__in=[i for i in institutions if _publique(i)], actif=True, utilisateur__is_active=True,
+    ).select_related("utilisateur", "institution"):
+        contacts.setdefault(contact.utilisateur_id, contact)
+    return list(contacts.values())
+
+
+def _prevenir_collectivites(mobilisation):
+    from .notifications_application import prevenir
+
     equipes = mobilisation.equipes.count()
     materiel = mobilisation.materiel.count()
     texte = (f"{mobilisation.institution.nom} est en route : {equipes} équipe(s)"
              + (f", {materiel} ligne(s) de matériel" if materiel else "") + ". Elles sont dans vos moyens mis à disposition.")
-    institutions = Institution.objects.filter(
-        implications_crises__crise=mobilisation.crise, implications_crises__actif=True,
-        implications_crises__statut="VALIDEE",
-    ).exclude(pk=mobilisation.institution_id).filter(commune_code__in=communes).distinct() if communes else Institution.objects.none()
-    deja = set()
-    for contact in ContactInstitution.objects.filter(institution__in=institutions, actif=True).select_related("utilisateur"):
-        if contact.utilisateur_id in deja:
-            continue
-        deja.add(contact.utilisateur_id)
+    for contact in _contacts_des_collectivites(mobilisation):
         prevenir(contact.utilisateur, f"Renfort en route — {mobilisation.crise.name}", texte,
                  lien="/admin/cellule-crise", institution=contact.institution, crise=mobilisation.crise)
 
@@ -927,6 +981,141 @@ def _ligne(l) -> dict:
 
 # ── 7. Le retour ────────────────────────────────────────────────────────────────────────────
 
+def dossiers_rendus(institutions):
+    """Les dossiers gardés au nom d'une équipe de ces associations qui est rentrée de mission :
+    ils restent dans l'historique, l'équipe n'en lit plus les coordonnées (31/12/2026)."""
+    from django.db.models import Q
+    from .models import Dossier, Mobilisation, StatutMobilisation, Team
+
+    filtre = Q(pk__in=[])
+    for institution, crise in set(Mobilisation.objects.filter(
+            institution_id__in=list(institutions),
+            statut__in=[StatutMobilisation.ENGAGEE, StatutMobilisation.DEMOBILISEE],
+    ).values_list("institution_id", "crise_id")):
+        filtre |= Q(crise_id=crise, equipe__in=Team.objects.filter(institution_id=institution)
+                    .exclude(assigned_crises=crise))
+    return Dossier._base_manager.filter(filtre)
+
+
+def dossiers_rendus_pour(utilisateur, institutions):
+    """Parmi les dossiers rendus, ceux que cette personne ne lit plus : le bureau de l'association
+    garde les siens, pour ses bilans."""
+    from .models import ContactInstitution
+    gardees = set(ContactInstitution.objects.filter(utilisateur=utilisateur, actif=True, membre_bureau=True)
+                  .values_list("institution_id", flat=True))
+    return dossiers_rendus(set(institutions) - gardees - {None})
+
+
+def equipe_rentree(dossier) -> bool:
+    """L'équipe de ce dossier est-elle rentrée de sa mobilisation ?"""
+    if not (dossier.equipe_id and dossier.crise_id and dossier.equipe.institution_id):
+        return False
+    return dossiers_rendus([dossier.equipe.institution_id]).filter(pk=dossier.pk).exists()
+
+
+def _rendre_les_dossiers(request, mobilisation, equipe) -> list:
+    """Les dossiers ouverts de l'équipe qui rentre redeviennent à affecter ; elle quitte leur suivi
+    et sa mission. Rend les dossiers rendus. L'équipe est déjà détachée de la crise."""
+    from .models import AffectationCompetence, Dossier, DossierHistorique, DossierParticipant, Mission, Team
+    from .affectation_dossiers import STATUTS_DOSSIER_EN_ATTENTE
+
+    crise, maintenant = mobilisation.crise, timezone.now()
+    rendus = []
+    for dossier in Dossier.objects.select_related("demande", "information", "mission").filter(
+            crise=crise, equipe=equipe,
+            statut__in=[Dossier.Statut.NOUVEAU, Dossier.Statut.AFFECTE, Dossier.Statut.EN_COURS]):
+        dossier.equipe = None
+        dossier.statut = Dossier.Statut.EN_ATTENTE_AFFECTATION
+        dossier.save(update_fields=["equipe", "statut"])
+        DossierHistorique.objects.create(
+            dossier=dossier, auteur=request.user, environment=dossier.environment,
+            evenement=f"Équipe {equipe.name} démobilisée : dossier à affecter de nouveau"[:255])
+        rendus.append(dossier)
+    equipe.assigned_requests.remove(*[d.demande_id for d in rendus if d.demande_id])
+    equipe.assigned_informations.remove(*[d.information_id for d in rendus if d.information_id])
+    # Elle n'est plus proposée sur la crise : ni ses spécialités, ni une suggestion en attente.
+    AffectationCompetence.objects.filter(crise=crise, equipe=equipe, active=True).update(active=False, date_fin=maintenant)
+    for dossier in Dossier.objects.filter(crise=crise, equipe=equipe, statut__in=STATUTS_DOSSIER_EN_ATTENTE):
+        dossier.equipe = None
+        dossier.save(update_fields=["equipe"])
+
+    # Ses membres quittent le suivi des dossiers de la crise, sauf par une autre équipe restée.
+    membres = set(equipe.members.values_list("id", flat=True)) | ({equipe.leader_id} - {None})
+    for membre in membres:
+        restees = Team.objects.filter(members=membre, assigned_crises=crise).exclude(pk=equipe.pk)
+        DossierParticipant.objects.filter(
+            dossier__crise=crise, utilisateur_id=membre, role=DossierParticipant.Role.EQUIPE,
+        ).exclude(dossier__equipe__in=restees).delete()
+
+    ouvertes = {d.mission_id for d in rendus if d.mission_id}
+    for mission in Mission.objects.filter(crise=crise, equipes=equipe).exclude(statut=Mission.Statut.TERMINEE):
+        seule = not mission.equipes.exclude(pk=equipe.pk).exists()
+        if seule and mission.pk not in ouvertes and not mission.activations_point_eau.exists():
+            mission.statut, mission.date_cloture = Mission.Statut.TERMINEE, maintenant
+            mission.save(update_fields=["statut", "date_cloture"])
+            continue
+        # Du travail y reste : la mission attend une autre équipe.
+        mission.equipes.remove(equipe)
+        if seule and mission.statut != Mission.Statut.EN_PREPARATION:
+            mission.statut = Mission.Statut.EN_PREPARATION
+            mission.save(update_fields=["statut"])
+    if equipe.mission_active_id:
+        equipe.mission_active = None
+        equipe.save(update_fields=["mission_active"])
+    return rendus
+
+
+def _phrase_dossiers(dossiers, suite) -> str:
+    """« 2 dossiers ouverts … : 2026-1, 2026-2. » : des numéros, rien sur les habitants."""
+    if not dossiers:
+        return ""
+    numeros = [d.numero for d in dossiers]
+    liste = ", ".join(numeros[:10]) + (f" et {len(numeros) - 10} autres" if len(numeros) > 10 else "")
+    return f" {len(numeros)} {'dossiers ouverts' if len(numeros) > 1 else 'dossier ouvert'} {suite} : {liste}."
+
+
+def _prevenir_du_retour(mobilisation, equipes, rendus, auteur_id):
+    """Bureau, collectivités, chefs et membres : un message par personne, selon ce qui la regarde.
+    `equipes` : [(équipe, chef, membres)] ; `rendus` : dossiers rendus par équipe."""
+    from .notifications_application import prevenir, titre_de_crise
+
+    crise, institution = mobilisation.crise, mobilisation.institution
+    deja = {auteur_id}
+    tous = [d for liste in rendus.values() for d in liste]
+    noms = ", ".join(e.name for e, _chef, _membres in equipes)
+    retour = f"{'Équipes rentrées' if len(equipes) > 1 else 'Équipe rentrée'} : {noms}."
+
+    def dire(personne, titre, corps, lien, structure):
+        if personne is None or personne.pk in deja or not personne.is_active:
+            return
+        deja.add(personne.pk)
+        prevenir(personne, titre_de_crise(titre, crise), corps, lien=lien, institution=structure, crise=crise,
+                 environment=mobilisation.environment)
+
+    for membre in bureau(institution):
+        dire(membre, f"Retour de mission — {crise.name}",
+             retour + _phrase_dossiers(tous, "rendus à la collectivité" if len(tous) > 1 else "rendu à la collectivité"),
+             f"/admin/mobilisations/{mobilisation.id}", institution)
+    for contact in _contacts_des_collectivites(mobilisation):
+        commune = contact.institution.commune_code
+        siens = [d for d in tous if not commune or (_commune_du_dossier(d) or commune) == commune]
+        dire(contact.utilisateur, f"{institution.nom} : retour de mission — {crise.name}",
+             retour + _phrase_dossiers(siens, "à affecter de nouveau"), "/admin/cellule-crise", contact.institution)
+    for equipe, chef, membres in equipes:
+        fin = (f"L'équipe {equipe.name} est démobilisée : sa mission sur « {crise.name} » est terminée et les "
+               "ordres de départ ne sont plus valables.")
+        dire(chef, f"Équipe démobilisée — {crise.name}",
+             fin + _phrase_dossiers(rendus[equipe.pk], "rendus à la collectivité" if len(rendus[equipe.pk]) > 1
+                                    else "rendu à la collectivité"), "/terrain/missions", institution)
+        for membre in membres:
+            dire(membre, f"Équipe démobilisée — {crise.name}", fin, "/terrain/missions", institution)
+
+
+def _commune_du_dossier(dossier):
+    objet = dossier.demande or dossier.information
+    return (getattr(objet, "commune_code", None) or "").strip()
+
+
 @transaction.atomic
 def demobiliser(request, mobilisation, equipe=None):
     """Retour d'une équipe, ou de toute la mobilisation (`equipe` vide)."""
@@ -940,6 +1129,9 @@ def demobiliser(request, mobilisation, equipe=None):
         raise RefusMobilisation("Cette équipe ne fait pas partie de la mobilisation.")
     crise = mobilisation.crise
     equipes = [equipe] if equipe is not None else list(mobilisation.equipes.all())
+    # Relevé avant le retour : l'archivage et le détachement effacent qui était de l'équipe.
+    concernes = [(e, e.leader, list(e.members.all())) for e in equipes]
+    rendus = {}
     for e in equipes:
         e.assigned_crises.remove(crise)
         champs = []
@@ -953,6 +1145,7 @@ def demobiliser(request, mobilisation, equipe=None):
             crise=crise, institution_emettrice=mobilisation.institution, cible_utilisateur_id__in=membres,
             statut=StatutDemandeMobilisation.ACTIVE,
         ).update(statut=StatutDemandeMobilisation.REVOQUEE, date_revocation=timezone.now())
+        rendus[e.pk] = _rendre_les_dossiers(request, mobilisation, e)
 
     lignes = mobilisation.materiel.filter(rendu_le__isnull=True, sorti_le__isnull=False)
     if equipe is not None:
@@ -981,8 +1174,10 @@ def demobiliser(request, mobilisation, equipe=None):
         mobilisation.statut = StatutMobilisation.DEMOBILISEE
         mobilisation.demobilisee_le = timezone.now()
         mobilisation.save(update_fields=["statut", "demobilisee_le"])
-        from .views import rebrasser
-        rebrasser(crise)
+    from .affectation_dossiers import rebrasser
+    rebrasser(crise)
+    auteur_id = request.user.pk
+    transaction.on_commit(lambda: _prevenir_du_retour(mobilisation, concernes, rendus, auteur_id), robust=True)
     return mobilisation
 
 
@@ -1014,8 +1209,14 @@ def annuler(mobilisation):
             liberer(ligne.reservation)
     if mobilisation.implication_id:
         implication = mobilisation.implication
-        implication.actif = False
-        implication.save(update_fields=["actif"])
+        if implication.date_creation < mobilisation.date_creation:
+            # Une relève : l'accord des communes lui est antérieur, il reste acquis pour la suivante.
+            implication.equipes_engagees.clear()
+            implication.materiel_engage = []
+            implication.save(update_fields=["materiel_engage"])
+        else:
+            implication.actif = False
+            implication.save(update_fields=["actif"])
     mobilisation.statut = StatutMobilisation.ANNULEE
     mobilisation.save(update_fields=["statut"])
     _archiver(list(mobilisation.equipes.all()))

@@ -2,7 +2,7 @@ import { Injectable } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { map, Observable } from 'rxjs';
 import { environment } from '../../environments/environment';
-import { CandidaturesCrises, Crisis, CrisisPayload, DroitsCrise, MaterielEngage } from '../shared/models/crisis.model';
+import { CandidaturesCrises, Crisis, CrisisPayload, DroitsCrise, MaterielEngage, ResteEnCours } from '../shared/models/crisis.model';
 import { StatsResponse, PageResponse } from '../shared/models/api.model';
 import { StocksComparaison } from '../shared/models/materiel-point.model';
 import { geoPointToLatLng, latLngToGeoJson } from '../shared/models/geopoint.model';
@@ -142,6 +142,11 @@ export class CrisisService {
   /** DELETE /api/crises/<id>/ */
   delete(id: string): Observable<void> {
     return this.http.delete<void>(`${this.apiUrl}/${id}/`);
+  }
+
+  /** GET /api/crises/<id>/reste-en-cours/ — ce qui n'est pas fini, à lire avant de clore. */
+  resteEnCours(id: string): Observable<ResteEnCours> {
+    return this.http.get<ResteEnCours>(`${this.apiUrl}/${id}/reste-en-cours/`);
   }
 
   /** POST /api/crises/<id>/cloturer/ — réservé au responsable actif ou à un admin. */

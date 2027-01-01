@@ -4,7 +4,7 @@ import { Component, OnInit, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { FormsModule, ReactiveFormsModule, FormBuilder, FormGroup, Validators } from '@angular/forms';
-import { forkJoin, map, of } from 'rxjs';
+import { forkJoin, map, of, timeout } from 'rxjs';
 
 import { CrisisService } from '../../services/crisis.service';
 import { ImplicationService } from '../../services/implication.service';
@@ -33,6 +33,7 @@ import { DelegationCompetence } from '../../shared/models/delegation-competence.
 import { UserRole } from '../../shared/models/user.model';
 import { ZoneMapComponent } from '../../shared/components/common/zone-map/zone-map.component';
 import { MinimapComponent } from '../../shared/components/common/minimap/minimap.component';
+import { phraseReste, RESTE_INCONNU } from '../../shared/utils/reste-crise';
 import { messageErreurServeur } from '../../shared/utils/message-erreur';
 import { TagSearchInputComponent } from '../../shared/components/common/tag-search-input/tag-search-input.component';
 import { PointModalComponent } from './point-modal/point-modal.component';
@@ -734,8 +735,29 @@ export class CrisesComponent implements OnInit {
    * récupère son rapport. C'est le chemin ordinaire ; la clôture immédiate reste possible. */
   proposerFermeture(): void {
     const crise = this.selectedCrisis;
-    if (!crise) return;
-    if (!confirm(`Proposer la clôture de « ${crise.name} » ?\n\nLa crise sera close dans 7 jours. Les personnes qui ont bénéficié d'un dossier `
+    if (crise) this.avecLeReste(crise.id, reste => this.confirmerProposition(crise, reste));
+  }
+
+  /** Lit ce qui est encore en cours, puis passe la main avec la phrase à montrer. La lecture ne
+   * bloque pas la clôture : en échec, on le dit. */
+  private avecLeReste(id: string, suite: (phrase: string) => void): void {
+    if (this.lectureDuReste) return;
+    this.lectureDuReste = true;
+    const montrer = (phrase: string) => {
+      this.lectureDuReste = false;
+      // Le détail a pu être fermé pendant la lecture : on ne confirme plus rien.
+      if (this.selectedCrisis?.id === id) suite(phrase);
+    };
+    this.crisisService.resteEnCours(id).pipe(timeout(10_000)).subscribe({
+      next: r => montrer(phraseReste(r)),
+      error: () => montrer(RESTE_INCONNU),
+    });
+  }
+
+  private lectureDuReste = false;
+
+  private confirmerProposition(crise: Crisis, reste: string): void {
+    if (!confirm(`Proposer la clôture de « ${crise.name} » ?\n\n${reste}\n\nLa crise sera close dans 7 jours. Les personnes qui ont bénéficié d'un dossier `
       + `ou y ont participé reçoivent un courriel avec un lien pour se faire envoyer leur rapport. Vous pouvez annuler d'ici là.`)) return;
     this.crisisService.proposerFermeture(crise.id).subscribe({
       next: (r) => {
@@ -763,17 +785,22 @@ export class CrisesComponent implements OnInit {
   }
 
   cloturerCrisis(): void {
-    if (!this.selectedCrisis) return;
-    if (!confirm(`Clôturer TOUT DE SUITE la crise « ${this.selectedCrisis.name} » ? Plus aucune institution, point ou délégation ne pourra y être ajouté.\n\n`
+    const crise = this.selectedCrisis;
+    if (crise) this.avecLeReste(crise.id, reste => this.confirmerCloture(crise, reste));
+  }
+
+  private confirmerCloture(crise: Crisis, reste: string): void {
+    if (!confirm(`Clôturer TOUT DE SUITE la crise « ${crise.name} » ?\n\n${reste}\n\nPlus aucune institution, point ou délégation ne pourra y être ajouté.\n\n`
       + `Les rapports gardés sur le serveur et les liens envoyés aux habitants sont effacés à la clôture : éditez d'abord le rapport de crise. `
       + `Pour laisser à chacun le temps de récupérer le sien, préférez « Proposer la clôture » (7 jours).`)) {
       return;
     }
-    this.crisisService.cloturer(this.selectedCrisis.id).subscribe({
+    this.crisisService.cloturer(crise.id).subscribe({
       next: () => {
-        this.selectedCrisis = { ...this.selectedCrisis!, is_open: false, end_date: new Date().toISOString() };
-        const idx = this.crises.findIndex(c => c.id === this.selectedCrisis!.id);
-        if (idx !== -1) this.crises[idx] = this.selectedCrisis!;
+        const close: Crisis = { ...crise, is_open: false, end_date: new Date().toISOString() };
+        if (this.selectedCrisis?.id === crise.id) this.selectedCrisis = close;
+        const idx = this.crises.findIndex(c => c.id === crise.id);
+        if (idx !== -1) this.crises[idx] = close;
         this.showSuccess('Crise clôturée. Les rapports gardés sur le serveur ont été effacés.');
       },
       error: (err) => this.showError(err.error?.error || 'Impossible de clôturer cette crise.'),

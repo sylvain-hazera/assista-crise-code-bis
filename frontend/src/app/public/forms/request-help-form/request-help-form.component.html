@@ -275,6 +275,16 @@
                         </div>
                     }
                 </div>
+                @if (!estRechercheLogement(i)) {
+                  <div class="form-group">
+                    <label [for]="'consignesAcces' + i" class="form-label">{{ beneficiaires[i] === 'ANIMAUX' ? 'Comment accéder aux animaux ? (facultatif)' : 'Comment accéder chez vous ? (facultatif)' }}</label>
+                    <textarea [id]="'consignesAcces' + i" class="form-textarea" rows="2" maxlength="1000"
+                              [value]="consignesAcces[i]" (input)="consignesAcces[i] = $any($event.target).value"
+                              placeholder="Qui a la clé, digicode, étage, alarme, chien dans le jardin…"></textarea>
+                    <p class="field-hint"><span class="material-icons">lock</span>
+                      Lu seulement par la collectivité qui gère la crise et l'équipe envoyée, puis effacé.</p>
+                  </div>
+                }
              }
 
             <!-- Lien pour autre service -->

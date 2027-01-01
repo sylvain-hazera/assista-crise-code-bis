@@ -121,6 +121,19 @@ describe('Pilotage — centres (23/11/2026)', () => {
     fixture.destroy();
   });
 
+  it('un centre « prévu » qui accueille déjà propose son ouverture', () => {
+    TestBed.inject(PilotageService).choisir('c1');
+    const fixture = TestBed.createComponent(PilotageCentresComponent);
+    fixture.detectChanges();
+    http.expectOne(r => r.url === `${api}/pilotage/centres/`).flush({ crise: 'c1', alertes: 1,
+      centres: [centre({ etat: 'PREVU', ouverture_a_proposer: true })],
+      orientation: { cherchent_un_centre: { declarations: 0, personnes: 0 }, relogement: { en_recherche: 0, heberges: 0, reloges: 0 } } });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.a-ouvrir').textContent).toContain('sans être déclaré ouvert');
+    expect(fixture.nativeElement.querySelector('.gestes button').textContent).toContain('Ouvrir');
+    fixture.destroy();
+  });
+
   it('le détail : registre, puis une sortie', async () => {
     const fixture = TestBed.createComponent(PilotageCentreComponent);
     fixture.detectChanges();

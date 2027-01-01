@@ -248,6 +248,22 @@ def regler(implication, communes, themes=None, mode_choisi=None, zone_id=_INCHAN
     implication.save(update_fields=["accords"])
 
 
+def figer_themes(implication) -> None:
+    """Avant que l'association change ses thèmes : les communes dont l'accord ne les précisait pas
+    ont accepté ceux d'aujourd'hui, pas ceux qui viendront. Sans thème déclaré, rien à figer."""
+    actuels = sorted(ids_themes(implication))
+    if not actuels:
+        return
+    accords = dict(implication.accords or {})
+    codes = ["*"] if toute_la_crise(implication) else list(implication.communes or [])
+    for code in codes:
+        if "themes" not in (reglage(implication, code) or {}):
+            accords[code] = {**(reglage(implication, code) or {}), "themes": actuels, "themes_refuses": []}
+    if accords != (implication.accords or {}):
+        implication.accords = accords
+        implication.save(update_fields=["accords"])
+
+
 def oublier(implication, communes) -> None:
     """Retire les réglages des communes qui ne l'acceptent plus."""
     accords = {k: v for k, v in (implication.accords or {}).items() if k not in set(communes)}
@@ -265,10 +281,13 @@ def lisible(implication) -> list:
         | ids_themes(implication))}
     zones = {str(z.id): z.nom for z in Zone.objects.filter(
         id__in=[r.get("zone") for r in accords.values() if r.get("zone")])}
+    from .zone_scoping import _nommer
+    communes = {c["code"]: c["nom"] for c in _nommer(set(accords) - {"*"})}
     lignes = []
     for code, r in sorted(accords.items()):
         lignes.append({
             "commune": code,
+            "commune_nom": "Toute la crise" if code == "*" else communes.get(code, code),
             "themes": [{"id": t, "nom": noms.get(t, "")} for t in sorted(themes_acceptes(implication, code) or [])],
             "themes_en_attente": [{"id": t, "nom": noms.get(t, "")} for t in themes_en_attente(implication, code)],
             "mode": r.get("mode") or AFFECTATION,

@@ -763,6 +763,7 @@ class PieceJointePCSViewSet(_ListeDuDossierPCS):
 from rest_framework.permissions import IsAuthenticated  # noqa: E402
 
 from . import alerte_population  # noqa: E402
+from .depot_unique import DepotUniqueMixin  # noqa: E402
 from .models import AbonnementAlerte, AlertePopulation, Crisis, Institution, StatutAlertePopulation  # noqa: E402
 
 
@@ -799,7 +800,45 @@ def _crise_demandee(request, valeur):
     return crise
 
 
-class AlertesPopulationView(APIView):
+class _AlerteRendue:
+    """Ce que `DepotUniqueMixin` attend d'un sérialiseur : `.data`."""
+
+    def __init__(self, alerte, request):
+        self.data = _alerte_en_clair(alerte, request)
+
+
+class _EnvoiDAlerte:
+    """Ce que `DepotUniqueMixin` demande à la vue qu'il protège : retrouver, rendre, créer."""
+
+    def get_queryset(self):
+        return AlertePopulation.objects.all()
+
+    def get_serializer(self, alerte):
+        return _AlerteRendue(alerte, self.request)
+
+    def create(self, request, *args, **kwargs):
+        institution = _institution(request)
+        titre = str(request.data.get("titre") or "").strip()
+        message = str(request.data.get("message") or "").strip()
+        if not titre or not message:
+            raise ValidationError({"message": "Une alerte a un titre et un message."})
+        if len(titre) > 150:
+            raise ValidationError({"titre": "150 caractères au plus."})
+        canaux = request.data.get("canaux") or []
+        terrain = request.data.get("terrain") or []
+        relayer = request.data.get("relayer") or []
+        if not isinstance(canaux, list) or not isinstance(terrain, list) or not isinstance(relayer, list):
+            raise ValidationError({"canaux": "Choisissez au moins un canal ou un moyen de terrain."})
+        # Une alerte peut ne passer QUE par le terrain : la sirène n'a pas besoin d'Internet.
+        if not [c for c in canaux if c in alerte_population.CODES or c == alerte_population.MATRIX] and not terrain:
+            raise ValidationError({"canaux": "Choisissez au moins un canal ou un moyen de terrain."})
+        crise = _crise_demandee(request, request.data.get("crise"))
+        alerte = alerte_population.envoyer(request, institution, crise, titre, message, canaux,
+                                           urgent=bool(request.data.get("urgent", True)), terrain=terrain, relayer=relayer)
+        return Response(_alerte_en_clair(alerte, request), status=201)
+
+
+class AlertesPopulationView(DepotUniqueMixin, _EnvoiDAlerte, APIView):
     """GET /api/alertes-population/ -- les alertes déjà envoyées par la collectivité, et l'aperçu
     de la prochaine (`?crise=` : qui serait touché, canal par canal).
     POST -- envoie une alerte aux habitants. Voir core/alerte_population.py."""
@@ -823,25 +862,9 @@ class AlertesPopulationView(APIView):
         })
 
     def post(self, request):
-        institution = _institution(request)
-        titre = str(request.data.get("titre") or "").strip()
-        message = str(request.data.get("message") or "").strip()
-        if not titre or not message:
-            raise ValidationError({"message": "Une alerte a un titre et un message."})
-        if len(titre) > 150:
-            raise ValidationError({"titre": "150 caractères au plus."})
-        canaux = request.data.get("canaux") or []
-        terrain = request.data.get("terrain") or []
-        relayer = request.data.get("relayer") or []
-        if not isinstance(canaux, list) or not isinstance(terrain, list) or not isinstance(relayer, list):
-            raise ValidationError({"canaux": "Choisissez au moins un canal ou un moyen de terrain."})
-        # Une alerte peut ne passer QUE par le terrain : la sirène n'a pas besoin d'Internet.
-        if not [c for c in canaux if c in alerte_population.CODES or c == alerte_population.MATRIX] and not terrain:
-            raise ValidationError({"canaux": "Choisissez au moins un canal ou un moyen de terrain."})
-        crise = _crise_demandee(request, request.data.get("crise"))
-        alerte = alerte_population.envoyer(request, institution, crise, titre, message, canaux,
-                                           urgent=bool(request.data.get("urgent", True)), terrain=terrain, relayer=relayer)
-        return Response(_alerte_en_clair(alerte, request), status=201)
+        """`identifiant_client` (31/12/2026) : tiré par l'écran, le même d'un appui à l'autre. Un
+        second envoi identique rend l'alerte déjà partie, sans récrire à personne."""
+        return self.create(request)
 
 
 class CollectivitesAlerteView(APIView):

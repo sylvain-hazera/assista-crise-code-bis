@@ -11,7 +11,6 @@ export interface AffectationPointBenevole {
   date_attendue: string;
   point_transit: string | null;
   point_transit_nom?: string | null;
-  token_confirmation: string;
   date_reponse: string | null;
   affecte_par: string | null;
   date_creation: string;

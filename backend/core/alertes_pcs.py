@@ -14,11 +14,13 @@ Même esprit que core/matrix.py/verifier_alertes_sismiques.py : un petit registr
 fonction} pour que SMS/Intramuros/Facebook s'ajoutent plus tard par une fonction + une entrée,
 sans toucher au reste -- un canal absent du registre (TELEPHONE/SMS/API_TIERCE/AUCUN) retombe
 automatiquement sur la checklist manuelle (NotificationAlertePCSViewSet.confirmer)."""
+import datetime
 import logging
 import secrets
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from .models import InterlocuteurAlertePCS, ModeAlertePCS, NotificationAlertePCS, StatutNotificationPCS
@@ -85,6 +87,37 @@ def preparer_checklist_centre(point, institution) -> int:
     return faites
 
 
+def prevenir_de_la_reponse(notification) -> int:
+    """Un partenaire a répondu par son lien (31/12/2026) : les membres de la commune dont c'est la
+    liste sont prévenus, en urgence s'il demande à être rappelé. Ni nom, ni numéro, ni le texte
+    de son commentaire : ils se lisent dans la liste. Ne lève jamais."""
+    from .alerte_population import MARQUE_EXERCICE, est_exercice
+    from .models import ContactInstitution, ReponseContactPCS, User
+    from .notifications_application import prevenir
+
+    try:
+        if notification.institution_id is None:
+            return 0
+        crise = notification.crise
+        qui = notification.organisme_snapshot or notification.get_categorie_snapshot_display()
+        rappeler = notification.reponse_contact == ReponseContactPCS.MERCI_RAPPELER
+        titre = f"{qui} demande à être rappelé" if rappeler else f"{qui} a répondu à l'alerte"
+        if est_exercice(crise):
+            titre = f"{MARQUE_EXERCICE} {titre}"
+        texte = (f"Crise « {crise.name} ». Réponse : {notification.get_reponse_contact_display()}."
+                 + (" Un commentaire est à lire dans la liste des interlocuteurs." if notification.commentaire_contact else "")
+                 + (" Son numéro est dans l'annuaire de crise." if rappeler else ""))
+        personnes = User.objects.filter(is_active=True, pk__in=ContactInstitution.objects.filter(
+            institution_id=notification.institution_id, actif=True).values("utilisateur_id"))
+        for personne in personnes:
+            prevenir(personne, titre, texte, urgent=rappeler, lien=f"/admin/crises/{crise.pk}/demarrage",
+                     institution=notification.institution, crise=crise, environment=notification.environment)
+        return len(personnes)
+    except Exception:
+        logger.exception("Réponse à l'alerte PCS %s : la commune n'a pas pu être prévenue.", notification.pk)
+        return 0
+
+
 def _lien_accuse_reception(notification) -> str:
     base_url = settings.SERVER_URL.rstrip('/')
     return f"{base_url}/confirmation-pcs/{notification.token_confirmation}"
@@ -136,27 +169,66 @@ _REGISTRE_ENVOI = {
     ModeAlertePCS.MATRIX: _envoyer_application,
 }
 
-STATUTS_TERMINAUX = {
-    StatutNotificationPCS.ENVOYE_AUTO,
+STATUTS_CONFIRMES = {
     StatutNotificationPCS.CONFIRME_PAR_CONTACT,
     StatutNotificationPCS.CONFIRME_MANUEL,
 }
+#: Ce que l'envoi habituel laisse tranquille. Une ligne partie sans réponse se relance, mais
+#: seulement si on le demande (`relancer`, 31/12/2026).
+STATUTS_TERMINAUX = {StatutNotificationPCS.ENVOYE_AUTO, *STATUTS_CONFIRMES}
+
+#: Entre deux envois à la même ligne : un double clic n'écrit pas deux fois au même contact.
+DELAI_RELANCE = datetime.timedelta(minutes=5)
 
 
-def envoyer_notifications(request, notifications, message):
+def peut_etre_relancee(notification) -> bool:
+    """Partie sans réponse. Le circuit des points d'eau a ses propres messages : une relance
+    d'ici enverrait au CODIS le texte d'activation du plan (core/circuit_eau.py)."""
+    return (notification.statut == StatutNotificationPCS.ENVOYE_AUTO and notification.motif != "POINT_EAU"
+            and notification.canal_tente in _REGISTRE_ENVOI)
+
+
+def dates_des_envois(notification) -> list:
+    """Les dates ISO de tous les envois ; une ligne d'avant le 31/12/2026 n'a que la dernière."""
+    if notification.dates_envois:
+        return list(notification.dates_envois)
+    if notification.date_envoi_auto and notification.statut != StatutNotificationPCS.ECHEC_AUTO:
+        return [notification.date_envoi_auto.isoformat()]
+    return []
+
+
+def _reserver(notification, maintenant) -> bool:
+    """Prend la ligne avant d'envoyer, en une seule mise à jour conditionnelle : deux clics
+    simultanés n'envoient qu'une fois. Faux si elle est déjà prise, partie depuis moins de
+    `DELAI_RELANCE`, ou confirmée entre-temps."""
+    lignes = NotificationAlertePCS.objects.filter(pk=notification.pk, statut=notification.statut)
+    if notification.statut != StatutNotificationPCS.ECHEC_AUTO:
+        lignes = lignes.filter(Q(date_envoi_auto__isnull=True) | Q(date_envoi_auto__lte=maintenant - DELAI_RELANCE))
+        return bool(lignes.update(date_envoi_auto=maintenant))
+    # Un échec se retente tout de suite ; EN_ATTENTE et la date disent que l'essai est en cours.
+    return bool(lignes.filter(date_envoi_auto=notification.date_envoi_auto).update(
+        date_envoi_auto=maintenant, statut=StatutNotificationPCS.EN_ATTENTE))
+
+
+def envoyer_notifications(request, notifications, message, relancer=False):
     """Tente l'envoi (email/Matrix) pour chaque notification fournie, avec le texte `message`
     choisi/modifié par l'utilisateur pour cette fois uniquement. Ignore silencieusement les
     lignes déjà dans un statut terminal (permet de rappeler cette action sans spammer) et
-    celles dont le canal n'a pas d'envoi automatique. Retourne le nombre de lignes effectivement
-    traitées (envoyées ou en échec, pour affichage)."""
+    celles dont le canal n'a pas d'envoi automatique. `relancer` : réécrit aussi aux contacts
+    partis sans réponse (jamais à celui qui a confirmé), au plus une fois par `DELAI_RELANCE`.
+    Retourne le nombre de lignes effectivement traitées (envoyées ou en échec, pour affichage)."""
     traitees = 0
     for notification in notifications:
-        if notification.statut in STATUTS_TERMINAUX:
+        if notification.statut in STATUTS_TERMINAUX and not (relancer and peut_etre_relancee(notification)):
             continue
         envoyer = _REGISTRE_ENVOI.get(notification.canal_tente)
         if envoyer is None:
             continue
 
+        envois = dates_des_envois(notification)
+        maintenant = timezone.now()
+        if not _reserver(notification, maintenant):
+            continue
         interlocuteur = notification.interlocuteur
         if interlocuteur is None:
             notification.statut = StatutNotificationPCS.ECHEC_AUTO
@@ -166,6 +238,7 @@ def envoyer_notifications(request, notifications, message):
                 envoyer(interlocuteur, notification.crise, notification, message, request)
                 notification.statut = StatutNotificationPCS.ENVOYE_AUTO
                 notification.detail_erreur = None
+                envois.append(maintenant.isoformat())
             except Exception as exc:
                 logger.exception(
                     "Échec envoi alerte PCS (%s) pour la notification %s.",
@@ -175,8 +248,16 @@ def envoyer_notifications(request, notifications, message):
                 notification.detail_erreur = str(exc)
 
         notification.message_envoye = message
-        notification.date_envoi_auto = timezone.now()
-        notification.save(update_fields=["statut", "detail_erreur", "message_envoye", "date_envoi_auto"])
+        notification.date_envoi_auto = maintenant
+        notification.dates_envois = envois
+        champs = ["detail_erreur", "message_envoye", "date_envoi_auto", "dates_envois"]
+        with transaction.atomic():
+            actuel = NotificationAlertePCS.objects.select_for_update().values_list("statut", flat=True).get(pk=notification.pk)
+            if actuel in STATUTS_CONFIRMES:   # il a répondu pendant l'envoi : sa réponse reste
+                notification.statut = actuel
+            else:
+                champs.append("statut")
+            notification.save(update_fields=champs)
         traitees += 1
 
     return traitees

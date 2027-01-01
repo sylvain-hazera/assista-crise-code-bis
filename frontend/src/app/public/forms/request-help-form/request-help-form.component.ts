@@ -338,6 +338,8 @@ export class RequestHelpFormComponent implements OnInit {
   /** Un identifiant par besoin, tiré à sa création et renvoyé à chaque essai (tableau parallèle
    * à needsType) : le serveur peut y reconnaître une demande déjà reçue. */
   identifiantsBesoins: string[] = [];
+  /** Comment entrer (31/12/2026) : à part de la description, que d'autres lisent. */
+  consignesAcces: string[] = [];
   /** Les demandes déjà créées, par identifiant de besoin : un nouvel essai ne les renvoie pas. */
   private demandesCreees = new Map<string, Request>();
   private depotTermine = false;
@@ -417,6 +419,7 @@ export class RequestHelpFormComponent implements OnInit {
       if (typeId) formData.append('request_type', typeId);
       if (crisisId) formData.append('crisis', crisisId);
       if (description) formData.append('description', description);
+      if (this.consignesAcces[i]?.trim()) formData.append('consignes_acces', this.consignesAcces[i].trim());
       const beneficiaire = this.beneficiaires[i] || beneficiaireParDefaut(this.beneficiairesPour(i));
       if (beneficiaire) formData.append('beneficiaire', beneficiaire);
       if (beneficiaire === 'ANIMAUX') {
@@ -464,7 +467,7 @@ export class RequestHelpFormComponent implements OnInit {
         // issue : l'écran de confirmation dit si l'une d'elles n'est pas partie.
         const photosSupplementaires = this.selectedPhotos.slice(1);
         const envois = requests.flatMap(r =>
-          photosSupplementaires.map((file, i) => this.helpRequestService.addPhoto(r.id, file, i)));
+          photosSupplementaires.map((file, i) => this.helpRequestService.addPhoto(r.id, file, i, r.jeton_depot)));
         joindreUnParUn(envois).subscribe(manquees => {
           this.depotTermine = true;
           if (this.saisieStandard) {
@@ -530,6 +533,7 @@ export class RequestHelpFormComponent implements OnInit {
     this.descriptions.push(this.formBuilder.control('', [Validators.minLength(10)]));
     this.subCategorySelections.push('');
     this.identifiantsBesoins.push(identifiantClient());
+    this.consignesAcces.push('');
     this.hebergementDetails.push(emptyHebergementDetails());
     this.beneficiaires.push('');
     this.categoriesAnimaux.push('');
@@ -541,6 +545,7 @@ export class RequestHelpFormComponent implements OnInit {
     this.descriptions.removeAt(index);
     this.subCategorySelections.splice(index, 1);
     this.identifiantsBesoins.splice(index, 1);
+    this.consignesAcces.splice(index, 1);
     this.hebergementDetails.splice(index, 1);
     this.beneficiaires.splice(index, 1);
     this.categoriesAnimaux.splice(index, 1);

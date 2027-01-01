@@ -1,5 +1,6 @@
 package fr.assistacrise.mobile
 
+import fr.assistacrise.mobile.donnees.CadenceRelais
 import fr.assistacrise.mobile.donnees.CycleRelais
 import fr.assistacrise.mobile.donnees.RadioRelayee
 import fr.assistacrise.mobile.donnees.Reponse
@@ -34,7 +35,7 @@ object Poste {
 /**
  * Le poste de pilotage de l'APK pilotage (01/12/2026), en arrière-plan :
  * - **passerelle** : chaque radio prête est relayée comme par le relais navigateur
- *   (`CycleRelais`), un tour toutes les 10 secondes ;
+ *   (`CycleRelais`), un tour toutes les 10 secondes, espacé tant qu'il échoue (`CadenceRelais`) ;
  * - **dernière situation connue** : copiée toutes les 5 minutes tant que le central répond ;
  * - **hors connexion** : ce que la radio émet ou reçoit s'inscrit dans la main courante locale,
  *   remise au serveur au retour du réseau (file d'attente).
@@ -43,6 +44,8 @@ object Poste {
 class PostePilotage(private val app: Application) {
     private val portee = CoroutineScope(SupervisorJob() + Dispatchers.Default + Garde.coroutines)
     private val cycles = mutableMapOf<String, Pair<RadioDeLaLiaison, CycleRelais>>()
+    private val cadences = mutableMapOf<String, CadenceRelais>()
+    private var etaitEnLigne = false
     private val _etats = MutableStateFlow<Map<String, CycleRelais.Etat>>(emptyMap())
     /** L'état de la passerelle, par radio. */
     val etats: StateFlow<Map<String, CycleRelais.Etat>> = _etats
@@ -60,7 +63,7 @@ class PostePilotage(private val app: Application) {
         portee.launch {
             while (true) {
                 runCatching { relayer() }
-                delay(10_000)
+                delay(CadenceRelais.RYTHME_MS)
             }
         }
         portee.launch {
@@ -78,9 +81,12 @@ class PostePilotage(private val app: Application) {
     private suspend fun relayer() {
         // #ac-crises et le canal de la crise du poste, écoutés sans emplacement (03/12/2026).
         runCatching { app.crisesPilotage.preparerEcoutes() }
+        if (enLigne && !etaitEnLigne) cadences.values.forEach { it.remettreAZero() }
+        etaitEnLigne = enLigne
         for (liaison in app.radio.toutes) {
             val p = liaison.piloteCourant?.takeIf { it.prete }
             if (p == null) {
+                cadences.remove(liaison.id)
                 cycles.remove(liaison.id)?.let { (_, cycle) -> if (enLigne) runCatching { cycle.fermer() } }
                 continue
             }
@@ -88,7 +94,12 @@ class PostePilotage(private val app: Application) {
                 val radio = RadioDeLaLiaison(liaison)
                 radio to CycleRelais({ m, c, corps -> app.api.appelPilotage(m, c, corps) }, radio)
             }
-            if (enLigne) cycle.tour()
+            val cadence = cadences.getOrPut(liaison.id) { CadenceRelais() }
+            // Une radio qui ne s'est pas encore décrite n'a rien demandé au serveur : pas un échec.
+            if (enLigne && cycle.pret && cadence.estDu(android.os.SystemClock.elapsedRealtime())) {
+                val reussi = runCatching { cycle.tour() }.getOrDefault(false)
+                cadence.apres(reussi, android.os.SystemClock.elapsedRealtime())
+            } else if (enLigne && !cycle.pret) cycle.tour()
         }
         _etats.value = cycles.mapValues { it.value.second.etat }
     }

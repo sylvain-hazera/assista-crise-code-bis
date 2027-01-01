@@ -342,8 +342,9 @@ from .models_elevage import (  # noqa: F401
     SignalementAnimaux,
     NatureLivraison,
     StatutLivraison,
-    LivraisonAnimaux,
+    LivraisonAnimaux, ConduiteAnimaux, SuiviAnimaux,
 )
+from .models_sitac import ObjetSitac, SitacFigee  # noqa: F401
 from .models_cellule import (  # noqa: F401
     DecisionCellule,
     ActionCellule,

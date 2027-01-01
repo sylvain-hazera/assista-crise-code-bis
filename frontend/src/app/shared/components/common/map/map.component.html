@@ -520,6 +520,11 @@
           Positions équipes
         </label>
         <label class="layer-toggle-item">
+          <input type="checkbox" [(ngModel)]="layerVisibility.moyens" (ngModelChange)="onLayerToggle()">
+          <span class="layer-dot" style="background: #1d4ed8"></span>
+          Moyens engagés
+        </label>
+        <label class="layer-toggle-item">
           <input type="checkbox" [(ngModel)]="layerVisibility.noeudsMeshCore" (ngModelChange)="onLayerToggle()">
           <span class="layer-dot noeuds-meshcore-dot"></span>
           Nœuds personnels MeshCore (test)

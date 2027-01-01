@@ -62,4 +62,16 @@ describe('MesInterventionsComponent — changements en échec', () => {
     expect(d.important).toBeTrue();
     expect(composant.erreurAction).toBe('');
   });
+
+  it('« Terminé sur le terrain » : pour le chef, sur un dossier en cours (31/12/2026)', () => {
+    spyOn(window, 'confirm').and.returnValue(true);
+    const terminer = spyOn(service, 'terminerTerrain').and.returnValue(of({ ...dossier(), statut: 'RESOLU' }));
+    const d = { ...dossier(), je_dirige: true };
+    expect(composant.peutTerminer(dossier())).toBeFalse();
+    expect(composant.peutTerminer(d)).toBeTrue();
+    composant.terminer(d);
+    expect(terminer).toHaveBeenCalledWith('d1');
+    expect(d.statut).toBe('RESOLU');
+    expect(composant.peutTerminer(d)).toBeFalse();
+  });
 });

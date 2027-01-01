@@ -5,6 +5,8 @@ import { Observable } from 'rxjs';
 import { environment } from '../../environments/environment';
 import { NotificationAlertePCS } from '../shared/models/notification-alerte-pcs.model';
 
+export interface EnvoiPCS { traitees: number; ignorees?: number; notifications: NotificationAlertePCS[]; }
+
 @Injectable({ providedIn: 'root' })
 export class NotificationAlertePCSService {
 
@@ -22,10 +24,12 @@ export class NotificationAlertePCSService {
   }
 
   /** Envoi explicite (email/application) pour les lignes sélectionnées, avec le message choisi/
-   * modifié par l'utilisateur pour cette fois uniquement. */
-  envoyerLot(criseId: string, notificationIds: string[], message: string): Observable<{ traitees: number; notifications: NotificationAlertePCS[] }> {
-    return this.http.post<{ traitees: number; notifications: NotificationAlertePCS[] }>(`${this.url}/envoyer_lot/`, {
-      crise: criseId, notification_ids: notificationIds, message,
+   * modifié par l'utilisateur pour cette fois uniquement. `relancer` : réécrire aussi à ceux qui
+   * n'ont pas répondu ; `ignorees` compte les lignes laissées de côté (relancées il y a moins de
+   * cinq minutes, ou confirmées entre-temps). */
+  envoyerLot(criseId: string, notificationIds: string[], message: string, relancer = false): Observable<EnvoiPCS> {
+    return this.http.post<EnvoiPCS>(`${this.url}/envoyer_lot/`, {
+      crise: criseId, notification_ids: notificationIds, message, ...(relancer ? { relancer: true } : {}),
     });
   }
 }

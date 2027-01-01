@@ -56,7 +56,7 @@ export class AlerteHabitantsService {
   }
 
   envoyer(alerte: { titre: string; message: string; canaux: string[]; urgent: boolean; crise?: string;
-                    terrain?: string[]; relayer?: string[] }): Observable<AlerteHabitants> {
+                    terrain?: string[]; relayer?: string[]; identifiant_client?: string }): Observable<AlerteHabitants> {
     return this.http.post<AlerteHabitants>(this.url, alerte);
   }
 

@@ -59,7 +59,7 @@ export class HeaderComponent {
   }
   
   private checkScreenSize() {
-    this.isMobile = window.innerWidth <= 768;
+    this.isMobile = window.innerWidth <= 1024;   // même palier que le style
     if (!this.isMobile) {
       this.showMobileMenu = false;
     }

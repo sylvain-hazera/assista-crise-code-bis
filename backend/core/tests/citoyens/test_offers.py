@@ -4,6 +4,7 @@ from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APIClient
 
+from core.jeton_depot import emettre
 from core.models import (
     Commune,
     Crisis,
@@ -82,7 +83,7 @@ class TestDisponibiliteOffre:
         offer.save()
         response = api_client.post(
             reverse('disponibiliteoffre-list'),
-            {"offer": str(offer.id), "date": "2026-09-01", "creneau": "MATIN"},
+            {"offer": str(offer.id), "date": "2026-09-01", "creneau": "MATIN", "jeton_depot": emettre(offer)},
             format='json',
         )
         assert response.status_code == status.HTTP_201_CREATED

@@ -51,6 +51,9 @@ const STATUTS_CLOS = ['RESOLU', 'CLOTURE'];
             <span class="material-icons" aria-hidden="true">photo_camera</span>
             {{ enCours() ? 'Préparation de la photo…' : 'Prendre une photo' }}
           </label>
+          @if (peutTerminer(d)) {
+            <button type="button" class="termine" [disabled]="enCours()" (click)="terminer(d)">Terminé sur le terrain</button>
+          }
           <p class="discret petit">La photo est datée, située et scellée sur ce téléphone ; le serveur vérifie qu'il reçoit exactement les mêmes octets.</p>
           @if (photos()[d.id]; as liste) {
             @if (liste.length) {
@@ -88,6 +91,9 @@ const STATUTS_CLOS = ['RESOLU', 'CLOTURE'];
              border-radius: 10px; background: var(--brand-primary, #2563eb); color: #fff; font-weight: 600; cursor: pointer; }
     .photo input { position: absolute; width: 1px; height: 1px; opacity: 0; }
     .photo:focus-within { outline: 2px solid var(--brand-primary, #2563eb); outline-offset: 2px; }
+    .termine { width: 100%; min-height: 44px; margin-top: 8px; border-radius: 10px; font: inherit; font-weight: 600; cursor: pointer;
+               background: none; border: 1px solid var(--brand-primary, #2563eb); color: var(--brand-primary, #2563eb); }
+    .termine:focus-visible { outline: 2px solid var(--brand-primary, #2563eb); outline-offset: 2px; }
     .photos { list-style: none; padding: 0; margin: 8px 0 0; }
     .photos li { display: flex; align-items: center; gap: 8px; padding: 6px 0; font-size: .85rem;
                  border-top: 1px solid var(--ac-border, #e5e7eb); }
@@ -141,6 +147,34 @@ export class TerrainDossiersComponent implements OnInit {
   basculer(d: Dossier): void {
     this.ouvert.set(this.ouvert() === d.id ? null : d.id);
     if (this.ouvert() === d.id) this.chargerPhotos(d.id);
+  }
+
+  /** Le chef de l'équipe seul : le serveur refuserait les autres. */
+  peutTerminer(d: Dossier): boolean {
+    return !!d.je_dirige && ['AFFECTE', 'EN_COURS'].includes(d.statut);
+  }
+
+  /** L'intervention est finie : la collectivité est prévenue, et garde la clôture. */
+  async terminer(d: Dossier): Promise<void> {
+    if (!confirm(`Dossier ${d.numero} : intervention terminée ? La collectivité est prévenue et clôture le dossier.`)) return;
+    this.enCours.set(true);
+    this.erreur.set(null);
+    this.message.set(null);
+    try {
+      await firstValueFrom(this.http.post(`${environment.apiUrl}/dossiers/${d.id}/terminer-terrain/`, {}));
+      this.message.set(`Dossier ${d.numero} : la collectivité est prévenue.`);
+    } catch (e) {
+      if (!HorsLigneService.estHorsLigne(e)) {
+        this.erreur.set("La fin d'intervention n'a pas été acceptée par le serveur.");
+        this.enCours.set(false);
+        return;
+      }
+      await this.horsLigne.differer({ genre: 'dossier_termine', dossier: d.id,
+        libelle: `Dossier ${d.numero} terminé`, faite_le: new Date().toISOString() });
+      this.message.set(`Dossier ${d.numero} : la collectivité sera prévenue au retour du réseau.`);
+    }
+    this.dossiers.update(liste => liste.map(x => (x.id === d.id ? { ...x, statut: 'RESOLU' } : x)));
+    this.enCours.set(false);
   }
 
   private async chargerPhotos(id: string): Promise<void> {

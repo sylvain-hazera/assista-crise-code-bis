@@ -129,6 +129,10 @@ class PointOperationnel(EnvironmentScopedModel):
         blank=True,
     )
 
+    #: Dernier seuil d'occupation annoncé au responsable et à la cellule ("", PRESQUE ou PLEIN) :
+    #: une seule annonce par franchissement (31/12/2026).
+    seuil_annonce = models.CharField(max_length=8, blank=True, default="", editable=False)
+
     actif = models.BooleanField(
         default=True
     )

@@ -14,6 +14,7 @@ Chaque écriture laisse sa ligne de main courante ; les lectures, le middleware 
 import datetime
 import json
 import re
+import uuid
 
 from django.contrib.gis.geos import GEOSGeometry, Point
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -25,14 +26,14 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from . import elevage
+from . import elevage, suivi_elevage
 from .audit import audit_log
 from .models import (
     AccueilAnimaux, AutonomieEvacuation, Crisis, EtatElectricite, LivraisonAnimaux, NatureLivraison, Offer,
     UserRole, StatutLivraison, DeclarantLot, EspeceElevage, LotAnimaux,
     LotOrdreAnimaux, NiveauOrdreAnimaux, OrdreEvacuationAnimaux, ReponseOrdreAnimaux,
     SignalementAnimaux, StatutSignalementAnimaux, StatutTransfert, TransfertAnimaux,
-    TypeAccueilAnimaux, TypeSignalementAnimaux, Zone,
+    SuiviAnimaux, TypeAccueilAnimaux, TypeSignalementAnimaux, Zone,
 )
 from .permissions import INSTITUTIONAL_TYPES, get_active_environment, get_effective_role
 from .zone_scoping import SECTEUR_CHAMP_PAR_NIVEAU, filter_queryset_to_viewer_zone
@@ -97,6 +98,7 @@ class LotAnimauxSerializer(_PositionMixin, serializers.ModelSerializer):
     besoins = serializers.SerializerMethodField()
     parcelle = serializers.SerializerMethodField()
     ordre_en_cours = serializers.SerializerMethodField()
+    suivi = serializers.SerializerMethodField()
     est_a_moi = serializers.SerializerMethodField()
 
     class Meta:
@@ -109,14 +111,26 @@ class LotAnimauxSerializer(_PositionMixin, serializers.ModelSerializer):
             "eau_litres_jour", "nourriture_kg_jour", "etat", "etat_libelle", "crise",
             "tetes_mortes", "tetes_perdues", "mise_a_l_abri", "declare_par", "institution",
             "date_creation", "date_maj", "date_verification", "actif",
-            "effectifs", "besoins", "ordre_en_cours", "est_a_moi",
+            "effectifs", "besoins", "ordre_en_cours", "est_a_moi", "suivi",
             "electricite", "groupe_puissance_kva", "groupe_conso_l_h", "carburant_stock_l", "carburant_capacite_l",
             "carburant_releve_le", "eau_stock_l", "eau_capacite_l", "eau_releve_le", "eau_potable_requise",
-            "autonomie_maintien",
+            "autonomie_maintien", "au_domicile", "adresse", "consignes_acces", "a_consignes_acces", "seul_depuis",
         ]
         read_only_fields = ["commune_code", "etat", "crise", "declare_par", "institution",
                             "date_creation", "date_maj", "date_verification", "actif",
                             "carburant_releve_le", "eau_releve_le"]
+
+    a_consignes_acces = serializers.SerializerMethodField()
+
+    def get_a_consignes_acces(self, obj):
+        return bool(obj.consignes_acces)
+
+    def to_representation(self, instance):
+        # Ce qui ouvre une porte ne se lit que chez l'habitant, ou dans le dossier par qui y va.
+        data = super().to_representation(instance)
+        if not data["est_a_moi"]:
+            data.pop("consignes_acces", None)
+        return data
 
     # Pas « autonomie » : c'est le champ d'évacuation (AUTONOME, AIDE_TOTALE…) du modèle.
     autonomie_maintien = serializers.SerializerMethodField()
@@ -153,6 +167,19 @@ class LotAnimauxSerializer(_PositionMixin, serializers.ModelSerializer):
             "message": ligne.ordre.message, "date": ligne.ordre.date_emission, "crise": str(ligne.ordre.crise_id),
             "reponse": ligne.reponse, "reponse_le": ligne.reponse_le, "demande": str(ligne.demande_id) if ligne.demande_id else None,
         }
+
+    def get_suivi(self, obj):
+        """Le dossier de crise de cet élevage (31/12/2026), pour l'éleveur comme pour la mairie."""
+        request = self.context.get("request")
+        for suivi in obj.suivis.select_related("dossier", "crise").filter(
+                clos_le__isnull=True, crise__end_date__isnull=True).exclude(dossier__statut="CLOTURE").order_by("-date_creation"):
+            if suivi.crise.essai and not (request and est_institutionnel(request)):
+                continue
+            return {"id": str(suivi.id), "crise": str(suivi.crise_id), "conduite": suivi.conduite,
+                    "conduite_libelle": suivi.get_conduite_display(), "note": suivi.note, "decide_le": suivi.decide_le,
+                    "dossier": str(suivi.dossier_id) if suivi.dossier_id else None,
+                    "dossier_numero": suivi.dossier.numero if suivi.dossier_id else ""}
+        return None
 
     def get_est_a_moi(self, obj):
         request = self.context.get("request")
@@ -330,6 +357,96 @@ class _Base(viewsets.ModelViewSet):
                 raise ValidationError({champ: "Référence inconnue."})
 
 
+def _exiger_pilote(request, crise):
+    from . import role_crise
+    if not role_crise.est_gestionnaire(request, crise):
+        raise PermissionDenied("La décision revient à la collectivité qui pilote la crise.")
+
+
+class SuiviSerializer(serializers.ModelSerializer):
+    conduite_libelle = serializers.CharField(source="get_conduite_display", read_only=True)
+    dossier_numero = serializers.CharField(source="dossier.numero", read_only=True, default="")
+    dossier_statut = serializers.CharField(source="dossier.get_statut_display", read_only=True, default="")
+    equipe_nom = serializers.CharField(source="dossier.equipe.name", read_only=True, default=None)
+    prochain_geste = serializers.SerializerMethodField()
+    lot_resume = serializers.SerializerMethodField()
+
+    class Meta:
+        model = SuiviAnimaux
+        fields = ["id", "lot", "lot_resume", "crise", "dossier", "dossier_numero", "dossier_statut", "equipe_nom",
+                  "conduite", "conduite_libelle", "note", "decide_le", "dernier_ravitaillement_le", "prochain_geste",
+                  "date_creation"]
+        read_only_fields = fields
+
+    def get_prochain_geste(self, obj):
+        return suivi_elevage.prochain_geste(obj)
+
+    def get_lot_resume(self, obj):
+        lot = obj.lot
+        return {"espece_libelle": lot.get_espece_display(), "nom": lot.nom, "lieu_dit": lot.lieu_dit,
+                "commune_code": lot.commune_code, "nombre_tetes": lot.nombre_tetes, "autonomie": lot.autonomie,
+                "autonomie_libelle": lot.get_autonomie_display(), "etat_libelle": lot.get_etat_display(),
+                "detenteur_nom": lot.detenteur_nom, "detenteur_telephone": lot.detenteur_telephone,
+                "a_un_compte": lot.detenteur_id is not None, "au_domicile": lot.au_domicile, "adresse": lot.adresse, "besoins": elevage.besoins(lot)}
+
+
+class SuiviAnimauxViewSet(viewsets.ReadOnlyModelViewSet):
+    """Le suivi des élevages d'une crise (31/12/2026, core/suivi_elevage.py) : la cellule décide,
+    voit le prochain geste et clôt. L'éleveur lit le sien sur sa fiche et dans son dossier."""
+    serializer_class = SuiviSerializer
+    permission_classes = [permissions.IsAuthenticated]
+    pagination_class = None
+
+    def get_queryset(self):
+        if not est_institutionnel(self.request):
+            return SuiviAnimaux.objects.none()
+        qs = filter_queryset_to_viewer_zone(self.request, suivi_elevage.ouverts(get_active_environment(self.request)),
+                                            champ_par_niveau=_champs_lot("lot__"))
+        if self.request.query_params.get("crise"):
+            try:
+                qs = qs.filter(crise_id=uuid.UUID(self.request.query_params["crise"]))
+            except ValueError:
+                raise ValidationError({"crise": "Crise inconnue."})
+        return qs
+
+    def list(self, request, *args, **kwargs):
+        """Le pressé d'abord, puis le plus ancien."""
+        lignes = self.get_serializer(self.get_queryset(), many=True).data
+        return Response(sorted(lignes, key=lambda l: (not l["prochain_geste"]["presse"], l["date_creation"])))
+
+    def _geste(self, faire, action_code, libelle):
+        suivi = self.get_object()
+        _exiger_pilote(self.request, suivi.crise)
+        try:
+            suivi = faire(suivi) or suivi
+        except suivi_elevage.DecisionRefusee as refus:
+            raise ValidationError({"detail": str(refus)})
+        audit_log(self.request, action_code, "SuiviAnimaux", objet_id=suivi.id, crise=suivi.crise,
+                  commentaire=f"{libelle} ({suivi.lot.get_espece_display()}, {suivi.lot.nombre_tetes} têtes)")
+        return Response(self.get_serializer(SuiviAnimaux.objects.get(pk=suivi.pk)).data)
+
+    @action(detail=True, methods=["post"])
+    def decider(self, request, pk=None):
+        conduite, note = request.data.get("conduite"), str(request.data.get("note") or "").strip()[:1000]
+        return self._geste(lambda s: suivi_elevage.decider(s, conduite, auteur=request.user, note=note,
+                                                           institution=_institution(request)),
+                           "MODIFICATION", f"Élevage, décision : {conduite}")
+
+    @action(detail=True, methods=["post"])
+    def ravitaille(self, request, pk=None):
+        """« C'est fait », sans rotation enregistrée : un voisin, l'agent communal, l'éleveur."""
+        def faire(suivi):
+            if suivi.conduite != "NOURRIR":
+                raise suivi_elevage.DecisionRefusee("Décidez d'abord de nourrir ces animaux sur place.")
+            suivi_elevage.ravitaille(suivi.lot, suivi.crise, "Ravitaillement fait", request.user)
+        return self._geste(faire, "MODIFICATION", "Élevage ravitaillé")
+
+    @action(detail=True, methods=["post"])
+    def clore(self, request, pk=None):
+        motif = str(request.data.get("motif") or "").strip()[:1000]
+        return self._geste(lambda s: suivi_elevage.clore(s, auteur=request.user, motif=motif), "CLOTURE", "Suivi d'élevage clos")
+
+
 class LotAnimauxViewSet(_Base):
     serializer_class = LotAnimauxSerializer
 
@@ -387,6 +504,7 @@ class LotAnimauxViewSet(_Base):
         audit_log(self.request, "CREATION", "LotAnimaux", objet_id=lot.id,
                   commentaire=f"Lot d'animaux déclaré ({lot.get_espece_display()}, {lot.nombre_tetes} têtes, "
                               f"{lot.get_declare_par_display().lower()})")
+        elevage.avertir_lot_hors_ordre(lot, sauf=self.request.user)
 
     def perform_update(self, serializer):
         lot = serializer.instance
@@ -402,6 +520,8 @@ class LotAnimauxViewSet(_Base):
             elevage.localiser(lot)
             lot.save(update_fields=["commune_code", "epci_code", "departement_code", "region_code"])
         audit_log(self.request, "MODIFICATION", "LotAnimaux", objet_id=lot.id, commentaire="Lot d'animaux mis à jour")
+        if "consignes_acces" in self.request.data:
+            suivi_elevage.consignes_changees(lot, self.request.user)
 
     def perform_destroy(self, lot):
         if not self._peut_modifier(lot):
@@ -424,6 +544,33 @@ class LotAnimauxViewSet(_Base):
             crise = Crisis.objects.filter(environment=self._env(), end_date__isnull=True,
                                           zone_communes__contains=[lot.commune_code]).order_by("-start_date").first()
         return crise
+
+    @action(detail=True, methods=["post"])
+    def recupere(self, request, pk=None):
+        """« J'ai récupéré mon animal » : plus personne n'a à y aller."""
+        lot = self._lot_modifiable()
+        if not lot.au_domicile:
+            raise ValidationError({"detail": "Cette fiche n'est pas celle d'un animal resté au domicile."})
+        try:
+            suivi_elevage.recupere(lot, request.user)
+        except suivi_elevage.DecisionRefusee as refus:
+            raise ValidationError({"detail": str(refus)})
+        audit_log(request, "MODIFICATION", "LotAnimaux", objet_id=lot.id, commentaire="Animal récupéré, fiche retirée")
+        return Response({"recupere": True})
+
+    @action(detail=True, methods=["post"], url_path="ouvrir-suivi")
+    def ouvrir_suivi(self, request, pk=None):
+        """Ouvre à la main le dossier de crise d'un élevage du registre."""
+        if not est_institutionnel(request):
+            raise PermissionDenied("Réservé à la cellule de crise.")
+        lot = self._lot_modifiable()
+        crise = self._crise_de(lot)
+        if crise is None:
+            raise ValidationError({"crise": "Choisissez une crise en cours."})
+        _exiger_pilote(request, crise)
+        suivi, _ = suivi_elevage.ouvrir(lot, crise, auteur=request.user, motif="Ouvert par la cellule")
+        audit_log(request, "CREATION", "SuiviAnimaux", objet_id=suivi.id, crise=crise, commentaire="Suivi d'un élevage ouvert")
+        return Response(SuiviSerializer(suivi).data, status=status.HTTP_201_CREATED)
 
     def _demande(self, famille, libelle):
         lot = self._lot_modifiable()
@@ -525,6 +672,8 @@ class LotAnimauxViewSet(_Base):
         lot.save(update_fields=["tetes_mortes", "tetes_perdues", "date_maj"])
         audit_log(request, "MODIFICATION", "LotAnimaux", objet_id=lot.id,
                   commentaire=f"Pertes : {lot.tetes_mortes} mortes, {lot.tetes_perdues} perdues")
+        suivi_elevage.tracer(lot, lot.crise, f"Pertes : {lot.tetes_mortes} morte(s), {lot.tetes_perdues} perdue(s)",
+                             auteur=request.user)
         return Response(self.get_serializer(lot).data)
 
     @action(detail=True, methods=["post"], url_path="mise-a-l-abri")
@@ -542,6 +691,13 @@ class LotAnimauxViewSet(_Base):
         """Les élevages ICPE des communes de mon périmètre, en lots à confirmer."""
         if not est_institutionnel(request):
             raise PermissionDenied("Réservé aux collectivités.")
+        # Une entreprise ou une structure à accès limité remplissait le registre de la commune
+        # avec les coordonnées des exploitants (31/12/2026).
+        from .acces_limite import est_limitee, institutions_limitees_de
+        sienne = _institution(request)
+        if get_effective_role(request) != UserRole.ADMINISTRATOR and (
+                sienne is None or est_limitee(sienne) or institutions_limitees_de(request)):
+            raise PermissionDenied("Réservé aux collectivités et aux services publics.")
         from .models import Commune
         communes = list(filter_queryset_to_viewer_zone(request, Commune.objects.all(),
                                                        champ_par_niveau={"commune": "code", "epci": "epci_code",
@@ -697,6 +853,8 @@ class TransfertAnimauxViewSet(_Base):
         audit_log(self.request, "CREATION", "TransfertAnimaux", objet_id=transfert.id, crise=transfert.crise,
                   commentaire=f"Transfert prévu : {transfert.tetes_prevues} têtes ({lot.get_espece_display()}), "
                               f"{transfert.get_sens_display().lower()}")
+        suivi_elevage.tracer(lot, transfert.crise, f"Voyage prévu ({transfert.get_sens_display().lower()}) : "
+                             f"{transfert.tetes_prevues} tête(s)", auteur=self.request.user)
 
     @action(detail=True, methods=["post"])
     def avancer(self, request, pk=None):
@@ -779,6 +937,8 @@ class LivraisonAnimauxViewSet(_Base):
         audit_log(self.request, "CREATION", "LivraisonAnimaux", objet_id=livraison.id, crise=livraison.crise,
                   commentaire=f"Livraison prévue : {livraison.get_nature_display().lower()}"
                               + (f", {livraison.quantite:g}" if livraison.quantite else ""))
+        suivi_elevage.tracer(lot, livraison.crise, f"{livraison.get_nature_display()} : livraison prévue",
+                             auteur=self.request.user)
 
     @action(detail=True, methods=["post"])
     def avancer(self, request, pk=None):
@@ -789,7 +949,7 @@ class LivraisonAnimauxViewSet(_Base):
         except (TypeError, ValueError):
             raise ValidationError({"quantite": "Nombre attendu."})
         try:
-            elevage.avancer_livraison(livraison, request.data.get("statut"), quantite=quantite,
+            elevage.avancer_livraison(livraison, request.data.get("statut"), quantite=quantite, auteur=request.user,
                                       personne=request.data.get("personne", ""))
         except elevage.LivraisonRefusee as refus:
             raise ValidationError({"detail": str(refus)})

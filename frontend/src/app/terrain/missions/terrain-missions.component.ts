@@ -22,6 +22,7 @@ const LIBELLES: Record<Mission['statut'], string> = {
   template: `
     <nav class="outils" aria-label="Outils de terrain">
       <a routerLink="/terrain/dossiers"><span class="material-icons" aria-hidden="true">folder_open</span>Dossiers</a>
+      <a routerLink="/terrain/sitac"><span class="material-icons" aria-hidden="true">draw</span>SITAC</a>
       <a routerLink="/terrain/qr"><span class="material-icons" aria-hidden="true">qr_code_2</span>QR codes</a>
       @if (evalueLesDegats) {
         <a routerLink="/terrain/degats"><span class="material-icons" aria-hidden="true">home_repair_service</span>Dégâts</a>

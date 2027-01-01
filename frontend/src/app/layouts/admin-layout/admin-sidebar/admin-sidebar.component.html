@@ -12,7 +12,26 @@
   </div>
 }
 
-<nav class="sidebar-nav">
+@if (!collapsed && !menuCourt) {
+  <div class="menu-recherche">
+    <span class="material-icons" aria-hidden="true">search</span>
+    <input type="search" placeholder="Chercher une page" aria-label="Chercher une page du menu" autocomplete="off"
+           [value]="recherche" (input)="recherche = $any($event.target).value"
+           (keydown.enter)="ouvrirLePremier()" (keydown.escape)="recherche = ''">
+  </div>
+}
+
+<nav class="sidebar-nav" aria-label="Menu">
+  @if (!collapsed && recherche.trim()) {
+    @for (item of resultats; track item.route) {
+      <a [routerLink]="item.route" routerLinkActive="active" class="nav-item resultat" (click)="choisir()">
+        <span class="material-icons">{{ item.icon }}</span>
+        <span class="nav-label">{{ libelle(item) }}<small>{{ cadreDe(item) }}</small></span>
+      </a>
+    } @empty {
+      <p class="aucun-resultat">Aucune page ne correspond.</p>
+    }
+  } @else {
   @for (item of itemsPermanents; track item.route) {
     <a
       [routerLink]="item.route"
@@ -26,6 +45,22 @@
             <span class="pastille" [attr.aria-label]="compteurDe(item) + ' en attente'">{{ compteurDe(item) > 99 ? '99+' : compteurDe(item) }}</span>
           }
     </a>
+  }
+
+  @if (!collapsed && essentiels.length) {
+    <div class="nav-essentiel">
+      <p class="nav-essentiel-titre">Essentiel</p>
+      @for (item of essentiels; track item.route) {
+        <a [routerLink]="item.route" routerLinkActive="active" class="nav-item nav-item-sous" [title]="libelle(item)"
+           (click)="navigation.emit()">
+          <span class="material-icons">{{ item.icon }}</span>
+          <span class="nav-label">{{ libelle(item) }}</span>
+          @if (compteurDe(item) > 0) {
+            <span class="pastille" [attr.aria-label]="compteurDe(item) + ' en attente'">{{ compteurDe(item) > 99 ? '99+' : compteurDe(item) }}</span>
+          }
+        </a>
+      }
+    </div>
   }
 
   @if (collapsed) {
@@ -50,7 +85,7 @@
     @for (groupe of groupesNav; track groupe.id) {
       @if (itemsDuGroupe(groupe.id).length > 0) {
         <div class="nav-groupe" [class.ouvert]="estGroupeOuvert(groupe.id)">
-          <button type="button" class="nav-groupe-header" (click)="toggleGroupe(groupe.id)">
+          <button type="button" class="nav-groupe-header" [attr.aria-expanded]="estGroupeOuvert(groupe.id)" (click)="toggleGroupe(groupe.id)">
             <span class="material-icons">{{ groupe.icon }}</span>
             <span class="nav-label">{{ groupe.label }}</span>
             <span class="material-icons chevron">{{ estGroupeOuvert(groupe.id) ? 'expand_less' : 'expand_more' }}</span>
@@ -108,6 +143,7 @@
         </div>
       }
     }
+  }
   }
 </nav>
 

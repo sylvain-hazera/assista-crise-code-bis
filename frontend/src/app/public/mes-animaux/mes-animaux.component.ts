@@ -29,6 +29,11 @@ interface FormulaireMonLot {
   eau_litres_jour: number | null;
   nourriture_kg_jour: number | null;
   precisions: string;
+  au_domicile: boolean;
+  adresse: string;
+  consignes_acces: string;
+  /** Champ date et heure du navigateur, à l'heure locale. */
+  seul_depuis: string;
 }
 
 interface FormulaireMonAccueil {
@@ -53,8 +58,14 @@ function formulaireVide(): FormulaireMonLot {
   return {
     espece: '', nombre_tetes: null, nom: '', lieu_dit: '', latitude: null, longitude: null, detenteur_telephone: '',
     second_contact: '', identifiants: '', autonomie: 'INCONNUE', moyens_propres: '', destination_prevue: '',
-    eau_litres_jour: null, nourriture_kg_jour: null, precisions: '',
+    eau_litres_jour: null, nourriture_kg_jour: null, precisions: '', au_domicile: false, adresse: '', consignes_acces: '', seul_depuis: '',
   };
+}
+
+function heureLocale(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
 
 function accueilVide(): FormulaireMonAccueil {
@@ -155,6 +166,25 @@ export class MesAnimauxComponent implements OnInit {
     this.erreur = null;
   }
 
+  /** Un chien ou un chat resté chez soi : quelqu'un doit y aller (31/12/2026). */
+  declarerAuDomicile(): void {
+    this.declarer();
+    this.form = { ...formulaireVide(), espece: 'COMPAGNIE', nombre_tetes: 1, au_domicile: true, autonomie: 'AIDE_TOTALE' };
+  }
+
+  recupere(lot: LotAnimaux): void {
+    this.enCours = lot.id;
+    this.erreur = null;
+    this.service.animalRecupere(lot.id).subscribe({
+      next: () => {
+        this.enCours = null;
+        this.lots = this.lots.filter(l => l.id !== lot.id);
+        this.info = 'Merci : la mairie et l\'équipe sont prévenues. Vos consignes d\'accès sont effacées.';
+      },
+      error: e => { this.enCours = null; this.erreur = messageErreurElevage(e); },
+    });
+  }
+
   modifier(lot: LotAnimaux): void {
     this.lotEnEdition = lot;
     this.form = {
@@ -162,7 +192,8 @@ export class MesAnimauxComponent implements OnInit {
       longitude: lot.longitude, detenteur_telephone: lot.detenteur_telephone, second_contact: lot.second_contact,
       identifiants: lot.identifiants, autonomie: autonomieEvacuation(lot), moyens_propres: lot.moyens_propres,
       destination_prevue: lot.destination_prevue, eau_litres_jour: lot.eau_litres_jour,
-      nourriture_kg_jour: lot.nourriture_kg_jour, precisions: lot.precisions,
+      nourriture_kg_jour: lot.nourriture_kg_jour, precisions: lot.precisions, au_domicile: !!lot.au_domicile,
+      adresse: lot.adresse ?? '', consignes_acces: lot.consignes_acces ?? '', seul_depuis: heureLocale(lot.seul_depuis),
     };
     this.formulaireOuvert = true;
     this.erreur = null;
@@ -185,12 +216,16 @@ export class MesAnimauxComponent implements OnInit {
     const f = this.form;
     if (!f.espece || !f.nombre_tetes || f.nombre_tetes < 1) { this.erreur = 'Indiquez l\'espèce et le nombre de têtes.'; return; }
     if (f.latitude == null || f.longitude == null) { this.erreur = 'Placez vos animaux sur la carte : touchez le champ ou le bâtiment.'; return; }
+    if (f.au_domicile && !f.adresse.trim()) { this.erreur = 'Indiquez l\'adresse où se trouve votre animal.'; return; }
+    if (f.au_domicile && !f.detenteur_telephone.trim()) { this.erreur = 'Indiquez un téléphone où vous joindre.'; return; }
     const saisie: SaisieLot = {
       espece: f.espece, nombre_tetes: f.nombre_tetes, latitude: f.latitude, longitude: f.longitude, nom: f.nom.trim(),
       lieu_dit: f.lieu_dit.trim(), detenteur_telephone: f.detenteur_telephone.trim(), second_contact: f.second_contact.trim(),
       identifiants: f.identifiants.trim(), autonomie: f.autonomie, moyens_propres: f.moyens_propres.trim(),
       destination_prevue: f.destination_prevue.trim(), eau_litres_jour: f.eau_litres_jour,
       nourriture_kg_jour: f.nourriture_kg_jour, precisions: f.precisions.trim(),
+      ...(f.au_domicile ? { au_domicile: true, adresse: f.adresse.trim(), consignes_acces: f.consignes_acces.trim(),
+                            seul_depuis: f.seul_depuis ? new Date(f.seul_depuis).toISOString() : null } : {}),
     };
     this.erreur = null;
     this.enCours = 'formulaire';
@@ -199,7 +234,7 @@ export class MesAnimauxComponent implements OnInit {
       next: lot => {
         this.enCours = null;
         this.lots = this.lotEnEdition ? this.lots.map(l => l.id === lot.id ? lot : l) : [...this.lots, lot];
-        this.info = this.lotEnEdition ? 'Vos animaux sont à jour.' : 'Vos animaux sont déclarés. La mairie les connaît désormais.';
+        this.info = this.lotEnEdition ? 'Vos animaux sont à jour.' : f.au_domicile ? 'La mairie est prévenue. Vous suivrez ici ce qui est fait pour votre animal.' : 'Vos animaux sont déclarés. La mairie les connaît désormais.';
         this.formulaireOuvert = false;
         this.lotEnEdition = null;
       },

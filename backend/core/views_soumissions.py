@@ -27,6 +27,7 @@ from .audit import audit_log, send_mail_logged
 from .visibilite_offres import offres_visibles
 from .perimetre_admin import admin_sans_filtre
 from .depot_unique import DepotUniqueMixin
+from .jeton_depot import JetonDeDepotMixin
 from .permissions import (
     institution_agit_sur,
     IsInstitutionalActor,
@@ -140,7 +141,7 @@ def _poser_secteur(depot, commune_code):
     depot.save(update_fields=["commune_code", "epci_code", "departement_code", "region_code"])
 
 
-class RequestViewSet(DepotUniqueMixin, AccesParDomaineMixin, EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
+class RequestViewSet(JetonDeDepotMixin, DepotUniqueMixin, AccesParDomaineMixin, EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
     domaine_acces = Domaine.DEMANDES   # accès limité : core/acces_limite.py
     # RequestSerializer déréférence author/crisis pour chaque demande — même optimisation que
     # OfferViewSet.queryset (221 requêtes mesurées pour 220 demandes DEMO sans select_related).
@@ -665,7 +666,7 @@ def _apply_rayon_km(request, queryset):
     return queryset.annotate(distance_ma_zone=Distance('location', point)).filter(distance_ma_zone__lte=D(km=rayon_km))
 
 
-class OfferViewSet(DepotUniqueMixin, EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
+class OfferViewSet(JetonDeDepotMixin, DepotUniqueMixin, EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
     # OfferSerializer déréférence author/crisis/mission/materiel_catalogue/offer_type/engagement
     # (FK ou OneToOne inverse) et competences (M2M) pour chaque offre — sans select_related/
     # prefetch_related, ça vaut ~5 requêtes SQL par offre (1313 requêtes mesurées pour 262
@@ -955,6 +956,8 @@ class OfferViewSet(DepotUniqueMixin, EnvironmentScopedViewSetMixin, viewsets.Mod
             objet_id=offre.id,
             commentaire=f"Création offre : {offre.title}",
         )
+        from .annonce_offres import annoncer
+        annoncer(offre, auteur=self.request.user)
 
         # Construire les URLs de modification/désactivation (automatique selon l'environnement)
         # -- reponse_url pointe vers la MÊME page que le lien envoyé plus tard sur réponse

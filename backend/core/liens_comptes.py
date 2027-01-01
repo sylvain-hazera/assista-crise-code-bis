@@ -105,6 +105,10 @@ def _adresse_reconnue_pour(user, nom, commune_code):
         return False
 
 
+#: Pas un refus définitif : devient une demande de rattachement (core/rattachements_mairie.py).
+MAIRIE_DEJA_INSCRITE = "Cette mairie existe déjà : votre rattachement doit être validé."
+
+
 def _refus_de_creer_son_institution(user, type_cible, commune_code="", nom=""):
     """Pourquoi ce compte ne peut pas se créer une institution de ce type en finissant son
     inscription ; None s'il le peut (22/12/2026).
@@ -139,8 +143,7 @@ def _refus_de_creer_son_institution(user, type_cible, commune_code="", nom=""):
         # Jamais de seconde mairie pour une commune : elle lirait ce que la première tient.
         if code == "MAIRIE" and commune_code and Institution.objects.filter(
                 type__code__iexact="mairie", commune_code=commune_code).exclude(environment="DEMO").exists():
-            return ("La mairie de cette commune est déjà inscrite : demandez à l'un de ses membres "
-                    "de vous y inviter, ou écrivez-nous.")
+            return MAIRIE_DEJA_INSCRITE
     return None
 
 
@@ -197,7 +200,8 @@ def _lien_destine_a_un_autre(request, user, action, destinataire):
 
 
 def build_magic_link(request, user, action: str, next_url: str = None, destinataire: str = None) -> str:
-    """Lien porteur d'identité : qui l'a peut agir comme `user` pendant 7 jours.
+    """Lien porteur d'identité : qui l'a peut agir comme `user`, une seule fois,
+    pendant la durée de `DUREE_LIEN_SECONDES`.
 
     **Chaque lien produit est déclaré sur la requête** (`_liens_magiques`) depuis le
     11/11/2026. C'est ce qui permet à la fenêtre de relecture de masquer les liens par VALEUR et
@@ -314,9 +318,21 @@ def _contexte_de_formation(request, nom_plateforme):
     )
 
 
+def adresse_de_connexion() -> str:
+    """La page de connexion ordinaire : l'adresse à garder, contrairement à un lien personnel,
+    qui ne sert qu'une fois."""
+    return f"{settings.SERVER_URL.rstrip('/')}/login"
+
+
+#: Ce que valent vraiment le lien d'activation et la suite (31/12/2026) : les courriels
+#: promettaient un lien de reconnexion permanent, valable sept jours, qui s'éteignait à la
+#: première connexion.
+VALIDITE_ACTIVATION = (f"Ce lien est valable {DUREE_LIEN_SECONDES['activate-account'] // 86400} jours "
+                       "et ne sert qu'une fois.")
+
+
 def send_institution_account_email(request, user):
     activation_link = build_magic_link(request, user, "activate-account")
-    login_link = build_magic_link(request, user, "magic-login")
 
     # Résolu depuis le Host de la requête d'inscription (voir core/branding.py) -- PAS depuis
     # user.institution, qui n'est pas encore rattachée à ce stade (voir institution_attachment.py :
@@ -333,10 +349,8 @@ def send_institution_account_email(request, user):
         "Il est encore inactif : cliquez sur le lien ci-dessous pour confirmer que vous êtes bien "
         "le propriétaire de cette adresse email et activer votre compte.\n\n"
         f"- Activation du compte : {activation_link}\n\n"
-        f"Vous pourrez ensuite vous reconnecter à tout moment via : {login_link}\n\n"
-        "Ces liens sont valables pendant 7 jours.\n\n"
-        "Une fois rattaché à votre institution, vous recevrez un second email avec les "
-        "instructions pour accéder à la messagerie de votre équipe.\n\n"
+        f"{VALIDITE_ACTIVATION}\n\n"
+        f"Ensuite, connectez-vous avec votre adresse email et votre mot de passe : {adresse_de_connexion()}\n\n"
         "{signature}"
     )
 
@@ -369,7 +383,6 @@ def send_benevole_account_email(request, user, institution):
     """
     activation_link = build_magic_link(request, user, "activate-account",
                                        next_url="/ma-fiche-benevole")
-    login_link = build_magic_link(request, user, "magic-login")
 
     send_modele_mail(
         request, institution, "BENEVOLE_ACTIVATION",
@@ -377,7 +390,7 @@ def send_benevole_account_email(request, user, institution):
             # nom-reel-assume: le prénom du destinataire, dans un message qui lui est adressé.
             "PRENOM": user.first_name or "",
             "LIEN_ACTIVATION": activation_link,
-            "LIEN_CONNEXION": login_link,
+            "LIEN_CONNEXION": adresse_de_connexion(),
         },
         recipient_list=[user.email],
         fail_silently=False,
@@ -459,7 +472,6 @@ def envoyer_email_creation_compte(request, user):
     # Résilience, pas Assista-Crise.
     institution_branding = resolve_institution_branding(request)
     branding = branding_for_institution(institution_branding)
-    login_link = build_magic_link(request, user, "magic-login")
 
     # La candidature à la réserve est annoncée DANS ce même email plutôt que dans un second :
     # du point de vue de la personne, s'inscrire et demander à rejoindre sont un seul geste, et
@@ -483,9 +495,8 @@ def envoyer_email_creation_compte(request, user):
                 f"Bonjour{(' ' + user.first_name) if user.first_name else ''},\n\n"
                 f"Votre compte sur {branding.nom_affichage} a bien été créé et il est "
                 "immédiatement utilisable : aucune validation n'est nécessaire.\n\n"
-                f"Vous reconnecter à tout moment : {login_link}\n"
-                f"Ce lien est valable 7 jours ; au-delà, connectez-vous normalement avec "
-                f"votre adresse et votre mot de passe."
+                "Pour vous connecter, avec votre adresse email et votre mot de passe : "
+                f"{adresse_de_connexion()}"
                 f"{mention_reserve}\n"
                 "Si vous n'êtes pas à l'origine de cette inscription, ignorez ce message : "
                 "sans action de votre part, ce compte restera inutilisé.\n\n"
@@ -564,7 +575,6 @@ def _enregistrer_acceptation_convention(request, institution, user):
 
 def send_crisis_regulateur_invite_email(request, user, crisis, institution):
     activation_link = build_magic_link(request, user, "activate-account")
-    login_link = build_magic_link(request, user, "magic-login")
     branding = branding_for_institution(institution)
 
     message = (
@@ -574,8 +584,9 @@ def send_crisis_regulateur_invite_email(request, user, crisis, institution):
         "Votre compte est encore inactif : cliquez sur le lien ci-dessous pour confirmer que "
         "vous êtes bien le propriétaire de cette adresse email et l'activer.\n\n"
         f"- Activation du compte : {activation_link}\n\n"
-        f"Vous pourrez ensuite vous reconnecter à tout moment via : {login_link}\n\n"
-        "Ces liens sont valables pendant 7 jours.\n\n"
+        f"{VALIDITE_ACTIVATION}\n\n"
+        f"Ensuite, connectez-vous ici : {adresse_de_connexion()}\n"
+        "Si vous n'avez pas encore de mot de passe, choisissez-en un par « Mot de passe oublié ».\n\n"
         "{signature}"
     )
 

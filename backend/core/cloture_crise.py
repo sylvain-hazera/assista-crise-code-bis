@@ -80,6 +80,25 @@ def effacer_les_rapports(crise) -> int:
     return nombre
 
 
+def reste_en_cours(crise) -> dict:
+    """Ce qui n'est pas fini au moment de clore : à lire avant de décider, jamais bloquant."""
+    from django.db.models import Q, Sum
+
+    from .models import Mission, RegistrePresence, Team
+
+    dossiers = Dossier.objects.filter(crise=crise, environment=crise.environment).exclude(
+        statut__in=[Dossier.Statut.RESOLU, Dossier.Statut.CLOTURE])
+    missions = Mission.objects.filter(crise=crise, environment=crise.environment).exclude(
+        statut=Mission.Statut.TERMINEE)
+    equipes = Team.objects.filter(
+        Q(pk__in=dossiers.exclude(equipe=None).values("equipe_id"))
+        | Q(pk__in=missions.exclude(equipes=None).values("equipes")))
+    presents = RegistrePresence.objects.filter(
+        point__crise=crise, point__environment=crise.environment, date_depart__isnull=True)
+    return {"dossiers_ouverts": dossiers.count(), "equipes_engagees": equipes.count(),
+            "personnes_en_centre": presents.aggregate(n=Sum("nombre"))["n"] or 0}
+
+
 # ─────────────────────────────────── proposition de clôture ───────────────────────────────────
 
 def destinataires(crise) -> dict:

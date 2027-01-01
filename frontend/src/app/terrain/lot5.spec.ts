@@ -162,6 +162,15 @@ describe('Terrain, lot 5 : file, photos, dégâts et partage de position', () =>
     expect(horsLigne.enAttente()).toBe(0);
   });
 
+  it('« Terminé sur le terrain » gardé hors réseau part au retour (31/12/2026)', async () => {
+    await horsLigne.differer({ genre: 'dossier_termine', dossier: 'd1', libelle: 'Dossier D-1 terminé', faite_le: '' });
+    const envoi = horsLigne.envoyer();
+    await attendre(100);
+    http.expectOne(`${api}/dossiers/d1/terminer-terrain/`).flush({ id: 'd1', statut: 'RESOLU' });
+    expect(await envoi).toBe(1);
+    expect(horsLigne.enAttente()).toBe(0);
+  });
+
   it('sans réseau, une seule position attend : la dernière', async () => {
     await horsLigne.remplacer({ genre: 'position', latitude: 1, longitude: 1, faite_le: '' });
     await horsLigne.remplacer({ genre: 'position', latitude: 2, longitude: 2, faite_le: '' });

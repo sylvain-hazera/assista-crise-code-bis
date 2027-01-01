@@ -14,6 +14,7 @@ export const TERRAIN_ROUTES: Routes = [
   { path: 'equipes', loadComponent: () => import('../pages/mes-equipes/mes-equipes.component').then(m => m.MesEquipesComponent) },
   { path: 'equipe/:id', loadComponent: () => import('../pages/mon-equipe/mon-equipe.component').then(m => m.MonEquipeComponent) },
   { path: 'carte', loadComponent: () => import('../public/global-map/global-map.component').then(m => m.GlobalMapComponent) },
+  { path: 'sitac', loadComponent: () => import('../admin/sitac/sitac-page.component').then(m => m.SitacPageComponent) },
   { path: 'alertes', loadComponent: () => import('./alertes/terrain-alertes.component').then(m => m.TerrainAlertesComponent) },
   { path: 'dossiers', loadComponent: () => import('./dossiers/terrain-dossiers.component').then(m => m.TerrainDossiersComponent) },
   { path: 'qr', loadComponent: () => import('./qr/terrain-qr.component').then(m => m.TerrainQrComponent) },

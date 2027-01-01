@@ -246,7 +246,55 @@ def accepter(candidature, par, request=None):
             commentaire=f"Candidature acceptee : {utilisateur.email} rejoint "
                         f"{institution.nom} comme membre",
         )
+    transaction.on_commit(lambda: _apres_acceptation(candidature, request), robust=True)
     return candidature
+
+
+def _apres_acceptation(candidature, request=None):
+    """La fiche bénévole et sa ressource, puis la réponse à la personne. Sans fiche, une campagne
+    aux critères stricts ne la voyait pas (31/12/2026)."""
+    from .fiches_benevoles import TYPE_OFFRE_BENEVOLE, ressource_du_benevole
+    from .models import FicheBenevole, Offer
+
+    utilisateur, institution = candidature.utilisateur, candidature.institution
+    try:
+        with transaction.atomic():
+            fiche, _ = FicheBenevole.objects.get_or_create(
+                utilisateur=utilisateur, defaults={"environment": candidature.environment})
+            # Une ressource qu'il avait lui-même désactivée le reste.
+            if not Offer.objects.filter(author=utilisateur, institution=institution,
+                                        offer_type__type=TYPE_OFFRE_BENEVOLE,
+                                        environment=fiche.environment).exists():
+                ressource_du_benevole(fiche, institution)
+    except Exception:  # noqa: BLE001
+        logger.exception("Fiche bénévole non créée pour la candidature %s", candidature.pk)
+    _prevenir_candidat(
+        candidature, request, f"Candidature acceptée : {institution.nom}",
+        f"{institution.nom} a accepté votre candidature. Votre compte est actif. Complétez votre fiche "
+        "bénévole : elle permet de vous appeler selon vos compétences et vos disponibilités.",
+        lien="/ma-fiche-benevole")
+
+
+def _prevenir_candidat(candidature, request, titre, corps, lien="", dans_le_courriel=""):
+    """Notification et courriel au candidat. `dans_le_courriel` : ce qui ne va que dans le
+    courriel. Ne lève jamais."""
+    from django.conf import settings
+
+    from .audit import send_mail_logged
+    from .notifications_application import prevenir
+
+    candidat = candidature.utilisateur
+    try:
+        prevenir(candidat, titre, corps, lien=lien, institution=candidature.institution,
+                 environment=candidature.environment)
+        if candidat.email:
+            adresse = f"\n\n{settings.SERVER_URL.rstrip('/')}{lien}" if lien else ""
+            send_mail_logged(
+                request, titre,
+                f"Bonjour,\n\n{corps}{dans_le_courriel}{adresse}\n\nCordialement,\n{candidature.institution.nom}\n",
+                None, [candidat.email], fail_silently=True)
+    except Exception:  # noqa: BLE001
+        logger.exception("Candidat non prévenu de la décision (%s)", candidature.pk)
 
 
 def refuser(candidature, par, motif, request=None):
@@ -270,6 +318,10 @@ def refuser(candidature, par, motif, request=None):
             commentaire=f"Candidature refusee : {candidature.utilisateur.email} pour "
                         f"{candidature.institution.nom}",
         )
+    transaction.on_commit(lambda: _prevenir_candidat(
+        candidature, request, f"Candidature non retenue : {candidature.institution.nom}",
+        f"{candidature.institution.nom} n'a pas retenu votre candidature.",
+        dans_le_courriel=f"\n\nMotif : {motif}"), robust=True)
     return candidature
 
 

@@ -11,12 +11,21 @@ d'un point), sauf ouvrir / fermer / capacité (`changer_etat`), réservé à qui
 centre. Les noms du registre (chiffrés en base) ne sont rendus qu'à qui peut le gérer.
 """
 import datetime
+import logging
 
+from django.db import transaction
 from django.db.models import Count, Q, Sum
 from django.utils import timezone
 
 TYPES_CENTRES = ("HEBERGEMENT", "TRANSIT", "REGROUPEMENT_MOYENS")
+logger = logging.getLogger(__name__)
+
 PRESQUE_PLEIN = 0.9
+#: Sous cette occupation, l'annonce est remise à zéro : quelques allées et venues autour du plein
+#: ne refont pas une alerte à chaque passage (31/12/2026).
+REDESCENDU = 0.8
+#: Les seuils annoncés, du plus bas au plus haut (`PointOperationnel.seuil_annonce`).
+SEUILS = ("", "PRESQUE", "PLEIN")
 CRENEAUX = (("NUIT", 0, 6), ("MATIN", 6, 12), ("MIDI", 12, 18), ("SOIR", 18, 24))
 
 
@@ -80,6 +89,7 @@ def resume(point, request, maintenant=None):
     if point.equipe_id and point.equipe not in equipes:
         equipes.insert(0, point.equipe)
     peut = _peut_gerer_stock_point(request, point)
+    etat_du_centre = etat(point)
     responsables = [point.responsable] if point.responsable_id else []
     responsables += [r for r in point.responsables.all() if r not in responsables]
     sur_place = DisponibilitePointEquipe.objects.filter(point=point, date=timezone.localdate(maintenant),
@@ -87,7 +97,7 @@ def resume(point, request, maintenant=None):
     libelles = dict(TypePersonneAccueillie.choices)
     return {
         "id": str(point.id), "nom": point.nom, "type": point.type.code if point.type_id else None,
-        "type_libelle": point.type.libelle if point.type_id else "", "etat": etat(point),
+        "type_libelle": point.type.libelle if point.type_id else "", "etat": etat_du_centre,
         "ouvert_le": point.date_ouverture.isoformat() if point.date_ouverture else None,
         "ferme_le": point.date_fermeture.isoformat() if point.date_fermeture else None,
         "occupation": {
@@ -97,6 +107,8 @@ def resume(point, request, maintenant=None):
                          for t, n in sorted(par_type.items(), key=lambda x: -(x[1] or 0))],
             "arrivees_24h": arrivees, "departs_24h": departs,
         },
+        # Il accueille déjà sans avoir été déclaré ouvert : l'écran propose de l'ouvrir (31/12/2026).
+        "ouverture_a_proposer": etat_du_centre == "PREVU" and total > 0,
         "manques": [{"article": nom_item or nom or "Article", "niveau": niveau} for nom_item, nom, niveau in manques],
         "equipes": [{"id": str(e.id), "nom": e.name, "effectif": e.members.count()} for e in equipes],
         "sur_place_creneau": sur_place,
@@ -119,7 +131,9 @@ def liste(crise, request, environment, maintenant=None):
     centres.sort(key=lambda c: (rang[c["etat"]], TYPES_CENTRES.index(c["type"]) if c["type"] in TYPES_CENTRES else 9, c["nom"]))
     return {
         "crise": str(crise.id), "orientation": orientation(crise, environment), "centres": centres,
-        "alertes": sum(1 for c in centres if c["etat"] == "OUVERT" and (c["occupation"]["presque_plein"] or c["manques"])),
+        # Un centre « prévu » qui accueille déjà compte comme un centre ouvert (31/12/2026).
+        "alertes": sum(1 for c in centres if (c["etat"] == "OUVERT" or c["ouverture_a_proposer"])
+                       and (c["occupation"]["presque_plein"] or c["manques"])),
     }
 
 
@@ -187,4 +201,92 @@ def changer_etat(point, geste, capacite=None, maintenant=None):
         champs.append("capacite_accueil")
     if champs:
         point.save(update_fields=champs)
+    if capacite is not None:
+        suivre_occupation(point)
     return champs
+
+
+# ── Prévenir à l'approche du plein (31/12/2026) ─────────────────────────────────────────────
+
+def suivre_occupation(point, arrivee=False) -> str:
+    """Après chaque arrivée ou sortie : prévient le responsable et la cellule quand le centre
+    approche du plein, puis quand il est plein, une fois par franchissement. `arrivee` :
+    la première inscrite dans un centre « prévu » propose aussi de l'ouvrir.
+
+    N'empêche jamais une arrivée, ne lève jamais. Rend le seuil annoncé par cet appel, ou vide."""
+    from .models import PointOperationnel, RegistrePresence
+
+    if point is None:
+        return ""
+    try:
+        with transaction.atomic():
+            # Les arrivées simultanées passent l'une après l'autre : chacune compte la précédente.
+            # Sans bloquer celles qui s'enregistrent (leur ligne ne tient que la clé du point).
+            verrouille = PointOperationnel.objects.select_for_update(no_key=True).get(pk=point.pk)
+            presents = RegistrePresence.objects.filter(point_id=point.pk, date_depart__isnull=True).aggregate(
+                n=Sum("nombre"))["n"] or 0
+            capacite = verrouille.capacite_accueil or 0
+            taux = presents / capacite if capacite else 0
+            seuil = "PLEIN" if taux >= 1 else "PRESQUE" if taux >= PRESQUE_PLEIN else ""
+            franchi = ""
+            if SEUILS.index(seuil) > (SEUILS.index(verrouille.seuil_annonce) if verrouille.seuil_annonce in SEUILS else 0):
+                # Conditionnelle : un seul appel gagne le franchissement.
+                if PointOperationnel.objects.filter(pk=point.pk, seuil_annonce=verrouille.seuil_annonce).update(seuil_annonce=seuil):
+                    franchi = seuil
+            elif verrouille.seuil_annonce and taux < REDESCENDU:
+                PointOperationnel.objects.filter(pk=point.pk).update(seuil_annonce="")
+            premiere = (arrivee and etat(verrouille) == "PREVU"
+                        and RegistrePresence.objects.filter(point_id=point.pk).count() == 1)
+            if franchi:
+                manque = f"{presents} personne(s) présente(s) pour {capacite} place(s)."
+                if franchi == "PLEIN":
+                    _prevenir_du_centre(verrouille, f"Centre plein : {verrouille.nom}",
+                                        f"{manque} Les arrivées restent enregistrées ; prévoyez un autre lieu d'accueil.", urgent=True)
+                else:
+                    _prevenir_du_centre(verrouille, f"Centre bientôt plein : {verrouille.nom}",
+                                        f"{manque} Préparez un autre lieu d'accueil.")
+            if premiere:
+                _prevenir_du_centre(verrouille, f"Premières arrivées à {verrouille.nom}",
+                                    "Ce centre accueille déjà mais il est encore « prévu ». Déclarez-le ouvert depuis le "
+                                    "poste de pilotage, onglet Centres.")
+        return franchi
+    except Exception:
+        logger.exception("Occupation du centre %s non suivie.", getattr(point, "pk", None))
+        return ""
+
+
+def _cellule_du_centre(point) -> set:
+    """Les collectivités à prévenir : celles qui tiennent le centre, sinon (tenu par une
+    association) celles qui interviennent sur sa crise."""
+    from .models import ImplicationInstitution, Institution, StatutImplication
+    from .models_territoire import TYPES_COLLECTIVITE_TERRITORIALE
+
+    def collectivites(ids):
+        return {i.pk for i in Institution.objects.filter(pk__in=ids, actif=True).select_related("type")
+                if i.type_id and (i.type.code or "").upper() in TYPES_COLLECTIVITE_TERRITORIALE}
+
+    tenu_par = institutions_du_point(point)
+    if point.zone_id and point.zone.institution_id:
+        tenu_par.add(point.zone.institution_id)
+    trouvees = collectivites(tenu_par)
+    if not trouvees and point.crise_id:
+        trouvees = collectivites(ImplicationInstitution.objects.filter(
+            crise_id=point.crise_id, statut=StatutImplication.VALIDEE, actif=True).values_list("institution_id", flat=True))
+    return trouvees
+
+
+def _prevenir_du_centre(point, titre, texte, urgent=False):
+    """Le nom du centre et des nombres, jamais une personne accueillie."""
+    from .alerte_population import MARQUE_EXERCICE, est_exercice
+    from .models import User
+    from .notifications_application import prevenir
+
+    if est_exercice(point.crise):
+        titre = f"{MARQUE_EXERCICE} {titre}"
+    personnes = {u.pk: u for u in point.responsables_effectifs() if u.is_active}
+    for u in User.objects.filter(is_active=True, institutions__actif=True,
+                                 institutions__institution_id__in=_cellule_du_centre(point)).distinct():
+        personnes.setdefault(u.pk, u)
+    for personne in personnes.values():
+        prevenir(personne, titre, texte, urgent=urgent, lien="/pilotage/centres", crise=point.crise,
+                 environment=point.environment)

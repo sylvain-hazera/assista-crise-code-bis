@@ -100,6 +100,7 @@
 }
 
 .content-grid {
+  box-sizing: border-box;
   margin: 2rem auto;
   width: 75%;
   display: grid;
@@ -127,7 +128,7 @@
 
 @media (max-width: 768px) {
   .content-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .action-buttons {
@@ -188,7 +189,7 @@
     }
 
     .content-grid {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
       gap: 1.5rem;
 
       .map-section {
@@ -542,7 +543,7 @@
     width: calc(100% - 2rem);
     margin: 0 1rem 1rem;
 
-    .situation-groupes { grid-template-columns: 1fr; }
+    .situation-groupes { grid-template-columns: minmax(0, 1fr); }
   }
 }
 

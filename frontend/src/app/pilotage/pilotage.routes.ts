@@ -8,6 +8,7 @@ export const PILOTAGE_ROUTES: Routes = [
   { path: 'situation', loadComponent: () => import('./situation/pilotage-situation.component').then(m => m.PilotageSituationComponent) },
   { path: 'cellule', loadComponent: () => import('../admin/cellule-crise/cellule-crise.component').then(m => m.CelluleCriseComponent) },
   { path: 'carte', loadComponent: () => import('../shared/components/common/map/map.component').then(m => m.MapComponent) },
+  { path: 'sitac', loadComponent: () => import('./sitac/pilotage-sitac.component').then(m => m.PilotageSitacComponent) },
   { path: 'dossiers', loadComponent: () => import('../admin/dossiers/dossiers.component').then(m => m.DossiersComponent) },
   { path: 'point', loadComponent: () => import('../admin/standard-crise/standard-crise.component').then(m => m.StandardCriseComponent),
     data: { onglet: 'situation' } },

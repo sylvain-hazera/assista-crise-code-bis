@@ -12,7 +12,7 @@ import { Commune, LocationService } from '../../../services/location.service';
 import { TagSearchInputComponent } from '../../../shared/components/common/tag-search-input/tag-search-input.component';
 import { messageErreurServeur } from '../../../shared/utils/message-erreur';
 
-type Etape = 'chargement' | 'confirmation' | 'creation' | 'erreur';
+type Etape = 'chargement' | 'confirmation' | 'creation' | 'attente' | 'erreur';
 
 // Codes de type d'institution pour lesquels la convention de sous-traitance RGPD (article 28)
 // est exigée à l'activation — voir CODES_TYPES_COLLECTIVITE (backend/core/
@@ -91,6 +91,7 @@ export class CompleterInscriptionComponent implements OnInit {
 
     this.userService.institutionSuggestion().subscribe({
       next: (res) => {
+        if (res.rattachement_en_attente) { this.etape = 'attente'; return; }
         this.institutionTrouvee = res.institution;
         this.conventionRequisePourConfirmation = res.convention_requise;
         if (res.institution) {
@@ -180,7 +181,8 @@ export class CompleterInscriptionComponent implements OnInit {
     this.submitting = true;
     this.errorMessage = '';
     this.userService.creerMonInstitution(this.creationForm.value).subscribe({
-      next: () => {
+      next: (res) => {
+        if ('rattachement_en_attente' in res) { this.submitting = false; this.etape = 'attente'; return; }
         this.authService.fetchMe().subscribe(() => this.router.navigate(['/admin/personnel'], { queryParams: { bienvenue: 1 } }));
       },
       error: (err) => {

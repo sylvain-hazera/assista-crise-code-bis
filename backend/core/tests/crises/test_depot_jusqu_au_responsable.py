@@ -126,12 +126,33 @@ def test_les_creneaux_d_une_offre_ne_se_touchent_pas_de_l_exterieur(monde):
 
 
 def test_le_formulaire_public_pose_encore_ses_creneaux(monde):
-    anonyme = Offer.objects.create(title="Bras", offer_type=monde["offre"].offer_type, crisis=monde["crise"], environment="PROD", commune_code="33318")
-    neuf = {"offer": str(anonyme.id), "date": "2027-01-03", "creneau": "MATIN"}
-    assert _client().post("/api/disponibilites-offres/", neuf, format="json", **PROD).status_code == 201
-    Offer.objects.filter(pk=anonyme.pk).update(created_at=timezone.now() - datetime.timedelta(hours=2))
-    neuf["creneau"] = "SOIR"
-    assert _client().post("/api/disponibilites-offres/", neuf, format="json", **PROD).status_code in (401, 403)
+    from core import jeton_depot
+    genre = monde["offre"].offer_type
+    corps = {"title": "Bras", "description": "Aide", "offer_type": str(genre.pk), "crisis": str(monde["crise"].pk),
+             "commune_code": "33318", "first_name_offer": "H", "last_name_offer": "B",
+             "email_offer": "h@essai.test", "phone_offer": "0600000000",
+             "identifiant_client": "6f0b7a53-1f0e-4a0e-8f55-1c0f6b9e0a11"}
+    depot = _client().post("/api/offres/", corps, format="json", **PROD)
+    assert depot.status_code == 201, depot.data
+    jeton = depot.data["jeton_depot"]
+    assert _client().post("/api/offres/", corps, format="json", **PROD).data["jeton_depot"]
+    neuf = {"offer": depot.data["id"], "date": "2027-01-03", "creneau": "MATIN"}
+
+    def poser(**champs):
+        return _client().post("/api/disponibilites-offres/", {**neuf, **champs}, format="json", **PROD).status_code
+    # Sans jeton, avec un faux, avec celui d'un autre dépôt, ou dans l'adresse : refusé.
+    autre = Offer.objects.create(title="Autre", offer_type=genre, crisis=monde["crise"], environment="PROD")
+    assert {poser(), poser(jeton_depot="faux"), poser(jeton_depot=jeton_depot.emettre(autre))} <= {401, 403}
+    assert _client().post(f"/api/disponibilites-offres/?jeton_depot={jeton}", neuf, format="json",
+                          **PROD).status_code in (401, 403)
+    assert poser(jeton_depot=jeton) == 201
+    with patch("django.core.signing.time.time", return_value=timezone.now().timestamp() + 2 * 3600):
+        assert poser(jeton_depot=jeton, creneau="SOIR") in (401, 403)
+    # Le jeton ne ressort d'aucune lecture, et un dépôt avec compte n'en reçoit pas.
+    assert "jeton_depot" not in str(_client(monde["maire"]).get(f"/api/offres/{depot.data['id']}/", **PROD).data)
+    avec_compte = _client(monde["auteur"]).post("/api/offres/", {**corps, "identifiant_client": "6f0b7a53-1f0e-4a0e-8f55-1c0f6b9e0a12"},
+                                                format="json", **PROD)
+    assert avec_compte.status_code == 201 and "jeton_depot" not in avec_compte.data
 
 
 def test_la_supervision_ne_donne_pas_les_coordonnees_a_une_entreprise(monde):

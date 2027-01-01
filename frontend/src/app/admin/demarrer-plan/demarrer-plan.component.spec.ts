@@ -12,7 +12,8 @@ describe('DemarrerPlanComponent', () => {
   const etat: Demarrage = {
     collectivite: 'Mairie de Pleyben', faites: 1, minutes_restantes: 60, manques_plan_complet: 12,
     etapes: [
-      { code: 'DECIDER', titre: 'Qui décide', pourquoi: '', minutes: 10, route: '/admin/pcs-organisation', fait: true, reste: '' },
+      { code: 'DECIDER', titre: 'Qui décide', pourquoi: '', minutes: 10, route: '/admin/pcs-organisation', fait: true, reste: '',
+        etat: '3 alerte(s) active(s) sur 21.' },
       { code: 'ASTREINTE', titre: 'Qui répond la nuit', pourquoi: '', minutes: 10, route: '/admin/pcs-astreinte', fait: false,
         reste: "Aucune astreinte n'est organisée" },
       { code: 'ANNUAIRE', titre: 'Qui appeler', pourquoi: '', minutes: 10, route: '/admin/pcs-annuaire', fait: false, reste: 'x' },
@@ -37,6 +38,7 @@ describe('DemarrerPlanComponent', () => {
     const prochaine = fixture.nativeElement.querySelector('li.prochaine');
     expect(prochaine.textContent).toContain('Faire maintenant');
     expect(fixture.nativeElement.querySelectorAll('li.fait').length).toBe(1);
+    expect(fixture.nativeElement.querySelector('li.fait').textContent).toContain('3 alerte(s) active(s) sur 21.');
   });
 
   it("propose de préparer la commune puis montre l'avancement", () => {

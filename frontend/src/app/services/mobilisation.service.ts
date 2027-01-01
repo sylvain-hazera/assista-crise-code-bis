@@ -57,7 +57,9 @@ export interface Mobilisation {
   /** Hors du périmètre d'intervention, à titre exceptionnel (16/12/2026). */
   hors_perimetre: boolean;
   motif_hors_perimetre: string;
-  bilan?: Record<string, number>;
+  bilan?: { envoyes?: number; ordres?: number; suggestions?: number; equipes_sans_competence?: string[] };
+  /** Rendu à la composition d'une équipe : ce que le bureau doit vérifier, sans l'arrêter. */
+  avertissement?: string;
   /** Rendu à l'ajout d'un véhicule : ce qui manque à l'équipe pour l'armer. */
   equipage_manquant?: EquipageManquant[];
 }
@@ -162,7 +164,7 @@ export class MobilisationService {
     return this.http.post<Mobilisation>(`${this.url}/`, motifHorsPerimetre
       ? { institution, crise, motif_hors_perimetre: motifHorsPerimetre } : { institution, crise });
   }
-  appel(id: string, corps: { texte?: string; periode_debut: string; periode_fin: string; creneaux?: string[] }): Observable<Mobilisation> {
+  appel(id: string, corps: { texte?: string; periode_debut: string; periode_fin: string; creneaux?: string[]; canaux: string[] }): Observable<Mobilisation> {
     return this.http.post<Mobilisation>(`${this.url}/${id}/appel/`, corps);
   }
   presents(id: string): Observable<Presents> { return this.http.get<Presents>(`${this.url}/${id}/presents/`); }

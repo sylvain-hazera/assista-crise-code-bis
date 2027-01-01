@@ -1,4 +1,4 @@
-import { AccueilAnimaux, FraicheurAccueil, LivraisonAnimaux, LotAnimaux, MaintenuSynthese, TransfertAnimaux } from '../services/elevage.service';
+import { AccueilAnimaux, FraicheurAccueil, LivraisonAnimaux, LotAnimaux, MaintenuSynthese, SuiviAnimaux, TransfertAnimaux } from '../services/elevage.service';
 
 /** Des animaux d'élevage de test (12/12/2026), partagés par les specs de l'administration, du
  * compte, du pilotage et du terrain. */
@@ -58,4 +58,15 @@ export const maintenuDeTest = (champs: Partial<MaintenuSynthese> = {}): Maintenu
   niveau: 'CRITIQUE', heures_min: 4, eau_potable_requise: true,
   livraisons_en_cours: [{ id: 'r1', nature: 'GAZOLE', quantite: 1000, statut: 'PREVUE', prevue_pour: '2026-12-12T18:00:00Z' }],
   ...champs,
+});
+
+export const suiviDeTest = (champs: Partial<SuiviAnimaux> = {}): SuiviAnimaux => ({
+  id: 's1', lot: 'l1', crise: 'c1', dossier: 'd1', dossier_numero: 'DOS-1234', dossier_statut: 'En cours', equipe_nom: null,
+  conduite: 'A_DECIDER', conduite_libelle: 'À décider', note: '', decide_le: null, dernier_ravitaillement_le: null,
+  prochain_geste: { code: 'DECIDER', libelle: 'Décider : nourrir, évacuer ou surveiller', presse: true },
+  lot_resume: { espece_libelle: 'Équidés', nom: 'Juments du haut', lieu_dit: 'Le Pilat', commune_code: '42218', nombre_tetes: 6,
+    autonomie: 'AIDE_TOTALE', autonomie_libelle: 'Aide totale', etat_libelle: 'En place', detenteur_nom: 'Paul Martin',
+    detenteur_telephone: '0611223344', a_un_compte: false,
+    besoins: { tetes: 6, eau_litres_jour: 300, nourriture_kg_jour: 72, estime: true } },
+  date_creation: '2026-12-31T08:00:00Z', ...champs,
 });

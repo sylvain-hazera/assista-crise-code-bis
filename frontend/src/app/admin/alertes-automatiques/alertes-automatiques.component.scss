@@ -76,7 +76,7 @@ h2 { font-size: 1.05rem; margin: 0 0 .5rem; }
 .lien-fait { font-size: .88rem; color: #166534; }
 
 // ── Matrice ──
-.table-defilante { overflow-x: auto; border: 1px solid var(--ac-border, #e5e7eb); border-radius: 8px; }
+.table-defilante { position: relative; overflow-x: auto; border: 1px solid var(--ac-border, #e5e7eb); border-radius: 8px; }
 .matrice {
   width: 100%; border-collapse: collapse; font-size: .86rem; background: var(--ac-surface, #fff);
   th, td { padding: .45rem .55rem; border-bottom: 1px solid var(--ac-border, #eef0f3); text-align: left; vertical-align: middle; }

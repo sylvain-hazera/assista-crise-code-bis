@@ -15,9 +15,13 @@ class CoreConfig(AppConfig):
         from django.db.models.signals import post_save, pre_save
 
         from . import notifications_admin, sync_outbox
-        from .models import Institution
+        from .models import ContactInstitution, Institution
 
         post_save.connect(notifications_admin.institution_creee, sender=Institution, dispatch_uid="notif_admin_institution_creee")
+        # Une nouvelle mairie reçoit d'office les alertes automatiques conseillées (31/12/2026).
+        from . import alertes_naturelles
+        post_save.connect(alertes_naturelles.mairie_creee, sender=Institution, dispatch_uid="alertes_mairie_creee")
+        post_save.connect(alertes_naturelles.premier_membre_arrive, sender=ContactInstitution, dispatch_uid="alertes_premier_membre")
         # Messages radio de la zone de formation : toujours marqués « [démo] » (22/12/2026).
         from . import radio_demo
         radio_demo.brancher()
@@ -26,6 +30,10 @@ class CoreConfig(AppConfig):
         from . import elevage
         from .models import PointOperationnel
         post_save.connect(elevage.point_accueil_enregistre, sender=PointOperationnel, dispatch_uid="elevage_point_accueil")
+        # La demande de l'habitant suit le statut de son dossier (31/12/2026).
+        from . import suivi_demandeur
+        from .models import Dossier as DossierSuivi
+        post_save.connect(suivi_demandeur.dossier_enregistre, sender=DossierSuivi, dispatch_uid="statut_de_la_demande")
         from .models import (
             AlerteMeshSOS, CanalMeshCore, CanalMeshtastic, DeclarationSecurite, Dossier,
             DossierCommentaire, DossierHistorique, MessageCanalMeshCore, MessageCanalMeshtastic,

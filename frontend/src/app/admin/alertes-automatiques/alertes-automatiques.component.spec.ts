@@ -65,6 +65,21 @@ describe('Alertes automatiques (24/11/2026)', () => {
     expect([...vigilance.options].map(o => o.textContent?.trim())).toEqual(['jaune', 'orange', 'rouge', 'violet']);
   });
 
+  it('une source muette est dite en tête de page, avec depuis quand', () => {
+    const fixture = creer();
+    const page = fixture.nativeElement as HTMLElement;
+    expect(page.querySelector('.source-muette')).toBeNull();
+    fixture.componentInstance.charger();
+    http.expectOne(r => r.url === `${api}/`).flush({ ...matrice(), sources_muettes: [
+      { source: 'Météo-France', depuis: '2026-12-30T12:00:00Z', phenomenes: ['Vigilance Météo-France'] },
+      { source: 'Vigicrues', depuis: null, phenomenes: ['Crues'] }] });
+    fixture.detectChanges();
+    const bandeaux = [...page.querySelectorAll('.source-muette[role="alert"]')].map(b => b.textContent);
+    expect(bandeaux.length).toBe(2);
+    expect(bandeaux[0]).toContain('30/12/2026');
+    expect(bandeaux[1]).toContain('aucun relevé reçu');
+  });
+
   it('activer une ligne l’enregistre avec ses seuils', () => {
     const fixture = creer();
     (fixture.nativeElement.querySelector('[data-code="SEISME"] .interrupteur') as HTMLButtonElement).click();

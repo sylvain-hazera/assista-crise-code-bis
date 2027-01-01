@@ -8,7 +8,7 @@ import { pollWhileVisible } from '../../../shared/utils/polling.util';
 import { AuthService } from '../../../auth/services/auth.service';
 import { UserRole } from '../../../shared/models/user.model';
 import {
-  CompteurNav, GROUPES_NAV, GroupeNav, GroupeNavId, NAV_ITEMS, NavItem,
+  CompteurNav, ESSENTIELS_NAV, GROUPES_NAV, GroupeNav, GroupeNavId, NAV_ITEMS, NavItem, ProfilNav,
   SOUS_GROUPES_NAV, SousGroupeNav, SousGroupeNavId,
 } from '../admin-nav.config';
 import { estMetropole, estOutreMer } from '../../../shared/utils/territoire';
@@ -27,7 +27,14 @@ interface CompteursMenu {
 /** Fréquence de rafraîchissement des compteurs, onglet visible seulement. */
 const RAFRAICHISSEMENT_COMPTEURS_MS = 120_000;
 
-const CLE_STOCKAGE_GROUPES = 'admin-sidebar-groupes-ouverts';
+/** Les cadres que l'utilisateur a ouverts lui-même. Clé neuve le 31/12/2026 : l'ancienne gardait
+ * aussi ce que le menu ouvrait de lui-même, et tout restait déplié. */
+const CLE_STOCKAGE_GROUPES = 'admin-sidebar-groupes-choisis';
+/** En dessous, le menu se lit d'un coup d'œil : ni raccourcis ni recherche. */
+const MENU_COURT = 10;
+
+/** Sans accents ni casse, pour chercher « equipe » ou « Équipe ». */
+const simplifier = (texte: string) => texte.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/œ/g, 'oe').toLowerCase();
 const CLE_STOCKAGE_SOUS_GROUPES = 'admin-sidebar-sous-groupes-ouverts';
 /** « Afficher les écrans de crise » choisi par une association hors crise. */
 const CLE_STOCKAGE_ECRANS_CRISE = 'admin-sidebar-ecrans-crise';
@@ -78,11 +85,11 @@ export class AdminSidebarComponent {
     return [...reste.slice(0, avant), ...preparer, ...reste.slice(avant)];
   }
 
-  /** État replié/déplié par cadre, préférence locale (localStorage). Par défaut : « Mon
-   * activité », et « Crise en cours » (ou « Préparer » hors crise, voir appliquerSituation). */
-  groupesOuverts: Partial<Record<GroupeNavId, boolean>> = { 'mon-activite': true, crise: true };
-  /** Vrai si l'utilisateur a déjà choisi ce qui est ouvert : la situation ne le change plus. */
-  private preferenceEnregistree = false;
+  /** Les cadres ouverts à la main, mémorisés sur ce poste (localStorage). Tout autre cadre est
+   * replié, sauf celui de la page affichée (31/12/2026). */
+  groupesOuverts: Partial<Record<GroupeNavId, boolean>> = {};
+  /** Le cadre de la page affichée. */
+  groupeActif: GroupeNavId | null = null;
 
   /** Idem pour les sous-cadres, dans une clé séparée : un sous-cadre et son cadre portent des
    * identifiants de types différents, les mélanger dans le même objet rendrait le typage
@@ -91,13 +98,12 @@ export class AdminSidebarComponent {
     SOUS_GROUPES_NAV.filter(sous => sous.ouvertParDefaut).map(sous => [sous.id, true]),
   );
 
+  private readonly router = inject(Router, { optional: true });
+
   constructor(private authService: AuthService) {
     try {
       const sauvegarde = localStorage.getItem(CLE_STOCKAGE_GROUPES);
-      if (sauvegarde) {
-        this.groupesOuverts = JSON.parse(sauvegarde);
-        this.preferenceEnregistree = true;
-      }
+      if (sauvegarde) this.groupesOuverts = JSON.parse(sauvegarde) ?? {};
       // Fusionnée avec les défauts : un sous-cadre apparu depuis (les étapes de la crise)
       // s'ouvre comme prévu au lieu de rester fermé faute d'avoir été enregistré.
       const sauvegardeSous = localStorage.getItem(CLE_STOCKAGE_SOUS_GROUPES);
@@ -107,7 +113,7 @@ export class AdminSidebarComponent {
     }
     // Le cadre de la page affichée s'ouvre de lui-même : arrivé par un lien (un renvoi depuis
     // une autre page, une notification), on ne doit pas chercher où l'on est (19/11/2026).
-    const router = inject(Router, { optional: true });
+    const router = this.router;
     if (router) {
       this.ouvrirLeCadreDe(router.url);
       router.events.pipe(filter((e) => e instanceof NavigationEnd), takeUntilDestroyed(inject(DestroyRef)))
@@ -149,31 +155,22 @@ export class AdminSidebarComponent {
       demandes_mobilisation: reponse.demandes_mobilisation ?? 0,
     };
     this.criseOuverte = !!reponse.crise_ouverte;
-    if (!this.preferenceEnregistree) {
-      // Rien de choisi par l'utilisateur : on ouvre ce dont la situation a besoin.
-      this.groupesOuverts = { 'mon-activite': true, crise: this.criseOuverte, preparation: !this.criseOuverte,
-                              ...(this.association ? { association: true } : {}) };
-      this.ouvrirLeCadreDe(this.urlCourante);
-    }
   }
-
-  private urlCourante = '';
 
   /** Le nombre à afficher en pastille (0 : pas de pastille). */
   compteurDe(item: NavItem): number {
     return item.compteur ? (this.compteurs[item.compteur] ?? 0) : 0;
   }
 
-  /** Ouvre le cadre (et le sous-cadre) de l'entrée la plus précise qui correspond à l'adresse,
-   * sans rien refermer ni enregistrer : la préférence de l'utilisateur reste la sienne. */
+  /** Ouvre le cadre (et le sous-cadre) de l'entrée la plus précise qui correspond à l'adresse, et
+   * replie celui de la page quittée, sauf si l'utilisateur l'avait ouvert lui-même. */
   ouvrirLeCadreDe(url: string): void {
-    this.urlCourante = url || '';
     const chemin = (url || '').split(/[?#]/)[0];
     const entree = NAV_ITEMS
       .filter((i) => chemin === i.route || chemin.startsWith(i.route + '/'))
       .sort((a, b) => b.route.length - a.route.length)[0];
-    if (!entree || entree.groupe === 'permanent') return;
-    this.groupesOuverts = { ...this.groupesOuverts, [this.groupeDe(entree)]: true };
+    this.groupeActif = !entree || entree.groupe === 'permanent' ? null : this.groupeDe(entree);
+    if (!entree) return;
     const sous = this.sousGroupeDe(entree);
     if (sous) this.sousGroupesOuverts = { ...this.sousGroupesOuverts, [sous]: true };
   }
@@ -246,16 +243,73 @@ export class AdminSidebarComponent {
   }
 
   estGroupeOuvert(id: GroupeNavId): boolean {
-    return !!this.groupesOuverts[id];
+    // Un menu court n'a pas de raccourcis : son premier cadre s'ouvre d'office.
+    return !!this.groupesOuverts[id] || this.groupeActif === id
+      || (id === 'mon-activite' && this.menuCourt && this.groupesOuverts[id] === undefined);
   }
 
   toggleGroupe(id: GroupeNavId): void {
-    this.groupesOuverts = { ...this.groupesOuverts, [id]: !this.groupesOuverts[id] };
-    this.preferenceEnregistree = true;
+    const ouvrir = !this.estGroupeOuvert(id);
+    if (!ouvrir && this.groupeActif === id) this.groupeActif = null;
+    this.groupesOuverts = { ...this.groupesOuverts, [id]: ouvrir };
     try {
       localStorage.setItem(CLE_STOCKAGE_GROUPES, JSON.stringify(this.groupesOuverts));
     } catch {
+      // localStorage indisponible : l'état reste en mémoire pour la session.
     }
+  }
+
+  // ── Essentiel et recherche (31/12/2026) ──────────────────────────────
+
+  get menuCourt(): boolean {
+    return NAV_ITEMS.filter(item => this.isNavItemVisible(item)).length <= MENU_COURT;
+  }
+
+  get profil(): ProfilNav {
+    if (this.authService.isAdminPlateforme()) return 'plateforme';
+    if (this.association || this.coteAssociation) return 'association';
+    return this.authService.isAutoriteLocaleCommunale() ? 'commune' : 'service';
+  }
+
+  /** Les pages dont on a besoin d'abord, dans l'ordre de la configuration. */
+  get essentiels(): NavItem[] {
+    if (this.menuCourt) return [];
+    const routes = ESSENTIELS_NAV[this.profil][this.criseOuverte ? 'crise' : 'horsCrise'];
+    return routes.map(route => NAV_ITEMS.find(item => item.route === route))
+      .filter((item): item is NavItem => !!item && this.isNavItemVisible(item));
+  }
+
+  recherche = '';
+
+  /** Les pages dont le nom, le cadre ou l'étape contient tous les mots cherchés ; d'abord celles
+   * dont le nom suffit. */
+  get resultats(): NavItem[] {
+    const mots = simplifier(this.recherche).split(/\s+/).filter(Boolean);
+    if (!mots.length) return [];
+    const contient = (texte: string) => mots.every(mot => simplifier(texte).includes(mot));
+    const visibles = NAV_ITEMS.filter(item => this.isNavItemVisible(item));
+    const parNom = visibles.filter(item => contient(this.libelle(item)));
+    return [...parNom, ...visibles.filter(item => !parNom.includes(item) && contient(`${this.libelle(item)} ${this.cadreDe(item)}`))];
+  }
+
+  /** « Préparer › Moyens » : où se range la page, pour la retrouver la fois suivante. */
+  cadreDe(item: NavItem): string {
+    const groupe = GROUPES_NAV.find(g => g.id === this.groupeDe(item))?.label ?? '';
+    const sous = SOUS_GROUPES_NAV.find(g => g.id === this.sousGroupeDe(item))?.label;
+    return sous ? `${groupe} › ${sous}` : groupe;
+  }
+
+  ouvrirLePremier(): void {
+    const premier = this.resultats[0];
+    if (!premier) return;
+    this.router?.navigateByUrl(premier.route);
+    this.choisir();
+  }
+
+  /** Une page est choisie : la recherche s'efface, et le menu se ferme sur mobile. */
+  choisir(): void {
+    this.recherche = '';
+    this.navigation.emit();
   }
 
   /** Rôle effectif (AuthService.getEffectiveRole) : masque ce qui ne pourrait pas charger.

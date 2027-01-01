@@ -160,7 +160,7 @@ f.append(P("Le PCS organise la réponse de la commune : qui décide, qui alerte,
 f.append(P("Un plan complet compte de nombreuses parties, ce qui décourage le premier jour. Assista-Crise "
            "propose donc de <b>commencer par l'essentiel, en une heure</b>, puis de compléter à son rythme."))
 f.append(P("Démarrer mon plan en une heure", "h2"))
-f.append(P("Sept étapes. Chacune se coche toute seule dès que l'information est saisie : rien n'est déclaré "
+f.append(P("Huit étapes. Chacune se coche toute seule dès que l'information est saisie : rien n'est déclaré "
            "« fait » à la main."))
 f.append(etapes([
     ("Qui décide", "Le maire (directeur des opérations) et un coordinateur, chacun avec un suppléant si possible.", "10 min"),
@@ -173,6 +173,8 @@ f.append(etapes([
     ("Où accueillir", "Un lieu d'accueil avec sa capacité : salle des fêtes, gymnase, école.", "5 min"),
     ("Comment prévenir", "Un moyen d'alerter les habitants : sirène, véhicule à haut-parleur, personnes "
      "relais, porte-à-porte.", "5 min"),
+    ("Alertes automatiques", "Vigilance météo, crues, orages, feux : la collectivité est prévenue d'elle-même, "
+     "selon les seuils qu'elle choisit.", "5 min"),
     ("L'avoir essayé une fois", "Ouvrir une crise d'essai, la dérouler une heure, noter ce qui a coincé. "
      "Les données d'essai restent à part et n'alertent personne.", "15 min"),
 ]))

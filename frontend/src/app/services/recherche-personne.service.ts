@@ -2,6 +2,12 @@ import { Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable } from 'rxjs';
 
+export interface CorrespondancesRecherche {
+  correspondances: { id: string; date_declaration: string; situation_libelle: string; centre_accueil_nom: string | null }[];
+  /** Le nombre de déclarations au même nom hors de mon territoire. */
+  hors_territoire: number;
+}
+
 @Injectable({
   providedIn: 'root'
 })
@@ -74,6 +80,16 @@ export class RecherchePersonneService {
       `${this.apiUrl}${id}/acquitter/`,
       {}
     );
+  }
+
+  /** GET .../mes-recherches/ — les fiches que j'ai déposées. */
+  mesRecherches(): Observable<{ id: string; prenom: string; nom: string; statut: string }[]> {
+    return this.http.get<{ id: string; prenom: string; nom: string; statut: string }[]>(`${this.apiUrl}mes-recherches/`);
+  }
+
+  /** GET .../<id>/correspondances/ — déclarations « en sécurité » au même nom, à vérifier. */
+  correspondances(id: string): Observable<CorrespondancesRecherche> {
+    return this.http.get<CorrespondancesRecherche>(`${this.apiUrl}${id}/correspondances/`);
   }
 
   /** GET /api/recherches-personnes/<id>/preview/ — 403 si pas créateur/institutionnel. */
