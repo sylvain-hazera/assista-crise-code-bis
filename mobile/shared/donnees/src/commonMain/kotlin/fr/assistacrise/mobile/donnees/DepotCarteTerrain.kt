@@ -2,6 +2,7 @@ package fr.assistacrise.mobile.donnees
 
 import fr.assistacrise.mobile.domaine.ManifestationAsso
 import fr.assistacrise.mobile.domaine.MarqueurCentral
+import fr.assistacrise.mobile.domaine.SituationSitac
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.builtins.ListSerializer
@@ -37,6 +38,24 @@ class DepotCarteTerrain(
     private val _perimetre = MutableStateFlow(fr.assistacrise.mobile.domaine.PerimetreCarte())
     val perimetre: StateFlow<fr.assistacrise.mobile.domaine.PerimetreCarte> = _perimetre
 
+    /** La SITAC de chaque crise du périmètre (01/01/2027), gardée pour le hors-réseau. Une crise
+     * dont la situation ne m'est pas ouverte n'y figure pas. */
+    private val _situations = MutableStateFlow<List<SituationSitac>>(emptyList())
+    val situations: StateFlow<List<SituationSitac>> = _situations
+
+    /** Relit les SITAC. Un refus retire la copie gardée ; sans réseau, elle reste. */
+    private suspend fun rafraichirSituations() {
+        val avant = _situations.value.associateBy { it.crise.id }
+        _situations.value = _perimetre.value.crises.mapNotNull { c ->
+            when (val r = api.situation(c.id)) {
+                is Reponse.Ok -> r.valeur
+                is Reponse.Injoignable -> avant[c.id]
+                is Reponse.Refus -> null
+            }
+        }
+        magasin.ecrire(FICHIER_SITAC, json.encodeToString(FORME_SITAC, _situations.value))
+    }
+
     /** Les lieux de la zone en cours : contours ou centres des crises du périmètre, lieux (sinon
      * postes placés) des manifestations du jour. La carte hors ligne les couvre, + 15 km. */
     fun lieuxDeLaZone(): List<Pair<Double, Double>> =
@@ -55,6 +74,7 @@ class DepotCarteTerrain(
         _manifestations.value = magasin.lire(FICHIER_MANIFS)?.let { runCatching { json.decodeFromString(FORME_MANIFS, it) }.getOrNull() } ?: emptyList()
         _perimetre.value = magasin.lire(FICHIER_PERIMETRE)?.let { runCatching { json.decodeFromString(fr.assistacrise.mobile.domaine.PerimetreCarte.serializer(), it) }.getOrNull() }
             ?: fr.assistacrise.mobile.domaine.PerimetreCarte()
+        _situations.value = magasin.lire(FICHIER_SITAC)?.let { runCatching { json.decodeFromString(FORME_SITAC, it) }.getOrNull() } ?: emptyList()
         _aVenir.value = magasin.lire(FICHIER_A_VENIR)?.let { runCatching { json.decodeFromString(FORME_MANIFS, it) }.getOrNull() } ?: emptyList()
         _liste.value = magasin.lire(FICHIER_LISTE)?.let { runCatching { json.decodeFromString(FORME_MANIFS, it) }.getOrNull() } ?: emptyList()
     }
@@ -66,6 +86,7 @@ class DepotCarteTerrain(
             is Reponse.Injoignable -> return r
             is Reponse.Refus -> Unit
         }
+        rafraichirSituations()
         when (val r = api.marqueursTerrain()) {
             is Reponse.Ok -> { _marqueurs.value = r.valeur; magasin.ecrire(FICHIER_MARQUEURS, json.encodeToString(FORME_MARQUEURS, r.valeur)) }
             is Reponse.Injoignable -> return r
@@ -166,7 +187,7 @@ class DepotCarteTerrain(
     suspend fun toutEffacer() {
         _marqueurs.value = emptyList(); _manifestations.value = emptyList(); _perimetre.value = fr.assistacrise.mobile.domaine.PerimetreCarte()
         _aVenir.value = emptyList(); _liste.value = emptyList()
-        listOf(FICHIER_MARQUEURS, FICHIER_MANIFS, FICHIER_PERIMETRE, FICHIER_A_VENIR, FICHIER_LISTE).forEach { magasin.effacer(it) }
+        listOf(FICHIER_MARQUEURS, FICHIER_MANIFS, FICHIER_PERIMETRE, FICHIER_A_VENIR, FICHIER_LISTE, FICHIER_SITAC).forEach { magasin.effacer(it) }
     }
 
     private companion object {
@@ -175,6 +196,8 @@ class DepotCarteTerrain(
         const val FICHIER_MANIFS = "manifestations-du-jour"
         const val FICHIER_PERIMETRE = "perimetre-carte"
         const val FICHIER_A_VENIR = "manifestations-a-venir"
+        const val FICHIER_SITAC = "situations"
+        val FORME_SITAC = ListSerializer(SituationSitac.serializer())
         const val FICHIER_LISTE = "manifestations-liste"
         const val JOURS_A_VENIR = 30L
         val FORME_MARQUEURS = ListSerializer(MarqueurCentral.serializer())

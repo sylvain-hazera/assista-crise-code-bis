@@ -321,6 +321,7 @@ class Application : android.app.Application() {
         pointsEau.restaurer()
         animaux.restaurer()
         carteTerrain.restaurer()
+        dossiers.restaurerConsignes()
         messagerieRadio.restaurer()
         if (Poste.pilotage) {
             depotCoffre.restaurer()

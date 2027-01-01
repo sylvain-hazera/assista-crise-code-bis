@@ -54,7 +54,7 @@ def test_ce_qui_reste_est_signale_une_seule_fois(monde):  # noqa: F811
     admin = User.objects.create_user(username="adm@t.test", email="adm@t.test", password="x", type="ADMIN")
     _lot(monde)
     vues = set()
-    with patch("core.geo_lookup.commune_code_from_point", return_value=None), \
+    with patch("core.geo_lookup._fetch_json", return_value={"features": []}), \
             patch("core.une_fois.premiere_fois", side_effect=lambda c, d: not (c in vues or vues.add(c))):
         assert communes_manquantes.completer()["signalees"] == 0
         demain = timezone.now() + timezone.timedelta(days=1, minutes=1)
@@ -62,6 +62,26 @@ def test_ce_qui_reste_est_signale_une_seule_fois(monde):  # noqa: F811
         assert communes_manquantes.completer(maintenant=demain)["signalees"] == 0
     for personne in (monde["auteur"], admin):
         assert Notification.objects.filter(utilisateur=personne).count() == 1
+
+
+def test_une_fiche_qui_attend_son_tour_n_est_pas_dite_introuvable(monde):  # noqa: F811
+    for i in range(3):
+        _lot(monde, lon=-0.6 - i / 100)
+    demain = timezone.now() + timezone.timedelta(days=1, minutes=1)
+    with patch("core.geo_lookup._fetch_json", return_value={"features": []}), \
+            patch("core.une_fois.premiere_fois", return_value=True):
+        bilan = communes_manquantes.completer(appels=1, maintenant=demain)
+    assert bilan["sans_commune"] == bilan["signalees"] == 1
+
+
+def test_une_fiche_de_demo_n_alerte_pas_les_administrateurs(monde):  # noqa: F811
+    admin = User.objects.create_user(username="adm2@t.test", email="adm2@t.test", password="x", type="ADMIN")
+    LotAnimaux.objects.create(espece="EQUIDES", nombre_tetes=2, location=Point(-0.63, 44.8, srid=4326), environment="DEMO")
+    demain = timezone.now() + timezone.timedelta(days=1, minutes=1)
+    with patch("core.geo_lookup._fetch_json", return_value={"features": []}), \
+            patch("core.une_fois.premiere_fois", return_value=True):
+        assert communes_manquantes.completer(maintenant=demain)["signalees"] == 1
+    assert not Notification.objects.filter(utilisateur=admin).exists()
 
 
 def test_des_animaux_connus_apres_l_ordre_d_evacuation_sont_signales_a_la_mairie(monde):  # noqa: F811

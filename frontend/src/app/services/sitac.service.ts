@@ -37,10 +37,18 @@ export interface SignalementSitac {
   position: [number, number]; cree_le: string; route: boolean;
 }
 
+/** Une demande d'aide ouverte : rien qui nomme la personne, le reste est dans le dossier. */
+export interface DemandeSitac {
+  id: string; type: string; beneficiaire: string; position: [number, number]; urgente: boolean;
+  prise_en_charge: boolean; equipe: string; dossier: string; cree_le: string;
+}
+
 export interface SituationSitac {
   crise: { id: string; nom: string; essai: boolean; close: boolean; position: [number, number] | null };
   etablie_le: string; peut_ecrire?: boolean; genres?: GenreSitac[];
   objets: ObjetSitac[]; moyens: MoyenEngage[]; points: PointSitac[]; signalements: SignalementSitac[];
+  /** Absentes des versions figées avant le 01/01/2027. */
+  demandes?: DemandeSitac[];
 }
 
 export interface VersionSitac {

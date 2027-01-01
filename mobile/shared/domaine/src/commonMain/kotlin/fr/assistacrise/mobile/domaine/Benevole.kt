@@ -124,6 +124,8 @@ data class Dossier(
     val priorite: String = "NORMALE",
     val ordre: Int = 0,
     val important: Boolean = false,
+    /** L'habitant a laissé des consignes d'accès ; leur texte se lit à part (`DepotDossiers`). */
+    @SerialName("a_consignes_acces") val consignesAcces: Boolean = false,
 ) {
     val clos: Boolean get() = statut == "CLOTURE" || statut == "RESOLU"
     val situe: Boolean get() = latitude != null && longitude != null

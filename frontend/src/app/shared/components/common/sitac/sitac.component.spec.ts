@@ -8,7 +8,7 @@ import { dessinerSymbole, exporterGeojson, milieu, situationEnCarte } from '../.
 import { SitacComponent } from './sitac.component';
 
 const api = environment.apiUrl;
-const TOUT = { dessin: true, moyens: true, points: true, signalements: true };
+const TOUT = { dessin: true, moyens: true, points: true, signalements: true, demandes: true };
 const genre = (code: string, forme: 'ZONE' | 'LIGNE' | 'POINT', publiable = false): GenreSitac =>
   ({ code, libelle: code === 'ROUTE_COUPEE' ? 'Route barrée' : code, forme, couleur: '#c81e1e', sigle: '', publiable, publie_d_office: publiable });
 const objet = (c: Partial<ObjetSitac> = {}): ObjetSitac => ({
@@ -49,6 +49,22 @@ describe('SITAC de la collectivité', () => {
     expect(c.nonSitues().map(m => m.nom)).toEqual(['Logistique']);
     expect(c.effectifTotal()).toBe(8);
     expect(texte()).toContain('Sans position connue');
+  });
+
+  it('montre les demandes d’aide, à traiter ou prises en charge, et les laisse hors de l’export', () => {
+    const d = { id: 'd1', type: 'Évacuation', beneficiaire: 'Personnes', position: [2, 2] as [number, number], urgente: true,
+                prise_en_charge: false, equipe: '', dossier: 'DOS-1', cree_le: '2027-01-01T08:00:00Z' };
+    const s = situation({ demandes: [d, { ...d, id: 'd2', prise_en_charge: true, equipe: 'Réserve' }] });
+    monter(s);
+    expect(texte()).toContain('1 à traiter, 1 prise(s) en charge');
+    c.ouvrir('demandes', 'd1');
+    f.detectChanges();
+    expect(texte()).toContain('À traiter : aucune équipe');
+    const nombre = () => situationEnCarte(s, c.visibles()).features.filter(x => x.properties!['sorte'] === 'demandes').length;
+    expect(nombre()).toBe(2);
+    c.basculer('demandes');
+    expect(nombre()).toBe(0);
+    expect(JSON.stringify(exporterGeojson(s))).not.toContain('Évacuation');
   });
 
   it('un tracé fini ouvre la fiche, puis part au serveur avec le signalement', () => {
@@ -125,6 +141,11 @@ describe('SITAC de la collectivité', () => {
     const tout = situationEnCarte(situation(), TOUT).features;
     expect(tout.filter(x => x.geometry.type === 'LineString').length).toBe(1);
     expect(tout.filter(x => x.properties!['sorte'] === 'moyens').length).toBe(1);
+    // Symbole et étiquette sont deux images : l'étiquette peut s'effacer, jamais le symbole.
+    const moyen = tout.find(x => x.properties!['sorte'] === 'moyens')!.properties!;
+    expect(moyen['image']).toBeTruthy();
+    expect(moyen['etiquette']).toBeTruthy();
+    expect(moyen['image']).not.toBe(moyen['etiquette']);
     expect(situationEnCarte(situation(), { ...TOUT, moyens: false, signalements: false }).features.length).toBe(2);
     expect(milieu(objet().geometrie)).toEqual([2, 0]);
     expect(dessinerSymbole({ icone: 'PC', couleur: '#6d28d9', texte: 'Mairie', carre: false, prevu: false })!.width).toBeGreaterThan(50);

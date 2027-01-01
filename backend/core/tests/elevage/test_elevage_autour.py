@@ -124,4 +124,4 @@ def test_point_de_situation(crise):
     point = point_situation.construire(crise, mairie, "PROD")
     animaux = point["chiffres"]["animaux"]
     assert animaux[0]["libelle"] == "Ovins" and "3 mortes" in animaux[0]["valeur"]
-    assert "CHEVAUX, TROUPEAUX ET BASSE-COUR" in point["texte"]
+    assert "\nANIMAUX\n" in point["texte"]

@@ -473,6 +473,7 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
     this.applyClusterVisibility();
     this.applyLayerVisibility('team-positions-layer', this.layerVisibility.positions);
     this.applyLayerVisibility('sitac-moyens-symboles', this.layerVisibility.moyens);
+    this.applyLayerVisibility('sitac-moyens-etiquettes', this.layerVisibility.moyens);
     this.applyLayerVisibility('team-positions-label', this.layerVisibility.positions);
     this.applyLayerVisibility('noeuds-meshcore-layer', this.layerVisibility.noeudsMeshCore);
     this.applyLayerVisibility('noeuds-meshcore-label', this.layerVisibility.noeudsMeshCore);
@@ -2443,6 +2444,7 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
           poserSurLaCarte(this.map!, { type: 'FeatureCollection', features: moyensEnCarte(moyens) }, 'sitac-moyens');
           if (!nouvelle) return;
           this.applyLayerVisibility('sitac-moyens-symboles', this.layerVisibility.moyens);
+          this.applyLayerVisibility('sitac-moyens-etiquettes', this.layerVisibility.moyens);
           this.map!.on('click', 'sitac-moyens-symboles', e => {
             const m = this.moyensEngages.find(x => x.id === e.features?.[0]?.properties?.['id']);
             if (m) new maplibregl.Popup().setLngLat(e.lngLat).setDOMContent(this.bulleMoyen(m)).addTo(this.map!);

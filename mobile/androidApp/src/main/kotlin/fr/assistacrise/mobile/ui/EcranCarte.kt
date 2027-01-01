@@ -118,6 +118,9 @@ internal val COUCHES = listOf(
     CoucheCarte("marqueurs", "Marqueurs du terrain", 0xFF111827, listOf("radio-marqueurs-points")),
     CoucheCarte("points", "Points clés (crise, manifestation)", 0xFF15803D, listOf("points-crise", "manif-points-cercles")),
     CoucheCarte("membres", "Membres des équipes", 0xFF3C4D81, listOf("membres-points")),
+    // La SITAC de la collectivité (01/01/2027) : le dessin de la cellule et les moyens engagés.
+    CoucheCarte("sitac", "Situation de la cellule (SITAC)", 0xFF92400E, listOf("sitac-zones", "sitac-traits", "sitac-traits-prevus", "sitac-points")),
+    CoucheCarte("moyens", "Moyens engagés", 0xFF0F766E, listOf("sitac-moyens")),
     CoucheCarte("noeuds", "Nœuds radio", 0xFF7C3AED, listOf("radio-noeuds-points")),
     CoucheCarte("pei", "Points d'eau incendie", 0xFF1D4ED8, listOf("pei-points")),
     CoucheCarte("zones", "Périmètres de crise", 0xFFB91C1C, listOf("zones-fond", "zones-bord")),
@@ -159,6 +162,11 @@ fun EcranCarte(modele: ModeleApplication) {
     var pointEauTouche by remember { mutableStateOf<fr.assistacrise.mobile.domaine.PointEau?>(null) }
     var signalementPei by remember { mutableStateOf<Pair<fr.assistacrise.mobile.domaine.GenreSignalementPei, fr.assistacrise.mobile.domaine.PointEau?>?>(null) }
     var destination by remember { mutableStateOf<Destination?>(null) }
+    val situations by modele.situations.collectAsStateWithLifecycle()
+    val objetsSitac = situations.flatMap { it.objets }
+    val moyensEngages = situations.flatMap { it.moyens }.distinctBy { it.id }
+    var objetTouche by remember { mutableStateOf<fr.assistacrise.mobile.domaine.ObjetSitac?>(null) }
+    var moyenTouche by remember { mutableStateOf<fr.assistacrise.mobile.domaine.MoyenEngage?>(null) }
     /** Guidage à vol d'oiseau demandé depuis le navigateur. */
     var volDOiseau by remember { mutableStateOf(false) }
     // La radio sur la carte (26/11/2026) : nœuds qui ont donné leur position, marqueurs d'incident.
@@ -220,6 +228,8 @@ fun EcranCarte(modele: ModeleApplication) {
             // métropole, le fond OpenStreetMap (le Plan IGN ne couvre pas la Nouvelle-Calédonie).
             m.setStyle(Style.Builder().fromUri(fr.assistacrise.mobile.Territoire.styleCarte)) { style ->
                 style.addSource(GeoJsonSource("zones"))
+                style.addSource(GeoJsonSource("sitac"))
+                style.addSource(GeoJsonSource("moyens"))
                 style.addSource(GeoJsonSource("pei"))
                 style.addSource(GeoJsonSource("points"))
                 style.addSource(GeoJsonSource("dossiers"))
@@ -254,6 +264,17 @@ fun EcranCarte(modele: ModeleApplication) {
                 // Dessous d'abord : les périmètres de crise, puis les dossiers, puis les personnes.
                 style.addLayer(FillLayer("zones-fond", "zones").withProperties(fillColor("#b91c1c"), fillOpacity(0.10f)))
                 style.addLayer(LineLayer("zones-bord", "zones").withProperties(lineColor("#b91c1c"), lineWidth(2f)))
+                // La SITAC : chaque objet dans sa couleur ; ce qui n'est que prévu, en tirets.
+                val couleurSitac = Expression.toColor(Expression.get("couleur"))
+                fun formeEst(f: String) = Expression.eq(Expression.get("forme"), Expression.literal(f))
+                fun prevuEst(v: String) = Expression.eq(Expression.get("prevu"), Expression.literal(v))
+                style.addLayer(FillLayer("sitac-zones", "sitac").withFilter(formeEst("ZONE")).withProperties(
+                    org.maplibre.android.style.layers.PropertyFactory.fillColor(couleurSitac), fillOpacity(0.18f)))
+                style.addLayer(LineLayer("sitac-traits", "sitac").withFilter(Expression.all(Expression.neq(Expression.get("forme"), Expression.literal("POINT")), prevuEst("non")))
+                    .withProperties(org.maplibre.android.style.layers.PropertyFactory.lineColor(couleurSitac), lineWidth(4f)))
+                style.addLayer(LineLayer("sitac-traits-prevus", "sitac").withFilter(Expression.all(Expression.neq(Expression.get("forme"), Expression.literal("POINT")), prevuEst("oui")))
+                    .withProperties(org.maplibre.android.style.layers.PropertyFactory.lineColor(couleurSitac), lineWidth(3f),
+                        org.maplibre.android.style.layers.PropertyFactory.lineDasharray(arrayOf(2f, 2f))))
                 // Contours des zones téléchargées (essais), masqués tant qu'on ne les coche pas.
                 val cache = org.maplibre.android.style.layers.PropertyFactory.visibility(org.maplibre.android.style.layers.Property.NONE)
                 style.addLayer(LineLayer("dl-fond-bord", "dl-fond").withProperties(lineColor("#4b5563"), lineWidth(2.5f),
@@ -277,6 +298,13 @@ fun EcranCarte(modele: ModeleApplication) {
                         Expression.eq(Expression.get("etat"), Expression.literal("DEFAUT")), Expression.color(android.graphics.Color.parseColor("#f59e0b")),
                         Expression.eq(Expression.get("source"), Expression.literal("OSM")), Expression.color(android.graphics.Color.parseColor("#60a5fa")),
                         Expression.color(android.graphics.Color.parseColor("#1d4ed8"))))))
+                style.addLayer(CircleLayer("sitac-points", "sitac").withFilter(formeEst("POINT")).withProperties(
+                    circleRadius(9f), circleStrokeColor("#ffffff"), circleStrokeWidth(2f), circleColor(couleurSitac),
+                    circleOpacity(Expression.match(Expression.get("prevu"), Expression.literal("oui"), Expression.literal(0.5f), Expression.literal(1f)))))
+                style.addLayer(CircleLayer("sitac-moyens", "moyens").withProperties(
+                    circleRadius(9f), circleColor("#0f766e"), circleStrokeWidth(3f),
+                    circleStrokeColor(Expression.match(Expression.get("occupe"), Expression.literal("oui"),
+                        Expression.color(android.graphics.Color.parseColor("#f59e0b")), Expression.color(android.graphics.Color.parseColor("#ffffff"))))))
                 // Forme ET couleur : un dossier est un point orange cerclé de sombre, plus gros
                 // qu'une personne ; l'urgent est rouge. La liste sous la carte les nomme.
                 style.addLayer(CircleLayer("dossiers-points", "dossiers").withProperties(
@@ -331,6 +359,8 @@ fun EcranCarte(modele: ModeleApplication) {
                 val marqueur = m.queryRenderedFeatures(ecran, "radio-marqueurs-points").firstOrNull()?.getNumberProperty("rang")?.toInt()
                 val noeud = m.queryRenderedFeatures(ecran, "radio-noeuds-points").firstOrNull()?.getStringProperty("cle")
                 val pointManif = m.queryRenderedFeatures(ecran, "manif-points-cercles").firstOrNull()?.getNumberProperty("rang")?.toInt()
+                val moyen = m.queryRenderedFeatures(ecran, "sitac-moyens").firstOrNull()?.getStringProperty("id")
+                val sitac = m.queryRenderedFeatures(ecran, "sitac-points", "sitac-traits", "sitac-traits-prevus", "sitac-zones").firstOrNull()?.getStringProperty("id")
                 when {
                     touche != null && touche.startsWith("radio:") -> {
                         modele.interventionsRadio.value.firstOrNull { "radio:" + it.annonce.numero == touche }?.let(modele::decrireInterventionRadio); true
@@ -346,7 +376,9 @@ fun EcranCarte(modele: ModeleApplication) {
                         points.firstOrNull { it.id == pointCrise }?.let { p -> destination = Destination(p.nom, p.latitude!!, p.longitude!!, "point") }
                         true
                     }
+                    moyen != null -> { moyenTouche = modele.situations.value.flatMap { it.moyens }.firstOrNull { it.id == moyen }; true }
                     pei != null -> { pointEauTouche = modele.pointsEau.value.firstOrNull { it.id == pei }; true }
+                    sitac != null -> { objetTouche = modele.situations.value.flatMap { it.objets }.firstOrNull { it.id == sitac }; true }
                     else -> { lieuTouche = null; false }
                 }
             }
@@ -497,6 +529,15 @@ fun EcranCarte(modele: ModeleApplication) {
                 addNumberProperty("rang", i); addStringProperty("emoji", r.marqueur.emoji)
             }
         }))
+    }
+
+    LaunchedEffect(carte, situations) {
+        val style = carte?.style ?: return@LaunchedEffect
+        // Une géométrie illisible ne doit pas empêcher la carte de s'afficher.
+        fun dessiner(source: String, formes: List<String>) = (style.getSource(source) as? GeoJsonSource)
+            ?.setGeoJson(FeatureCollection.fromFeatures(formes.mapNotNull { f -> runCatching { Feature.fromJson(f) }.getOrNull() }))
+        dessiner("sitac", objetsSitac.mapNotNull { it.geojson() })
+        dessiner("moyens", moyensEngages.mapNotNull { it.geojson() })
     }
 
     LaunchedEffect(carte, membres, moi, situes, parRadioSituees, crises, lieuTouche, points) {
@@ -685,14 +726,14 @@ fun EcranCarte(modele: ModeleApplication) {
             )
         }
         // La liste se replie vers le bas (27/11/2026) : la carte prend alors toute la hauteur.
-        val nbLignes = points.size + pointsManif.size + situes.size + membres.size
+        val nbLignes = points.size + pointsManif.size + situes.size + membres.size + objetsSitac.size + moyensEngages.size
         Row(
             Modifier.fillMaxWidth().clickable { listeRepliee = !listeRepliee }
                 .background(MaterialTheme.colorScheme.surfaceVariant)
                 .padding(start = 20.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(if (nbLignes > 0) "Points, dossiers et équipes ($nbLignes)" else "Aide de la carte",
+            Text(if (nbLignes > 0) "Points, dossiers, équipes et situation ($nbLignes)" else "Aide de la carte",
                 style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
             Text(if (listeRepliee) "Afficher ▴" else "Masquer ▾", style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary)
@@ -706,7 +747,7 @@ fun EcranCarte(modele: ModeleApplication) {
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
             )
             // Les noms sont dans la liste, pas sur la carte : toucher une ligne y conduit.
-            if (membres.isNotEmpty() || situes.isNotEmpty() || points.isNotEmpty() || pointsManif.isNotEmpty()) {
+            if (nbLignes > 0) {
                 // « Autour de moi » : les points de la crise en cours et ceux de la manifestation du
                 // jour, du plus proche au plus loin.
                 val destinations = points.map { Destination(it.nom, it.latitude!!, it.longitude!!, it.type ?: "Point") } +
@@ -746,6 +787,7 @@ fun EcranCarte(modele: ModeleApplication) {
                         }
                         HorizontalDivider()
                     }
+                    lignesDeSituation(situations, surObjet = { objetTouche = it }, surMoyen = { moyenTouche = it })
                 }
             } else {
                 Text(
@@ -756,6 +798,8 @@ fun EcranCarte(modele: ModeleApplication) {
             }
         }
     }
+    objetTouche?.let { o -> FicheObjetSitac(o, surAller = { d -> destination = d; objetTouche = null }) { objetTouche = null } }
+    moyenTouche?.let { e -> FicheMoyenEngage(e, surAller = { d -> destination = d; moyenTouche = null }) { moyenTouche = null } }
     if (horsLigne) DialogueHorsLigne(modele, carte, crises, situes, points, moi) { horsLigne = false }
     pointEauTouche?.let { p ->
         androidx.compose.ui.window.Dialog(onDismissRequest = { pointEauTouche = null },

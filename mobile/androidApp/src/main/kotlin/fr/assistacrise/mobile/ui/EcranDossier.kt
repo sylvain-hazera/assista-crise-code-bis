@@ -69,6 +69,7 @@ fun EcranDossier(modele: ModeleApplication) {
     val compte by modele.compte.collectAsStateWithLifecycle()
     val commentaires by modele.commentaires.collectAsStateWithLifecycle()
     val photos by modele.photos.collectAsStateWithLifecycle()
+    val consignes by modele.consignesAcces.collectAsStateWithLifecycle()
     val file by modele.file.collectAsStateWithLifecycle()
     val contexte = LocalContext.current
     val d = dossiers.firstOrNull { it.id == modele.dossierOuvert }
@@ -101,6 +102,16 @@ fun EcranDossier(modele: ModeleApplication) {
                 Spacer(Modifier.height(10.dp)); Text(it, style = MaterialTheme.typography.bodyLarge)
             }
             d.contactNom?.takeIf { it.isNotBlank() }?.let { Spacer(Modifier.height(8.dp)); Text("Sur place : $it", style = MaterialTheme.typography.bodyMedium) }
+            // Consignes d'accès (01/01/2027) : ce qui ouvre la porte, lu ici seulement.
+            if (!d.clos && (d.consignesAcces || d.id in consignes)) {
+                Column(Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.secondaryContainer).padding(14.dp)) {
+                    Text("Consignes d'accès", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                    Text(consignes[d.id] ?: "Pas encore lues sur ce téléphone : il faut du réseau une première fois.",
+                        style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.padding(top = 4.dp))
+                    Text("Réservées à votre équipe. Ne les transmettez pas par radio. Elles s'effacent à la clôture.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.padding(top = 6.dp))
+                }
+            }
             // « Y aller » : le guidage de l'application (route ou vol d'oiseau), même sans réseau.
             if (d.situe && !d.clos) {
                 Button(onClick = { modele.yAller(d) }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) { Text("Y aller") }

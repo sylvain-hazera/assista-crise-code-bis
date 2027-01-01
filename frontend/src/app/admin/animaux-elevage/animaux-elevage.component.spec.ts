@@ -58,7 +58,7 @@ describe("Animaux d'élevage — administration (12/12/2026)", () => {
   it('le registre : liste, besoins, et déclaration pour un éleveur (pour_autrui)', () => {
     const fixture = creer();
     const texte = fixture.nativeElement.textContent as string;
-    expect(texte).toContain('Chevaux, troupeaux et basse-cour');
+    expect(texte).toContain('Animaux');
     expect(texte).toContain('Juments du haut');
     expect(texte).toContain("300 L d'eau");
     expect(fixture.nativeElement.querySelector('.material-icons')?.textContent).toBe('pets');

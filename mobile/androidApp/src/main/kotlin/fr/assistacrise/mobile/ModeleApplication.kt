@@ -193,6 +193,9 @@ class ModeleApplication(private val app: Application) : ViewModel() {
     val catalogueCompetences = app.benevole.competences
     val commentaires = app.dossiers.commentaires
     val photos = app.dossiers.photos
+    val consignesAcces = app.dossiers.consignes
+    /** La SITAC des crises du périmètre, lecture seule (01/01/2027). */
+    val situations = app.carteTerrain.situations
     val missions: StateFlow<List<MissionAffichee>> =
         combine(app.depot.missions, app.file.actions, ::superposerLaFile)
             .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -1710,8 +1713,9 @@ class ModeleApplication(private val app: Application) : ViewModel() {
                         if (app.benevole.chargerLesDossiers(equipes.value.map { it.id }.toSet()) is Reponse.Ok) {
                             // Ce qui n'est plus à faire quitte le téléphone, photos et commentaires compris.
                             app.dossiers.garderSeulement(app.benevole.dossiers.value.map { it.id }.toSet())
+                            app.dossiers.preparerConsignes(app.benevole.dossiers.value)
                         }
-                    }
+                    } else if (e is Reponse.Ok) app.dossiers.preparerConsignes(emptyList())   // plus d'équipe, plus de consignes
                     compte.value?.id?.let { app.benevole.chargerLesMobilisations(it) }
                     // Les satellites de mon institution, gardés pour le jour où le central se tait.
                     if (app.serveur.satellite.value == null) {
@@ -2587,6 +2591,7 @@ class ModeleApplication(private val app: Application) : ViewModel() {
         viewModelScope.launch {
             app.dossiers.restaurer(id)                  // ce qu'on en savait, tout de suite
             app.lien.echange(app.dossiers.rafraichir(id) !is Reponse.Injoignable)
+            app.dossiers.rafraichirConsignes(id)
         }
     }
 

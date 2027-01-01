@@ -5,7 +5,10 @@ S'il ne répond pas à ce moment-là, la fiche reste sans commune : aucune mairi
 rien ne le disait. Cette reprise la retente à chaque passage de `relever_sources_ouvertes`
 (toutes les dix minutes), avec un nombre d'appels plafonné ; un même point n'est redemandé
 qu'après six heures (core/geo_lookup.py). Une fiche encore sans commune au bout d'un jour est
-signalée une fois à son auteur et aux administrateurs."""
+signalée une fois à son auteur et aux administrateurs, à condition d'avoir vraiment été cherchée :
+le 01/01/2027, 98 fiches fictives en attente de leur tour ont été annoncées introuvables alors
+que la recherche les a toutes trouvées ensuite. Les fiches de DEMO n'alertent pas les
+administrateurs."""
 import logging
 from collections import Counter, defaultdict, namedtuple
 
@@ -71,6 +74,16 @@ def _completer_fiche(fiche, suivi) -> bool:
     return True
 
 
+def _cherchee(fiche, maintenant) -> bool:
+    """La position a-t-elle été cherchée depuis deux jours ? Sinon elle attend son tour (plafond
+    d'appels par passage) : rien ne permet encore de la dire introuvable."""
+    from .models import PointCommune
+
+    return PointCommune.objects.filter(
+        lat=round(fiche.location.y, 4), lon=round(fiche.location.x, 4), commune__isnull=True,
+        derniere_tentative__gte=maintenant - 2 * DELAI_SIGNALEMENT).exists()
+
+
 def completer(appels=APPELS_PAR_PASSAGE, maintenant=None) -> dict:
     """Un passage : complète ce qui peut l'être, puis signale ce qui reste. Rend le compte."""
     from . import geo_lookup
@@ -91,7 +104,7 @@ def completer(appels=APPELS_PAR_PASSAGE, maintenant=None) -> dict:
                         continue
                 except Exception:  # noqa: BLE001 - une fiche en échec n'arrête pas les autres
                     logger.exception("Commune non complétée : %s %s", suivi.modele, fiche.pk)
-                if maintenant - getattr(fiche, suivi.date) >= DELAI_SIGNALEMENT:
+                if maintenant - getattr(fiche, suivi.date) >= DELAI_SIGNALEMENT and _cherchee(fiche, maintenant):
                     restantes.append((suivi, fiche))
     finally:
         geo_lookup._budget.remaining = None   # sans limite hors requête, comme avant
@@ -136,6 +149,8 @@ def _signaler(restantes) -> int:
                      "aucune mairie ne la voit pour l'instant. Vérifiez l'emplacement indiqué sur la carte.",
                      environment=fiche.environment)
     for environment, par_type in comptes.items():
+        if environment != "PROD":
+            continue
         prevenir_administrateurs("Fiches sans commune",
                                  f"Depuis plus d'un jour, aucune mairie ne voit ces fiches : {_liste(par_type)}. "
                                  "Leur position ne correspond à aucune commune connue.",

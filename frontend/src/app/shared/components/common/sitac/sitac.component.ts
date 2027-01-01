@@ -8,7 +8,7 @@ import { TerraDraw, TerraDrawLineStringMode, TerraDrawPointMode, TerraDrawPolygo
 import { TerraDrawMapLibreGLAdapter } from 'terra-draw-maplibre-gl-adapter';
 
 import {
-  EtatSitac, FormeSitac, GenreSitac, MoyenEngage, ObjetSitac, PointSitac, SignalementSitac, SituationSitac, SitacService, VersionSitac,
+  DemandeSitac, EtatSitac, FormeSitac, GenreSitac, MoyenEngage, ObjetSitac, PointSitac, SignalementSitac, SituationSitac, SitacService, VersionSitac,
 } from '../../../../services/sitac.service';
 import { COUCHES_CLIQUABLES, CalqueSitac, etendue, exporterGeojson, milieu, poserSurLaCarte, situationEnCarte } from '../../../utils/carte-sitac';
 import { styleCarte } from '../../../utils/carte-style';
@@ -31,7 +31,7 @@ interface Brouillon {
   responsable: string; canal: string; publier: boolean; marqueur: string | null;
 }
 type Fiche = { sorte: 'dessin'; o: ObjetSitac } | { sorte: 'moyens'; m: MoyenEngage }
-  | { sorte: 'points'; p: PointSitac } | { sorte: 'signalements'; s: SignalementSitac };
+  | { sorte: 'points'; p: PointSitac } | { sorte: 'signalements'; s: SignalementSitac } | { sorte: 'demandes'; d: DemandeSitac };
 
 /**
  * SITAC d'une collectivité (31/12/2026) : la situation d'une crise, dessinée et partagée. Les
@@ -55,7 +55,7 @@ export class SitacComponent implements AfterViewInit, OnDestroy {
   readonly version = signal<VersionSitac | null>(null);
   readonly situation = computed(() => this.version()?.situation ?? this.direct());
   readonly genres = signal<GenreSitac[]>([]);
-  readonly visibles = signal<Record<CalqueSitac, boolean>>({ dessin: true, moyens: true, points: true, signalements: true });
+  readonly visibles = signal<Record<CalqueSitac, boolean>>({ dessin: true, moyens: true, points: true, signalements: true, demandes: true });
   readonly ecrit = computed(() => !this.lectureSeule() && !this.version() && !!this.direct()?.peut_ecrire);
   readonly nonSitues = computed(() => (this.situation()?.moyens ?? []).filter(m => !m.position));
   readonly situes = computed(() => (this.situation()?.moyens ?? []).filter(m => m.position));
@@ -69,7 +69,8 @@ export class SitacComponent implements AfterViewInit, OnDestroy {
     { forme: 'ZONE', titre: 'Zones' }, { forme: 'LIGNE', titre: 'Axes' }, { forme: 'POINT', titre: 'Points' }];
   readonly calques: { code: CalqueSitac; libelle: string }[] = [
     { code: 'dessin', libelle: 'Dessin' }, { code: 'moyens', libelle: 'Moyens' }, { code: 'points', libelle: 'Centres et points' },
-    { code: 'signalements', libelle: 'Signalements' }];
+    { code: 'signalements', libelle: 'Signalements' }, { code: 'demandes', libelle: 'Demandes d’aide' }];
+  readonly demandesATraiter = computed(() => (this.situation()?.demandes ?? []).filter(d => !d.prise_en_charge).length);
   readonly consignes = CONSIGNE;
 
   readonly brouillon = signal<Brouillon | null>(null);
@@ -168,7 +169,7 @@ export class SitacComponent implements AfterViewInit, OnDestroy {
         if (s.genres) this.genres.set(s.genres);
         this.erreur.set('');
         const f = this.fiche();
-        if (f && !this.version()) this.ouvrir(f.sorte, f.sorte === 'dessin' ? f.o.id : f.sorte === 'moyens' ? f.m.id : f.sorte === 'points' ? f.p.id : f.s.id);
+        if (f && !this.version()) this.ouvrir(f.sorte, f.sorte === 'dessin' ? f.o.id : f.sorte === 'moyens' ? f.m.id : f.sorte === 'points' ? f.p.id : f.sorte === 'demandes' ? f.d.id : f.s.id);
       },
       error: e => this.erreur.set(this.direct() ? 'La situation n’a pas pu être relue : la carte date de la dernière lecture.' : this.motif(e)),
     });
@@ -189,8 +190,10 @@ export class SitacComponent implements AfterViewInit, OnDestroy {
     this.aRetirer.set(null);
     const o = s.objets.find(x => x.id === id), m = s.moyens.find(x => x.id === id);
     const p = s.points.find(x => x.id === id), g = s.signalements.find(x => x.id === id);
+    const d = s.demandes?.find(x => x.id === id);
     this.fiche.set(sorte === 'dessin' && o ? { sorte, o } : sorte === 'moyens' && m ? { sorte, m }
-      : sorte === 'points' && p ? { sorte, p } : sorte === 'signalements' && g ? { sorte, s: g } : null);
+      : sorte === 'points' && p ? { sorte, p } : sorte === 'signalements' && g ? { sorte, s: g }
+      : sorte === 'demandes' && d ? { sorte, d } : null);
   }
 
   voir(position: [number, number] | null, sorte: CalqueSitac, id: string): void {

@@ -22,6 +22,7 @@ enum class EspeceElevage(val libelle: String, val codeRadio: String) {
     LAPINS("Lapins", "LA"),
     CAMELIDES("Camélidés (lamas, alpagas)", "CM"),
     APICULTURE("Ruches", "AP"),
+    COMPAGNIE("Chien, chat, petit animal", "CO"),
     AUTRES("Autres animaux", "AU"),
 }
 

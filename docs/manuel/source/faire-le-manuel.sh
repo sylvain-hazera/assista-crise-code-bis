@@ -2,7 +2,7 @@
 # Pile du manuel de formation et fabrication du PDF (05/12/2026).
 #
 #   docs/manuel/source/faire-le-manuel.sh demarrer   crée ou relance la pile (http://127.0.0.1:8480)
-#   docs/manuel/source/faire-le-manuel.sh captures   reprend les captures d'écran (manuel-captures.py)
+#   docs/manuel/source/faire-le-manuel.sh captures   reprend les captures d'écran (manuel-captures.py) ; SEULEMENT=nom1,nom2 pour quelques-unes
 #   docs/manuel/source/faire-le-manuel.sh document   fabrique docs/manuel/Manuel-Assista-Crise.docx et .pdf
 #   docs/manuel/source/faire-le-manuel.sh arreter    arrête la pile (rien n'est effacé)
 #
@@ -48,7 +48,12 @@ demarrer() {
         docker start manuel-backend >/dev/null
     fi
     sleep 8
-    docker exec manuel-backend python manage.py migrate --noinput 2>&1 | tail -2
+    # Le conteneur migre aussi en démarrant : les deux à la fois se gênent (01/01/2027), on réessaie.
+    for essai in 1 2 3 4; do
+        docker exec manuel-backend python manage.py migrate --noinput 2>&1 | tail -2 && break
+        [ "$essai" = 4 ] && { echo "Migrations impossibles : docker logs manuel-backend" >&2; exit 1; }
+        sleep 10
+    done
     # Le frontend est reconstruit à chaque fois : les captures montrent l'interface du jour.
     docker build -q -f "$DEPOT/frontend/Dockerfile.prod" -t manuel-frontend:latest "$DEPOT/frontend" >/dev/null
     docker rm -f manuel-frontend >/dev/null 2>&1 || true
@@ -59,6 +64,9 @@ demarrer() {
     else
         docker start manuel-proxy >/dev/null
     fi
+    # Platexco d'exemple (pages px-*) : sans lui, le manuel se remplissait de pages « 502 » (01/01/2027).
+    if existe manuel-platexco; then docker restart manuel-platexco >/dev/null
+    else echo "manuel-platexco absent : les captures px-* seront vides" >&2; fi
     sleep 3
     curl -s -o /dev/null -w 'site %{http_code}\n' http://127.0.0.1:8480/
     curl -s -o /dev/null -w 'api %{http_code}\n' http://127.0.0.1:8480/api/branding/
@@ -68,7 +76,10 @@ captures() {
     docker image inspect manuel-captures:latest >/dev/null 2>&1 \
         || docker build -t manuel-captures:latest -f "$SOURCE/Dockerfile.captures" "$SOURCE"
     mkdir -p "$M/captures/manuel"
-    docker run --rm --network "$RESEAU" --memory 1500m -u "$(id -u):$(id -g)" -e HOME=/tmp \
+    # Les comptes d'exemple n'ont pas de code de sécurité : leur délai repart, sinon la connexion
+    # est refusée au bout de quinze jours (01/01/2027). Base d'exemple seulement.
+    docker exec manuel-backend python manage.py shell -c "from datetime import timedelta; from django.utils import timezone; from core.models import User; User.objects.filter(second_facteur_exige_le__isnull=False).update(second_facteur_exige_le=timezone.now() + timedelta(days=14))" >/dev/null
+    docker run --rm --network "$RESEAU" --memory 1500m -u "$(id -u):$(id -g)" -e HOME=/tmp -e SEULEMENT="${SEULEMENT:-}" \
         -v "$SOURCE:/m:ro" -v "$M/captures:/captures" manuel-captures:latest python /m/manuel-captures.py 2>&1 | tail -3
 }
 
@@ -87,7 +98,7 @@ document() {
 }
 
 arreter() {
-    docker stop manuel-proxy manuel-frontend manuel-backend manuel-db >/dev/null 2>&1 || true
+    docker stop manuel-platexco manuel-proxy manuel-frontend manuel-backend manuel-db >/dev/null 2>&1 || true
     echo "Pile du manuel arrêtée."
 }
 

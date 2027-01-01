@@ -924,6 +924,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  align-content: flex-start;   /* les intitulés des groupes sur une même ligne */
   gap: .35rem;
   padding: .35rem .5rem;
   border: 1px solid var(--ac-border, #e2e8f0);

@@ -356,7 +356,8 @@ def depuis_radio(texte, canal):
 
 CODE_SIGNALEMENT_ANIMAUX = {"DIVAGANT": "DV", "MORT": "MO", "BLESSE": "BL", "TROUPEAU": "TR"}
 CODE_ESPECE = {"EQUIDES": "EQ", "BOVINS": "BO", "OVINS": "OV", "CAPRINS": "CA", "PORCINS": "PO",
-               "VOLAILLES": "VO", "LAPINS": "LA", "CAMELIDES": "CM", "APICULTURE": "AP", "AUTRES": "AU"}
+               "VOLAILLES": "VO", "LAPINS": "LA", "CAMELIDES": "CM", "APICULTURE": "AP", "AUTRES": "AU",
+               "COMPAGNIE": "CO"}
 
 _ANIMAUX = re.compile(r"^\s*([A-Z]{2})[·.]([A-Z]{2})(?:\s+(\d{1,6}))?(?:\s+(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+))?(?:\s+(.*))?$", re.S)
 

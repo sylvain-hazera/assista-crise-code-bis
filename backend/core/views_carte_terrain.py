@@ -4,7 +4,8 @@ Décision de Sylvain : la carte (et sa liste de points) ne montre que la crise o
 manifestation en cours ; sans crise en cours, les crises de sa commune.
 
 `GET carte-terrain/perimetre/` rend les crises, dans cet ordre :
-1. celles des missions en cours de ses équipes (membre, chef, régulateur) — « engagement » ;
+1. celles des missions en cours et des dossiers confiés à ses équipes (membre, chef,
+   régulateur) — « engagement » ;
 2. sinon, les crises ouvertes de sa commune — « commune » : son institution ou l'une de ses
    associations y est impliquée (implication validée), ou la commune de cette institution est
    dans la zone de la crise ;
@@ -17,6 +18,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from . import marqueurs_terrain
 from .models import ContactInstitution, Crisis, ImplicationInstitution, Institution, Mission, StatutImplication
 from .permissions import get_active_environment
 
@@ -37,9 +39,8 @@ def _en_dict(c):
 def crises_du_perimetre(utilisateur, environment):
     """(crises, raison) : voir le module."""
     ouvertes = Crisis.objects.filter(environment=environment, end_date__isnull=True)
-    engagees = ouvertes.filter(id__in=Mission.objects.filter(
-        Q(equipes__members=utilisateur) | Q(equipes__leader=utilisateur) | Q(equipes__regulateur=utilisateur),
-        statut=Mission.Statut.EN_COURS, crise__isnull=False).values("crise_id")).distinct()
+    engagees = ouvertes.filter(marqueurs_terrain.crises_de_mes_equipes(
+        utilisateur, missions=marqueurs_terrain._missions_de(utilisateur).filter(statut=Mission.Statut.EN_COURS))).distinct()
     if engagees.exists():
         return list(engagees.order_by("-start_date")), "engagement"
     institutions = set(ContactInstitution.objects.filter(utilisateur=utilisateur, actif=True).values_list("institution_id", flat=True))

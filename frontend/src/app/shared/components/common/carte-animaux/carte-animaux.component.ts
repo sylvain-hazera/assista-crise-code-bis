@@ -39,7 +39,7 @@ export const LEGENDE_CARTE_ANIMAUX = [
   template: `
     @if (disponible()) {
       <div class="carte-animaux" #hote role="img"
-           [attr.aria-label]="'Carte des chevaux, troupeaux et basse-cour : ' + lots.length + ' lot(s), ' + accueils.length + ' lieu(x) d’accueil'"></div>
+           [attr.aria-label]="'Carte des animaux : ' + lots.length + ' lot(s), ' + accueils.length + ' lieu(x) d’accueil'"></div>
     } @else {
       <p class="sans-carte">Carte indisponible sur cet appareil : la liste suffit.</p>
     }

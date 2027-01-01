@@ -151,6 +151,42 @@ def test_un_intervenant_engage_lit_sans_ecrire(crise, pilote, maire, create_user
     assert _poser(c, crise, "SECTEUR", ZONE).status_code == 403
 
 
+def _demande(crise, commune="29026", **plus):  # noqa: F811
+    type_, _ = RequestType.objects.get_or_create(type="Évacuation")
+    return Request.objects.create(title="Chez Mme Durand", first_name_request="Anne", last_name_request="Durand",
+                                  email_request="anne@exemple.fr", phone_request="0600000000", crisis=crise, request_type=type_,
+                                  location=Point(-3.98, 48.19, srid=4326), commune_code=commune, environment=crise.environment, **plus)
+
+
+def test_une_equipe_chargee_d_un_dossier_lit_la_situation(crise, maire, pilote, create_user):  # noqa: F811
+    from core.views_carte_terrain import crises_du_perimetre
+    equipe, chef = _equipe(crise, maire, create_user)
+    dossier = Dossier.objects.create(titre="Caves", equipe=equipe, crise=crise, statut="AFFECTE", environment=crise.environment)
+    assert [c.pk for c in crises_du_perimetre(chef, crise.environment)[0]] == [crise.pk]
+    _demande(crise)
+    assert _etat(_client(chef), crise)["demandes"] == []     # il a les dossiers de son équipe, pas les autres
+    dossier.statut = "RESOLU"
+    dossier.save()
+    assert _client(chef).get(URL, {"crise": str(crise.id)}).status_code == 403
+
+
+def test_les_demandes_d_aide_de_mon_secteur_sans_nommer_personne(crise, pilote, maire, create_user):  # noqa: F811
+    equipe, _chef = _equipe(crise, maire, create_user)
+    prise, libre, finie, _voisine = _demande(crise), _demande(crise), _demande(crise), _demande(crise, commune="29027")
+    _demande(crise, status="TRAITEE"), _demande(crise, actif=False)
+    Dossier.objects.filter(demande__in=[prise, libre, finie]).delete()
+    Dossier.objects.create(titre="a", numero="DOS-A", demande=prise, equipe=equipe, crise=crise, statut="EN_COURS", priorite="URGENTE", environment=crise.environment)
+    Dossier.objects.create(titre="b", numero="DOS-B", demande=finie, crise=crise, statut="RESOLU", environment=crise.environment)
+    Request.objects.filter(pk=finie.pk).update(status="EN_COURS")
+    vues = {d["id"]: d for d in _etat(pilote, crise)["demandes"]}
+    assert set(vues) == {str(prise.pk), str(libre.pk)}
+    assert vues[str(prise.pk)]["prise_en_charge"] and vues[str(prise.pk)]["urgente"] and vues[str(prise.pk)]["equipe"] == equipe.name
+    assert not vues[str(libre.pk)]["prise_en_charge"] and vues[str(libre.pk)]["type"] == "Évacuation"
+    assert "Durand" not in str(vues) and "0600000000" not in str(vues)
+    r = pilote.post(VERSIONS, {"crise": str(crise.id), "titre": "18 h"}, format="json")
+    assert r.status_code == 201 and SitacFigee.objects.get().instantane["demandes"] == []
+
+
 def test_une_equipe_non_engagee_ne_se_pose_pas(crise, pilote, maire):  # noqa: F811
     equipe = Team.objects.create(name="Ailleurs", institution=maire.institution)
     assert _poser(pilote, crise, "MOYEN", POINT, equipe=str(equipe.id)).status_code == 400

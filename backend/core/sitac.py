@@ -3,12 +3,14 @@
 Demande de Sylvain : « un vrai SITAC à destination des collectivités locales, y compris moyens
 engagés ; il pourrait nourrir et se nourrir des signalements (exemple route barrée) ».
 
-Quatre sources, une seule carte :
+Cinq sources, une seule carte :
 - le **dessin** de la collectivité (`ObjetSitac`) : secteurs, zones, axes, points, prévus
   (tireté) ou en place (plein) ;
 - les **moyens** engagés, placés d'office (`moyens`) ;
 - les **points opérationnels** de la crise (centres, PC) ;
-- les **signalements** du terrain, du public et de la radio (`MarqueurTerrain`).
+- les **signalements** du terrain, du public et de la radio (`MarqueurTerrain`) ;
+- les **demandes d'aide** pas encore résolues (`demandes`, 01/01/2027), sans rien qui nomme la
+  personne, et seulement celles du secteur de l'appelant.
 
 **Dans les deux sens** : une route barrée tracée ici pose son marqueur, donc un signalement, la
 radio et le calcul d'itinéraire ; retirée, la route est déclarée libérée. À l'inverse, une route
@@ -287,6 +289,39 @@ def signalements(crise, request) -> list:
             for m in mt.visibles_par(request.user, crise.environment, request=request, parmi=qs).order_by("-cree_le")[:300]]
 
 
+def demandes(crise, request) -> list:
+    """Les demandes d'aide ouvertes, pour voir les besoins à côté des moyens. Réservées aux
+    membres de la crise (un intervenant a déjà les dossiers de son équipe) et à leur secteur :
+    le détail reste chez soi. Ni nom, ni téléphone, ni titre (texte libre), ni adresse."""
+    from . import acces_limite, role_crise
+    from .models import Dossier, Request, Status
+    from .zone_scoping import filter_queryset_to_viewer_zone
+    if not role_crise.est_membre(request, crise) or acces_limite.ferme_pour(request, acces_limite.Domaine.DEMANDES):
+        return []
+    qs = filter_queryset_to_viewer_zone(request, Request.objects.filter(
+        crisis=crise, environment=crise.environment, actif=True, location__isnull=False).exclude(status=Status.PROCESSED))
+    qs = list(qs.select_related("request_type").order_by("-created_at").distinct()[:500])
+    finis = {Dossier.Statut.RESOLU, Dossier.Statut.CLOTURE}
+    dossiers = {}
+    for d in Dossier.objects.filter(demande__in=[r.pk for r in qs]).select_related("equipe"):
+        dossiers.setdefault(d.demande_id, []).append(d)
+    sortie = []
+    for r in qs:
+        siens = dossiers.get(r.pk, [])
+        ouverts = [d for d in siens if d.statut not in finis]
+        if siens and not ouverts:
+            continue
+        pris = next((d for d in ouverts if d.equipe_id and d.statut in (Dossier.Statut.AFFECTE, Dossier.Statut.EN_COURS)), None)
+        sortie.append({
+            "id": str(r.pk), "type": str(r.request_type.type or "") if r.request_type_id else "",
+            "beneficiaire": r.get_beneficiaire_display() or "", "position": [r.location.x, r.location.y],
+            "urgente": any(d.priorite == Dossier.Priorite.URGENTE for d in ouverts),
+            "prise_en_charge": pris is not None, "equipe": pris.equipe.name if pris else "",
+            "dossier": (pris or ouverts[0]).numero if ouverts else "", "cree_le": r.created_at.isoformat(),
+        })
+    return sortie
+
+
 # ── État complet et versions figées ───────────────────────────────────────────────────────
 
 def objet_en_dict(o, request=None):
@@ -316,14 +351,16 @@ def etat(crise, request) -> dict:
         "etablie_le": timezone.now().isoformat(), "peut_ecrire": peut_ecrire(request, crise),
         "objets": [objet_en_dict(o, request) for o in objets(crise) if o.equipe_id is None or o.etat == "PREVU"],
         "moyens": moyens(crise, request), "points": points_operationnels(crise), "signalements": signalements(crise, request),
+        "demandes": demandes(crise, request),
     }
 
 
 def photographie(crise, request) -> dict:
     """Ce qu'une version figée garde : la carte lisible des mois plus tard, sans les notes des
-    signalements (écrites par le public) ni les droits du moment."""
+    signalements (écrites par le public), les domiciles des demandeurs ni les droits du moment."""
     vue = etat(crise, request)
     vue.pop("peut_ecrire")
+    vue["demandes"] = []
     for o in vue["objets"]:
         o["modifiable"] = False
     for s in vue["signalements"]:

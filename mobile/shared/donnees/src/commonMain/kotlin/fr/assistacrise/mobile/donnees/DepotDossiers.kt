@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
@@ -38,6 +40,43 @@ class DepotDossiers(
     val commentaires: StateFlow<Map<String, List<Commentaire>>> = _commentaires
     private val _photos = MutableStateFlow<Map<String, List<Photo>>>(emptyMap())
     val photos: StateFlow<Map<String, List<Photo>>> = _photos
+
+    /**
+     * Les consignes d'accès des dossiers à faire (01/01/2027) : digicode, alarme, voisin qui a la
+     * clé. Lues d'avance, chiffrées sur le téléphone — devant la porte, il n'y a pas toujours de
+     * réseau — et effacées dès que le dossier est clos ou confié à d'autres.
+     */
+    private val _consignes = MutableStateFlow<Map<String, String>>(emptyMap())
+    val consignes: StateFlow<Map<String, String>> = _consignes
+
+    suspend fun restaurerConsignes() { _consignes.value = lire(FICHIER_CONSIGNES, FORME_CONSIGNES) ?: emptyMap() }
+
+    /** À chaque lecture de la liste : prend celles qui manquent, oublie celles qui n'ont plus lieu d'être. */
+    suspend fun preparerConsignes(dossiers: List<Dossier>) {
+        val attendues = dossiers.filter { it.consignesAcces && !it.clos }.map { it.id }.toSet()
+        ecrireConsignes(_consignes.value.filterKeys { it in attendues })
+        attendues.filter { it !in _consignes.value }.forEach { rafraichirConsignes(it) }
+    }
+
+    /** Relit celles d'un dossier : l'habitant a pu les changer. Un refus les efface. */
+    suspend fun rafraichirConsignes(idDossier: String) {
+        when (val r = api.consignesAcces(idDossier)) {
+            is Reponse.Ok -> ecrireConsignes(if (r.valeur.isBlank()) _consignes.value - idDossier else _consignes.value + (idDossier to r.valeur))
+            is Reponse.Refus -> ecrireConsignes(_consignes.value - idDossier)
+            is Reponse.Injoignable -> Unit
+        }
+    }
+
+    private suspend fun ecrireConsignes(valeur: Map<String, String>) {
+        if (valeur == _consignes.value) return
+        _consignes.value = valeur
+        if (valeur.isEmpty()) magasin.effacer(FICHIER_CONSIGNES) else garder(FICHIER_CONSIGNES, FORME_CONSIGNES, valeur)
+    }
+
+    private companion object {
+        const val FICHIER_CONSIGNES = "consignes-acces"
+        val FORME_CONSIGNES = MapSerializer(String.serializer(), String.serializer())
+    }
 
     /** Relit du disque ce qu'on sait d'un dossier : il doit se lire sans réseau. */
     suspend fun restaurer(idDossier: String) {
@@ -106,7 +145,8 @@ class DepotDossiers(
     suspend fun toutEffacer(actionsRestantes: List<ActionEnAttente>) {
         actionsRestantes.forEach { oublierLesOctets(it) }
         (_commentaires.value.keys + _photos.value.keys).forEach { magasin.effacer("commentaires-$it"); magasin.effacer("photos-$it") }
-        _commentaires.value = emptyMap(); _photos.value = emptyMap()
+        magasin.effacer(FICHIER_CONSIGNES)
+        _commentaires.value = emptyMap(); _photos.value = emptyMap(); _consignes.value = emptyMap()
     }
 
     private suspend fun <T> lire(nom: String, forme: KSerializer<T>): T? =

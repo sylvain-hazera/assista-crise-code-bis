@@ -307,7 +307,7 @@ def _prevenir(lot, ordre):
     corps = (f"{lot.get_espece_display()}, {lot.nombre_tetes} têtes"
              + (f" ({lot.lieu_dit})" if lot.lieu_dit else "") + ". "
              + (ordre.message or "")
-             + " Répondez depuis « Mes chevaux, troupeaux et basse-cour » : j'évacue moi-même, ou j'ai besoin d'aide.")
+             + " Répondez depuis « Mes animaux » : j'évacue moi-même, ou j'ai besoin d'aide.")
     canaux = []
     # Crise d'essai ou démonstration : rien ne part à un éleveur, sauf s'il est l'auteur de
     # l'essai. Il recevait un vrai courriel « évacuation demandée » (22/12/2026).
@@ -781,7 +781,7 @@ def relancer(environment, aujourd_hui=None, simuler=False) -> int:
         titre = "Vos animaux : confirmez le registre"
         corps = (f"{lot.get_espece_display()}, {lot.nombre_tetes} têtes" + (f" ({lot.lieu_dit})" if lot.lieu_dit else "")
                  + ". Une fois par an, confirmez l'effectif, le lieu et vos moyens d'évacuation depuis "
-                   "« Mes chevaux, troupeaux et basse-cour » : en cas de crise, la commune sait qui aider et comment.")
+                   "« Mes animaux » : en cas de crise, la commune sait qui aider et comment.")
         try:
             if lot.detenteur_id:
                 notifier(lot.detenteur, "INFORMATION", titre, corps, environment=environment)
@@ -1086,7 +1086,7 @@ def relancer_accueils(environment, maintenant=None, simuler=False) -> int:
         titre = ("Saison des feux : votre accueil d'animaux est-il toujours disponible ?" if saison
                  else "Votre accueil d'animaux est-il toujours disponible ?")
         corps = (f"« {accueil.nom} » ({places}). Mettez à jour la surface ou les places libres, ou confirmez d'un geste que "
-                 "vous êtes toujours disponible, depuis « Mes chevaux, troupeaux et basse-cour ». "
+                 "vous êtes toujours disponible, depuis « Mes animaux ». "
                  + ("Pendant la saison des feux, nous vous le demandons tous les 15 jours : "
                     "en cas d'évacuation, la commune doit savoir où conduire les animaux." if saison else ""))
         try:

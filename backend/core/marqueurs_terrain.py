@@ -594,15 +594,31 @@ def _missions_de(utilisateur):
         crise__isnull=False)
 
 
+def crises_de_mes_equipes(utilisateur, champ="pk", missions=None):
+    """Le filtre des crises où une de mes équipes est engagée : par une mission, ou par un dossier
+    affecté ou en cours sans mission (01/01/2027 : ces équipes-là ne voyaient ni la situation ni
+    les routes coupées). `missions` : restreindre les missions retenues."""
+    from django.db.models import Q
+
+    from .models import Dossier
+    dossiers = Dossier.objects.filter(
+        Q(equipe__members=utilisateur) | Q(equipe__leader=utilisateur) | Q(equipe__regulateur=utilisateur),
+        statut__in=[Dossier.Statut.AFFECTE, Dossier.Statut.EN_COURS], crise__isnull=False)
+    if missions is None:
+        missions = _missions_de(utilisateur)
+    return Q(**{f"{champ}__in": missions.values("crise_id")}) | Q(**{f"{champ}__in": dossiers.values("crise_id")})
+
+
 def voit_la_crise(utilisateur, crise, request=None) -> bool:
     """Membre de la crise (la collectivité qui la pilote, un acteur accepté : `role_crise`), ou
-    membre (chef, régulateur) d'une équipe engagée sur une mission de la crise. Être un compte
+    membre (chef, régulateur) d'une équipe engagée sur la crise (mission ou dossier). Être un compte
     d'institution ne suffit pas : il faut que l'institution soit sur cette crise."""
     if request is not None:
         from . import role_crise
         if role_crise.est_membre(request, crise):
             return True
-    return _missions_de(utilisateur).filter(crise=crise).exists()
+    from .models import Crisis
+    return Crisis.objects.filter(crises_de_mes_equipes(utilisateur), pk=crise.pk).exists()
 
 
 def visibles_par(utilisateur, environment, request=None, parmi=None):
@@ -615,7 +631,7 @@ def visibles_par(utilisateur, environment, request=None, parmi=None):
     from .models import Crisis, MarqueurTerrain
 
     qs = (parmi if parmi is not None else MarqueurTerrain.objects.all()).filter(environment=environment)
-    crises = Q(crise_id__in=_missions_de(utilisateur).values("crise_id"))
+    crises = crises_de_mes_equipes(utilisateur, champ="crise_id")
     if request is not None:
         from . import role_crise
         candidates = Crisis.objects.filter(environment=environment,

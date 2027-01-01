@@ -143,6 +143,12 @@
               }
             }
             @case ('points') { <h3>{{ f.p.nom }}</h3><p>{{ f.p.type }} · {{ f.p.ouvert ? 'ouvert' : 'pas ouvert' }}</p> }
+            @case ('demandes') {
+              <h3>{{ f.d.type || 'Demande d’aide' }}</h3>
+              <p>{{ f.d.prise_en_charge ? 'Prise en charge par ' + f.d.equipe : 'À traiter : aucune équipe' }}{{ f.d.urgente ? ' · urgente' : '' }}</p>
+              @if (f.d.beneficiaire) { <p>Pour : {{ f.d.beneficiaire }}</p> }
+              <p class="aide">Reçue le {{ f.d.cree_le | date:'dd/MM à HH:mm' }}@if (f.d.dossier) { · dossier {{ f.d.dossier }} }</p>
+            }
             @case ('signalements') {
               <h3>{{ f.s.emoji }} {{ f.s.libelle }}</h3>
               @if (f.s.note) { <p class="note">{{ f.s.note }}</p> }
@@ -162,7 +168,7 @@
             <p class="aide alerte">Sans position connue :</p>
             <ul>
               @for (m of nonSitues(); track m.id) {
-                <li><button type="button" class="ligne" (click)="voir(null, 'moyens', m.id)"><strong>{{ m.nom }}</strong> <span>{{ m.effectif }} pers.</span></button>
+                <li><button type="button" class="ligne" (click)="voir(null, 'moyens', m.id)"><strong>{{ m.nom }}</strong> <span>@if (m.effectif) { {{ m.effectif }} pers. }</span></button>
                   @if (ecrit()) { <button type="button" (click)="placer(m)">Placer</button> }</li>
               }
             </ul>
@@ -170,7 +176,7 @@
           <ul>
             @for (m of situes(); track m.id) {
               <li><button type="button" class="ligne" (click)="voir(m.position, 'moyens', m.id)"><strong>{{ m.nom }}</strong>
-                <span>{{ m.effectif }} pers. · {{ m.source_libelle }}@if (m.horodatage) { {{ m.horodatage | date:'HH:mm' }} }</span></button></li>
+                <span>@if (m.effectif) { {{ m.effectif }} pers. · }{{ m.source_libelle }}@if (m.horodatage) { {{ m.horodatage | date:'HH:mm' }} }</span></button></li>
             } @empty { @if (!nonSitues().length) { <li class="vide">Aucune équipe engagée.</li> } }
           </ul>
         </section>
@@ -184,6 +190,18 @@
             } @empty { <li class="vide">Rien de dessiné.{{ ecrit() ? ' « Ajouter » pour poser un secteur, une route barrée, un point.' : '' }}</li> }
           </ul>
         </section>
+        @if (s.demandes?.length) {
+          <section>
+            <h3>Demandes d'aide <small>{{ demandesATraiter() }} à traiter, {{ s.demandes!.length - demandesATraiter() }} prise(s) en charge</small></h3>
+            <ul>
+              @for (d of s.demandes; track d.id) {
+                <li><button type="button" class="ligne" (click)="voir(d.position, 'demandes', d.id)"><i class="pastille point" [class.prevu]="d.prise_en_charge"
+                  [style.--c]="d.prise_en_charge ? '#0f766e' : '#be123c'">{{ d.urgente ? '!!' : '?' }}</i> <strong>{{ d.type || 'Demande d’aide' }}</strong>
+                  <span>{{ d.prise_en_charge ? d.equipe : 'à traiter' }} · {{ d.cree_le | date:'dd/MM HH:mm' }}</span></button></li>
+              }
+            </ul>
+          </section>
+        }
         @if (s.signalements.length) {
           <section>
             <h3>Signalements <small>{{ s.signalements.length }}</small></h3>
@@ -210,7 +228,8 @@
     @if (imageCarte()) { <img [src]="imageCarte()" alt=""><p class="credit">Fond de carte © OpenStreetMap</p> }
     <p class="legende">
       @for (o of legende(); track o.genre) { <span><i [class]="'pastille ' + o.forme.toLowerCase()" [style.--c]="o.couleur">{{ o.sigle }}</i> {{ o.genre_libelle }}</span> }
-      <span><i class="pastille moyen"></i> Moyen engagé</span> <span>Tireté : prévu</span>
+      <span><i class="pastille moyen"></i> Moyen engagé</span>
+      @if (s.demandes?.length && visibles().demandes) { <span><i class="pastille point" style="--c:#be123c">?</i> Demande d'aide à traiter</span> <span><i class="pastille point prevu" style="--c:#0f766e">?</i> prise en charge</span> } <span>Tireté : prévu</span>
     </p>
     @if (s.moyens.length) {
       <table><thead><tr><th>Moyen</th><th>Structure</th><th>Effectif</th><th>Véhicules</th><th>Mission</th><th>Position</th></tr></thead><tbody>

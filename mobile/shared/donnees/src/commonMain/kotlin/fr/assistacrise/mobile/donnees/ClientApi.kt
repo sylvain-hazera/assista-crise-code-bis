@@ -1238,6 +1238,19 @@ class ClientApi(
 
     suspend fun dossiers(): Reponse<List<Dossier>> = liste("dossiers/", Dossier.serializer())
 
+    /** Les consignes d'accès laissées par l'habitant : rendues par la fiche seule, jamais par la
+     * liste, et seulement à qui intervient (backend/core/consignes_acces.py). Vide : aucune. */
+    suspend fun consignesAcces(idDossier: String): Reponse<String> =
+        authentifie(HttpMethod.Get, "dossiers/$idDossier/").transformer {
+            (it.jsonObject["consignes_acces"] as? JsonPrimitive)?.takeIf { v -> v.isString }?.content ?: ""
+        }
+
+    /** La SITAC d'une crise : le dessin de la cellule et les moyens engagés. */
+    suspend fun situation(crise: String): Reponse<fr.assistacrise.mobile.domaine.SituationSitac> =
+        authentifie(HttpMethod.Get, "sitac/?crise=$crise").transformer {
+            json.decodeFromJsonElement(fr.assistacrise.mobile.domaine.SituationSitac.serializer(), it)
+        }
+
     suspend fun definirStatutDossier(id: String, statut: String): Reponse<Unit> =
         authentifie(HttpMethod.Post, "dossiers/$id/definir-statut/", buildJsonObject { put("statut", statut) }).sansValeur()
 
