@@ -8,6 +8,7 @@ import {
   UsageCoffreTerrain, ZONES_TERRAIN, ZoneTerrain, nomCoffreHerite, nomCoffreTerrain,
 } from '../services/coffres-terrain';
 import { identifiantUnique } from '../shared/utils/identifiant';
+import type { SaisieBesoin } from '../services/besoins-moyens.service';
 import type { Constat } from './degats/degats';
 import { depuisBase64, versBase64 } from './photo/photo-scellee';
 import { SaisieSignalement, corpsAvancementLivraison, formulaireSignalement } from '../services/elevage.service';
@@ -26,6 +27,8 @@ export type ActionTerrain =
   | ({ genre: 'photo_constat'; constat: string } & PhotoEnFile)
   | ({ genre: 'photo_dossier'; dossier: string } & PhotoEnFile)
   | { genre: 'dossier_termine'; dossier: string; libelle: string; faite_le: string }
+  // « Il manque quelque chose » (01/01/2027) : l'identifiant tiré ici évite le doublon au renvoi.
+  | { genre: 'besoin_dossier'; dossier: string; besoin: SaisieBesoin; libelle: string; faite_le: string }
   // Animaux d'élevage (12/12/2026) : un troupeau, des animaux divagants, morts ou blessés, avec
   // sa photo (clé du coffre des photos, facultative) ; et l'étape d'un transfert, têtes comptées.
   | { genre: 'signalement_animaux'; signalement: SaisieSignalement; photo: string | null; libelle: string; faite_le: string }
@@ -368,6 +371,9 @@ export class HorsLigneService {
         return null;
       case 'dossier_termine':
         await this.appel(this.http.post(`${api}/dossiers/${action.dossier}/terminer-terrain/`, {}));
+        return null;
+      case 'besoin_dossier':
+        await this.appel(this.http.post(`${api}/dossiers/${action.dossier}/besoins/`, action.besoin));
         return null;
       case 'accuse':
         await this.appel(this.http.post(`${api}/mes-notifications/accuser/`, { ids: action.ids, etape: action.etape }));

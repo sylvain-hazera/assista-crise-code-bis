@@ -3626,6 +3626,32 @@ Deux notions de rôle coexistent, à ne pas confondre :
 - **Photos** : les champs `photo` sont `write_only` ; l'aperçu passe par l'action `/preview/`,
   qui renvoie un blob converti en object URL (un 403 laisse simplement la vignette vide).
 
+#### Il manque quelque chose : du terrain au PC (01/01/2027)
+
+Code : `core/besoins_moyens.py` (règles), `core/views_besoins_moyens.py`, `BesoinDossier`.
+
+1. Tout membre de l'équipe déclare ce qui manque (`POST /api/dossiers/{id}/besoins/`, matériel ou
+   renfort, avec `identifiant_client` : rejouable hors ligne). Le dossier passe
+   `EN_ATTENTE_MOYENS` : il quitte la tournée sans changer d'équipe.
+2. La cellule de crise (poste Logistique, onglet « Moyens à trouver », aussi dans `/pilotage`) lit
+   `GET /api/besoins-moyens/?crise=` : total par besoin, stock libre, dossiers que ce stock permet
+   de servir, le plus urgent d'abord. « Sac de sable » et « sacs de sable » s'additionnent (`cle_de`),
+   et un article convient quand il contient tous les mots du besoin.
+3. Une entrée de stock, ou une réservation annulée, prévient la régulation de ce qui devient possible.
+4. `POST /api/besoins-moyens/servir/` : stock réservé, dossiers confiés à l'équipe sous la mission
+   choisie, tout ou rien. **Rien n'est affecté sans ce geste.** Un besoin servi en partie laisse un
+   second besoin pour le reste.
+5. « Terminé sur le terrain » sort le stock réservé. S'il manque encore quelque chose, le dossier se
+   remet en attente au lieu de passer « résolu ».
+
+Au-delà de six heures, le PC est invité à vérifier que le besoin tient toujours. L'habitant reçoit
+« Votre besoin est noté », sans délai. Hors connexion sur un satellite, la déclaration remonte au
+central ; elle s'y traite.
+
+**Plusieurs missions par équipe** : `definir-mission` avec `ajouter` en ajoute une,
+`retirer-mission` en retire une (refusé s'il y reste des dossiers ouverts). `mission_active` est la
+principale : c'est elle que lisent la radio et le partage de position.
+
 ### 6.3 Cartographie (MapLibre)
 
 **MapLibre exige WebGL, et son absence n'est pas théorique** : accélération matérielle

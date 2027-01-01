@@ -384,9 +384,9 @@ from .models_conversations import (  # noqa: F401
     MessageConversation,
     LectureConversation,
 )
+from .models_besoins import BesoinDossier  # noqa: F401
 from .models_dossiers import (  # noqa: F401
-    Dossier,
-    Mission,
+    Dossier, Mission,
     DossierCommentaire,
     DossierHistorique,
     Document,

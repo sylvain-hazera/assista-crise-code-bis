@@ -31,6 +31,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fr.assistacrise.mobile.Ecran
 import fr.assistacrise.mobile.ModeleApplication
 import fr.assistacrise.mobile.domaine.Dossier
+import fr.assistacrise.mobile.domaine.avecLaFile
 
 /**
  * « Mes interventions » : les dossiers confiés à mes équipes, l'urgent d'abord. Tout le monde
@@ -38,7 +39,10 @@ import fr.assistacrise.mobile.domaine.Dossier
  */
 @Composable
 fun EcranInterventions(modele: ModeleApplication) {
-    val dossiers by modele.dossiers.collectAsStateWithLifecycle()
+    val recus by modele.dossiers.collectAsStateWithLifecycle()
+    val file by modele.file.collectAsStateWithLifecycle()
+    val dossiers = avecLaFile(recus, file)
+    val premierEnAttente = dossiers.firstOrNull { it.attendDesMoyens }?.id
     val equipes by modele.equipes.collectAsStateWithLifecycle()
     val compte by modele.compte.collectAsStateWithLifecycle()
     // Annoncées par radio (📋, 26/11/2026), en attendant le vrai dossier par le réseau.
@@ -68,6 +72,10 @@ fun EcranInterventions(modele: ModeleApplication) {
                 items(parRadio, key = { "radio:" + it.annonce.numero }) { i -> CarteInterventionRadio(i, modele::yAller) }
                 items(dossiers, key = { it.id }) { d ->
                     val jeDirige = equipes.firstOrNull { it.id == d.equipe }?.estDirigeePar(compte?.id) == true
+                    if (d.id == premierEnAttente) Column(Modifier.padding(start = 4.dp, top = 16.dp)) {
+                        Text("En attente de moyens", style = MaterialTheme.typography.titleMedium)
+                        Text("Hors de votre tournée. La cellule de crise cherche ce qui manque.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     CarteDossier(d, jeDirige, { modele.ouvrirDossier(d.id) }, { modele.yAller(d) }) { modele.definirStatutDossier(d, it) }
                 }
                 item { Spacer(Modifier.height(24.dp)) }
@@ -110,6 +118,10 @@ private fun CarteDossier(d: Dossier, jeDirige: Boolean, ouvrir: () -> Unit, yAll
                 listOfNotNull(d.statutLibelle, d.equipeNom, d.commune, d.criseNom).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            d.missionTitre?.let { Text("Mission : $it", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp)) }
+            d.besoins.filter { it.statut == "DEMANDE" || it.statut == "RESERVE" }.forEach {
+                Text("${it.enClair} : ${it.statutLibelle.lowercase()}", style = MaterialTheme.typography.bodySmall, color = Attente)
+            }
             (d.description.ifBlank { d.descriptionOrigine ?: "" }).takeIf { it.isNotBlank() }?.let {
                 Spacer(Modifier.height(8.dp))
                 Text(it, style = MaterialTheme.typography.bodyMedium)
@@ -133,7 +145,7 @@ private fun CarteDossier(d: Dossier, jeDirige: Boolean, ouvrir: () -> Unit, yAll
                     }) { Text("Itinéraire") }
                 }
                 Spacer(Modifier.weight(1f))
-                if (jeDirige && !d.clos) {
+                if (jeDirige && !d.clos && !d.attendDesMoyens) {
                     val suivant = if (d.statut == "EN_COURS") "AFFECTE" else "EN_COURS"
                     OutlinedButton(onClick = { surStatut(suivant) }) { Text(if (suivant == "EN_COURS") "Nous y sommes" else "Pas encore commencé") }
                     Spacer(Modifier.width(4.dp))

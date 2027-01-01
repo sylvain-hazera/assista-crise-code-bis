@@ -5,6 +5,7 @@ import fr.assistacrise.mobile.domaine.Commentaire
 import fr.assistacrise.mobile.domaine.Dossier
 import fr.assistacrise.mobile.domaine.Photo
 import fr.assistacrise.mobile.domaine.PhotoEnAttente
+import fr.assistacrise.mobile.domaine.SaisieBesoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.KSerializer
@@ -34,7 +35,7 @@ class DepotDossiers(
     private val file: FileAttente,
     private val nouvelleCle: () -> String,
 ) {
-    private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
+    private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true; encodeDefaults = true }
 
     private val _commentaires = MutableStateFlow<Map<String, List<Commentaire>>>(emptyMap())
     val commentaires: StateFlow<Map<String, List<Commentaire>>> = _commentaires
@@ -102,6 +103,16 @@ class DepotDossiers(
 
     suspend fun commenter(dossier: Dossier, texte: String) {
         file.ajouter(ActionEnAttente.GENRE_COMMENTAIRE, dossier.id, texte.trim(), "Commentaire sur « ${dossier.titre} »")
+    }
+
+    /** Par la file, comme un commentaire : l'équipe est souvent là où il n'y a pas de réseau. */
+    suspend fun declarerBesoin(dossier: Dossier, saisie: SaisieBesoin) {
+        file.ajouter(ActionEnAttente.GENRE_BESOIN, dossier.id, json.encodeToString(SaisieBesoin.serializer(), saisie),
+            "${dossier.numero} : il manque ${saisie.enClair}")
+    }
+
+    suspend fun terminer(dossier: Dossier) {
+        file.ajouter(ActionEnAttente.GENRE_DOSSIER_TERMINE, dossier.id, "", "Dossier ${dossier.numero} terminé")
     }
 
     /**

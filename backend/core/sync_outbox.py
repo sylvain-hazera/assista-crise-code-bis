@@ -44,6 +44,8 @@ CHAMPS_PAR_MODELE = {
     ],
     "DossierCommentaire": ["dossier_id", "auteur_id", "commentaire", "date_creation"],
     "DossierHistorique": ["dossier_id", "auteur_id", "evenement", "commentaire", "date_creation"],
+    # Déclaré hors connexion (01/01/2027) : il remonte ; c'est le PC, au central, qui le traite.
+    "BesoinDossier": ["dossier_id", "genre", "libelle", "cle", "quantite", "urgent", "precision", "declare_par_id"],
     "DeclarationSecurite": [
         "crise_id", "type_declarant", "situation", "nom_referent", "prenom_referent",
         "contact_referent", "telephone_referent", "nombre_adultes", "nombre_enfants", "ages_enfants",
@@ -124,7 +126,7 @@ CHAMPS_PAR_MODELE["CandidatureAssociation"] = [
 ]
 
 APPEND_ONLY = {
-    "DossierCommentaire", "DossierHistorique", "DeclarationSecurite", "MessageMeshLog",
+    "BesoinDossier", "DossierCommentaire", "DossierHistorique", "DeclarationSecurite", "MessageMeshLog",
     "CanalMeshCore", "CanalMeshtastic", "MessageCanalMeshCore", "MessageMeshtasticLog",
     "MessageCanalMeshtastic", "AlerteMeshSOS",
     # Le stock (17/11/2026, voir core/sync_stock.py) : un journal qui n'ajoute que des lignes, donc

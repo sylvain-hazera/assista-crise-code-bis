@@ -29,7 +29,7 @@ def dossier_enregistre(sender, instance, created=False, raw=False, update_fields
         from .consignes_acces import effacer
         if not Dossier.objects.filter(demande_id=instance.demande_id).exclude(statut=S.CLOTURE).exists():
             effacer(demande)
-    if instance.statut in (S.AFFECTE, S.EN_COURS):
+    if instance.statut in (S.AFFECTE, S.EN_COURS, S.EN_ATTENTE_MOYENS):
         poser_statut(demande, Status.IN_PROGRESS)
     elif instance.statut == S.CLOTURE:
         if not Dossier.objects.filter(demande_id=instance.demande_id).exclude(pk=instance.pk).exclude(
@@ -84,7 +84,7 @@ def prevenir_de_la_cloture(dossier, auteur) -> None:
         logger.exception("Clôture du dossier %s : personnes non prévenues", dossier.pk)
 
 
-def prevenir_la_regulation(dossier, titre, corps, sauf=()) -> None:
+def prevenir_la_regulation(dossier, titre, corps, sauf=(), *, urgent=False, lien="/admin/dossiers") -> None:
     """Ceux qui régulent ce dossier : ses participants au titre de la régulation, les régulateurs de
     son thème, à défaut les responsables de la crise. `sauf` : déjà prévenus. Ne lève jamais."""
     from .affectation_dossiers import _regulateurs_pour_dossier
@@ -97,7 +97,7 @@ def prevenir_la_regulation(dossier, titre, corps, sauf=()) -> None:
             personnes.setdefault(p.utilisateur_id, p.utilisateur)
         for pk, personne in personnes.items():
             if pk not in sauf and personne.is_active:
-                prevenir(personne, titre, corps, lien="/admin/dossiers", crise=dossier.crise, dossier=dossier,
+                prevenir(personne, titre, corps, urgent=urgent, lien=lien, crise=dossier.crise, dossier=dossier,
                          environment=dossier.environment)
     except Exception:  # noqa: BLE001
         logger.exception("Régulation non prévenue pour le dossier %s", dossier.pk)

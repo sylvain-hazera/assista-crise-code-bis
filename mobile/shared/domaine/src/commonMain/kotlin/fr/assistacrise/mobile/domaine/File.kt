@@ -59,6 +59,12 @@ data class ActionEnAttente(
         /** Un commentaire de dossier : `cible` est le dossier, `charge` le texte. */
         const val GENRE_COMMENTAIRE = "COMMENTAIRE"
 
+        /** « Il manque quelque chose » : `cible` est le dossier, `charge` une `SaisieBesoin` en JSON. */
+        const val GENRE_BESOIN = "BESOIN"
+
+        /** Intervention terminée : `cible` est le dossier. La collectivité garde la clôture. */
+        const val GENRE_DOSSIER_TERMINE = "DOSSIER_TERMINE"
+
         /** Une photo de dossier : `cible` est le dossier, `charge` un `PhotoEnAttente` en JSON. */
         const val GENRE_PHOTO = "PHOTO"
 

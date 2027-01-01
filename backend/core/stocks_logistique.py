@@ -91,13 +91,13 @@ def reserver(*, article, depot, quantite, auteur=None, demande=None, equipe=None
 
 
 @transaction.atomic
-def servir(reservation, auteur=None) -> ReservationStock:
+def servir(reservation, auteur=None, crise=None) -> ReservationStock:
     """La personne vient chercher : le stock réservé sort, la réservation est close."""
     if stocks.statut_sous_verrou(reservation) != StatutReservationStock.ACTIVE:
         raise ErreurStock("Cette réservation n'est plus active.")
     stocks.enregistrer(article=reservation.article, depot=reservation.depot, type_mouvement=TypeMouvementStock.SORTIE,
                        quantite=reservation.quantite, auteur=auteur, tiers=reservation.pour, equipe=reservation.equipe,
-                       crise=reservation.demande.crisis if reservation.demande_id else None, motif="Réservation servie", reservation=reservation)
+                       crise=crise or (reservation.demande.crisis if reservation.demande_id else None), motif="Réservation servie", reservation=reservation)
     reservation.statut, reservation.date_fin = StatutReservationStock.SERVIE, timezone.now()
     reservation.save(update_fields=["statut", "date_fin"])
     return reservation

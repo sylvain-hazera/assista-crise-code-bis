@@ -171,6 +171,17 @@ describe('Terrain, lot 5 : file, photos, dégâts et partage de position', () =>
     expect(horsLigne.enAttente()).toBe(0);
   });
 
+  it('un besoin déclaré hors réseau part au retour avec le même identifiant (01/01/2027)', async () => {
+    const besoin = { identifiant_client: 'b1', genre: 'MATERIEL' as const, libelle: 'Sacs de sable', quantite: 20, urgent: false, precision: '' };
+    await horsLigne.differer({ genre: 'besoin_dossier', dossier: 'd1', besoin, libelle: 'Dossier D-1 : Sacs de sable', faite_le: '' });
+    const envoi = horsLigne.envoyer();
+    await attendre(100);
+    const requete = http.expectOne(`${api}/dossiers/d1/besoins/`);
+    expect(requete.request.body).toEqual(besoin);
+    requete.flush({ id: 'd1', statut: 'EN_ATTENTE_MOYENS' });
+    expect(await envoi).toBe(1);
+  });
+
   it('sans réseau, une seule position attend : la dernière', async () => {
     await horsLigne.remplacer({ genre: 'position', latitude: 1, longitude: 1, faite_le: '' });
     await horsLigne.remplacer({ genre: 'position', latitude: 2, longitude: 2, faite_le: '' });

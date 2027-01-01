@@ -188,6 +188,7 @@
                       [ngModel]="dossier.statut"
                       [disabled]="savingDossierId === dossier.id"
                       (ngModelChange)="onStatutChange(dossier, $event)">
+                      @if (dossier.statut === 'EN_ATTENTE_MOYENS') { <option value="EN_ATTENTE_MOYENS" disabled>En attente de moyens</option> }
                       @for (opt of statutModifiableOptions; track opt.value) {
                         <option [value]="opt.value">{{ opt.label }}</option>
                       }

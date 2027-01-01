@@ -75,8 +75,13 @@ export class TeamService {
     });
   }
 
-  definirMission(id: string, titre: string, criseId?: string): Observable<Team> {
-    return this.http.post<Team>(`${this.url}/${id}/definir-mission/`, { titre, crise_id: criseId });
+  /** `ajouter` : une mission de plus, menée de front ; sinon elle remplace la mission principale. */
+  definirMission(id: string, titre: string, criseId?: string, ajouter = false): Observable<Team> {
+    return this.http.post<Team>(`${this.url}/${id}/definir-mission/`, { titre, crise_id: criseId, ...(ajouter ? { ajouter } : {}) });
+  }
+
+  retirerMission(id: string, mission: string): Observable<Team> {
+    return this.http.post<Team>(`${this.url}/${id}/retirer-mission/`, { mission });
   }
 
   assignerRessource(id: string, offerId: string): Observable<Team> {

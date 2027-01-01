@@ -44,6 +44,9 @@ export interface Team {
   leader_nom?:          string | null;
   regulateur?:          string | null;      // UUID du régulateur (pilotage depuis le centre de crise)
   regulateur_nom?:      string | null;
+  /** Toutes les missions non terminées de l'équipe, la principale d'abord (01/01/2027). */
+  missions_ouvertes?: { id: string; titre: string; statut: 'EN_PREPARATION' | 'EN_COURS'; statut_libelle: string;
+                        crise: string | null; crise_nom: string | null; principale: boolean }[];
   mission_active?:      string | null;      // UUID de la mission courante de l'équipe (voir Mission)
   mission_active_titre?: string | null;
   mission_active_crise_id?: string | null;

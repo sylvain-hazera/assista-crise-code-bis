@@ -224,6 +224,7 @@
                 <div class="onglets" role="tablist">
                   <button type="button" role="tab" [class.actif]="ongletLogistique === 'equipes'" (click)="ongletLogistique = 'equipes'">Équipes <span class="badge-onglet">{{ equipes.length }}</span></button>
                   <button type="button" role="tab" [class.actif]="ongletLogistique === 'renforts'" (click)="ongletLogistique = 'renforts'">Renforts d'associations <span class="badge-onglet">{{ nombreEquipesRenfort }}</span></button>
+                  <button type="button" role="tab" [class.actif]="ongletLogistique === 'besoins'" (click)="ongletLogistique = 'besoins'">Moyens à trouver <span class="badge-onglet">{{ nombreBesoins }}</span></button>
                   <button type="button" role="tab" [class.actif]="ongletLogistique === 'materiel'" (click)="ongletLogistique = 'materiel'">Matériel <span class="badge-onglet">{{ demandesMateriel.length }}</span></button>
                   <button type="button" role="tab" [class.actif]="ongletLogistique === 'offres'" (click)="ongletLogistique = 'offres'">Offres et bénévoles <span class="badge-onglet">{{ offresDisponibles.length }}</span></button>
                   <button type="button" role="tab" [class.actif]="ongletLogistique === 'disponibilites'" (click)="ongletLogistique = 'disponibilites'">Disponibilités <span class="badge-onglet">{{ disponibilites.length }}</span></button>
@@ -284,6 +285,9 @@
                         }
                       </div>
                     } @empty { <p class="hint">Aucune équipe rattachée à cette crise.</p> }
+                  }
+                  @case ('besoins') {
+                    <app-moyens-a-trouver [tableau]="moyens" [equipes]="equipesAConfier" (change)="rafraichir()"></app-moyens-a-trouver>
                   }
                   @case ('materiel') {
                     <ng-container *ngTemplateOutlet="tableDossiers; context: { $implicit: demandesMateriel, cle: 'materiel', vide: 'Aucune demande de matériel en attente.' }"></ng-container>

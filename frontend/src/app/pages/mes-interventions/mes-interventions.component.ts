@@ -22,6 +22,7 @@ const STATUT_LABELS: Record<string, string> = {
   EN_ATTENTE_AFFECTATION: "En attente d'affectation",
   AFFECTE: 'Affecté à une équipe',
   EN_COURS: 'En cours',
+  EN_ATTENTE_MOYENS: 'En attente de moyens',
   RESOLU: 'En attente de clôture',
   CLOTURE: 'Terminé',
 };

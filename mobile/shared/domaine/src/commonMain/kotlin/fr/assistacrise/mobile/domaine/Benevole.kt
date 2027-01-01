@@ -102,6 +102,40 @@ data class Titre(
     val verifie: Boolean get() = statut == "VERIFIEE"
 }
 
+/** Ce qui manque à un dossier pour être traité (`core/besoins_moyens.py`, 01/01/2027). */
+@Serializable
+data class BesoinMoyens(
+    val id: String = "",
+    val genre: String = MATERIEL,
+    val libelle: String = "",
+    val etiquette: String = "",
+    val quantite: Int = 1,
+    val urgent: Boolean = false,
+    val precision: String = "",
+    val statut: String = "",
+    @SerialName("statut_libelle") val statutLibelle: String = "",
+) {
+    val enClair: String get() = if (genre == RENFORT) libelle else "$libelle × $quantite"
+
+    companion object {
+        const val MATERIEL = "MATERIEL"
+        const val RENFORT = "RENFORT"
+
+        /** Les mêmes que sur le site (`BESOINS_COURANTS`) ; on peut toujours écrire autre chose. */
+        val COURANTS = mapOf(
+            MATERIEL to listOf("Sacs de sable", "Bâches", "Pompe", "Groupe électrogène", "Batardeau", "Couvertures"),
+            RENFORT to listOf("Électricien", "Plombier", "Couvreur", "Bûcheron", "Personnel soignant", "Bras supplémentaires"),
+        )
+    }
+}
+
+/** Ce que l'équipe déclare ; l'identifiant du geste en file évite le doublon à un second envoi. */
+@Serializable
+data class SaisieBesoin(val genre: String, val libelle: String, val quantite: Int = 1, val urgent: Boolean = false, val precision: String = "") {
+    val valide: Boolean get() = libelle.isNotBlank() && quantite in 1..100_000
+    val enClair: String get() = if (genre == BesoinMoyens.RENFORT) libelle else "$libelle × $quantite"
+}
+
 /** Un dossier confié à une de mes équipes (`DossierSerializer`, réduit). */
 @Serializable
 data class Dossier(
@@ -115,6 +149,8 @@ data class Dossier(
     @SerialName("equipe_nom") val equipeNom: String? = null,
     /** La mission sous laquelle le dossier est rangé, s'il y en a une. */
     val mission: String? = null,
+    @SerialName("mission_titre") val missionTitre: String? = null,
+    @SerialName("besoins_moyens") val besoins: List<BesoinMoyens> = emptyList(),
     val commune: String? = null,
     val latitude: Double? = null,
     val longitude: Double? = null,
@@ -128,6 +164,8 @@ data class Dossier(
     @SerialName("a_consignes_acces") val consignesAcces: Boolean = false,
 ) {
     val clos: Boolean get() = statut == "CLOTURE" || statut == "RESOLU"
+    /** Une équipe est passée, il manque quelque chose : le dossier est hors de la tournée. */
+    val attendDesMoyens: Boolean get() = statut == "EN_ATTENTE_MOYENS"
     val situe: Boolean get() = latitude != null && longitude != null
     val statutLibelle: String get() = STATUTS[statut] ?: statut
 
@@ -136,16 +174,17 @@ data class Dossier(
         val STATUTS = mapOf(
             "EN_ATTENTE_DISTRIBUTION" to "En attente de distribution", "NOUVEAU" to "Pris en compte",
             "EN_ATTENTE_AFFECTATION" to "En attente d'affectation", "AFFECTE" to "Affecté à l'équipe",
-            "EN_COURS" to "En cours", "RESOLU" to "En attente de clôture", "CLOTURE" to "Terminé",
+            "EN_COURS" to "En cours", "EN_ATTENTE_MOYENS" to "En attente de moyens", "RESOLU" to "En attente de clôture", "CLOTURE" to "Terminé",
         )
 
         /** Ce qu'un chef d'équipe peut poser lui-même (`DossierViewSet.definir_statut`). */
         val STATUTS_DE_TERRAIN = listOf("AFFECTE", "EN_COURS")
         private val RANG = mapOf("URGENTE" to 0, "NORMALE" to 1, "BASSE" to 2)
 
-        /** L'ordre de la page du site : l'urgent d'abord, puis l'ordre voulu par le régulateur. */
+        /** L'ordre de la page du site, toutes missions mêlées : l'urgent d'abord, puis l'ordre voulu
+         * par le régulateur ; ce qui attend des moyens vient après la tournée. */
         fun trier(dossiers: List<Dossier>): List<Dossier> =
-            dossiers.sortedWith(compareBy({ it.clos }, { RANG[it.priorite] ?: 1 }, { it.ordre }))
+            dossiers.sortedWith(compareBy({ it.clos }, { it.attendDesMoyens }, { RANG[it.priorite] ?: 1 }, { it.ordre }))
     }
 }
 
@@ -188,6 +227,19 @@ data class PhotoEnAttente(
     val longitude: Double? = null,
     val precisionM: Float? = null,
 )
+
+/** Les dossiers tels que la personne vient de les laisser : ce qui est encore en file compte déjà. */
+fun avecLaFile(dossiers: List<Dossier>, file: List<ActionEnAttente>): List<Dossier> {
+    val gestes = file.filter { it.etat == EtatAction.EN_ATTENTE }.groupBy { it.cible }
+    return Dossier.trier(dossiers.map { d ->
+        val siens = gestes[d.id].orEmpty().lastOrNull { it.genre == ActionEnAttente.GENRE_BESOIN || it.genre == ActionEnAttente.GENRE_DOSSIER_TERMINE }
+        when {
+            siens == null || d.clos -> d
+            siens.genre == ActionEnAttente.GENRE_BESOIN -> d.copy(statut = "EN_ATTENTE_MOYENS")
+            else -> d.copy(statut = "RESOLU")
+        }
+    })
+}
 
 /** Une ligne du fil d'un dossier : un commentaire reçu, ou écrit ici et pas encore parti. */
 data class CommentaireAffiche(val cle: String, val texte: String, val auteur: String, val instant: Long?, val enAttente: Boolean = false, val refus: String? = null)

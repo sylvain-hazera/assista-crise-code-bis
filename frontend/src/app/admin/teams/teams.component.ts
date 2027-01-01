@@ -1138,12 +1138,16 @@ export class TeamsComponent implements OnInit {
   // ── Ressources : mission active + ajout/retrait ──────────────
   missionTitreInput = '';
 
-  /** Passe la mission active en « En cours » (déclenche le suivi de position MeshCore). */
-  demarrerMissionActive(): void {
-    if (!this.selectedTeam?.mission_active) return;
-    this.missionService.patch(this.selectedTeam.mission_active, { statut: 'EN_COURS' }).subscribe({
+  /** Passe une mission en « En cours » (déclenche le suivi de position MeshCore). */
+  demarrerMission(mission: string): void {
+    this.missionService.patch(mission, { statut: 'EN_COURS' }).subscribe({
       next: () => {
-        this.selectedTeam = { ...this.selectedTeam!, mission_active_statut: 'EN_COURS' };
+        const equipe = this.selectedTeam!;
+        this.selectedTeam = {
+          ...equipe,
+          ...(equipe.mission_active === mission ? { mission_active_statut: 'EN_COURS' as const } : {}),
+          missions_ouvertes: equipe.missions_ouvertes?.map(m => (m.id === mission ? { ...m, statut: 'EN_COURS' as const, statut_libelle: 'En cours' } : m)),
+        };
         this.reloadTeams();
         this.showSuccess('Mission passée en cours.');
       },
@@ -1151,12 +1155,24 @@ export class TeamsComponent implements OnInit {
     });
   }
 
-  /** Bouton unique du bloc Mission : un titre définit (ou remplace) la mission, sur la crise
+  retirerMission(mission: { id: string; titre: string }): void {
+    if (!this.selectedTeam?.id || !confirm(`Retirer la mission « ${mission.titre} » à cette équipe ?`)) return;
+    this.teamService.retirerMission(this.selectedTeam.id, mission.id).subscribe({
+      next: (updated) => {
+        this.selectedTeam = { ...updated, missions: this.selectedTeam!.missions };
+        this.reloadTeams();
+        this.showSuccess("Mission retirée à l'équipe.");
+      },
+      error: (err) => this.showError(messageErreurServeur(err, "La mission n'a pas été retirée.")),
+    });
+  }
+
+  /** Bouton unique du bloc Mission : un titre ajoute une mission, sur la crise
    * choisie s'il y en a une (definir_mission la rattache aussi à l'équipe) ; une crise seule
    * rattache l'équipe sans toucher à sa mission. */
   get libelleValiderMission(): string {
     if (this.missionTitreInput.trim()) {
-      return this.selectedTeam?.mission_active_titre ? 'Changer la mission' : 'Définir la mission';
+      return this.selectedTeam?.missions_ouvertes?.length ? 'Ajouter la mission' : 'Définir la mission';
     }
     return 'Rattacher à la crise';
   }
@@ -1169,7 +1185,7 @@ export class TeamsComponent implements OnInit {
   submitDefinirMission(): void {
     if (!this.selectedTeam?.id || !this.missionTitreInput.trim()) return;
     // Réutilise le sélecteur de crise de « Rattacher » (un seul sélecteur pour la section).
-    this.teamService.definirMission(this.selectedTeam.id, this.missionTitreInput.trim(), this.rattacherCriseId ?? undefined).subscribe({
+    this.teamService.definirMission(this.selectedTeam.id, this.missionTitreInput.trim(), this.rattacherCriseId ?? undefined, true).subscribe({
       next: (updated) => {
         this.selectedTeam = { ...updated, missions: this.selectedTeam!.missions };
         this.missionTitreInput = '';

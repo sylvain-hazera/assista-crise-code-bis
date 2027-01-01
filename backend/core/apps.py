@@ -40,7 +40,7 @@ class CoreConfig(AppConfig):
             MessageMeshLog, MessageMeshtasticLog, Mission,
             DepotStock, ArticleStock, MouvementStock,
             ConstatTerrain, Habitation, HabitationCommentaire, HabitationHistorique, TypeBien,
-            MarqueurTerrain, CandidatureAssociation,
+            MarqueurTerrain, CandidatureAssociation, BesoinDossier, ReservationStock,
         )
 
         # L'ordre de cette liste n'a aucune importance : les événements sont rejoués chez le
@@ -52,11 +52,17 @@ class CoreConfig(AppConfig):
             MessageMeshtasticLog, MessageCanalMeshtastic, AlerteMeshSOS,
             DepotStock, ArticleStock, MouvementStock,
             TypeBien, Habitation, HabitationHistorique, HabitationCommentaire, ConstatTerrain,
-            MarqueurTerrain, CandidatureAssociation,
+            MarqueurTerrain, CandidatureAssociation, BesoinDossier,
         ):
             post_save.connect(sync_outbox.enregistrer_evenement, sender=modele, dispatch_uid=f"sync_outbox_{modele.__name__}")
         for modele in (Dossier, Mission, Habitation, MarqueurTerrain):
             pre_save.connect(sync_outbox.capturer_version_avant_ecriture, sender=modele, dispatch_uid=f"sync_outbox_pre_{modele.__name__}")
+
+        # Besoins de moyens (01/01/2027) : du stock arrive ou se libère, un dossier se clôt.
+        from . import besoins_moyens
+        post_save.connect(besoins_moyens.mouvement_enregistre, sender=MouvementStock, dispatch_uid="besoins_mouvement")
+        post_save.connect(besoins_moyens.reservation_enregistree, sender=ReservationStock, dispatch_uid="besoins_reservation")
+        post_save.connect(besoins_moyens.dossier_enregistre, sender=Dossier, dispatch_uid="besoins_dossier")
 
         # Signalement du public → marqueur de sa crise, sur les cartes et par radio (26/11/2026).
         from .models import Information

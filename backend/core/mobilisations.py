@@ -1035,7 +1035,8 @@ def _rendre_les_dossiers(request, mobilisation, equipe) -> list:
     equipe.assigned_informations.remove(*[d.information_id for d in rendus if d.information_id])
     # Elle n'est plus proposée sur la crise : ni ses spécialités, ni une suggestion en attente.
     AffectationCompetence.objects.filter(crise=crise, equipe=equipe, active=True).update(active=False, date_fin=maintenant)
-    for dossier in Dossier.objects.filter(crise=crise, equipe=equipe, statut__in=STATUTS_DOSSIER_EN_ATTENTE):
+    for dossier in Dossier.objects.filter(crise=crise, equipe=equipe,
+                                          statut__in=[*STATUTS_DOSSIER_EN_ATTENTE, Dossier.Statut.EN_ATTENTE_MOYENS]):
         dossier.equipe = None
         dossier.save(update_fields=["equipe"])
 

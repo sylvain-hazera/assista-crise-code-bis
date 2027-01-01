@@ -4,6 +4,8 @@ import { HttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { Dossier } from '../../shared/models/dossier.model';
+import { BesoinsMoyensService, SaisieBesoin, trierTournee } from '../../services/besoins-moyens.service';
+import { BesoinsDossierComponent } from '../../shared/components/common/besoins-dossier/besoins-dossier.component';
 import { HorsLigneService } from '../hors-ligne.service';
 import { PhotosTerrainService } from '../photo/photos-terrain.service';
 
@@ -18,7 +20,7 @@ const STATUTS_CLOS = ['RESOLU', 'CLOTURE'];
  */
 @Component({
   selector: 'app-terrain-dossiers',
-  imports: [DatePipe],
+  imports: [DatePipe, BesoinsDossierComponent],
   template: `
     <h1>Mes dossiers</h1>
     @if (copieDu()) {
@@ -32,13 +34,21 @@ const STATUTS_CLOS = ['RESOLU', 'CLOTURE'];
       <p class="discret">Aucun dossier ouvert pour vos équipes.</p>
     }
     @for (d of ouverts(); track d.id) {
-      <article class="dossier">
+      @if (d.id === premierEnAttente()) {
+        <h2>En attente de moyens</h2>
+        <p class="discret">Hors de votre tournée. La cellule de crise cherche ce qui manque.</p>
+      }
+      <article class="dossier" [class.urgent]="d.priorite === 'URGENTE'">
         <button type="button" class="tete" (click)="basculer(d)" [attr.aria-expanded]="ouvert() === d.id">
           <span class="numero">{{ d.numero }}</span>
           <span class="titre">{{ d.titre }}</span>
           <span class="material-icons" aria-hidden="true">{{ ouvert() === d.id ? 'expand_less' : 'expand_more' }}</span>
         </button>
         <p class="discret">{{ d.crise_nom }}@if (d.equipe_nom) { · {{ d.equipe_nom }} }@if (d.commune) { · {{ d.commune }} }</p>
+        @if (d.mission_titre || d.priorite === 'URGENTE') {
+          <p class="reperes">@if (d.priorite === 'URGENTE') { <span class="marque">Urgent</span> }
+            @if (d.mission_titre) { <span class="mission">{{ d.mission_titre }}</span> }</p>
+        }
         @if (d.latitude != null && d.longitude != null) {
           <a class="y-aller" [href]="itineraire(d)" target="_blank" rel="noopener">
             <span class="material-icons" aria-hidden="true">directions</span>Y aller
@@ -51,6 +61,7 @@ const STATUTS_CLOS = ['RESOLU', 'CLOTURE'];
             <span class="material-icons" aria-hidden="true">photo_camera</span>
             {{ enCours() ? 'Préparation de la photo…' : 'Prendre une photo' }}
           </label>
+          <app-besoins-dossier [dossier]="d" [peutDeclarer]="true" [envoyer]="envoiDe(d)" (change)="remplacer($event)" />
           @if (peutTerminer(d)) {
             <button type="button" class="termine" [disabled]="enCours()" (click)="terminer(d)">Terminé sur le terrain</button>
           }
@@ -76,6 +87,10 @@ const STATUTS_CLOS = ['RESOLU', 'CLOTURE'];
   `,
   styles: [`
     h1 { font-size: 1.25rem; margin: 4px 0 12px; }
+    h2 { font-size: 1.05rem; margin: 18px 0 4px; }
+    .reperes { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; font-size: .8rem; }
+    .marque { color: var(--ac-red-text, #b91c1c); font-weight: 700; }
+    .mission { padding: 2px 8px; border-radius: 999px; background: var(--ac-blue-bg, #dbeafe); color: var(--ac-blue-text, #1e40af); }
     .dossier { background: var(--ac-surface, #fff); border: 1px solid var(--ac-border, #e5e7eb); border-radius: 12px;
                padding: 10px 14px; margin-bottom: 10px; }
     .tete { display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: 0; padding: 4px 0;
@@ -110,9 +125,16 @@ const STATUTS_CLOS = ['RESOLU', 'CLOTURE'];
 export class TerrainDossiersComponent implements OnInit {
   private http = inject(HttpClient);
   private horsLigne = inject(HorsLigneService);
+  private besoins = inject(BesoinsMoyensService);
+  private envois = new Map<string, (s: SaisieBesoin) => Promise<Dossier>>();
   private photosTerrain = inject(PhotosTerrainService);
   readonly dossiers = signal<Dossier[]>([]);
-  readonly ouverts = computed(() => this.dossiers().filter(d => !STATUTS_CLOS.includes(d.statut)));
+  /** La tournée, toutes missions mêlées, puis ce qui attend des moyens. */
+  readonly ouverts = computed(() => {
+    const ouverts = trierTournee(this.dossiers().filter(d => !STATUTS_CLOS.includes(d.statut)));
+    return [...ouverts.filter(d => d.statut !== 'EN_ATTENTE_MOYENS'), ...ouverts.filter(d => d.statut === 'EN_ATTENTE_MOYENS')];
+  });
+  readonly premierEnAttente = computed(() => this.ouverts().find(d => d.statut === 'EN_ATTENTE_MOYENS')?.id ?? null);
   readonly photos = signal<Record<string, PhotoDossier[]>>({});
   readonly ouvert = signal<string | null>(null);
   readonly copieDu = signal<string | null>(null);
@@ -161,7 +183,13 @@ export class TerrainDossiersComponent implements OnInit {
     this.erreur.set(null);
     this.message.set(null);
     try {
-      await firstValueFrom(this.http.post(`${environment.apiUrl}/dossiers/${d.id}/terminer-terrain/`, {}));
+      const r = await firstValueFrom(this.http.post<Dossier>(`${environment.apiUrl}/dossiers/${d.id}/terminer-terrain/`, {}));
+      if (r?.statut === 'EN_ATTENTE_MOYENS') {
+        this.remplacer(r);
+        this.message.set(`Dossier ${d.numero} : il manque encore des moyens, il reste en attente.`);
+        this.enCours.set(false);
+        return;
+      }
       this.message.set(`Dossier ${d.numero} : la collectivité est prévenue.`);
     } catch (e) {
       if (!HorsLigneService.estHorsLigne(e)) {
@@ -175,6 +203,33 @@ export class TerrainDossiersComponent implements OnInit {
     }
     this.dossiers.update(liste => liste.map(x => (x.id === d.id ? { ...x, statut: 'RESOLU' } : x)));
     this.enCours.set(false);
+  }
+
+  remplacer(d: Dossier): void { this.dossiers.update(liste => liste.map(x => (x.id === d.id ? { ...x, ...d } : x))); }
+
+  /** L'envoi d'un besoin pour ce dossier : le même d'un affichage à l'autre, sinon la saisie se perd. */
+  envoiDe(d: Dossier): (s: SaisieBesoin) => Promise<Dossier> {
+    let envoi = this.envois.get(d.id);
+    if (!envoi) this.envois.set(d.id, envoi = s => this.declarer(d.id, s));
+    return envoi;
+  }
+
+  private async declarer(id: string, saisie: SaisieBesoin): Promise<Dossier> {
+    const d = this.dossiers().find(x => x.id === id)!;
+    this.message.set(null);
+    try {
+      const dossier = await firstValueFrom(this.besoins.declarer(id, saisie));
+      this.message.set(`Dossier ${d.numero} : besoin transmis à la cellule de crise.`);
+      return dossier;
+    } catch (e) {
+      if (!HorsLigneService.estHorsLigne(e)) throw e;
+    }
+    await this.horsLigne.differer({ genre: 'besoin_dossier', dossier: id, besoin: saisie,
+      libelle: `Dossier ${d.numero} : ${saisie.libelle}`, faite_le: new Date().toISOString() });
+    this.message.set(`Dossier ${d.numero} : besoin enregistré sur ce téléphone, il partira au retour du réseau.`);
+    return { ...d, statut: 'EN_ATTENTE_MOYENS', besoins_moyens: [...(d.besoins_moyens ?? []), {
+      id: saisie.identifiant_client, genre: saisie.genre, libelle: saisie.libelle, etiquette: saisie.libelle, quantite: saisie.quantite,
+      urgent: saisie.urgent, precision: saisie.precision, statut: 'DEMANDE', statut_libelle: 'À envoyer', declare_le: new Date().toISOString() }] };
   }
 
   private async chargerPhotos(id: string): Promise<void> {

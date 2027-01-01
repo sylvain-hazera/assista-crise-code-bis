@@ -1,4 +1,5 @@
 import { Component, OnDestroy, OnInit } from '@angular/core';
+import { BesoinsDossierComponent } from '../../shared/components/common/besoins-dossier/besoins-dossier.component';
 import { CommonModule, DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
@@ -25,6 +26,7 @@ const STATUT_LABELS: Record<string, string> = {
   EN_ATTENTE_AFFECTATION: "En attente d'affectation",
   AFFECTE: 'Affecté à une équipe',
   EN_COURS: 'En cours',
+  EN_ATTENTE_MOYENS: 'En attente de moyens',
   RESOLU: 'En attente de clôture',
   CLOTURE: 'Terminé',
 };
@@ -41,7 +43,7 @@ import { TelephonePipe } from '../../shared/pipes/telephone.pipe';
 @Component({
   selector: 'app-dossier-suivi',
   standalone: true,
-  imports: [TelephonePipe, CommonModule, FormsModule, DatePipe, MinimapComponent],
+  imports: [BesoinsDossierComponent, TelephonePipe, CommonModule, FormsModule, DatePipe, MinimapComponent],
   templateUrl: './dossier-suivi.component.html',
   styleUrls: ['./dossier-suivi.component.scss']
 })

@@ -1,6 +1,9 @@
 package fr.assistacrise.mobile.donnees
 
 import fr.assistacrise.mobile.domaine.ActionEnAttente
+import fr.assistacrise.mobile.domaine.BesoinMoyens
+import fr.assistacrise.mobile.domaine.SaisieBesoin
+import fr.assistacrise.mobile.domaine.avecLaFile
 import fr.assistacrise.mobile.domaine.Commentaire
 import fr.assistacrise.mobile.domaine.Compte
 import fr.assistacrise.mobile.domaine.Crise
@@ -249,5 +252,27 @@ class PhotoDeDepotTest {
         DepotCitoyen(banc.api, banc.magasin, banc.file).deposer(Depot(GenreDepot.DEMANDE, Crise("c1"), Deposant("C", "D", "c@exemple.fr", "06"), titre = "Eau potable", type = TypeDepot("t1", "Eau")))
         banc.synchro.envoyerLaFile(force = true)
         assertIs<io.ktor.http.content.TextContent>(banc.demandes.last { it.url.encodedPath.endsWith("demandes/") }.body)
+    }
+
+    @Test fun un_besoin_declare_sans_reseau_sort_le_dossier_de_la_tournee_et_part_une_fois() = runTest {
+        val banc = BancDossiers().connecte()
+        banc.panne = true
+        banc.dossiers.declarerBesoin(DOSSIER, SaisieBesoin(BesoinMoyens.MATERIEL, "Sacs de sable", 20))
+        banc.synchro.envoyerLaFile(force = true)
+        val urgent = Dossier(id = "d2", priorite = "URGENTE", ordre = 3, mission = "m2")
+        val tournee = avecLaFile(listOf(DOSSIER, Dossier(id = "d3", ordre = 1), urgent), banc.file.actions.value)
+        assertEquals(listOf("d2", "d3", "d1"), tournee.map { it.id })
+        assertTrue(tournee.last().attendDesMoyens)
+
+        banc.panne = false
+        banc.demandes.clear()
+        banc.synchro.envoyerLaFile(force = true)
+        val envoi = banc.demandes.single { it.url.encodedPath.endsWith("/dossiers/d1/besoins/") }
+        val corps = kotlinx.serialization.json.Json.parseToJsonElement((envoi.body as io.ktor.http.content.TextContent).text) as kotlinx.serialization.json.JsonObject
+        assertEquals("Sacs de sable", corps["libelle"]?.jsonPrimitive?.content)
+        assertEquals("MATERIEL", corps["genre"]?.jsonPrimitive?.content)
+        assertEquals("20", corps["quantite"]?.jsonPrimitive?.content)
+        assertTrue(corps["identifiant_client"]!!.jsonPrimitive.content.isNotBlank())
+        assertTrue(banc.file.actions.value.isEmpty())
     }
 }

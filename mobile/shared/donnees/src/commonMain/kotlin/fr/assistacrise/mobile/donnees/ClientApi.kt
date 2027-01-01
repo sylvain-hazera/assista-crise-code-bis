@@ -1273,6 +1273,16 @@ class ClientApi(
             if (identifiant != null) put(IDENTIFIANT_CLIENT, identifiant)
         }).sansValeur()
 
+    /** `charge` : une `SaisieBesoin` en JSON. Le même `identifiant` renvoyé ne crée qu'un besoin. */
+    suspend fun declarerBesoin(idDossier: String, charge: String, identifiant: String): Reponse<Unit> =
+        authentifie(HttpMethod.Post, "dossiers/$idDossier/besoins/", buildJsonObject {
+            (kotlinx.serialization.json.Json.parseToJsonElement(charge) as JsonObject).forEach { (cle, valeur) -> put(cle, valeur) }
+            put(IDENTIFIANT_CLIENT, identifiant)
+        }).sansValeur()
+
+    suspend fun terminerDossier(idDossier: String): Reponse<Unit> =
+        authentifie(HttpMethod.Post, "dossiers/$idDossier/terminer-terrain/", buildJsonObject { }).sansValeur()
+
     suspend fun photos(idDossier: String): Reponse<List<Photo>> = liste("documents/?dossier=$idDossier", Photo.serializer())
 
     /**

@@ -38,12 +38,14 @@ import { ActionCellule, CellulePilotageService, EtatCellule, EtatPostes, StatutA
 import { PilotageService } from '../../pilotage/pilotage.service';
 import { MobilisationService, MoyensMobilises } from '../../services/mobilisation.service';
 import { PointOperationnelService } from '../../services/point-operationnel.service';
+import { BesoinsMoyensService, TableauMoyens } from '../../services/besoins-moyens.service';
+import { MoyensATrouverComponent } from './moyens-a-trouver/moyens-a-trouver.component';
 import { LogementPickerModalComponent } from '../../shared/components/common/logement-picker-modal/logement-picker-modal.component';
 
 /** Code couleur et libellés de la page Signalements (reporting.component.scss). */
 export type GenreFiche = 'demande' | 'signalement' | 'offre';
 
-type OngletLogistique = 'equipes' | 'renforts' | 'materiel' | 'offres' | 'disponibilites' | 'retours';
+type OngletLogistique = 'equipes' | 'renforts' | 'besoins' | 'materiel' | 'offres' | 'disponibilites' | 'retours';
 
 interface EquipeAvecResume {
   team: Team;
@@ -75,7 +77,7 @@ const RAFRAICHISSEMENT_MS = 60_000;
   selector: 'app-cellule-crise',
   standalone: true,
   imports: [CommonModule, FormsModule, RouterLink, LogementPickerModalComponent, MinimapComponent, MatrixSalonChatComponent, ZoneAcceptationModalComponent,
-            SaisieMainCouranteComponent],
+            SaisieMainCouranteComponent, MoyensATrouverComponent],
   templateUrl: './cellule-crise.component.html',
   styleUrl: './cellule-crise.component.scss',
 })
@@ -88,6 +90,21 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
   private readonly router = inject(Router);
   private readonly mobilisationService = inject(MobilisationService);
   private readonly pointService = inject(PointOperationnelService);
+
+  private readonly besoinsService = inject(BesoinsMoyensService);
+
+  // ── Moyens à trouver (01/01/2027) : ce que les équipes ont déclaré manquant ──
+  moyens: TableauMoyens | null = null;
+
+  get nombreBesoins(): number { return (this.moyens?.groupes ?? []).reduce((n, g) => n + g.besoins.length, 0); }
+  get equipesAConfier(): { id: string; nom: string }[] { return this.equipes.map(e => ({ id: e.team.id!, nom: teamDisplayName(e.team) })); }
+
+  chargerMoyens(): void {
+    const crise = this.criseId;
+    if (!crise) return;
+    this.besoinsService.tableau(crise).pipe(catchError(() => of(null)))
+      .subscribe(m => { if (crise === this.criseId && m) this.moyens = m; });
+  }
 
   // ── Renforts d'associations (15/12/2026) ──
   /** Ce que les associations acceptées chez moi ont mis à disposition : équipes (avec leur
@@ -311,6 +328,7 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
     this.cellule = null;
     this.erreurCellule = '';
     this.messagesUrgents = [];
+    this.moyens = null;
     this.dossiersEnAttente = [];
     this.tousLesDossiers = null;
     this.dossiersParEquipe = {};
@@ -324,6 +342,7 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
     this.chargerLogistique();
     this.chargerCoordination();
     this.chargerRenforts();
+    this.chargerMoyens();
   }
 
   /** Toutes les 60 s quand la page est visible : les compteurs, et les nouvelles arrivées
@@ -334,6 +353,7 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
     this.chargerCellule();
     this.chargerCoordination();
     this.chargerRenforts();
+    this.chargerMoyens();
     const crise = this.criseId;
     this.dossierService.parCrise(crise, EN_ATTENTE).subscribe({
       next: (dossiers) => {
@@ -391,8 +411,18 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
     // de refus, la page reste utilisable sans posture ni postes.
     const crise = this.criseId;
     this.cellulePilotage.etat(crise).pipe(catchError(() => of(null))).subscribe(e => { if (crise === this.criseId) this.etat = e; });
-    this.cellulePilotage.postes(crise).pipe(catchError(() => of(null))).subscribe(p => { if (crise === this.criseId) this.appliquerPostes(p); });
+    this.cellulePilotage.postes(crise).pipe(catchError(() => of(null))).subscribe(p => {
+      if (crise !== this.criseId) return;
+      this.appliquerPostes(p);
+      // `?onglet=besoins` : on arrive d'une notification de besoin ou de stock disponible.
+      if (!this.ongletDemandeVu && this.route.snapshot.queryParamMap?.get('onglet') === 'besoins') {
+        this.ongletLogistique = 'besoins';
+        this.ouvrir('LOGISTIQUE');
+      }
+      this.ongletDemandeVu = true;
+    });
   }
+  private ongletDemandeVu = false;
 
   private appliquerPostes(p: EtatPostes | null, garderLeRepli = false): void {
     this.postes = p;
@@ -497,6 +527,8 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
       { cle: 'a-confirmer', libelle: 'affectations à confirmer', nombre: this.dossiersAValider.length, etat: 'attention', poste: 'COORDINATION' },
       { cle: 'signalements', libelle: 'signalements à évaluer', nombre: this.signalementsAEvaluer.length, etat: 'attention', poste: 'COORDINATION' },
       { cle: 'soutien', libelle: 'demandes à affecter', nombre: soutien.length, etat: 'info', poste: 'SOUTIEN' },
+      { cle: 'moyens', libelle: 'dossiers à servir, stock disponible', nombre: (this.moyens?.groupes ?? []).reduce((n, g) => n + g.servables, 0), etat: 'attention', poste: 'LOGISTIQUE' },
+      { cle: 'besoins', libelle: 'moyens à trouver', nombre: this.nombreBesoins, etat: 'info', poste: 'LOGISTIQUE' },
       { cle: 'materiel', libelle: 'demandes de matériel', nombre: this.demandesMateriel.length, etat: 'info', poste: 'LOGISTIQUE' },
       { cle: 'retard', libelle: 'actions en retard', nombre: c.actions_en_retard + s.actions_en_retard + l.actions_en_retard, etat: 'attention', poste: 'COORDINATION' },
       { cle: 'point', libelle: 'point de situation dû', nombre: a.point_du ? 1 : 0, etat: 'attention', poste: 'COORDINATION' },
@@ -515,6 +547,7 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
       case 'a-confirmer': this.ouvrir('COORDINATION', 'bloc-a-confirmer', 'a-confirmer'); break;
       case 'signalements': this.ouvrir('COORDINATION', 'bloc-signalements', 'signalements'); break;
       case 'urgents-soutien': case 'soutien': this.ouvrir('SOUTIEN'); break;
+      case 'moyens': case 'besoins': this.ongletLogistique = 'besoins'; this.ouvrir('LOGISTIQUE'); break;
       case 'materiel': this.ongletLogistique = 'materiel'; this.ouvrir('LOGISTIQUE'); break;
       case 'retard': this.router.navigate(['/pilotage/decisions'], { queryParams: { onglet: 'actions' } }); break;
       case 'point': this.router.navigate(['/pilotage/decisions'], { queryParams: { onglet: 'points' } }); break;
@@ -525,7 +558,7 @@ export class CelluleCriseComponent implements OnInit, OnDestroy {
   /** Le badge d'un poste : ce que ses listes contiennent, à l'unité près. */
   badge(poste: PosteCellule): number {
     if (poste === 'SOUTIEN') return this.demandesSoutien.length;
-    if (poste === 'LOGISTIQUE') return this.demandesMateriel.length + this.offresDisponibles.length;
+    if (poste === 'LOGISTIQUE') return this.demandesMateriel.length + this.offresDisponibles.length + this.nombreBesoins;
     return this.signalementsAEvaluer.length + this.dossiersAValider.length;
   }
 

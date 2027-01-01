@@ -2201,6 +2201,16 @@ class TeamSerializer(serializers.ModelSerializer):
     # Permet d'afficher/déclencher le bouton "Démarrer" (EN_PREPARATION -> EN_COURS)
     # directement depuis la fiche équipe, sans devoir passer par la page Missions séparée.
     mission_active_statut = serializers.CharField(source='mission_active.statut', read_only=True, default=None)
+    #: Une équipe peut mener plusieurs missions de front (01/01/2027) ; `mission_active` est la principale.
+    missions_ouvertes = serializers.SerializerMethodField()
+
+    def get_missions_ouvertes(self, obj):
+        ouvertes = [m for m in obj.missions.all() if m.statut != Mission.Statut.TERMINEE]
+        ouvertes.sort(key=lambda m: (m.pk != obj.mission_active_id, m.date_creation))
+        return [{"id": str(m.pk), "titre": m.titre, "statut": m.statut, "statut_libelle": m.get_statut_display(),
+                 "crise": str(m.crise_id) if m.crise_id else None, "crise_nom": m.crise.name if m.crise_id else None,
+                 "principale": m.pk == obj.mission_active_id} for m in ouvertes]
+
     equipe_parente_nom = serializers.CharField(source='equipe_parente.name', read_only=True, default=None)
     sous_equipes_info = serializers.SerializerMethodField()
     commune_centre = serializers.SerializerMethodField()
@@ -2411,6 +2421,7 @@ class TeamSerializer(serializers.ModelSerializer):
             'mission_active_crise_id',
             'mission_active_crise_nom',
             'mission_active_statut',
+            'missions_ouvertes',
             'member_ids',
             'members_info',
             'vehicules_count',
@@ -2725,6 +2736,13 @@ class DossierSerializer(serializers.ModelSerializer):
         from .cellule_coordination import poste_du_dossier
         nature = obj.besoin.nature if obj.besoin_id and obj.besoin else None
         return poste_du_dossier(obj.poste_cellule, bool(obj.information_id), nature)
+
+    #: Ce qui manque au dossier (core/besoins_moyens.py) ; « plus nécessaire » n'y figure plus.
+    besoins_moyens = serializers.SerializerMethodField()
+
+    def get_besoins_moyens(self, obj):
+        from .besoins_moyens import resume
+        return [resume(b) for b in obj.besoins_moyens.all() if b.statut != "ANNULE"]
 
     def get_je_dirige(self, obj):
         moi = getattr(getattr(self.context.get("request"), "user", None), "pk", None)

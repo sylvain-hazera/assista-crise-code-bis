@@ -141,7 +141,7 @@ class DossierViewSet(AccesParDomaineMixin, EnvironmentScopedViewSetMixin, viewse
     # dé-duplication ci-dessus). Le reste du coût restant (get_regulateurs) est une recherche
     # légitime par dossier (compétence/équipe), pas un N+1 à corriger.
     queryset = Dossier.objects.select_related('crise', 'competence', 'equipe', 'mission', 'information', 'demande',
-                                              'besoin', 'poste_transmis_par')
+                                              'besoin', 'poste_transmis_par').prefetch_related('besoins_moyens')
     serializer_class = DossierSerializer
 
     def get_permissions(self):
@@ -378,10 +378,13 @@ class DossierViewSet(AccesParDomaineMixin, EnvironmentScopedViewSetMixin, viewse
         from .mobilisations import dossiers_rendus_pour
         from .requetes import sans_doublons
         menees = Team.objects.filter(Q(leader=user) | Q(regulateur=user)).values_list('institution_id', flat=True)
+        siennes = Q(equipe__leader=user) | Q(equipe__regulateur=user)
+        if self.action == 'declarer_besoin':   # tout membre, même arrivé après l'affectation
+            siennes |= Q(equipe__members=user)
         return sans_doublons(
             base.filter(environment=environment),
             Q(participants__utilisateur=user) | (
-                (Q(equipe__leader=user) | Q(equipe__regulateur=user))
+                siennes
                 & ~Q(pk__in=dossiers_rendus_pour(user, menees).values('pk'))),
         )
 
@@ -553,18 +556,19 @@ class DossierViewSet(AccesParDomaineMixin, EnvironmentScopedViewSetMixin, viewse
         serializer = self.get_serializer(queryset, many=True)
         return Response(serializer.data)
 
-    def _affecter_equipe_un_dossier(self, dossier, team, request):
+    def _affecter_equipe_un_dossier(self, dossier, team, request, reprendre=False):
         """Corps partagé par affecter_equipe (un dossier) et affecter_equipe_masse (plusieurs) :
         affecte l'équipe, fait passer le statut à AFFECTE s'il n'était qu'en attente (sert aussi
         de validation d'une affectation auto-suggérée, voir RequestViewSet/InformationViewSet
-        .perform_create), historise, notifie, journalise."""
+        .perform_create), historise, notifie, journalise. `reprendre` : ce qui manquait est trouvé,
+        le dossier quitte aussi l'attente de moyens."""
         _exiger_regulation(request, dossier, team)
         ancien_statut = dossier.statut
         dossier.equipe = team
         if dossier.statut in (
             Dossier.Statut.NOUVEAU, Dossier.Statut.EN_ATTENTE_AFFECTATION,
             Dossier.Statut.EN_ATTENTE_DISTRIBUTION,
-        ):
+        ) or (reprendre and dossier.statut == Dossier.Statut.EN_ATTENTE_MOYENS):
             dossier.statut = Dossier.Statut.AFFECTE
         dossier.save(update_fields=['equipe', 'statut'])
 
@@ -790,6 +794,10 @@ class DossierViewSet(AccesParDomaineMixin, EnvironmentScopedViewSetMixin, viewse
             return Response({"error": "Ce dossier n'est pas en cours d'intervention."},
                             status=status.HTTP_400_BAD_REQUEST)
         ancien_statut = dossier.statut
+        from . import besoins_moyens
+        if besoins_moyens.apres_terrain(dossier, request.user):
+            # Une partie est faite, il manque encore quelque chose : le dossier attend, il n'est pas fini.
+            return self._retour_en_attente_de_moyens(request, dossier, ancien_statut)
         dossier.statut, dossier.date_resolution = Dossier.Statut.RESOLU, timezone.now()
         dossier.save(update_fields=['statut', 'date_resolution'])
         DossierHistorique.objects.create(
@@ -806,6 +814,64 @@ class DossierViewSet(AccesParDomaineMixin, EnvironmentScopedViewSetMixin, viewse
             f"L'équipe {dossier.equipe.name} a fini son intervention. Vérifiez, puis clôturez le dossier.",
             sauf={request.user.id})
         return Response(DossierSerializer(dossier, context=self.get_serializer_context()).data)
+
+    def _retour_en_attente_de_moyens(self, request, dossier, ancien_statut):
+        dossier.statut = Dossier.Statut.EN_ATTENTE_MOYENS
+        dossier.save(update_fields=['statut'])
+        DossierHistorique.objects.create(
+            dossier=dossier, auteur=request.user, evenement="Passage terminé, il manque encore des moyens",
+            commentaire=(request.data.get("commentaire") or "").strip() or None, environment=dossier.environment)
+        audit_log(request=request, action_code="MODIFICATION", objet_type="Dossier", objet_id=dossier.id,
+                  crise=dossier.crise, ancien_etat=ancien_statut, nouvel_etat=dossier.statut,
+                  commentaire=f"Dossier {dossier.numero} : passage terminé, en attente de moyens")
+        return Response(DossierSerializer(dossier, context=self.get_serializer_context()).data)
+
+    def _est_de_l_equipe(self, dossier) -> bool:
+        from .mobilisations import equipe_rentree
+        equipe, user = dossier.equipe, self.request.user
+        return equipe is not None and not equipe_rentree(dossier) and (
+            user.id in (equipe.leader_id, equipe.regulateur_id) or equipe.members.filter(id=user.id).exists())
+
+    @action(detail=True, methods=["post"], url_path="besoins", permission_classes=[permissions.IsAuthenticated])
+    def declarer_besoin(self, request, pk=None):
+        """« Il manque quelque chose » (01/01/2027) : tout membre de l'équipe, pas seulement son chef,
+        déclare ce qu'il faut pour finir. Rejouable : `identifiant_client` ne crée qu'un besoin."""
+        import uuid
+
+        from . import besoins_moyens
+        dossier = self.get_object()
+        if not self._est_de_l_equipe(dossier) and not self._peut_faire_avancer(dossier):
+            raise PermissionDenied("Seuls l'équipe de ce dossier et la régulation peuvent déclarer un besoin.")
+        libelle = " ".join(str(request.data.get("libelle") or "").split())[:80]
+        genre = request.data.get("genre") or "MATERIEL"
+        try:
+            quantite = int(request.data.get("quantite") or 1)
+        except (TypeError, ValueError):
+            raise ValidationError({"error": "Quantité illisible."})
+        identifiant = str(request.data.get("identifiant_client") or "")[:200] or None
+        if identifiant:
+            try:
+                identifiant = uuid.UUID(identifiant)
+            except ValueError:   # Android numérote ses gestes autrement : le même texte donne le même besoin
+                identifiant = uuid.uuid5(dossier.pk, f"{request.user.pk}:{identifiant}")
+        if not besoins_moyens.cle_de(libelle):
+            raise ValidationError({"error": "Indiquez ce qui manque."})
+        if genre not in ("MATERIEL", "RENFORT") or not 1 <= quantite <= 100000:
+            raise ValidationError({"error": "Indiquez une quantité entre 1 et 100 000."})
+        ancien = dossier.statut
+        try:
+            besoin, cree = besoins_moyens.declarer(
+                dossier, request.user, libelle=libelle, genre=genre, quantite=quantite,
+                urgent=request.data.get("urgent") in (True, "true", 1, "1"),
+                precision=str(request.data.get("precision") or "").strip()[:500], identifiant=identifiant)
+        except ValueError as erreur:
+            raise ValidationError({"error": str(erreur)})
+        if cree:
+            audit_log(request=request, action_code="CREATION", objet_type="BesoinDossier", objet_id=besoin.pk, crise=dossier.crise,
+                      ancien_etat=ancien, nouvel_etat="EN_ATTENTE_MOYENS",
+                      commentaire=f"Dossier {dossier.numero} : besoin déclaré, {besoin.libelle} × {besoin.quantite}")
+        return Response(DossierSerializer(self.get_object(), context=self.get_serializer_context()).data,
+                        status=status.HTTP_201_CREATED if cree else status.HTTP_200_OK)
 
     @action(detail=True, methods=["post"], permission_classes=[IsInstitutionalActor])
     def cloturer(self, request, pk=None):
@@ -830,6 +896,8 @@ class DossierViewSet(AccesParDomaineMixin, EnvironmentScopedViewSetMixin, viewse
         ancien_statut = dossier.statut
         if ancien_statut == nouveau_statut:   # double appui : l'habitant n'est pas prévenu deux fois
             return Response({"status": "ok", "statut": dossier.statut})
+        from .besoins_moyens import avant_cloture
+        avant_cloture(dossier, user)
         dossier.statut = nouveau_statut
         if nouveau_statut == Dossier.Statut.CLOTURE:
             dossier.date_cloture = timezone.now()

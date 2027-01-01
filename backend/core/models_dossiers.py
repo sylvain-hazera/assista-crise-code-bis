@@ -36,6 +36,8 @@ class Dossier(EnvironmentScopedModel):
         )
         AFFECTE = "AFFECTE", "Affecté"
         EN_COURS = "EN_COURS", "En cours"
+        # Une équipe est passée, il manque du matériel ou un renfort (core/besoins_moyens.py).
+        EN_ATTENTE_MOYENS = "EN_ATTENTE_MOYENS", "En attente de moyens"
         RESOLU = "RESOLU", "Résolu"
         CLOTURE = "CLOTURE", "Clôturé"
 

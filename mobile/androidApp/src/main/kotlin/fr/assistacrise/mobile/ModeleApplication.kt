@@ -2614,6 +2614,20 @@ class ModeleApplication(private val app: Application) : ViewModel() {
 
     fun fermerDossier() { ecran = retourDuDossier }
 
+    /** « Il manque quelque chose » et « Terminé » : en file d'abord, puis l'état relu au serveur. */
+    private fun gesteDeDossier(enregistrer: suspend () -> Unit) {
+        viewModelScope.launch {
+            enregistrer()
+            verrouSynchro.withLock { app.synchro.envoyerLaFile(force = true) }
+            app.benevole.chargerLesDossiers(equipes.value.map { it.id }.toSet())
+        }
+    }
+
+    fun declarerBesoin(dossier: Dossier, saisie: fr.assistacrise.mobile.domaine.SaisieBesoin) =
+        gesteDeDossier { app.dossiers.declarerBesoin(dossier, saisie) }
+
+    fun terminerDossier(dossier: Dossier) = gesteDeDossier { app.dossiers.terminer(dossier) }
+
     fun commenter(dossier: Dossier, texte: String) {
         if (texte.isBlank()) return
         viewModelScope.launch {

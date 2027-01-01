@@ -1,3 +1,18 @@
+/** Ce qui manque à un dossier pour être traité (core/besoins_moyens.py, 01/01/2027). */
+export interface BesoinMoyens {
+  id: string;
+  genre: 'MATERIEL' | 'RENFORT';
+  libelle: string;
+  /** « #sacs-de-sable » */
+  etiquette: string;
+  quantite: number;
+  urgent: boolean;
+  precision: string;
+  statut: 'DEMANDE' | 'RESERVE' | 'SERVI' | 'ANNULE';
+  statut_libelle: string;
+  declare_le: string;
+}
+
 export interface Dossier {
   id: string;
 
@@ -21,6 +36,7 @@ export interface Dossier {
   equipe_nom?: string;
   /** Je suis le chef ou le régulateur de l'équipe affectée. */
   je_dirige?: boolean;
+  besoins_moyens?: BesoinMoyens[];
 
   mission?: string | null;
   /** Dossier générique : ouvert pour une mission d'intérêt général, à la demande d'une

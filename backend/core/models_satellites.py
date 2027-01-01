@@ -272,6 +272,7 @@ class ModeleSynchronisable(models.TextChoices):
     Mission, et tout le domaine mesh observé sur place. Jamais Request/Offer/Information."""
     DOSSIER = "Dossier", "Dossier"
     DOSSIER_COMMENTAIRE = "DossierCommentaire", "Commentaire de dossier"
+    BESOIN_DOSSIER = "BesoinDossier", "Besoin de moyens d'un dossier"
     DOSSIER_HISTORIQUE = "DossierHistorique", "Historique de dossier"
     DECLARATION_SECURITE = "DeclarationSecurite", "Déclaration de sécurité"
     MISSION = "Mission", "Mission"

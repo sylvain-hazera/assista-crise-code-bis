@@ -583,8 +583,9 @@ def _confirmer_tours_de_garde(request, campagne, creneaux):
     return ecrits, hors_periode
 
 
-def _definir_mission(request, team, titre, crise=None):
-    """Définit (ou remplace) la mission active de l'équipe : TeamViewSet.definir_mission et
+def _definir_mission(request, team, titre, crise=None, remplacer=True):
+    """`remplacer=False` : une mission de plus, menée de front ; la mission principale ne change que
+    s'il n'y en avait pas. Sinon, définit (ou remplace) la mission active de l'équipe : TeamViewSet.definir_mission et
     création d'équipe depuis la page Signalements (OfferViewSet.bulk_create_team)."""
     if crise:
         refus = _refus_equipe_privee_sur_crise(team, crise)
@@ -594,8 +595,9 @@ def _definir_mission(request, team, titre, crise=None):
     mission = Mission.objects.create(titre=titre, crise=crise, institution=team.institution,
                                      environment=get_active_environment(request))
     mission.equipes.add(team)
-    team.mission_active = mission
-    team.save(update_fields=['mission_active'])
+    if remplacer or team.mission_active is None or team.mission_active.statut == Mission.Statut.TERMINEE:
+        team.mission_active = mission
+        team.save(update_fields=['mission_active'])
     # Ressources affectées pendant que l'équipe n'avait pas de mission (non bloquant en crise) :
     # rattachées à la première mission définie. Celles d'une mission précédente n'en changent pas.
     team.assigned_offers.filter(mission__isnull=True).update(mission=mission)

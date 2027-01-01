@@ -88,6 +88,8 @@ class Synchronisation(
                     else api.deposer(action.cible, action.charge, octets, action.id).also { if (it is Reponse.Ok) dossiers?.oublierLesOctets(action) }
                 }
                 ActionEnAttente.GENRE_COMMENTAIRE -> api.commenter(action.cible, action.charge, action.id)
+                ActionEnAttente.GENRE_BESOIN -> api.declarerBesoin(action.cible, action.charge, action.id)
+                ActionEnAttente.GENRE_DOSSIER_TERMINE -> api.terminerDossier(action.cible)
                 ActionEnAttente.GENRE_PHOTO -> envoyerPhoto(action)
                 ActionEnAttente.GENRE_CONSTAT -> api.envoyerConstat(action.charge)
                 // Un serveur pas encore à jour (404) : on garde pour plus tard, rien n'est perdu.

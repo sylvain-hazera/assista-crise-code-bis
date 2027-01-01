@@ -470,36 +470,34 @@
         <div class="detail-section mission-section">
           <div class="section-header">
             <h3><span class="material-icons">flag</span> Mission</h3>
-            @if (selectedTeam.mission_active_titre) {
-              <span class="statut-mission" [class.en-cours]="selectedTeam.mission_active_statut === 'EN_COURS'">
-                {{ selectedTeam.mission_active_statut === 'EN_COURS' ? 'En cours' : selectedTeam.mission_active_statut === 'TERMINEE' ? 'Terminée' : 'En préparation' }}
-              </span>
-            }
           </div>
 
-          <!-- Mission en cours -->
-          @if (selectedTeam.mission_active_titre) {
+          <!-- Une équipe mène plusieurs missions de front (01/01/2027), chacune avec sa fin. -->
+          @for (m of selectedTeam.missions_ouvertes ?? []; track m.id) {
             <div class="mission-courante">
               <p>
-                <strong>{{ selectedTeam.mission_active_titre }}</strong>
-                @if (selectedTeam.mission_active_crise_nom) {
-                  <span class="mission-crise"><span class="material-icons">local_fire_department</span> {{ selectedTeam.mission_active_crise_nom }}</span>
+                <strong>{{ m.titre }}</strong>
+                <span class="statut-mission" [class.en-cours]="m.statut === 'EN_COURS'">{{ m.statut_libelle }}</span>
+                @if (m.crise_nom) {
+                  <span class="mission-crise"><span class="material-icons">local_fire_department</span> {{ m.crise_nom }}</span>
                 }
               </p>
-              @if (selectedTeam.mission_active_statut === 'EN_PREPARATION') {
-                <button class="btn-secondary sm" (click)="demarrerMissionActive()" title="Passer la mission en cours (active le suivi de position radio)">
+              @if (m.statut === 'EN_PREPARATION') {
+                <button class="btn-secondary sm" (click)="demarrerMission(m.id)" title="Passer la mission en cours">
                   <span class="material-icons">play_circle</span> Démarrer
                 </button>
               }
+              <button class="btn-secondary sm" (click)="retirerMission(m)">Retirer</button>
             </div>
-          } @else {
+          } @empty {
             <p class="no-missions">Pas encore de mission : l'équipe peut déjà recevoir des ressources, elles rejoindront la mission dès qu'elle sera définie.</p>
           }
+          <p class="no-missions">Une action précise, dont on sait dire quand elle est finie. Les dossiers de toutes ses missions se suivent dans une seule tournée, par priorité.</p>
 
           <!-- Un seul formulaire : titre (nouvelle mission) et/ou crise (rattachement) -->
           <div class="mission-form">
             <input type="text" [(ngModel)]="missionTitreInput"
-                   [placeholder]="selectedTeam.mission_active_titre ? 'Nouvelle mission…' : 'Mission, ex : hébergement des sinistrés secteur nord'" />
+                   placeholder="Ex. : poser les sacs de sable, rue des Lilas" />
             <select class="form-select" [(ngModel)]="rattacherCriseId" title="Facultatif : la crise sur laquelle l'équipe intervient">
               <option [ngValue]="null">Crise (facultatif)</option>
               @for (c of crisesOuvertes; track c.id) {

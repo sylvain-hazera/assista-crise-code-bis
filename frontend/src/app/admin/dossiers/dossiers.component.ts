@@ -1,4 +1,5 @@
 import { Component, OnInit, effect, inject, untracked } from '@angular/core';
+import { BesoinsDossierComponent } from '../../shared/components/common/besoins-dossier/besoins-dossier.component';
 import { Router } from '@angular/router';
 import { PilotageService } from '../../pilotage/pilotage.service';
 import { CommonModule , DatePipe } from '@angular/common';
@@ -28,6 +29,7 @@ const STATUT_LABELS: Record<string, string> = {
   EN_ATTENTE_AFFECTATION: "En attente d'affectation",
   AFFECTE: 'Affecté à une équipe',
   EN_COURS: 'En cours',
+  EN_ATTENTE_MOYENS: 'En attente de moyens',
   RESOLU: 'En attente de clôture',
   CLOTURE: 'Terminé',
 };
@@ -42,7 +44,7 @@ import { StockPourDemandeComponent } from '../../shared/components/common/stock-
 @Component({
   selector: 'app-dossiers',
   standalone: true,
-  imports: [BoutonRapportComponent, StockPourDemandeComponent, CommonModule, FormsModule, DatePipe, MinimapComponent],
+  imports: [BesoinsDossierComponent, BoutonRapportComponent, StockPourDemandeComponent, CommonModule, FormsModule, DatePipe, MinimapComponent],
   templateUrl: './dossiers.component.html',
   styleUrls: ['./dossiers.component.scss']
 })
@@ -107,6 +109,12 @@ export class DossiersComponent implements OnInit {
     this.viewMode = this.isRegulateur ? 'ma_file' : 'tous';
     this.load();
     this.teamService.getAll().subscribe(teams => this.teams = teams);
+  }
+
+  /** Un besoin déclaré ou retiré change le dossier, dans la fiche comme dans la liste. */
+  besoinsChanges(d: Dossier): void {
+    this.selectedDossier = d;
+    this.dossiers = this.dossiers.map(x => (x.id === d.id ? { ...x, ...d } : x));
   }
 
   statutLabel(statut: string): string {

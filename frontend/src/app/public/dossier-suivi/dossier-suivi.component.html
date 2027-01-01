@@ -31,6 +31,7 @@
               [ngModel]="dossier.statut"
               [disabled]="savingStatut"
               (ngModelChange)="onStatutChange($event)">
+              @if (dossier.statut === 'EN_ATTENTE_MOYENS') { <option value="EN_ATTENTE_MOYENS" disabled>En attente de moyens</option> }
               @for (opt of statutModifiableOptions; track opt.value) {
                 <option [value]="opt.value">{{ opt.label }}</option>
               }
@@ -57,6 +58,7 @@
       @if (dossier.description) {
         <p class="description">{{ dossier.description }}</p>
       }
+      <app-besoins-dossier [dossier]="dossier" [peutDeclarer]="!!dossier.je_dirige" (change)="dossier = $event"></app-besoins-dossier>
 
       <div class="meta-row" *ngIf="dossier.equipe_nom">
         <strong>Équipe en charge :</strong> {{ dossier.equipe_nom }}

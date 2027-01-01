@@ -22,6 +22,7 @@ from .views_application import (
     MesMobilisationsView, MesNotificationsView, MonAppareilView, MonCoffreView, RadioParInternetView, RepondreIndisponibleView,
 )
 from .views_adresses import GeocodageInverseView, RechercheAdresseView, ZoneAtteignableView
+from .views_besoins_moyens import BesoinMoyensViewSet
 from .views_mobilisations import MobilisationViewSet
 from .views_dispositifs import ModeleDispositifViewSet, ModeleVehiculeViewSet, DotationViewSet, VehiculeViewSet
 from .views_stocks import ArticleStockViewSet, DepotStockViewSet, EtatStockView, ImportStockView, InventaireStockView, MouvementStockViewSet, StockPointView
@@ -374,6 +375,7 @@ router.register(r'competences',CompetenceViewSet)
 router.register(r'affectations',AffectationCompetenceViewSet)
 router.register(r'dossiers', DossierViewSet)
 router.register(r'missions', MissionViewSet)
+router.register(r'besoins-moyens', BesoinMoyensViewSet, basename='besoins-moyens')
 router.register(r'biens-sinistres', BienSinistreViewSet)
 # Gestion des stocks (core/stocks.py) : dépôts, articles, journal des mouvements.
 router.register(r'stocks/depots', DepotStockViewSet)

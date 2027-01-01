@@ -337,6 +337,9 @@ def _appliquer_evenement_synchronisation(satellite, evenement, request):
                 _, cree = ModeleClasse.objects.get_or_create(id=objet_id, defaults={**payload, **zone})
                 if cree and nom_modele in sync_stock.CHAMPS:
                     sync_stock.apres(nom_modele, objet_id)
+                if cree and nom_modele == "BesoinDossier":
+                    from .besoins_moyens import recu_d_un_satellite
+                    recu_d_un_satellite(objet_id)
                 resultat = "applique" if cree else "deja_applique"
                 if cree:
                     audit_log(

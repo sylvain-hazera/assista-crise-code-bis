@@ -54,6 +54,7 @@ import fr.assistacrise.mobile.Photographe
 import fr.assistacrise.mobile.domaine.ActionEnAttente
 import fr.assistacrise.mobile.domaine.Dossier
 import fr.assistacrise.mobile.domaine.EtatAction
+import fr.assistacrise.mobile.domaine.avecLaFile
 import fr.assistacrise.mobile.domaine.filDuDossier
 import java.io.File
 
@@ -72,7 +73,7 @@ fun EcranDossier(modele: ModeleApplication) {
     val consignes by modele.consignesAcces.collectAsStateWithLifecycle()
     val file by modele.file.collectAsStateWithLifecycle()
     val contexte = LocalContext.current
-    val d = dossiers.firstOrNull { it.id == modele.dossierOuvert }
+    val d = avecLaFile(dossiers, file).firstOrNull { it.id == modele.dossierOuvert }
 
     Column(Modifier.fillMaxSize().imePadding()) {
         EnTeteRetour(d?.numero?.ifBlank { null } ?: "Dossier", modele, modele::fermerDossier)
@@ -98,6 +99,7 @@ fun EcranDossier(modele: ModeleApplication) {
                 if (d.priorite == "URGENTE" && !d.clos) Text("Urgent", style = MaterialTheme.typography.labelLarge, color = Refus)
             }
             Text(listOfNotNull(d.statutLibelle, d.equipeNom, d.commune, d.criseNom).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            d.missionTitre?.let { Text("Mission : $it", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp)) }
             (d.description.ifBlank { d.descriptionOrigine ?: "" }).takeIf { it.isNotBlank() }?.let {
                 Spacer(Modifier.height(10.dp)); Text(it, style = MaterialTheme.typography.bodyLarge)
             }
@@ -124,11 +126,14 @@ fun EcranDossier(modele: ModeleApplication) {
                     runCatching { contexte.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:${d.latitude},${d.longitude}?q=${d.latitude},${d.longitude}"))) }
                 }) { Text("Itinéraire") }
                 Spacer(Modifier.weight(1f))
-                if (jeDirige && !d.clos) {
+                if (jeDirige && !d.clos && !d.attendDesMoyens) {
                     val suivant = if (d.statut == "EN_COURS") "AFFECTE" else "EN_COURS"
                     OutlinedButton(onClick = { modele.definirStatutDossier(d, suivant) }) { Text(if (suivant == "EN_COURS") "Nous y sommes" else "Pas encore commencé") }
                 }
             }
+
+            BesoinsDuDossier(modele, d, file)
+            if (jeDirige && (d.statut == "AFFECTE" || d.statut == "EN_COURS")) BoutonTermine(modele, d)
 
             // Les messages de terrain en un geste, pour ce dossier (22/11/2026).
             if (!d.clos) PanneauTerrain(modele, d)

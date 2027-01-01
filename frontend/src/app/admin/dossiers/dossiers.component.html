@@ -190,8 +190,13 @@
           [ngModel]="selectedDossier.statut"
           (ngModelChange)="changerStatut($event)"
           [disabled]="savingStatut">
+          <option *ngIf="selectedDossier.statut === 'EN_ATTENTE_MOYENS'" value="EN_ATTENTE_MOYENS" disabled>En attente de moyens</option>
           <option *ngFor="let opt of statutOptions" [value]="opt.value">{{ opt.label }}</option>
         </select>
+      </div>
+
+      <div class="detail-row">
+        <app-besoins-dossier [dossier]="selectedDossier" [peutDeclarer]="true" (change)="besoinsChanges($event)"></app-besoins-dossier>
       </div>
 
       <!-- Face à une demande : « on l'a en stock ? », puis « réserver pour cette demande » (core/stocks_logistique.py). -->

@@ -118,7 +118,7 @@ from .models import (
     Notification,
     DossierHistorique,
     Competence,
-    Dossier,
+    Dossier, Mission,
     Team,
     TeamDelegation,
     EngagementRessource,
@@ -173,6 +173,7 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
         # qu'un N+1 avait été payé (voir test_query_optimization.py).
         'salons_matrix',
         'membres_encadrement',
+        Prefetch('missions', queryset=Mission.objects.select_related('crise')),
     ).select_related(
         'leader', 'equipe_parente', 'institution', 'institution_delegataire', 'regulateur',
         'mission_active', 'mission_active__crise', 'canal_meshcore', 'canal_meshtastic',
@@ -1169,9 +1170,35 @@ class TeamViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
                 return Response({"error": "Crise introuvable."}, status=status.HTTP_400_BAD_REQUEST)
             validate_crisis_open(crise, field_name="crise_id")
 
-        _definir_mission(request, team, titre, crise)
+        # `ajouter` (01/01/2027) : une équipe mène plusieurs missions de front, chacune avec sa fin.
+        _definir_mission(request, team, titre, crise, remplacer=request.data.get('ajouter') not in (True, 'true', 1, '1'))
 
-        return Response(TeamSerializer(team, context=self.get_serializer_context()).data)
+        return Response(TeamSerializer(self.get_object(), context=self.get_serializer_context()).data)
+
+    @action(detail=True, methods=['post'], url_path='retirer-mission')
+    def retirer_mission(self, request, pk=None):
+        """L'équipe quitte une de ses missions ; la mission et ses autres équipes demeurent. Refusé
+        tant qu'elle y a des dossiers ouverts : ils n'auraient plus personne."""
+        from .mobilisations import regule_equipe
+        team = self.get_object()
+        if not _peut_operer_equipe(request, team) or not (peut_gerer_equipe(request, team) or regule_equipe(request, team)):
+            return Response({"error": MESSAGE_REFUS}, status=status.HTTP_403_FORBIDDEN)
+        mission = next((m for m in team.missions.all() if str(m.pk) == str(request.data.get('mission'))), None)
+        if mission is None:
+            return Response({"error": "Cette équipe n'a pas cette mission."}, status=status.HTTP_400_BAD_REQUEST)
+        restants = Dossier.objects.filter(equipe=team, mission=mission).exclude(
+            statut__in=[Dossier.Statut.RESOLU, Dossier.Statut.CLOTURE]).count()
+        if restants:
+            return Response({"error": f"L'équipe a encore {restants} dossier(s) ouvert(s) dans cette mission : terminez-les "
+                                      "ou confiez-les à une autre équipe."}, status=status.HTTP_400_BAD_REQUEST)
+        mission.equipes.remove(team)
+        if team.mission_active_id == mission.pk:
+            team.mission_active = Mission.objects.filter(equipes=team).exclude(
+                statut=Mission.Statut.TERMINEE).order_by('date_creation').first()
+            team.save(update_fields=['mission_active'])
+        audit_log(request=request, action_code="MODIFICATION", objet_type="Team", objet_id=team.id,
+                  commentaire=f"Mission retirée à l'équipe : « {mission.titre} »")
+        return Response(TeamSerializer(self.get_object(), context=self.get_serializer_context()).data)
 
     @action(detail=True, methods=['post'], url_path='rejoindre')
     def rejoindre(self, request, pk=None):
