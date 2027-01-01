@@ -22,7 +22,8 @@ import kotlinx.serialization.json.put
  * - `RAFALES` : les rafales prévues pour le quart d'heure en cours ;
  * - `ORAGES` : contours des cellules orageuses vues par le radar, et le couloir que NOUS
  *   estimons pour l'heure qui vient (une estimation, pas une prévision) ;
- * - `ECLAIRS` : éclairs vus par le satellite MTG sur la dernière heure.
+ * - `ECLAIRS` : éclairs vus par le satellite MTG sur la dernière heure ;
+ * - `VENT` : vent mesuré par les stations Météo-France, mesures de moins d'une heure (01/01/2027).
  *
  * Rien n'est gardé pour le hors réseau : une météo périmée n'a pas sa place sur la carte.
  */
@@ -32,7 +33,7 @@ class DepotMeteo(
     private val lireInstant: (String) -> Long?,
     private val maintenant: () -> Long,
 ) {
-    enum class Couche { PLUIE, RAFALES, ORAGES, ECLAIRS }
+    enum class Couche { PLUIE, RAFALES, ORAGES, ECLAIRS, VENT }
 
     /** Une image à poser sur la carte. `coins` : haut-gauche, haut-droite, bas-droite,
      * bas-gauche, en (longitude, latitude). */
@@ -69,6 +70,11 @@ class DepotMeteo(
         val injoignable: Boolean = false,
         /** Pluie de l'heure qui vient à la position du téléphone, avec la couche PLUIE. */
         val pluieIci: PluieAuPoint? = null,
+        /** GeoJSON des stations qui mesurent le vent (voir `geojsonDuVent`). */
+        val vent: String? = null,
+        val stationsVent: Int = 0,
+        /** La plus récente mesure de vent. */
+        val ventLe: String? = null,
     )
 
     private var pluieGardee: ImageMeteo? = null
@@ -158,7 +164,24 @@ class DepotMeteo(
                 eclairs = buildJsonObject { put("type", "FeatureCollection"); put("features", points) }.toString()
             }
         }
-        return Resultat(pluie, rafales, orages, nombreCellules, eclairs, nombreEclairs, sources.toList(), manques, injoignable, pluieIci)
+
+        var vent: String? = null
+        var stationsVent = 0
+        var ventLe: String? = null
+        if (Couche.VENT in couches) {
+            val r = api.meteo("observations-meteo/?vent=1&bbox=${emprise.bbox}")
+            val o = (r as? Reponse.Ok)?.valeur as? JsonObject
+            if (o == null) noter(r, "vent mesuré") else {
+                o.source()
+                // Une mesure absente n'est jamais un zéro : la station n'apparaît pas.
+                val stations = (o["resultats"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.filter { it.nombre("vent_kmh") != null }
+                stationsVent = stations.size
+                ventLe = stations.mapNotNull { it.texte("mesure_le") }.maxOrNull()
+                vent = geojsonDuVent(stations)
+            }
+        }
+        return Resultat(pluie, rafales, orages, nombreCellules, eclairs, nombreEclairs, sources.toList(), manques, injoignable, pluieIci,
+            vent, stationsVent, ventLe)
     }
 
     /** Le quart d'heure en cours : la première échéance qui n'est pas passée de plus de
@@ -174,6 +197,43 @@ class DepotMeteo(
         private val lecteur = Json { ignoreUnknownKeys = true }
 
         private fun JsonObject.texte(cle: String) = (this[cle] as? JsonPrimitive)?.takeIf { it !is JsonNull && it.isString }?.content
+
+        private fun JsonObject.nombre(cle: String) = (this[cle] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.doubleOrNull
+
+        private val POINTS = listOf("nord", "nord-est", "est", "sud-est", "sud", "sud-ouest", "ouest", "nord-ouest")
+
+        /** Un point par station. `force` : la rafale (à défaut le vent moyen), en km/h. `image` :
+         * `vent:<force>:<cap>`, où le cap (au plus proche de 10°) est celui où VA le vent, comme sur
+         * le site ; `calme` quand il n'y a pas de direction à montrer. */
+        internal fun geojsonDuVent(stations: List<JsonObject>): String = buildJsonObject {
+            put("type", "FeatureCollection")
+            put("features", buildJsonArray {
+                for (s in stations) {
+                    val moyen = s.nombre("vent_kmh") ?: continue
+                    val latitude = s.nombre("latitude") ?: continue
+                    val longitude = s.nombre("longitude") ?: continue
+                    val rafale = s.nombre("rafale_kmh")
+                    val origine = s.nombre("vent_direction")?.takeIf { moyen >= 2 }
+                    val force = kotlin.math.round(rafale ?: moyen).toInt()
+                    val cap = origine?.let { ((kotlin.math.round((it + 180) / 10).toInt() * 10) % 360).toString() } ?: "calme"
+                    val dou = origine?.let { POINTS[kotlin.math.round(it / 45).toInt().mod(8)] }
+                        ?.let { if (it[0] in "eo") " d’$it" else " de $it" }.orEmpty()
+                    add(buildJsonObject {
+                        put("type", "Feature")
+                        put("geometry", buildJsonObject {
+                            put("type", "Point")
+                            put("coordinates", buildJsonArray { add(JsonPrimitive(longitude)); add(JsonPrimitive(latitude)) })
+                        })
+                        put("properties", buildJsonObject {
+                            put("force", force); put("image", "vent:$force:$cap")
+                            put("texte", (s.texte("nom") ?: "Station") + (rafale?.let { " : rafale $force km/h, vent moyen" } ?: " : vent moyen") +
+                                " ${kotlin.math.round(moyen).toInt()} km/h$dou")
+                            put("mesure_le", s.texte("mesure_le").orEmpty())
+                        })
+                    })
+                }
+            })
+        }.toString()
 
         /** `[[lon, lat] × 4]`, ou null. */
         internal fun coins(e: JsonElement?): List<Pair<Double, Double>>? {

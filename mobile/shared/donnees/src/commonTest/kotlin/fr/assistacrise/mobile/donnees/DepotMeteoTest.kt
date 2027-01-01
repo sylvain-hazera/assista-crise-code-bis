@@ -40,6 +40,10 @@ class DepotMeteoTest {
                 "releves":{"intensite_max_mmh":42.5,"libelle":"orage fort"}}]}""", HttpStatusCode.OK, json)
             chemin == "pluie-au-point/" -> respond("""{"commune":null,"point":{"latitude":44.84,"longitude":-0.58,"meteo_france":null,
                 "radar":{"heure":"T11","intensite_mmh":0.3,"en_cours":true,"estimation":null}}}""", HttpStatusCode.OK, json)
+            chemin == "observations-meteo/" -> respond("""{"source":"Météo-France","resultats":[
+                {"nom":"BATZ","latitude":48.74,"longitude":-4.01,"mesure_le":"T10","vent_kmh":86.0,"vent_direction":270,"rafale_kmh":132.0},
+                {"nom":"CALME","latitude":45.0,"longitude":4.0,"mesure_le":"T11","vent_kmh":0,"vent_direction":0,"rafale_kmh":null},
+                {"nom":"SANS MESURE","latitude":45.0,"longitude":4.0,"mesure_le":"T11","vent_kmh":null,"vent_direction":null,"rafale_kmh":null}]}""", HttpStatusCode.OK, json)
             chemin == "foudre/" -> respond("""{"source":"EUMETSAT","type":"FeatureCollection","features":[
                 {"type":"Feature","geometry":{"type":"Point","coordinates":[0.5,45.5]},"properties":{"age_min":3}}]}""", HttpStatusCode.OK, json)
             else -> respondError(HttpStatusCode.NotFound)
@@ -50,7 +54,7 @@ class DepotMeteoTest {
     private val depot = DepotMeteo(api, { it.removePrefix("T").toLongOrNull()?.times(3_600_000L) }, { maintenant })
     private val france = DepotMeteo.Emprise.de(-5.0, 41.0, 10.0, 51.5)!!
 
-    @Test fun lesQuatreCouchesSansJeton() = runTest {
+    @Test fun toutesLesCouchesSansJeton() = runTest {
         val r = depot.lire(DepotMeteo.Couche.entries.toSet(), france)
         assertContentEquals(png, r.pluie!!.octets)
         assertEquals(-5.0 to 51.0, r.pluie!!.coins.first())
@@ -65,6 +69,17 @@ class DepotMeteoTest {
         // Le « + » du fuseau est encodé dans l'adresse de l'image.
         assertTrue(demandes.any { it.url.encodedPath.endsWith("orages/radar/image/") && it.url.parameters["heure"] == "2026-11-27T21:35:00+00:00" })
         assertTrue(demandes.first { it.url.encodedPath.endsWith("orages/") }.url.parameters["bbox"] == "-5.0,41.0,10.0,51.5")
+    }
+
+    @Test fun leVentMesureMontreOuVaLeVent() = runTest {
+        val r = depot.lire(setOf(DepotMeteo.Couche.VENT), france)
+        assertEquals("1", demandes.single().url.parameters["vent"])
+        assertEquals(2, r.stationsVent)
+        assertEquals("T11", r.ventLe)
+        // Vent d'ouest : la flèche pointe vers l'est.
+        assertTrue("vent:132:90" in r.vent!!)
+        assertTrue("BATZ : rafale 132 km/h, vent moyen 86 km/h d’ouest" in r.vent!!)
+        assertTrue("vent:0:calme" in r.vent!! && "SANS MESURE" !in r.vent!!)
     }
 
     @Test fun laPluieALaPositionSeulementAvecLaCouchePluie() = runTest {

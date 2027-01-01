@@ -129,6 +129,7 @@ internal val COUCHES = listOf(
     CoucheCarte("meteo-rafales", "Rafales prévues", 0xFF0891B2, listOf("meteo-rafales"), DepotMeteo.Couche.RAFALES),
     CoucheCarte("meteo-orages", "Orages (et couloir estimé)", 0xFFDC2626, listOf("meteo-orages-fond", "meteo-orages-bord", "meteo-couloirs"), DepotMeteo.Couche.ORAGES),
     CoucheCarte("meteo-eclairs", "Éclairs (dernière heure)", 0xFFEAB308, listOf("meteo-eclairs"), DepotMeteo.Couche.ECLAIRS),
+    CoucheCarte("meteo-vent", "Vent mesuré (rafales, km/h)", 0xFF9D174D, listOf("meteo-vent"), DepotMeteo.Couche.VENT),
     // Zones téléchargées (29/11/2026), pour les essais : où le navigateur et le fond de carte marchent sans réseau.
     CoucheCarte("dl-itineraire", "Cartes d'itinéraire (trait : routes ; tirets : zone demandée)", 0xFF047857,
         listOf("dl-itineraire-tuiles", "dl-itineraire-cadre"), telechargee = true),
@@ -266,7 +267,7 @@ fun EcranCarte(modele: ModeleApplication) {
                     org.maplibre.android.style.layers.PropertyFactory.visibility(org.maplibre.android.style.layers.Property.NONE)))
                 // Dessous d'abord : les périmètres de crise, puis les dossiers, puis les personnes.
                 // Côtes, départements et villes : toujours lisibles, au-dessus de la météo.
-                ReperesCarte.poser(style, avecVilles = !fr.assistacrise.mobile.Territoire.fondLocal)
+                ReperesCarte.poser(style, contexte, avecVilles = !fr.assistacrise.mobile.Territoire.fondLocal)
                 style.addLayer(FillLayer("zones-fond", "zones").withProperties(fillColor("#b91c1c"), fillOpacity(0.10f)))
                 style.addLayer(LineLayer("zones-bord", "zones").withProperties(lineColor("#b91c1c"), lineWidth(2f)))
                 // La SITAC : chaque objet dans sa couleur ; ce qui n'est que prévu, en tirets.
@@ -365,6 +366,7 @@ fun EcranCarte(modele: ModeleApplication) {
                 val noeud = m.queryRenderedFeatures(ecran, "radio-noeuds-points").firstOrNull()?.getStringProperty("cle")
                 val pointManif = m.queryRenderedFeatures(ecran, "manif-points-cercles").firstOrNull()?.getNumberProperty("rang")?.toInt()
                 val moyen = m.queryRenderedFeatures(ecran, "sitac-moyens").firstOrNull()?.getStringProperty("id")
+                val vent = m.queryRenderedFeatures(ecran, "meteo-vent").firstOrNull()
                 val sitac = m.queryRenderedFeatures(ecran, "sitac-points", "sitac-traits", "sitac-traits-prevus", "sitac-zones").firstOrNull()?.getStringProperty("id")
                 when {
                     touche != null && touche.startsWith("radio:") -> {
@@ -384,6 +386,10 @@ fun EcranCarte(modele: ModeleApplication) {
                     moyen != null -> { moyenTouche = modele.situations.value.flatMap { it.moyens }.firstOrNull { it.id == moyen }; true }
                     pei != null -> { pointEauTouche = modele.pointsEau.value.firstOrNull { it.id == pei }; true }
                     sitac != null -> { objetTouche = modele.situations.value.flatMap { it.objets }.firstOrNull { it.id == sitac }; true }
+                    vent != null -> {
+                        val texte = vent.getStringProperty("texte") + "\nMesuré à ${heureIso(vent.getStringProperty("mesure_le"))}, Météo-France"
+                        android.widget.Toast.makeText(contexte, texte, android.widget.Toast.LENGTH_LONG).show(); true
+                    }
                     else -> { lieuTouche = null; false }
                 }
             }
@@ -1040,6 +1046,7 @@ private fun poserMeteo(m: MapLibreMap, r: DepotMeteo.Resultat) {
     val vide = FeatureCollection.fromFeatures(emptyList())
     (style.getSource("meteo-orages") as? GeoJsonSource)?.let { s -> r.orages?.let { s.setGeoJson(it) } ?: s.setGeoJson(vide) }
     (style.getSource("meteo-eclairs") as? GeoJsonSource)?.let { s -> r.eclairs?.let { s.setGeoJson(it) } ?: s.setGeoJson(vide) }
+    (style.getSource("meteo-vent") as? GeoJsonSource)?.let { s -> r.vent?.let { s.setGeoJson(it) } ?: s.setGeoJson(vide) }
     poserImage(style, "meteo-pluie", r.pluie, 0.7f)
     poserImage(style, "meteo-rafales", r.rafales, 0.6f)
     ReperesCarte.montrerVilles(style, r.pluie != null || r.rafales != null)
@@ -1079,6 +1086,7 @@ private fun resumeMeteo(r: DepotMeteo.Resultat): String {
     val parties = listOfNotNull(
         r.pluie?.let { "pluie observée à ${h(it.heure)}" },
         r.rafales?.let { "rafales prévues pour ${h(it.heure)}" },
+        r.vent?.let { if (r.stationsVent == 0) "vent mesuré : aucune station ici" else "vent mesuré à ${h(r.ventLe.orEmpty())}" },
         r.orages?.let { if (r.nombreCellules == 0) "aucun orage dans la vue" else "${r.nombreCellules} orage" + if (r.nombreCellules > 1) "s" else "" },
         r.eclairs?.let { "${r.nombreEclairs} éclair" + (if (r.nombreEclairs > 1) "s" else "") + " en une heure" },
     )
