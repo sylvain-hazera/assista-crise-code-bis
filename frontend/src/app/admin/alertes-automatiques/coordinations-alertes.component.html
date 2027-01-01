@@ -1,0 +1,76 @@
+<section class="coordinations" aria-labelledby="titre-coordinations">
+  <header>
+    <div>
+      <h2 id="titre-coordinations">Alertes par département</h2>
+      <p class="aide">
+        Chaque coordination départementale reçoit les alertes de son département. Les alertes exceptionnelles
+        sont aussi signalées dans l'application aux coordinations régionale, de zone et nationale.
+      </p>
+    </div>
+    @if (pretes.length) {
+      <button type="button" class="btn-primary" [disabled]="enCours" (click)="activerPretes()">
+        Activer les {{ pretes.length }} département{{ pretes.length > 1 ? 's' : '' }} prêt{{ pretes.length > 1 ? 's' : '' }}
+      </button>
+    }
+  </header>
+
+  @if (activesVides.length) {
+    <p class="attention" role="alert">
+      Plus aucun membre dans {{ activesVides.length > 1 ? 'ces coordinations actives' : 'cette coordination active' }} :
+      @for (c of activesVides; track c.id) { {{ c.libelle }}{{ $last ? '.' : ', ' }} }
+      Leurs alertes sont envoyées à la coordination au-dessus.
+    </p>
+  }
+
+  <div class="filtres">
+    <div class="choix" role="group" aria-label="Départements affichés">
+      <button type="button" [attr.aria-pressed]="filtre === 'toutes'" (click)="filtre = 'toutes'">Tous ({{ coordinations.length }})</button>
+      <button type="button" [attr.aria-pressed]="filtre === 'actives'" (click)="filtre = 'actives'">Actifs ({{ actives.length }})</button>
+      <button type="button" [attr.aria-pressed]="filtre === 'pretes'" (click)="filtre = 'pretes'">Prêts à activer ({{ pretes.length }})</button>
+      <button type="button" [attr.aria-pressed]="filtre === 'vides'" (click)="filtre = 'vides'">Sans membre ({{ vides.length }})</button>
+    </div>
+    <label class="recherche">
+      <span class="sr-only">Chercher un département ou une région</span>
+      <input type="search" name="recherche" [(ngModel)]="recherche" placeholder="Département ou région">
+    </label>
+  </div>
+
+  <div class="table-defilante">
+    <table>
+      <thead>
+        <tr>
+          <th scope="col">Département</th><th scope="col">Région</th><th scope="col">Alertes</th>
+          <th scope="col">Personnes prévenues</th><th scope="col">Phénomènes</th><th scope="col">Dernière alerte</th>
+          <th scope="col"><span class="sr-only">Réglages</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (c of affichees; track c.id) {
+          <tr [class.inactive]="!c.active" [attr.data-departement]="c.departement">
+            <th scope="row">{{ c.libelle }}</th>
+            <td>{{ c.region }}</td>
+            <td>
+              <button type="button" class="interrupteur" role="switch" [attr.aria-checked]="c.active"
+                      [attr.aria-label]="'Alertes automatiques : ' + c.libelle"
+                      [disabled]="enCours || !c.peut_regler || (!c.active && !c.destinataires)" (click)="basculer(c)"><span></span></button>
+            </td>
+            <td>
+              @if (c.destinataires) { {{ c.destinataires }} } @else { <span class="manque">aucun membre</span> }
+            </td>
+            <td>
+              @if (c.phenomenes_actifs) {
+                {{ c.phenomenes_actifs }}
+                @if (c.adaptees) { <small>dont {{ c.adaptees }} réglé{{ c.adaptees > 1 ? 's' : '' }} sur place</small> }
+              } @else { — }
+            </td>
+            <td class="date">{{ c.derniere_alerte ? (c.derniere_alerte | date:'dd/MM/yyyy HH:mm') : '—' }}</td>
+            <td><button type="button" class="lien" [attr.aria-label]="'Ouvrir ' + c.libelle" (click)="ouvrir.emit(c.id)">Ouvrir</button></td>
+          </tr>
+        } @empty { <tr><td colspan="7" class="vide">Aucun département ne correspond.</td></tr> }
+      </tbody>
+    </table>
+  </div>
+  @if (vides.length) {
+    <p class="aide">Un département sans membre ne peut pas être activé : ajoutez d'abord quelqu'un à sa coordination, dans la page « Équipes ».</p>
+  }
+</section>

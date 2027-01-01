@@ -74,7 +74,7 @@
         <div class="tuile"><span class="libelle">Répéteurs publics connus</span><span class="valeur">{{ s.meshcore.repeteurs_publics }}</span>
           <span class="note">dont {{ s.meshcore.repeteurs_vus_24h }} vus ces dernières 24 heures</span></div>
       </div>
-      <p class="note"><a routerLink="/ouvert/carte">Voir les répéteurs sur la carte</a></p>
+      <p class="note"><a routerLink="/ouvert/carte" [queryParams]="{ repeteurs: 1 }">Voir les répéteurs sur la carte</a></p>
     </section>
     <p class="note">Calculé le {{ s.calcule_le | slice:0:16 }} (heure universelle).</p>
   } @else if (!erreur) {

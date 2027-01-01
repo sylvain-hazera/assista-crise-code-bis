@@ -43,6 +43,9 @@
   padding: 10px 14px;
   font-size: 13px;
   color: var(--ac-text, #333);
+  // Sans largeur maximale, les notes de la carte ouverte étiraient le panneau sur les deux tiers de l'écran.
+  max-width: min(330px, calc(100% - 24px));
+  box-sizing: border-box;
   max-height: calc(100% - 24px);
   overflow-y: auto;
 }
@@ -79,7 +82,7 @@
   gap: 6px;
   padding: 3px 0;
   cursor: pointer;
-  white-space: nowrap;
+  white-space: normal;
 
   input[type="checkbox"] {
     cursor: pointer;
@@ -132,6 +135,7 @@
 .routes-dot { background: #c81e1e; }
 .stations-dot { background: #0f766e; }
 .meteo-dot { background: #2563eb; }
+.vent-mesure-dot { background: #dc2626; }
 .crues-dot { background: linear-gradient(90deg, #2f9e44, #e6b800, #c81e1e); }
 .brule-dot { background: #7c2d12; }
 .secteur-vulnerable-dot { background: rgba(249, 115, 22, .45); border: 1px solid #c2410c; }

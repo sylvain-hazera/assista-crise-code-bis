@@ -9,8 +9,9 @@
  *
  * Décision du 20/11/2026 : sur la première heure, la pluie montrée est celle de nos estimations,
  * plus fine (pas de cinq minutes) ; la pluie prévue par Météo-France prend le relais ensuite. Les
- * autres prévisions (rafales, neige, verglas, grêle) se montrent sur tout le futur, jamais sur le
- * passé : une prévision d'une heure déjà écoulée n'a rien à faire à côté du relevé.
+ * autres prévisions (rafales, neige, verglas, grêle) se montrent à « maintenant » (01/01/2027 : la
+ * pluie mesurée et les rafales prévues du même instant) et sur tout le futur, jamais sur le passé :
+ * une prévision d'une heure déjà écoulée n'a rien à faire à côté du relevé.
  *
  * Fonctions pures, testées sans carte.
  */
@@ -65,9 +66,10 @@ export function construireFrise(radar: ImageRadarFrise[], echeances: string[]): 
     return triees.map(e => ({ instant: e.t, heure: e.iso, nature: 'prevision' as const, radar: null, minutes: 0,
                               prevision: e.iso }));
   }
+  const maintenant = radar.reduce((rang, image, i) => (image.estimation ? rang : i), -1);
   const pas: PasFrise[] = radar.map((image, rang) => {
-    // Une estimation porte la prévision Météo-France du même quart d'heure (rafales, neige…).
-    const proche = image.estimation ? plusProche(triees, image.instant) : null;
+    // La dernière image observée et les estimations portent la prévision Météo-France du même quart d'heure (rafales, neige…).
+    const proche = image.estimation || rang === maintenant ? plusProche(triees, image.instant) : null;
     return {
       instant: image.instant, heure: image.heure, nature: image.estimation ? 'estimation' : 'releve',
       radar: rang, minutes: image.minutes,

@@ -317,7 +317,24 @@ def peut_voir_departement(institution):
     return niveau_de_secteur(institution) in ("commune", "epci") and bool(departement_de(institution))
 
 
-def perimetre_de(institution, portee="SECTEUR"):
+def departement_de_regle(regle_ou_alerte):
+    """Le département d'une règle ou d'une alerte : celui de sa coordination, sinon de l'institution."""
+    from . import alertes_coordination
+
+    return (alertes_coordination.departement_de(getattr(regle_ou_alerte, "equipe", None))
+            or departement_de(regle_ou_alerte.institution))
+
+
+def nom_de(regle_ou_alerte):
+    """« Mairie de Lanton », « Réserve Résilience, Landes (40) »."""
+    from . import alertes_coordination
+
+    nom = regle_ou_alerte.institution.nom
+    departement = alertes_coordination.departement_de(getattr(regle_ou_alerte, "equipe", None))
+    return f"{nom}, {nom_departement(departement)}" if departement else nom
+
+
+def perimetre_de(institution, portee="SECTEUR", equipe=None):
     """Le périmètre surveillé par les règles de cette portée, ou None (ni commune, ni secteur, ou
     portée non ouverte). SECTEUR : le secteur de la structure, plus les départements voisins si
     une structure départementale l'a coché. DEPARTEMENT : tout le département d'une commune qui
@@ -327,6 +344,13 @@ def perimetre_de(institution, portee="SECTEUR"):
     from .geo_lookup import communes_de_secteur
     from .models import Commune
 
+    if equipe is not None:
+        from .alertes_coordination import departement_de as departement_de_coordination
+        departement = departement_de_coordination(equipe)
+        communes = _communes(Commune.objects.filter(departement_code=departement)) if departement else []
+        return Perimetre("departement", departement, communes) if communes else None
+    if portee == "MODELE":
+        return None
     if portee == "DEPARTEMENT":
         if not (institution.alertes_departement and peut_voir_departement(institution)):
             return None
@@ -426,7 +450,7 @@ def _seismes_dits(regle, maintenant):
 
     dits = []
     for cle, lieu, tempo in AlerteNaturelle.objects.filter(
-            institution_id=regle.institution_id, phenomene="SEISME", environment=regle.environment,
+            institution_id=regle.institution_id, equipe_id=getattr(regle, "equipe_id", None), phenomene="SEISME", environment=regle.environment,
             emise_le__gte=maintenant - datetime.timedelta(hours=PAR_CODE["SEISME"].memoire_h)).exclude(
             lieu=None).values_list("cle", "lieu", "tempo"):
         try:
@@ -679,7 +703,7 @@ def _communes_d_orage_dites(regle, maintenant):
     if getattr(regle, "institution_id", None) is None:
         return dites
     for niveau, tempo in AlerteNaturelle.objects.filter(
-            institution_id=regle.institution_id, phenomene="ORAGES", environment=regle.environment,
+            institution_id=regle.institution_id, equipe_id=getattr(regle, "equipe_id", None), phenomene="ORAGES", environment=regle.environment,
             emise_le__gte=maintenant - datetime.timedelta(hours=PAR_CODE["ORAGES"].memoire_h),
     ).values_list("niveau", "tempo"):
         tempo = tempo or {}
@@ -1143,7 +1167,10 @@ DECLARES_PAR_DEPARTEMENT = {
 
 def catalogue_de(institution):
     """Les phénomènes proposés à une structure, selon son territoire."""
-    dep = departement_de(institution) if institution is not None else None
+    return catalogue_du_departement(departement_de(institution) if institution is not None else None)
+
+
+def catalogue_du_departement(dep):
     if dep in PHENOMENES_PAR_TERRITOIRE:
         return [p for p in CATALOGUE if p.code in PHENOMENES_PAR_TERRITOIRE[dep]]
     declares = DECLARES_PAR_DEPARTEMENT.get(dep, set())
@@ -1175,18 +1202,25 @@ def valider_seuils(phenomene, seuils):
     return propres
 
 
-def regler_toutes(institution, actif, environment, par=None, portee="SECTEUR") -> int:
+def regler_toutes(institution, actif, environment, par=None, portee="SECTEUR", equipe=None) -> int:
     """« Tout activer » (valeurs conseillées ; les seuils déjà réglés sont gardés) ou « Tout
     couper ». Une ligne est écrite même en coupant (31/12/2026) : c'est elle qui dit qu'une
     collectivité a choisi de ne rien recevoir, et qu'on ne doit pas la réactiver."""
     from .models import RegleAlerte
 
     lignes = 0
-    for p in catalogue_de(institution):
+    if equipe is not None:
+        from .alertes_coordination import departement_de as departement_de_coordination
+        phenomenes = catalogue_du_departement(departement_de_coordination(equipe))
+    else:
+        phenomenes = CATALOGUE if portee == "MODELE" else catalogue_de(institution)
+    for p in phenomenes:
         regle, creee = RegleAlerte.objects.get_or_create(
-            institution=institution, phenomene=p.code, portee=portee, environment=environment,
+            institution=institution, phenomene=p.code, portee=portee, environment=environment, equipe=equipe,
             defaults={"seuils": valeurs_conseillees(p), "actif": actif, "modifie_par": par})
         if not creee:
+            # Une ligne de coordination qui change sur place ne suit plus le modèle national.
+            regle.suit_modele = regle.suit_modele and regle.actif == actif
             regle.actif, regle.modifie_par = actif, par
             regle.save()
         lignes += 1
@@ -1198,7 +1232,7 @@ def compte_des_regles(institution, environment) -> dict:
     from .models import RegleAlerte
 
     proposes = {p.code for p in catalogue_de(institution)}
-    regles = dict(RegleAlerte.objects.filter(institution=institution, environment=environment, portee="SECTEUR")
+    regles = dict(RegleAlerte.objects.filter(institution=institution, environment=environment, portee="SECTEUR", equipe=None)
                   .values_list("phenomene", "actif"))
     return {"actives": sum(1 for code, actif in regles.items() if actif and code in proposes),
             "reglees": len(regles), "total": len(proposes)}
@@ -1302,7 +1336,7 @@ def _deja_dit(regle, phenomene, evenement, niveau, maintenant):
     # Par zone (22/12/2026) : une règle réglée en démonstration émettait la première, et la
     # règle réelle de la même collectivité s'entendait répondre « déjà dit » -- sans courriel
     # ni radio, puisqu'une alerte de démonstration n'en envoie pas.
-    connues = AlerteNaturelle.objects.filter(institution_id=regle.institution_id, phenomene=phenomene.code,
+    connues = AlerteNaturelle.objects.filter(institution_id=regle.institution_id, equipe_id=regle.equipe_id, phenomene=phenomene.code,
                                              environment=regle.environment,
                                              emise_le__gte=maintenant - datetime.timedelta(hours=phenomene.memoire_h))
     # Par portée quand la clé ne dit pas où (23/12/2026) : la règle « département » et la règle
@@ -1335,7 +1369,7 @@ def _tenir_a_jour_les_couleurs(regle, phenomene, evenements, maintenant):
     if not suivis:
         return 0
     alertes = list(AlerteNaturelle.objects.filter(
-        institution_id=regle.institution_id, phenomene=phenomene.code, environment=regle.environment,
+        institution_id=regle.institution_id, equipe_id=regle.equipe_id, phenomene=phenomene.code, environment=regle.environment,
         emise_le__gte=maintenant - datetime.timedelta(hours=phenomene.memoire_h)))
     changees = 0
     for alerte in alertes:
@@ -1365,6 +1399,9 @@ def _tenir_a_jour_les_couleurs(regle, phenomene, evenements, maintenant):
 
 
 def destinataires(regle):
+    if regle.equipe_id:
+        from . import alertes_coordination
+        return alertes_coordination.destinataires(regle)
     from .models import ContactInstitution, User
     from .permissions import INSTITUTIONAL_TYPES
 
@@ -1401,7 +1438,8 @@ def texte_radio(alerte):
     from .lieu_radio import coordonnees, heure_radio
 
     heure = heure_radio(getattr(alerte, "heure_evenement", None) or alerte.emise_le,
-                        getattr(getattr(alerte, "institution", None), "departement_code", None))
+                        departement_de_regle(alerte) if getattr(alerte, "equipe_id", None)
+                        else getattr(getattr(alerte, "institution", None), "departement_code", None))
     texte = f"ALERTE {heure} : {alerte.titre}" if heure else f"ALERTE {alerte.titre}"
     if alerte.lieu is not None:
         texte += f", {coordonnees(alerte.lieu.y, alerte.lieu.x)}"
@@ -1513,12 +1551,19 @@ def _image_carte(alerte):
         return None
 
 
+def _lien(alerte, personne=None):
+    if alerte.equipe_id:
+        from . import alertes_coordination
+        return alertes_coordination.lien(alerte, personne)
+    return f"/admin/alertes-automatiques?alerte={alerte.id}"
+
+
 def _courriel(regle, alerte, personnes):
     from django.conf import settings
 
     from .branding import send_branded_mail
 
-    lien = f"{settings.SERVER_URL.rstrip('/')}/admin/alertes-automatiques?alerte={alerte.id}"
+    lien = f"{settings.SERVER_URL.rstrip('/')}{_lien(alerte)}"
     sujet = f"{'ALERTE EXCEPTIONNELLE' if alerte.niveau == EXCEPTIONNEL else 'Alerte'} — {alerte.titre}"
     adresses = sorted({p.email for p in personnes if p.email and "@" in p.email})
     image = _image_carte(alerte) if adresses else None
@@ -1545,7 +1590,8 @@ def _prevenir(regle, alerte, maintenant):
     try:
         from .partage_manifestation import personnes_alertees
         deja = {p.pk for p in personnes}
-        personnes = personnes + [p for p in personnes_alertees(regle.institution, maintenant) if p.pk not in deja]
+        if not regle.equipe_id:
+            personnes = personnes + [p for p in personnes_alertees(regle.institution, maintenant) if p.pk not in deja]
     except Exception:
         logger.exception("Alerte naturelle : associations des manifestations non ajoutées (alerte %s).", alerte.id)
     urgent = alerte.niveau == EXCEPTIONNEL
@@ -1559,10 +1605,16 @@ def _prevenir(regle, alerte, maintenant):
             if not accepte(choix, personne, "application", alerte.niveau):
                 continue
             prevenir(personne, alerte.titre, texte, urgent=urgent,
-                     lien=f"/admin/alertes-automatiques?alerte={alerte.id}", institution=regle.institution,
+                     lien=_lien(alerte, personne), institution=regle.institution,
                      environment=regle.environment)
             notifiees += 1
     bilan = {"personnes": len(personnes), "notifications": notifiees, "courriels": 0, "radio": 0, "canaux": 0}
+    if regle.equipe_id:
+        from . import alertes_coordination
+        try:
+            bilan["au_dessus"] = alertes_coordination.prevenir_au_dessus(regle, alerte, personnes)
+        except Exception:
+            logger.exception("Alerte naturelle : échelons au-dessus non prévenus (alerte %s).", alerte.id)
     # Une règle de la zone de démonstration ne sort pas de la démonstration (Sylvain,
     # 16/12/2026, après l'alerte « Rafales à Larrau » de la « Mairie de Tests. » partie par
     # vrai courriel à dix-huit personnes) : la notification, rangée en DEMO, et rien d'autre --
@@ -1581,7 +1633,8 @@ def _prevenir(regle, alerte, maintenant):
         except Exception:
             logger.exception("Alerte naturelle : radio non déposée (alerte %s).", alerte.id)
     # Canaux radio de la région et du département (18/12/2026, core/alertes_radio.py).
-    if phenomene.radio:
+    # Ceux de l'institution : une coordination n'émet pas sur les canaux partagés.
+    if phenomene.radio and not regle.equipe_id:
         try:
             from .alertes_radio import diffuser
             bilan["canaux"] = diffuser(regle, alerte)
@@ -1619,8 +1672,8 @@ def prevenir_alerte(alerte_id, regle_id, heure_evenement=None, maintenant=None) 
     (bilan rempli) n'est pas redite. Rend vrai si la prévenance vient d'être faite."""
     from .models import AlerteNaturelle, RegleAlerte
 
-    alerte = AlerteNaturelle.objects.select_related("institution").filter(pk=alerte_id).first()
-    regle = RegleAlerte.objects.select_related("institution").filter(pk=regle_id).first()
+    alerte = AlerteNaturelle.objects.select_related("institution", "equipe").filter(pk=alerte_id).first()
+    regle = RegleAlerte.objects.select_related("institution", "equipe").filter(pk=regle_id).first()
     if alerte is None or regle is None or (alerte.bilan and not alerte.bilan.get("retenue")):
         return False
     # Une seule prévenance à la fois par alerte : la reprise et la tâche d'origine peuvent se croiser.
@@ -1658,8 +1711,20 @@ def confier_la_prevenance(alerte, regle, maintenant=None):
 def _regle_de(alerte):
     from .models import RegleAlerte
 
-    return RegleAlerte.objects.filter(institution_id=alerte.institution_id, phenomene=alerte.phenomene,
-                                      portee=alerte.portee, environment=alerte.environment, actif=True).first()
+    regles = RegleAlerte.objects.filter(institution_id=alerte.institution_id, phenomene=alerte.phenomene,
+                                        equipe_id=alerte.equipe_id, portee=alerte.portee,
+                                        environment=alerte.environment, actif=True).select_related("institution", "equipe")
+    return _en_service(regles).first()
+
+
+def _en_service(regles):
+    """Sans les règles du modèle national, ni celles d'une coordination coupée ou désactivée."""
+    from django.db.models import Exists, OuterRef, Q
+
+    from .models import AlertesCoordination
+
+    allumee = AlertesCoordination.objects.filter(equipe=OuterRef("equipe"), environment=OuterRef("environment"), active=True)
+    return regles.exclude(portee="MODELE").filter(Q(equipe=None) | (Q(equipe__actif=True) & Exists(allumee)))
 
 
 def dire_les_retenues(maintenant=None) -> list:
@@ -1671,7 +1736,7 @@ def dire_les_retenues(maintenant=None) -> list:
     maintenant = maintenant or timezone.now()
     dites = []
     for alerte in AlerteNaturelle.objects.filter(
-            bilan__retenue=RETENUE_NUIT, emise_le__gte=maintenant - RETENUE_JUSQU_A).select_related("institution"):
+            bilan__retenue=RETENUE_NUIT, emise_le__gte=maintenant - RETENUE_JUSQU_A).select_related("institution", "equipe"):
         regle = _regle_de(alerte)
         if regle is None:
             continue
@@ -1681,7 +1746,7 @@ def dire_les_retenues(maintenant=None) -> list:
             alerte.save(update_fields=["bilan"])
             continue
         # Encore la nuit : on attend, sauf si la règle ne demande plus le silence.
-        if regle.silence_nuit and de_nuit(maintenant, departement_de(alerte.institution)):
+        if regle.silence_nuit and de_nuit(maintenant, departement_de_regle(alerte)):
             continue
         if not alerte.titre.startswith(PREFIXE_NUIT):
             alerte.titre = (PREFIXE_NUIT + alerte.titre)[:200]
@@ -1726,7 +1791,7 @@ def evaluer(phenomenes=None, maintenant=None, contexte=None):
         du_matin = dire_les_retenues(maintenant)
     except Exception:
         logger.exception("Alertes naturelles : reprise des prévenances impossible.")
-    regles = RegleAlerte.objects.filter(actif=True).select_related("institution")
+    regles = _en_service(RegleAlerte.objects.filter(actif=True).select_related("institution", "equipe"))
     if phenomenes is not None:
         regles = regles.filter(phenomene__in=list(phenomenes))
     perimetres, perimees, emises = {}, {}, list(du_matin)
@@ -1734,10 +1799,10 @@ def evaluer(phenomenes=None, maintenant=None, contexte=None):
         phenomene = PAR_CODE.get(regle.phenomene)
         if phenomene is None:
             continue
-        cle_perimetre = (regle.institution_id, regle.portee)
+        cle_perimetre = (regle.institution_id, regle.portee, regle.equipe_id)
         if cle_perimetre not in perimetres:
             try:
-                perimetres[cle_perimetre] = perimetre_de(regle.institution, regle.portee)
+                perimetres[cle_perimetre] = perimetre_de(regle.institution, regle.portee, regle.equipe)
             except Exception:
                 logger.exception("Alerte naturelle : périmètre illisible (institution %s).", regle.institution_id)
                 perimetres[cle_perimetre] = None
@@ -1771,7 +1836,7 @@ def evaluer(phenomenes=None, maintenant=None, contexte=None):
             # Une vigilance crues orange ou rouge passe quand même (décision de Sylvain du
             # 31/12/2026) : retenue à 22 h, elle n'était dite qu'à 7 h.
             retenue = (niveau == ALERTE and regle.silence_nuit and not passe_le_silence(phenomene, evenement)
-                       and de_nuit(maintenant, departement_de(regle.institution)))
+                       and de_nuit(maintenant, departement_de_regle(regle)))
             point = None
             if evenement.latitude is not None and evenement.longitude is not None:
                 from django.contrib.gis.geos import Point
@@ -1781,7 +1846,7 @@ def evaluer(phenomenes=None, maintenant=None, contexte=None):
                 valeur=evenement.valeur, titre=evenement.titre[:200], detail=evenement.detail, lieu=point,
                 emise_le=maintenant, environment=regle.environment,
                 declencheurs=list(evenement.declencheurs or []), carte=evenement.carte,
-                tempo=tempo_en_dict(evenement), portee=regle.portee, fin_le=fin_de(evenement, maintenant),
+                tempo=tempo_en_dict(evenement), portee=regle.portee, equipe=regle.equipe, fin_le=fin_de(evenement, maintenant),
                 bilan={"retenue": RETENUE_NUIT} if retenue else {})
             if retenue:
                 continue
@@ -1803,7 +1868,7 @@ def _resume_administrateurs(emises):
     for alerte in emises:
         par_zone.setdefault(alerte.environment or Environment.PROD, []).append(alerte)
     for zone, alertes in par_zone.items():
-        lignes = [f"{a.institution.nom} : {a.titre}" for a in alertes[:20]]
+        lignes = [f"{nom_de(a)} : {a.titre}" for a in alertes[:20]]
         if len(alertes) > 20:
             lignes.append(f"… et {len(alertes) - 20} autres.")
         prevenir_administrateurs(f"Alertes automatiques ({len(alertes)})", "\n".join(lignes),

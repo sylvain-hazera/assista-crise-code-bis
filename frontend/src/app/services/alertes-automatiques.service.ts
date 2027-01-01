@@ -14,6 +14,8 @@ export interface RegleAlerte {
   radio_si_exceptionnel: boolean;
   silence_nuit: boolean;
   destinataires: 'CONTACTS' | 'PRINCIPAUX';
+  /** Règle d'une coordination restée celle du modèle national (01/01/2027). */
+  suit_modele?: boolean;
   modifie_le?: string;
 }
 
@@ -33,10 +35,37 @@ export interface PhenomeneAlerte {
   regle: RegleAlerte | null;
   /** La règle « département » d'une commune, à seuils à part (18/12/2026). */
   regle_departement?: RegleAlerte | null;
+  /** Le modèle national des coordinations départementales (association nationale, 01/01/2027). */
+  regle_modele?: RegleAlerte | null;
   derniere_alerte: string | null;
 }
 
-export type PorteeAlerte = 'SECTEUR' | 'DEPARTEMENT';
+export type PorteeAlerte = 'SECTEUR' | 'DEPARTEMENT' | 'MODELE';
+
+/** Une coordination départementale d'une association nationale (backend/core/alertes_coordination.py). */
+export interface CoordinationAlertes {
+  id: string;
+  nom: string;
+  departement: string;
+  libelle: string;
+  region: string;
+  active: boolean;
+  destinataires: number;
+  phenomenes_actifs: number;
+  /** Phénomènes réglés sur place, qui ne suivent plus le modèle national. */
+  adaptees: number;
+  derniere_alerte: string | null;
+  peut_regler: boolean;
+}
+/** La coordination dont on regarde la page. */
+export interface EquipeAlertes {
+  id: string;
+  nom: string;
+  departement: string;
+  active: boolean;
+  destinataires: number;
+  peut_regler: boolean;
+}
 
 /** Moyens d'alerte radio d'une structure (18/12/2026, backend/core/alertes_radio.py). */
 export type ProtocoleRadio = 'MESHCORE' | 'MESHTASTIC';
@@ -147,6 +176,9 @@ export interface PreferencesAlertes {
 export interface AlerteNaturelle {
   id: string;
   portee?: PorteeAlerte;
+  /** Coordination départementale qui l'a reçue, et son département (« Landes (40) »). */
+  equipe?: string | null;
+  departement?: string | null;
   /** Suivi (18/12/2026) : en cours, terminée, ou ancienne (plus de 2 h après sa fin, grisée). */
   etat?: 'en_cours' | 'terminee' | 'ancienne';
   etat_texte?: string;
@@ -164,7 +196,7 @@ export interface AlerteNaturelle {
   latitude: number | null;
   longitude: number | null;
   emise_le: string;
-  bilan: { personnes?: number; courriels?: number; radio?: number };
+  bilan: { personnes?: number; courriels?: number; radio?: number; au_dessus?: number };
   institution: string;
   crise: string | null;
   crise_nom: string | null;
@@ -214,7 +246,11 @@ export interface MatriceAlertes {
   perimetre: PerimetreAlertes | null;
   /** Tout le département d'une commune qui l'a demandé (18/12/2026). */
   perimetre_departement?: PerimetreAlertes | null;
-  options?: OptionsAlertes;
+  options?: OptionsAlertes | null;
+  /** Une ligne par département ; absent pour une institution sans coordination. */
+  coordinations?: CoordinationAlertes[] | null;
+  modele_modifiable?: boolean;
+  equipe?: EquipeAlertes | null;
   /** 18/12/2026 : `alertes` = celles des `fenetre_heures` dernières heures ; le reste est dans l'historique. */
   alertes_anciennes?: number;
   fenetre_heures?: number;
@@ -237,18 +273,32 @@ export class AlertesAutomatiquesService {
 
   constructor(private http: HttpClient) {}
 
-  matrice(institution?: string | null): Observable<MatriceAlertes> {
-    const params = institution ? new HttpParams().set('institution', institution) : undefined;
+  matrice(institution?: string | null, equipe?: string | null): Observable<MatriceAlertes> {
+    let params = institution ? new HttpParams().set('institution', institution) : undefined;
+    if (params && equipe) params = params.set('equipe', equipe);
     return this.http.get<MatriceAlertes>(`${this.api}/`, { params });
   }
 
   enregistrer(institution: string, phenomene: string, regle: Partial<RegleAlerte>,
-              portee: PorteeAlerte = 'SECTEUR'): Observable<RegleAlerte> {
-    return this.http.post<RegleAlerte>(`${this.api}/regle/`, { institution, phenomene, portee, ...regle });
+              portee: PorteeAlerte = 'SECTEUR', equipe?: string | null): Observable<RegleAlerte> {
+    return this.http.post<RegleAlerte>(`${this.api}/regle/`,
+      { institution, phenomene, portee, ...(equipe ? { equipe } : {}), ...regle });
   }
 
-  toutes(institution: string, actif: boolean, portee: PorteeAlerte = 'SECTEUR'): Observable<MatriceAlertes> {
-    return this.http.post<MatriceAlertes>(`${this.api}/toutes/`, { institution, actif, portee });
+  toutes(institution: string, actif: boolean, portee: PorteeAlerte = 'SECTEUR', equipe?: string | null): Observable<MatriceAlertes> {
+    return this.http.post<MatriceAlertes>(`${this.api}/toutes/`, { institution, actif, portee, ...(equipe ? { equipe } : {}) });
+  }
+
+  /** Active ou coupe des coordinations départementales ; `refus` dit lesquelles ne l'ont pas été. */
+  activerCoordinations(institution: string, equipes: string[], active: boolean):
+      Observable<MatriceAlertes & { faites: number; refus: { equipe: string; motif: string }[] }> {
+    return this.http.post<MatriceAlertes & { faites: number; refus: { equipe: string; motif: string }[] }>(
+      `${this.api}/coordinations/`, { institution, equipes, active });
+  }
+
+  /** Ramène une coordination aux réglages du modèle national (un phénomène, ou tous). */
+  reprendreModele(institution: string, equipe: string, phenomene?: string): Observable<MatriceAlertes> {
+    return this.http.post<MatriceAlertes>(`${this.api}/reprendre-modele/`, { institution, equipe, ...(phenomene ? { phenomene } : {}) });
   }
 
   options(institution: string, choix: { voisins?: boolean; departement?: boolean }): Observable<MatriceAlertes> {
@@ -256,8 +306,10 @@ export class AlertesAutomatiquesService {
   }
 
   /** Les alertes de plus de 12 h, par pages (`suivant` : la page d'après). */
-  historique(institution: string, avant?: string | null): Observable<{ alertes: AlerteNaturelle[]; suivant: string | null }> {
+  historique(institution: string, avant?: string | null, equipe?: string | null):
+      Observable<{ alertes: AlerteNaturelle[]; suivant: string | null }> {
     let params = new HttpParams().set('institution', institution);
+    if (equipe) params = params.set('equipe', equipe);
     if (avant) params = params.set('avant', avant);
     return this.http.get<{ alertes: AlerteNaturelle[]; suivant: string | null }>(`${this.api}/historique/`, { params });
   }

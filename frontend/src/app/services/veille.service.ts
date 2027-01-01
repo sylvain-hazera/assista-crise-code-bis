@@ -4,7 +4,7 @@ import { Observable } from 'rxjs';
 
 import { environment } from '../../environments/environment';
 import {
-  AntennesIndisponibles, ArretesCirculation, Circulation, QualiteAir, VentPrevu, ConfigurationAlerteFeu, ConfigurationAlerteVigilance, FoyersActifs, HauteursEau, NiveauxMer, Defibrillateurs, Radioactivite, Seismes, Volcans, EvenementsRoutiers, MeteoForets, ObservationsMeteo, RafalesPrevues, PluiePrevue, PrecipitationsHiver,
+  AntennesIndisponibles, ArretesCirculation, Circulation, QualiteAir, VentPrevu, ConfigurationAlerteFeu, ConfigurationAlerteVigilance, FoyersActifs, HauteursEau, NiveauxMer, Defibrillateurs, Radioactivite, Seismes, Volcans, EvenementsRoutiers, MeteoForets, ObservationsMeteo, VentMesure, RafalesPrevues, PluiePrevue, PrecipitationsHiver,
   RestrictionsEau, RisqueAvalanche, SanteUrgences, StationsCarburant, VigilanceCrues, VigilanceMeteo, ZonesBrulees, OragesRadar, PluieAuPoint, PluieRadar, FeuxSuivis, PotentielOrageFeu, PointsEau} from '../shared/models/veille.model';
 
 /** Zone à regarder : un rectangle (la carte), un point et un rayon, ou rien — le serveur prend
@@ -46,6 +46,12 @@ export class VeilleService {
   /** Dernières mesures des stations Météo-France de l'emprise. */
   observationsMeteo(emprise: EmpriseVeille = {}): Observable<ObservationsMeteo> {
     return this.http.get<ObservationsMeteo>(`${this.api}/observations-meteo/`, { params: this.params(emprise) });
+  }
+
+  /** Vent mesuré par les stations Météo-France de l'emprise, les plus fortes rafales d'abord. */
+  ventMesure(emprise: EmpriseVeille): Observable<{ resultats: VentMesure[]; perime: boolean }> {
+    return this.http.get<{ resultats: VentMesure[]; perime: boolean }>(
+      `${this.api}/observations-meteo/`, { params: { ...this.params(emprise), vent: '1' } });
   }
 
   /** Quarts d'heure pour lesquels une image de pluie prévue est disponible. */

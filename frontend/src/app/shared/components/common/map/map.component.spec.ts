@@ -301,6 +301,18 @@ describe('MapComponent', () => {
       component.layerVisibility.pluieRadar = false;
     });
 
+    it('montre nos noms de villes seulement quand la météo recouvre ceux du fond', () => {
+      const pose = spyOn(component as unknown as { applyLayerVisibility: (id: string, v: boolean) => void }, 'applyLayerVisibility');
+      const derniere = () => pose.calls.allArgs().filter(a => a[0] === 'reperes-villes').pop()?.[1];
+      component.onLayerToggle();
+      expect(derniere()).toBeFalse();
+      component.layerVisibility.rafales = true;
+      component.onLayerToggle();
+      expect(derniere()).toBeTrue();
+      component.layerVisibility.rafales = false;
+      component.onLayerToggle();
+    });
+
     it('n’affiche pas de réglette quand aucun calque de prévision n’est coché', () => {
       component.rafales = rafales();
       fixture.detectChanges();

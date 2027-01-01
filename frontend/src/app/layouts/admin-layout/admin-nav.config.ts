@@ -27,7 +27,8 @@ export type GroupeNavId = 'permanent' | 'mon-activite' | 'crise' | 'post-critiqu
 export type VisibiliteNav =
   'institutionnel' | 'tous' | 'sysadmin' | 'admin-plateforme' | 'validation-comptes' | 'autorite-locale'
   | 'registre-vulnerables' | 'membres-association' | 'revue-droits' | 'campagnes' | 'radio'
-  | 'manifestations' | 'benevolat' | 'institutionnel-ou-bureau' | 'parc-radio' | 'hors-metropole';
+  | 'manifestations' | 'benevolat' | 'institutionnel-ou-bureau' | 'parc-radio' | 'hors-metropole'
+  | 'alertes-automatiques';
 
 /** Second niveau de replis, à l'intérieur d'un cadre. N'existe que là où un même cadre
  * contient deux familles d'écrans qui ne se mélangent jamais : MeshCore et Meshtastic sont
@@ -139,7 +140,7 @@ export const NAV_ITEMS: NavItem[] = [
   // Vigilance, routes, carburant : relevés par le serveur (core/sources_ouvertes.py).
   { icon: 'radar', label: 'Veille du territoire', route: '/admin/veille', groupe: 'crise', sousGroupe: 'crise-comprendre' },
   // Seuils par phénomène naturel, et ce qui part quand ils sont franchis (core/alertes_naturelles.py).
-  { icon: 'notifications_active', label: 'Alertes automatiques', route: '/admin/alertes-automatiques', groupe: 'crise', sousGroupe: 'crise-comprendre' },
+  { icon: 'notifications_active', label: 'Alertes automatiques', route: '/admin/alertes-automatiques', groupe: 'crise', sousGroupe: 'crise-comprendre', visibilite: 'alertes-automatiques' },
   // Phases cycloniques et alertes tsunami déclarées par l'autorité de chaque territoire d'outre-mer.
   { icon: 'cyclone', label: 'Alertes du territoire', route: '/admin/alertes-territoire', groupe: 'crise', sousGroupe: 'crise-comprendre', visibilite: 'hors-metropole' },
   // Pluie observée, orages, foudre et prévisions sur une carte, avec leur retranscription.

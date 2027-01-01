@@ -316,14 +316,36 @@ def _distance_km(latitude1, longitude1, latitude2, longitude2):
 
 class ObservationsMeteoView(APIView):
     """GET /api/observations-meteo/ : les dernières mesures des stations Météo-France d'une
-    emprise (voir `_emprise`), de la plus proche à la plus lointaine quand un centre est connu."""
+    emprise (voir `_emprise`), de la plus proche à la plus lointaine quand un centre est connu.
+
+    `?vent=1` (01/01/2027) : le vent mesuré, pour la carte. Seulement les stations qui le
+    mesurent, dont la mesure a moins d'une heure, et les plus fortes rafales d'abord."""
     permission_classes = [permissions.AllowAny]
+    VENT_MAX = 1500
+
+    def _vent(self, entete, emprise):
+        recentes = ObservationMeteo.objects.filter(
+            location__within=emprise, vent_kmh__isnull=False,
+            mesure_le__gte=timezone.now() - datetime.timedelta(hours=1))
+        stations = list(recentes.order_by(F("rafale_kmh").desc(nulls_last=True), "station")[:self.VENT_MAX + 1])
+        resultats = []
+        for s in stations[:self.VENT_MAX]:
+            latitude, longitude = _point(s.location)
+            resultats.append({"station": s.station, "nom": s.nom, "altitude_m": s.altitude_m,
+                              "latitude": latitude, "longitude": longitude, "mesure_le": s.mesure_le,
+                              "vent_kmh": s.vent_kmh, "vent_direction": s.vent_direction,
+                              "rafale_kmh": s.rafale_kmh})
+        return Response({**entete, "emprise_connue": True,
+                         "tronque": len(stations) > self.VENT_MAX, "resultats": resultats})
 
     def get(self, request):
         emprise, centre, rayon = _emprise(request)
         entete = _entete("OBSERVATIONS_METEO", centre, rayon)
         if emprise is None:
             return Response({**entete, "emprise_connue": False, "tronque": False, "resultats": []})
+
+        if request.query_params.get("vent") == "1":
+            return self._vent(entete, emprise)
 
         stations = list(ObservationMeteo.objects.filter(location__within=emprise)
                         .order_by("nom", "station")[:RESULTATS_MAX + 1])

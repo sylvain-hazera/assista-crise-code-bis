@@ -21,6 +21,9 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    // Côtes, limites des départements et villes : les fichiers du site (ui/ReperesCarte.kt).
+    sourceSets["main"].assets.srcDir("../../frontend/public/assets/reperes")
+
     buildFeatures {
         compose = true
         buildConfig = true

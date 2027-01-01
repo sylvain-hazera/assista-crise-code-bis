@@ -219,7 +219,10 @@ fun EcranCarte(modele: ModeleApplication) {
         // L'écran peut s'ouvrir alors que l'activité est déjà affichée : on rattrape.
         if (cycle.currentState.isAtLeast(Lifecycle.State.STARTED)) vue.onStart()
         if (cycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) vue.onResume()
+        var carte: MapLibreMap? = null
+        ReperesCarte.fournirLesNoms(vue) { carte?.style }
         vue.getMapAsync { m ->
+            carte = m
             m.uiSettings.isRotateGesturesEnabled = false
             m.uiSettings.isTiltGesturesEnabled = false
             m.cameraPosition = CameraPosition.Builder().target(CENTRE_PAR_DEFAUT)
@@ -262,6 +265,8 @@ fun EcranCarte(modele: ModeleApplication) {
                     circleOpacity(Expression.interpolate(Expression.linear(), Expression.get("age_min"), Expression.stop(0, 1f), Expression.stop(60, 0.3f))),
                     org.maplibre.android.style.layers.PropertyFactory.visibility(org.maplibre.android.style.layers.Property.NONE)))
                 // Dessous d'abord : les périmètres de crise, puis les dossiers, puis les personnes.
+                // Côtes, départements et villes : toujours lisibles, au-dessus de la météo.
+                ReperesCarte.poser(style, avecVilles = !fr.assistacrise.mobile.Territoire.fondLocal)
                 style.addLayer(FillLayer("zones-fond", "zones").withProperties(fillColor("#b91c1c"), fillOpacity(0.10f)))
                 style.addLayer(LineLayer("zones-bord", "zones").withProperties(lineColor("#b91c1c"), lineWidth(2f)))
                 // La SITAC : chaque objet dans sa couleur ; ce qui n'est que prévu, en tirets.
@@ -1037,6 +1042,7 @@ private fun poserMeteo(m: MapLibreMap, r: DepotMeteo.Resultat) {
     (style.getSource("meteo-eclairs") as? GeoJsonSource)?.let { s -> r.eclairs?.let { s.setGeoJson(it) } ?: s.setGeoJson(vide) }
     poserImage(style, "meteo-pluie", r.pluie, 0.7f)
     poserImage(style, "meteo-rafales", r.rafales, 0.6f)
+    ReperesCarte.montrerVilles(style, r.pluie != null || r.rafales != null)
 }
 
 /** Une image géoréférencée (radar, rafales), sous la météo vectorielle et tout le reste. La couche

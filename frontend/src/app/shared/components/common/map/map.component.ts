@@ -34,6 +34,7 @@ import {
   FeuxSuivis, PotentielOrageFeu,
   StationCarburant,
   VentPrevu, sensDeCirculation, technologiesCoupees, variationEau, PointEau } from '../../../models/veille.model';
+import { calqueVentMesure, COUCHE_VENT_MESURE, poserFleche, ventMesureVersGeoJSON } from './vent-mesure';
 import * as dessinOrages from './orages-carte';
 import * as dessinAlerte from '../../../utils/alerte-carte';
 import { AlerteNaturelle, AlertesAutomatiquesService } from '../../../../services/alertes-automatiques.service';
@@ -71,6 +72,8 @@ interface LayerVisibility {
   evenementsRoutiers: boolean;
   stationsCarburant: boolean;
   stationsMeteo: boolean;
+  /** Flèches et rafales mesurées par les stations (vent-mesure.ts). */
+  ventMesure: boolean;
   /** Pluie prévue dans les trois heures (images nationales, voir VeilleService.pluiePrevue). */
   pluie: boolean;
   /** Rafales prévues dans les trois heures, sur la même réglette de temps que la pluie. */
@@ -222,6 +225,7 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
     evenementsRoutiers: false,
     stationsCarburant: false,
     stationsMeteo: false,
+    ventMesure: false,
     pluie: false,
     rafales: false,
     hiver: false,
@@ -290,8 +294,11 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
       for (const cle of Object.keys(this.layerVisibility) as (keyof LayerVisibility)[]) {
         this.layerVisibility[cle] = false;
       }
-      Object.assign(this.layerVisibility, { pluieRadar: true, orages: true, oragesEstimations: true, eclairs: true });
-      this.layersPanelOpen = true;
+      // Première vue (01/01/2027, demande de Sylvain) : la situation à l'instant présent, pluie
+      // mesurée par le radar et vent prévu. Le reste se coche dans le panneau.
+      Object.assign(this.layerVisibility, { pluieRadar: true, vent: true });
+      // Sur un téléphone, le panneau déplié couvre la carte.
+      this.layersPanelOpen = typeof window === 'undefined' || window.innerWidth > 700;
       this.runWhenMapReady(() => this.onLayerToggle());
       return;
     }
@@ -299,7 +306,7 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
       for (const cle of Object.keys(this.layerVisibility) as (keyof LayerVisibility)[]) {
         this.layerVisibility[cle] = false;
       }
-      Object.assign(this.layerVisibility, { pluieRadar: true, orages: true, oragesEstimations: true, eclairs: true, feuxSuivis: true });
+      Object.assign(this.layerVisibility, { pluieRadar: true, vent: true, orages: true, oragesEstimations: true, eclairs: true, feuxSuivis: true });
       this.layersPanelOpen = true;
       this.runWhenMapReady(() => this.onLayerToggle());
       return;
@@ -455,7 +462,16 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
 
   /** Ré-applique la visibilité des calques sans recharger, sauf l'annuaire bénévoles et les relais
    * MeshCore, chargés à la première activation (minimisation des données de position). */
+  /** Les noms de villes de carte-style.ts, quand une image ou le voile du vent recouvre ceux du
+   * fond (01/01/2027) : toujours lisibles, jamais en double. */
+  private montrerVilles(): void {
+    const v = this.layerVisibility;
+    this.applyLayerVisibility('reperes-villes', this.modeOuvert || this.modeMeteo
+      || v.pluieRadar || v.pluie || v.rafales || v.hiver || v.vent || v.potentielOrageFeu);
+  }
+
   onLayerToggle(): void {
+    this.montrerVilles();
     if (this.layerVisibility.carroyage && !this.carroyageCharge) {
       this.carroyageCharge = true;
       this.chargerCarroyage();
@@ -488,6 +504,7 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
     this.applyLayerVisibility('evenements-routiers-layer', this.layerVisibility.evenementsRoutiers);
     this.applyLayerVisibility('stations-carburant-layer', this.layerVisibility.stationsCarburant);
     this.applyLayerVisibility('stations-meteo-layer', this.layerVisibility.stationsMeteo);
+    this.appliquerVentMesure();
     this.applyLayerVisibility('vigilance-crues-layer', this.layerVisibility.vigilanceCrues);
     this.applyLayerVisibility('zones-brulees-layer', this.layerVisibility.zonesBrulees);
     this.applyLayerVisibility('pluie-radar-layer', this.layerVisibility.pluieRadar);
@@ -502,7 +519,7 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
     this.applyLayerVisibility('feux-suivis-label', this.layerVisibility.feuxSuivis);
     this.basculerPotentielOrageFeu();
     if ((this.layerVisibility.orages || this.layerVisibility.eclairs || this.layerVisibility.blitzortung
-         || this.layerVisibility.pluieRadar || this.layerVisibility.feuxSuivis) && !this.rafraichissementOrages) {
+         || this.layerVisibility.pluieRadar || this.layerVisibility.ventMesure || this.layerVisibility.feuxSuivis) && !this.rafraichissementOrages) {
       // Une image radar toutes les cinq minutes : relire toutes les deux suffit.
       this.rafraichissementOrages = setInterval(() => this.rafraichirVeille(), 120_000);
     }
@@ -540,21 +557,23 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
    * chaque déplacement de la carte : ces couches sont nationales, on n'en lit que la fenêtre. */
   private rafraichirVeille(): void {
     if (!this.map) return;
-    const { evenementsRoutiers, stationsCarburant, stationsMeteo, vigilanceCrues, zonesBrulees, avalanche,
+    const { evenementsRoutiers, stationsCarburant, stationsMeteo, ventMesure, vigilanceCrues, zonesBrulees, avalanche,
             arretesCirculation, defibrillateurs, seismes, radioactivite, foyersActifs, circulation,
             hauteursEau, niveauxMer, antennesMobiles, qualiteAir, orages, eclairs, blitzortung, pluieRadar,
             feuxSuivis } = this.layerVisibility;
     const pointsEau = this.layerVisibility.pointsEau && this.authService.isLoggedIn();
     if (pluieRadar) this.chargerPluieRadar();
     this.basculerPotentielOrageFeu();
-    if (!evenementsRoutiers && !stationsCarburant && !stationsMeteo && !vigilanceCrues && !zonesBrulees
-        && !avalanche && !arretesCirculation && !defibrillateurs && !seismes && !radioactivite
-        && !foyersActifs && !circulation && !hauteursEau && !niveauxMer && !antennesMobiles
-        && !qualiteAir && !orages && !eclairs && !blitzortung && !feuxSuivis && !pointsEau) return;
-    if (!this.veilleSuitLaCarte) {
+    const autreCalque = evenementsRoutiers || ventMesure || stationsCarburant || stationsMeteo || vigilanceCrues || zonesBrulees
+      || avalanche || arretesCirculation || defibrillateurs || seismes || radioactivite || foyersActifs
+      || circulation || hauteursEau || niveauxMer || antennesMobiles || qualiteAir || orages || eclairs
+      || blitzortung || feuxSuivis || pointsEau;
+    // Le radar seul suit aussi la carte : aller vers La Réunion fait passer au sien.
+    if (!this.veilleSuitLaCarte && (pluieRadar || autreCalque)) {
       this.veilleSuitLaCarte = true;
       this.map.on('moveend', () => this.rafraichirVeille());
     }
+    if (!autreCalque) return;
     const bornes = this.map.getBounds();
     const borne = (valeur: number, limite: number) => +Math.max(-limite, Math.min(limite, valeur)).toFixed(4);
     const bbox: [number, number, number, number] = [
@@ -726,6 +745,7 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
       });
     }
     if (stationsMeteo) this.rafraichirStationsMeteo(bbox);
+    if (ventMesure) this.rafraichirVentMesure(bbox);
     if (vigilanceCrues) {
       this.veilleService.vigilanceCrues({ bbox }, true).subscribe({
         next: (reponse) => this.afficherTracesVeille('vigilance-crues', 'line', {
@@ -1400,6 +1420,46 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
     });
   }
 
+  /** Heure de la plus récente mesure de vent affichée ; null : aucune mesure de moins d'une heure ici. */
+  ventMesureLe: string | null = null;
+  ventMesureLu = false;
+
+  private rafraichirVentMesure(bbox: [number, number, number, number]): void {
+    this.veilleService.ventMesure({ bbox }).subscribe({
+      next: ({ resultats }) => {
+        this.ventMesureLu = true;
+        this.ventMesureLe = resultats.reduce<string | null>((h, s) => (s.mesure_le && (!h || s.mesure_le > h) ? s.mesure_le : h), null);
+        const data = ventMesureVersGeoJSON(resultats, texte => this.echapper(texte));
+        this.runWhenMapReady(() => {
+          if (!this.map) return;
+          const source = this.map.getSource('vent-mesure') as maplibregl.GeoJSONSource | undefined;
+          if (source) { source.setData(data); return; }
+          poserFleche(this.map);
+          this.map.addSource('vent-mesure', { type: 'geojson', data });
+          // Sous les villes : entre un nom de ville et une flèche, la ville garde la place.
+          this.map.addLayer(calqueVentMesure(), this.map.getLayer('reperes-villes') ? 'reperes-villes' : undefined);
+          this.appliquerVentMesure();
+          this.map.on('click', COUCHE_VENT_MESURE, e => {
+            const station = e.features?.[0];
+            if (!station) return;
+            new maplibregl.Popup().setLngLat((station.geometry as GeoJSON.Point).coordinates as [number, number])
+              .setHTML(station.properties?.['infobulle'] ?? '').addTo(this.map!);
+          });
+        });
+      },
+      error: () => {},
+    });
+  }
+
+  /** Une mesure vaut pour maintenant : la frise avancée ou reculée, le vent mesuré se retire. */
+  get ventMesureAffiche(): boolean {
+    return this.layerVisibility.ventMesure && (!this.frise.length || this.indiceFrise === this.indiceMaintenantFrise);
+  }
+
+  private appliquerVentMesure(): void {
+    this.applyLayerVisibility(COUCHE_VENT_MESURE, this.ventMesureAffiche);
+  }
+
   private rafraichirStationsMeteo(bbox: [number, number, number, number]): void {
     this.veilleService.observationsMeteo({ bbox }).subscribe({
       next: (reponse) => {
@@ -1810,6 +1870,7 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
    * rafales et la neige prévues), au-delà la prévision de Météo-France. Un calque masqué l'est
    * par son opacité : sa case reste cochée. */
   private appliquerCalquesDuPas(): void {
+    this.appliquerVentMesure();
     if (!this.frise.length) return;
     const pas = this.pasFrise;
     const calques = calquesDuPas(pas);

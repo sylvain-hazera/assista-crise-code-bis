@@ -367,6 +367,10 @@ export class AdminSidebarComponent {
         return this.authService.isAdminPlateforme()
           || (this.authService.isInstitutionalEffective() && (estOutreMer(dep) || !estMetropole()));
       }
+      case 'alertes-automatiques':
+        // Le bureau d'une réserve règle ses coordinations avec un compte de membre (même règle
+        // que alertesAutomatiquesGuard).
+        return this.authService.isInstitutionalEffective() || !!this.authService.getCurrentUser()?.acces_campagnes;
       case 'institutionnel':
         return this.authService.isInstitutionalEffective();
       case 'institutionnel-ou-bureau':

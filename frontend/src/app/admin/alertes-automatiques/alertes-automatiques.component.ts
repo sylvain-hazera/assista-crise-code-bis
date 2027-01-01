@@ -7,6 +7,7 @@ import {
   AlerteNaturelle, AlertesAutomatiquesService, MatriceAlertes, PhenomeneAlerte, PorteeAlerte, RegleAlerte,
 } from '../../services/alertes-automatiques.service';
 import { MoyensAlerteComponent } from './moyens-alerte.component';
+import { CoordinationsAlertesComponent } from './coordinations-alertes.component';
 import { CarteAlerteComponent } from '../../shared/components/common/carte-alerte/carte-alerte.component';
 
 /** Ce que l'écran édite pour une ligne : la règle enregistrée, ou les valeurs conseillées. */
@@ -22,6 +23,8 @@ interface Ligne {
   nuit: boolean;
   modifiee: boolean;
   enregistree: boolean;
+  /** Coordination : la ligne suit le modèle national. */
+  suitModele: boolean;
 }
 
 /** Alertes automatiques (24/11/2026) : la collectivité règle, phénomène par phénomène, quand
@@ -30,7 +33,7 @@ interface Ligne {
 @Component({
   selector: 'app-alertes-automatiques',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, CarteAlerteComponent, MoyensAlerteComponent],
+  imports: [CommonModule, FormsModule, RouterLink, CarteAlerteComponent, MoyensAlerteComponent, CoordinationsAlertesComponent],
   templateUrl: './alertes-automatiques.component.html',
   styleUrl: './alertes-automatiques.component.scss',
 })
@@ -42,6 +45,8 @@ export class AlertesAutomatiquesComponent implements OnInit, OnDestroy {
   matrice: MatriceAlertes | null = null;
   familles: { nom: string; lignes: Ligne[] }[] = [];
   institution: string | null = null;
+  /** La coordination départementale ouverte (01/01/2027), ou null : l'institution entière. */
+  equipe: string | null = null;
   chargement = true;
   erreur: string | null = null;
   message: string | null = null;
@@ -60,6 +65,7 @@ export class AlertesAutomatiquesComponent implements OnInit, OnDestroy {
   ngOnInit(): void {
     const parametres = this.route?.snapshot.queryParamMap;
     this.institution = parametres?.get('institution') ?? null;
+    this.equipe = this.institution ? parametres?.get('equipe') ?? null : null;
     this.charger(parametres?.get('alerte') ?? null);
     if (parametres?.get('historique')) { this.historiqueOuvert = true; }
     // L'alerte ouverte dont l'événement dure se relit toutes les deux minutes : sa carte le suit.
@@ -78,7 +84,7 @@ export class AlertesAutomatiquesComponent implements OnInit, OnDestroy {
   charger(alerteAOuvrir: string | null = null): void {
     this.chargement = true;
     const lecture = ++this.lecture;
-    this.service.matrice(this.institution).subscribe({
+    this.service.matrice(this.institution, this.equipe).subscribe({
       next: (matrice) => {
         // La réponse d'une institution quittée entre-temps ne s'affiche pas sous le nom de la
         // nouvelle, et ne redevient pas la cible des enregistrements.
@@ -111,10 +117,10 @@ export class AlertesAutomatiquesComponent implements OnInit, OnDestroy {
   chargerHistorique(suite = false): void {
     if (!this.institution || this.enCours === 'historique') { return; }
     this.enCours = 'historique';
-    const institution = this.institution;
-    this.service.historique(institution, suite ? this.historiqueSuivant : null).subscribe({
+    const institution = this.institution, equipe = this.equipe;
+    this.service.historique(institution, suite ? this.historiqueSuivant : null, equipe).subscribe({
       next: (page) => {
-        if (institution !== this.institution) { this.enCours = null; return; }
+        if (institution !== this.institution || equipe !== this.equipe) { this.enCours = null; return; }
         this.historique = suite ? [...this.historique, ...page.alertes] : page.alertes;
         this.historiqueSuivant = page.suivant;
         this.enCours = null;
@@ -125,6 +131,20 @@ export class AlertesAutomatiquesComponent implements OnInit, OnDestroy {
 
   changerInstitution(id: string): void {
     this.institution = id;
+    this.equipe = null;
+    this.portee = 'SECTEUR';
+    this.repartir();
+  }
+
+  /** Ouvre la page d'une coordination départementale, ou revient à la vue d'ensemble (null). */
+  ouvrirCoordination(id: string | null): void {
+    this.equipe = id;
+    this.portee = 'SECTEUR';
+    this.repartir();
+  }
+
+  private repartir(): void {
+    this.siegeChoisi = false;
     this.ouverte = null;
     this.historique = [];
     this.historiqueSuivant = null;
@@ -144,7 +164,9 @@ export class AlertesAutomatiquesComponent implements OnInit, OnDestroy {
     }
     this.matrice = matrice;
     this.institution = matrice.institution.id;
-    if (!matrice.options?.departement.actif) { this.portee = 'SECTEUR'; }
+    // Une association nationale ouvre sur le modèle de ses coordinations.
+    if (matrice.coordinations) { if (this.portee !== 'MODELE' && !this.siegeChoisi) { this.portee = 'MODELE'; } }
+    else if (!matrice.options?.departement.actif) { this.portee = 'SECTEUR'; }
     const parFamille = new Map<string, Ligne[]>();
     for (const p of matrice.phenomenes) {
       const regle = this.regleDe(p);
@@ -155,6 +177,7 @@ export class AlertesAutomatiquesComponent implements OnInit, OnDestroy {
         phenomene: p, actif: regle?.actif ?? false, alerte: valeurs['alerte'], exceptionnel: valeurs['exceptionnel'],
         reglages, application: regle?.application ?? true, email: regle?.email ?? true, radio: p.radio_possible && (regle?.radio_si_exceptionnel ?? true),
         nuit: regle?.silence_nuit ?? true, modifiee: false, enregistree: !!regle,
+        suitModele: !!regle?.suit_modele,
       };
       const saisie = enAttente.get(p.code);
       if (saisie) {
@@ -168,14 +191,71 @@ export class AlertesAutomatiquesComponent implements OnInit, OnDestroy {
   }
 
   private regleDe(p: PhenomeneAlerte): RegleAlerte | null {
+    if (this.portee === 'MODELE') { return p.regle_modele ?? null; }
     return (this.portee === 'DEPARTEMENT' ? p.regle_departement : p.regle) ?? null;
   }
 
   changerPortee(portee: PorteeAlerte): void {
     if (!this.matrice || portee === this.portee) { return; }
     this.portee = portee;
+    this.siegeChoisi = portee === 'SECTEUR';
     this.message = null;
     this.appliquer(this.matrice);
+  }
+
+  /** Association nationale : l'onglet « commune du siège » a été choisi plutôt que le modèle. */
+  private siegeChoisi = false;
+
+  /** Les réglages affichés sont-ils modifiables ? Le modèle : le bureau ; une coordination : ses
+   * cadres et ceux au-dessus. Pour une collectivité, le serveur tranche à l'enregistrement. */
+  get modifiable(): boolean {
+    if (this.matrice?.equipe) { return this.matrice.equipe.peut_regler; }
+    return this.portee !== 'MODELE' || !!this.matrice?.modele_modifiable;
+  }
+
+  /** La coordination (ou plusieurs) qu'on active ou qu'on coupe ; les refus sont dits un par un. */
+  activerCoordinations(demande: { equipes: string[]; active: boolean }): void {
+    if (!this.institution || !this.matrice || this.enCours === 'coordinations') { return; }
+    const institution = this.institution, page = this.equipe;
+    const noms = new Map((this.matrice.coordinations ?? []).map(c => [c.id, c.libelle]));
+    this.enCours = 'coordinations';
+    this.erreur = null;
+    this.message = null;
+    this.service.activerCoordinations(institution, demande.equipes, demande.active).subscribe({
+      next: (r) => {
+        this.enCours = null;
+        if (institution !== this.institution || page !== this.equipe) { return; }
+        // Depuis la page d'une coordination, on y reste : la réponse est la vue d'ensemble.
+        if (page) { this.charger(); } else { this.appliquer(r, true); }
+        if (r.faites) {
+          this.message = demande.active
+            ? `Alertes activées pour ${r.faites} département${r.faites > 1 ? 's' : ''}.`
+            : `Alertes coupées pour ${r.faites} département${r.faites > 1 ? 's' : ''}. Les réglages sont gardés.`;
+        }
+        if (r.refus.length) {
+          this.erreur = r.refus.map(x => noms.has(x.equipe) && !x.motif.includes('personne') ? `${noms.get(x.equipe)} : ${x.motif}` : x.motif).join(' ');
+        }
+      },
+      error: (e) => { this.enCours = null; this.erreur = e?.error?.detail ?? 'Activation impossible.'; },
+    });
+  }
+
+  reprendreModele(ligne: Ligne | null = null): void {
+    if (!this.institution || !this.equipe) { return; }
+    if (!ligne && !confirm('Reprendre tous les réglages du modèle national ? Les adaptations de cette coordination seront perdues.')) { return; }
+    const equipe = this.equipe;
+    this.enCours = ligne?.phenomene.code ?? 'tout';
+    this.erreur = null;
+    this.service.reprendreModele(this.institution, equipe, ligne?.phenomene.code).subscribe({
+      next: (matrice) => {
+        this.enCours = null;
+        if (equipe !== this.equipe) { return; }
+        if (ligne) { ligne.modifiee = false; }
+        this.appliquer(matrice, !!ligne);
+        this.message = ligne ? `${ligne.phenomene.libelle} : réglages du modèle national.` : 'Tous les réglages suivent le modèle national.';
+      },
+      error: (e) => { this.enCours = null; this.erreur = e?.error?.detail ?? 'Action impossible.'; },
+    });
   }
 
   /** Départements voisins (structure départementale) ou département (commune), 18/12/2026. */
@@ -245,17 +325,19 @@ export class AlertesAutomatiquesComponent implements OnInit, OnDestroy {
       seuils: { alerte: Number(ligne.alerte), exceptionnel: Number(ligne.exceptionnel), ...ligne.reglages },
     };
     const portee = this.portee;
-    this.service.enregistrer(this.institution, ligne.phenomene.code, regle, portee).subscribe({
+    this.service.enregistrer(this.institution, ligne.phenomene.code, regle, portee, this.equipe).subscribe({
       next: (enregistree) => {
         ligne.modifiee = false;
         ligne.enregistree = true;
-        if (portee === 'DEPARTEMENT') { ligne.phenomene.regle_departement = enregistree; } else { ligne.phenomene.regle = enregistree; }
+        ligne.suitModele = !!enregistree.suit_modele;
+        if (portee === 'MODELE') { ligne.phenomene.regle_modele = enregistree; }
+        else if (portee === 'DEPARTEMENT') { ligne.phenomene.regle_departement = enregistree; } else { ligne.phenomene.regle = enregistree; }
         this.enCours = null;
         this.message = `${ligne.phenomene.libelle} : ${enregistree.actif ? 'alerte active' : 'alerte coupée'}.`;
       },
       error: (e) => {
         siEchec?.();
-        this.erreur = e?.error?.seuils ?? 'Enregistrement impossible.';
+        this.erreur = e?.error?.seuils ?? e?.error?.detail ?? 'Enregistrement impossible.';
         this.enCours = null;
       },
     });
@@ -266,16 +348,17 @@ export class AlertesAutomatiquesComponent implements OnInit, OnDestroy {
     if (actif && !confirm('Activer toutes les alertes avec les valeurs conseillées ? Les réglages déjà faits sont gardés.')) {
       return;
     }
-    const nom = this.matrice?.institution?.nom;
+    const nom = this.portee === 'MODELE' ? 'toutes les coordinations qui suivent le modèle national'
+      : this.matrice?.equipe?.nom ?? this.matrice?.institution?.nom;
     if (!actif && !confirm(`Couper toutes les alertes automatiques${nom ? ' de ' + nom : ''} ? `
       + 'Plus aucune alerte (vigilance, crues, feux…) ne sera envoyée tant qu\'elles ne sont pas réactivées.')) {
       return;
     }
     this.enCours = 'tout';
-    const institution = this.institution;
-    this.service.toutes(institution, actif, this.portee).subscribe({
+    const institution = this.institution, equipe = this.equipe;
+    this.service.toutes(institution, actif, this.portee, equipe).subscribe({
       next: (matrice) => {
-        if (institution !== this.institution) { this.enCours = null; return; }
+        if (institution !== this.institution || equipe !== this.equipe) { this.enCours = null; return; }
         this.appliquer(matrice, true);
         this.enCours = null;
         this.message = actif ? 'Toutes les alertes sont actives.' : 'Toutes les alertes sont coupées.';

@@ -159,6 +159,15 @@
         <span class="layer-dot blitzortung-dot"></span>
         Impacts Blitzortung (indicatif)
       </label>
+      <label class="layer-toggle-item" title="Direction et rafale mesurées par les stations Météo-France, toutes les six minutes. La flèche montre où va le vent, le nombre est la rafale en km/h. De loin, seules les stations les plus ventées s'affichent : zoomez pour voir les autres.">
+        <input type="checkbox" [(ngModel)]="layerVisibility.ventMesure" (ngModelChange)="onLayerToggle()">
+        <span class="layer-dot vent-mesure-dot"></span>
+        Vent mesuré (rafales, km/h)@if (layerVisibility.ventMesure && ventMesureLe) { <small>&nbsp;{{ ventMesureLe | date:'HH:mm' }}</small> }
+      </label>
+      @if (layerVisibility.ventMesure) {
+        @if (ventMesureLu && !ventMesureLe) { <small class="layer-note">Vent mesuré indisponible ici.</small> }
+        @else if (!ventMesureAffiche) { <small class="layer-note">Mesures visibles à « maintenant » seulement.</small> }
+      }
       <label class="layer-toggle-item" title="Température, vent, pluie mesurés par les stations Météo-France. Orange : rafale ou pluie forte.">
         <input type="checkbox" [(ngModel)]="layerVisibility.stationsMeteo" (ngModelChange)="onLayerToggle()">
         <span class="layer-dot meteo-dot"></span>
@@ -340,7 +349,7 @@
       <label class="layer-toggle-item" title="Vent moyen prévu par Météo-France (modèle ARPEGE, maille de 10 km), animé : les traînes vont où va le vent, plus vite là où il force. Ni les rafales, ni une mesure. Assombrit légèrement la carte.">
         <input type="checkbox" [(ngModel)]="layerVisibility.vent" (ngModelChange)="onLayerToggle()">
         <span class="layer-dot vent-dot"></span>
-        Vent animé
+        Vent prévu (animé)
       </label>
       <label class="layer-toggle-item" title="Type de précipitation prévu par Météo-France dans les trois heures : neige, pluie verglaçante, grésil, grêle. Le type de ce qui tombe, pas la quantité ni la tenue au sol. Une prévision, pas une alerte. Métropole.">
         <input type="checkbox" [(ngModel)]="layerVisibility.hiver" (ngModelChange)="onLayerToggle()">
@@ -431,6 +440,15 @@
           Personnes sensibles (secteurs)
           @if (layerVisibility.secteursVulnerables && noteSecteursVulnerables) { <small class="layer-note">{{ noteSecteursVulnerables }}</small> }
         </label>
+      }
+      <label class="layer-toggle-item" title="Direction et rafale mesurées par les stations Météo-France, toutes les six minutes. La flèche montre où va le vent, le nombre est la rafale en km/h. De loin, seules les stations les plus ventées s'affichent : zoomez pour voir les autres.">
+        <input type="checkbox" [(ngModel)]="layerVisibility.ventMesure" (ngModelChange)="onLayerToggle()">
+        <span class="layer-dot vent-mesure-dot"></span>
+        Vent mesuré (rafales, km/h)@if (layerVisibility.ventMesure && ventMesureLe) { <small>&nbsp;{{ ventMesureLe | date:'HH:mm' }}</small> }
+      </label>
+      @if (layerVisibility.ventMesure) {
+        @if (ventMesureLu && !ventMesureLe) { <small class="layer-note">Vent mesuré indisponible ici.</small> }
+        @else if (!ventMesureAffiche) { <small class="layer-note">Mesures visibles à « maintenant » seulement.</small> }
       }
       <label class="layer-toggle-item" title="Température, vent, pluie mesurés par les stations Météo-France. Orange : rafale ou pluie forte.">
         <input type="checkbox" [(ngModel)]="layerVisibility.stationsMeteo" (ngModelChange)="onLayerToggle()">

@@ -10,7 +10,7 @@
       choisir.</p>
     <dl class="choix">
       <div><dt>MeshCore</dt><dd>Des répéteurs fixes portent les messages ; les appareils personnels ne répètent pas.
-        C'est le réseau dont les répéteurs figurent sur <a routerLink="/ouvert/carte">la carte ouverte</a>.</dd></div>
+        C'est le réseau dont les répéteurs figurent sur <a routerLink="/ouvert/carte" [queryParams]="{ repeteurs: 1 }">la carte ouverte</a>.</dd></div>
       <div><dt>Meshtastic</dt><dd>Chaque appareil peut relayer les messages des autres. Très répandu, avec une
         application pour Android et iPhone.</dd></div>
     </dl>

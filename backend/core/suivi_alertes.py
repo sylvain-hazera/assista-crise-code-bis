@@ -64,9 +64,9 @@ def _orages(maintenant):
         cellule = cellules[cle]
         if cellule is None or cellule.heure_image.isoformat() == carte.get("heure_image"):
             continue
-        cle_p = (alerte.institution_id, alerte.portee)
+        cle_p = (alerte.institution_id, alerte.portee, alerte.equipe_id)
         if cle_p not in perimetres:
-            perimetres[cle_p] = alertes_naturelles.perimetre_de(alerte.institution, alerte.portee)
+            perimetres[cle_p] = alertes_naturelles.perimetre_de(alerte.institution, alerte.portee, alerte.equipe)
         nouvelle = alerte_orage.instantane(cellule, perimetres[cle_p])
         passes = [f for f in carte.get("features", []) if (f.get("properties") or {}).get("role") == "passe"]
         passes += [{"type": "Feature", "geometry": f["geometry"],

@@ -20,10 +20,9 @@
             </select>
           </label>
         }
-        <button type="button" class="btn-primary" [disabled]="enCours === 'tout'" (click)="tout(true)">
-          Tout activer (valeurs conseillées)
-        </button>
-        <button type="button" class="btn-secondaire" [disabled]="enCours === 'tout'" (click)="tout(false)">Tout couper</button>
+        @if (!matrice.coordinations && !matrice.equipe) {
+          <ng-container *ngTemplateOutlet="toutRegler"></ng-container>
+        }
       </div>
     }
   </header>
@@ -40,6 +39,38 @@
         Ces alertes ne sont plus déclenchées : {{ s.phenomenes.join(', ') }}. Suivez la situation par vos moyens habituels.
       </p>
     }
+    @if (matrice.equipe; as coordination) {
+      <section class="coordination-ouverte" aria-label="Coordination départementale">
+        <button type="button" class="lien-retour" (click)="ouvrirCoordination(null)">
+          <span class="material-icons" aria-hidden="true">arrow_back</span> Tous les départements
+        </button>
+        <h2>{{ coordination.nom }}</h2>
+        <p class="etat-coordination">
+          @if (coordination.active) {
+            <strong class="actif">Alertes actives</strong> ·
+            {{ coordination.destinataires }} personne{{ coordination.destinataires > 1 ? 's' : '' }} prévenue{{ coordination.destinataires > 1 ? 's' : '' }}
+          } @else if (coordination.destinataires) {
+            <strong class="coupe">Alertes coupées</strong> : personne n'est prévenu pour ce département.
+          } @else {
+            <strong class="coupe">Alertes coupées</strong> : aucun membre à prévenir. Ajoutez d'abord quelqu'un à cette coordination.
+          }
+        </p>
+        @if (coordination.peut_regler) {
+          <button type="button" [class]="coordination.active ? 'btn-secondaire' : 'btn-primary'"
+                  [disabled]="enCours === 'coordinations' || (!coordination.active && !coordination.destinataires)"
+                  (click)="activerCoordinations({ equipes: [coordination.id], active: !coordination.active })">
+            {{ coordination.active ? 'Couper les alertes' : 'Activer les alertes' }}
+          </button>
+        } @else {
+          <p class="aide">Consultation seule : cette coordination est réglée par ses cadres, ceux des échelons au-dessus et le bureau.</p>
+        }
+      </section>
+    }
+    @if (matrice.coordinations; as coordinations) {
+      <app-coordinations-alertes [coordinations]="coordinations" [enCours]="enCours === 'coordinations'"
+                                 (ouvrir)="ouvrirCoordination($event)" (activer)="activerCoordinations($event)"></app-coordinations-alertes>
+    }
+    @if (!matrice.coordinations) {
     <p class="resume">
       <strong>{{ matrice.institution.nom }}</strong> —
       @if (matrice.perimetre) {
@@ -54,6 +85,7 @@
       {{ actives }} alerte{{ actives > 1 ? 's' : '' }} active{{ actives > 1 ? 's' : '' }} sur {{ total }}
       {{ portee === 'DEPARTEMENT' ? 'pour le département' : '' }}
     </p>
+    }
 
     @if (matrice.options; as options) {
       @if (options.voisins.possible || options.departement.possible) {
@@ -118,7 +150,33 @@
     </section>
 
     <section aria-labelledby="titre-matrice">
-      <h2 id="titre-matrice">Réglages par phénomène</h2>
+      <h2 id="titre-matrice">{{ portee === 'MODELE' ? 'Modèle national des réglages' : 'Réglages par phénomène' }}</h2>
+      @if (matrice.coordinations) {
+        <div class="portees" role="tablist" aria-label="Réglages">
+          <button type="button" role="tab" [attr.aria-selected]="portee === 'MODELE'" (click)="changerPortee('MODELE')">
+            Modèle des départements
+          </button>
+          <button type="button" role="tab" [attr.aria-selected]="portee === 'SECTEUR'" (click)="changerPortee('SECTEUR')">
+            Siège de l'association
+          </button>
+        </div>
+        <p class="aide-portee">
+          @if (portee === 'MODELE') {
+            Ces réglages s'appliquent à chaque département activé, sauf aux lignes qu'une coordination a réglées elle-même.
+            @if (!matrice.modele_modifiable) { Seul le bureau de l'association peut les changer. }
+          } @else {
+            Ces réglages ne concernent que {{ matrice.perimetre?.libelle || 'la commune du siège' }}. Ils sont indépendants des départements.
+          }
+        </p>
+      }
+      @if ((matrice.coordinations || matrice.equipe) && modifiable) {
+        <div class="entete-actions">
+          <ng-container *ngTemplateOutlet="toutRegler"></ng-container>
+          @if (matrice.equipe) {
+            <button type="button" class="btn-secondaire" [disabled]="enCours === 'tout'" (click)="reprendreModele()">Reprendre le modèle national</button>
+          }
+        </div>
+      }
       @if (matrice.options?.departement?.actif) {
         <div class="portees" role="tablist" aria-label="Seuils">
           <button type="button" role="tab" [attr.aria-selected]="portee === 'SECTEUR'" (click)="changerPortee('SECTEUR')">
@@ -136,6 +194,7 @@
           }
         </p>
       }
+      <fieldset class="reglages" [disabled]="!modifiable">
       <div class="table-defilante">
         <table class="matrice">
           <thead>
@@ -221,6 +280,11 @@
                     </span>
                   </td>
                   <td>
+                    @if (matrice.equipe && l.enregistree && !l.suitModele) {
+                      <button type="button" class="lien-modele" [disabled]="!modifiable || enCours === l.phenomene.code"
+                              [attr.aria-label]="'Revenir au modèle national : ' + l.phenomene.libelle"
+                              (click)="reprendreModele(l)">Réglé sur place. Revenir au modèle</button>
+                    }
                     @if (l.modifiee) {
                       <button type="button" class="btn-petit" [disabled]="enCours === l.phenomene.code" (click)="enregistrer(l)">Enregistrer</button>
                     }
@@ -231,19 +295,28 @@
           }
         </table>
       </div>
+      </fieldset>
     </section>
 
-    @if (institution) {
+    @if (institution && !matrice.equipe && portee !== 'MODELE') {
       <app-moyens-alerte [institution]="institution"></app-moyens-alerte>
     }
   }
 </div>
+
+<ng-template #toutRegler>
+  <button type="button" class="btn-primary" [disabled]="enCours === 'tout'" (click)="tout(true)">
+    Tout activer (valeurs conseillées)
+  </button>
+  <button type="button" class="btn-secondaire" [disabled]="enCours === 'tout'" (click)="tout(false)">Tout couper</button>
+</ng-template>
 
 <ng-template #ligneAlerte let-a>
 <li class="alerte" [attr.data-niveau]="a.niveau" [class.ouverte]="ouverte?.id === a.id">
   <button type="button" class="alerte-ligne" (click)="ouvrir(a)" [attr.aria-expanded]="ouverte?.id === a.id">
     <span class="pastille" [attr.data-niveau]="a.niveau">{{ a.niveau === 'EXCEPTIONNEL' ? 'Exceptionnel' : 'Alerte' }}</span>
     <span class="alerte-titre">{{ a.titre }}</span>
+    @if (a.departement && !matrice?.equipe) { <span class="portee-alerte">{{ a.departement }}</span> }
     @if (a.portee === 'DEPARTEMENT') { <span class="portee-alerte">département</span> }
     <span class="alerte-date">{{ a.emise_le | date:'dd/MM HH:mm' }}</span>
   </button>
@@ -281,6 +354,7 @@
       }
       <p class="bilan">
         {{ a.phenomene_libelle }} · prévenus : {{ a.bilan.personnes ?? 0 }} personne(s)
+        @if (a.bilan.au_dessus) { · {{ a.bilan.au_dessus }} aux échelons au-dessus }
         @if (a.bilan.courriels) { · {{ a.bilan.courriels }} courriel(s) }
         @if (a.bilan.radio) { · {{ a.bilan.radio }} message(s) radio direct(s) }
       </p>

@@ -185,7 +185,7 @@ from .models_alertes import (  # noqa: F401
     PasserelleAlerte,
     DiffusionAlerteRadio,
     AlerteTerritoriale,
-    AlerteNaturelle,
+    AlerteNaturelle, AlertesCoordination,
     VigilanceDiffusee,
 )
 from .models_comptes import (  # noqa: F401

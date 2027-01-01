@@ -272,3 +272,19 @@ export const parcRadioGuard: CanActivateFn = () => {
       ? true : router.parseUrl('/admin/acces-refuse'))),
   );
 };
+
+/** Alertes automatiques (01/01/2027) : les rôles institutionnels, et les cadres d'une coordination
+ * départementale, dont le compte peut être simple (champ serveur `acces_campagnes`). */
+export const alertesAutomatiquesGuard: CanActivateFn = () => {
+  const authService = inject(AuthService);
+  const router = inject(Router);
+
+  if (!authService.getToken()) {
+    return router.parseUrl('/accueil');
+  }
+  const ouvert = () => authService.isInstitutionalEffective() || !!authService.getCurrentUser()?.acces_campagnes;
+  return authService.fetchMe().pipe(
+    map(() => ouvert() ? true : router.parseUrl('/admin/acces-refuse')),
+    catchError((erreur) => of(profilConnuSuffit(erreur, authService) && ouvert() ? true : router.parseUrl('/admin/acces-refuse'))),
+  );
+};

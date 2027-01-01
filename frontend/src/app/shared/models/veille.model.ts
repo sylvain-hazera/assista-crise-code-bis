@@ -107,6 +107,10 @@ export interface StationsCarburant extends EnteteVeille {
   resultats: StationCarburant[];
 }
 
+/** Une station qui mesure le vent, mesure de moins d'une heure (`observations-meteo/?vent=1`). */
+export type VentMesure = Pick<ObservationMeteo, 'station' | 'nom' | 'altitude_m' | 'latitude' | 'longitude'
+  | 'mesure_le' | 'vent_kmh' | 'vent_direction' | 'rafale_kmh'>;
+
 export interface ObservationMeteo {
   station: string;
   nom: string;

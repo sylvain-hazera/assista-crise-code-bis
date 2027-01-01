@@ -16,7 +16,8 @@ const COULEURS_ROLE: Record<string, string> = { repeater: '#7c3aed', room: '#0d9
  * carte —, plus ce que cette page pose elle-même : répéteurs et rooms MeshCore, couvertures
  * publiées, conduits troposphériques, et l'outil « Est-ce que ça passe ? ».
  *
- * `?vue=propagation` ouvre la carte sur la propagation, `?vue=liaison` sur l'outil.
+ * `?vue=propagation` ouvre la carte sur la propagation, `?vue=liaison` sur l'outil,
+ * `?repeteurs=1` avec les répéteurs cochés.
  */
 @Component({
   selector: 'app-ouvert-carte',
@@ -30,7 +31,8 @@ export class OuvertCarteComponent implements OnInit, OnDestroy {
   vue: 'carte' | 'propagation' | 'liaison' = 'carte';
 
   // Radio
-  repeteurs = true;
+  /** Décochés à l'ouverture (01/01/2027) : la première vue est la météo, pas le réseau radio. */
+  repeteurs = false;
   nombreRepeteurs: number | null = null;
   couvertures: CouvertureOuverte[] = [];
   couvertureChoisie = '';
@@ -52,6 +54,8 @@ export class OuvertCarteComponent implements OnInit, OnDestroy {
     const vue = this.route.snapshot.queryParamMap.get('vue');
     this.vue = vue === 'propagation' || vue === 'liaison' ? vue : 'carte';
     this.tropo = this.vue === 'propagation';
+    // « Voir les répéteurs sur la carte » (pages réseau et rejoindre).
+    this.repeteurs = this.route.snapshot.queryParamMap.get('repeteurs') === '1';
     this.service.propagation().subscribe({
       next: p => {
         this.propagation = p;
@@ -158,7 +162,8 @@ export class OuvertCarteComponent implements OnInit, OnDestroy {
     } else {
       c.addSource('ouvert-tropo', { type: 'image', url, coordinates: coins });
       c.addLayer({ id: 'ouvert-tropo', type: 'raster', source: 'ouvert-tropo', paint: { 'raster-opacity': 0.75 } },
-        c.getLayer('ouvert-radio') ? 'ouvert-radio' : undefined);
+        // Sous les limites et les villes, comme les autres images (carte-style.ts).
+        c.getStyle().layers.find(calque => calque.type === 'symbol')?.id);
     }
     c.setLayoutProperty('ouvert-tropo', 'visibility', 'visible');
   }

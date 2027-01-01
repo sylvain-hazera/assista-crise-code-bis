@@ -1,5 +1,5 @@
 import { Routes } from '@angular/router';
-import { sysAdminGuard, adminPlateformeGuard, institutionalEffectiveGuard, accountValidationGuard, autoriteLocaleGuard, vulnerabilitesGuard, membresAssociationGuard, institutionnelOuBureauGuard, revueDroitsGuard, campagnesGuard, radioGuard, parcRadioGuard } from '../core/guards/admin.guard';
+import { alertesAutomatiquesGuard, sysAdminGuard, adminPlateformeGuard, institutionalEffectiveGuard, accountValidationGuard, autoriteLocaleGuard, vulnerabilitesGuard, membresAssociationGuard, institutionnelOuBureauGuard, revueDroitsGuard, campagnesGuard, radioGuard, parcRadioGuard } from '../core/guards/admin.guard';
 import { AccesRefuseComponent } from './acces-refuse/acces-refuse.component';
 
 export const ADMIN_ROUTES: Routes = [
@@ -33,7 +33,7 @@ export const ADMIN_ROUTES: Routes = [
   { path: 'carte', loadComponent: () => import('../shared/components/common/map/map.component').then(m => m.MapComponent), canActivate: [institutionalEffectiveGuard] },
   // Ce que l'Etat publie en ce moment pour le territoire : vigilance meteo, routes, carburant.
   { path: 'veille', loadComponent: () => import('./veille/veille.component').then(m => m.VeilleComponent), canActivate: [institutionalEffectiveGuard] },
-  { path: 'alertes-automatiques', loadComponent: () => import('./alertes-automatiques/alertes-automatiques.component').then(m => m.AlertesAutomatiquesComponent), canActivate: [institutionalEffectiveGuard] },
+  { path: 'alertes-automatiques', loadComponent: () => import('./alertes-automatiques/alertes-automatiques.component').then(m => m.AlertesAutomatiquesComponent), canActivate: [alertesAutomatiquesGuard] },
   // Phases cycloniques et alertes tsunami d'un territoire (19/12/2026, Nouvelle-Calédonie).
   { path: 'alertes-territoire', loadComponent: () => import('./alertes-territoire/alertes-territoire.component').then(m => m.AlertesTerritoireComponent), canActivate: [institutionalEffectiveGuard] },
   // Carte meteo : radar, orages, foudre, previsions, et leur retranscription (20/11/2026).

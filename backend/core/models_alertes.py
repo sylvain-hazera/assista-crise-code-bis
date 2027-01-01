@@ -16,6 +16,9 @@ class PorteeAlerte(models.TextChoices):
     commune, tout son département avec des seuils à part."""
     SECTEUR = "SECTEUR", "Son secteur"
     DEPARTEMENT = "DEPARTEMENT", "Le département"
+    #: Jamais évaluée : ce que reçoit une coordination départementale qu'on active
+    #: (01/01/2027, core/alertes_coordination.py).
+    MODELE = "MODELE", "Modèle des coordinations"
 
 
 class RegleAlerte(EnvironmentScopedModel):
@@ -37,12 +40,21 @@ class RegleAlerte(EnvironmentScopedModel):
     silence_nuit = models.BooleanField(default=True)
     destinataires = models.CharField(max_length=12, choices=DESTINATAIRES, default="CONTACTS")
     portee = models.CharField(max_length=12, choices=PorteeAlerte.choices, default=PorteeAlerte.SECTEUR)
+    #: La coordination départementale à qui est cette règle (01/01/2027) ; vide = l'institution.
+    equipe = models.ForeignKey("Team", on_delete=models.CASCADE, null=True, blank=True, related_name="regles_alerte")
+    #: Règle d'une coordination restée celle du modèle national : elle change avec lui.
+    suit_modele = models.BooleanField(default=False)
     modifie_le = models.DateTimeField(auto_now=True)
     modifie_par = models.ForeignKey("User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
 
     class Meta:
-        constraints = [models.UniqueConstraint(fields=["institution", "phenomene", "portee", "environment"],
-                                               name="uq_regle_alerte_institution_phenomene_portee")]
+        constraints = [
+            models.UniqueConstraint(fields=["institution", "phenomene", "portee", "environment"],
+                                    condition=models.Q(equipe__isnull=True),
+                                    name="uq_regle_alerte_institution_phenomene_portee"),
+            models.UniqueConstraint(fields=["equipe", "phenomene", "environment"],
+                                    condition=models.Q(equipe__isnull=False), name="uq_regle_alerte_equipe_phenomene"),
+        ]
 
     def _valeurs(self):
         from .alertes_naturelles import PAR_CODE, valeurs_conseillees
@@ -236,6 +248,18 @@ class AlerteTerritoriale(EnvironmentScopedModel):
         return f"{self.territoire} {self.nature} {self.niveau} {self.nom}"
 
 
+class AlertesCoordination(EnvironmentScopedModel):
+    """L'interrupteur des alertes automatiques d'une coordination départementale (01/01/2027,
+    core/alertes_coordination.py). Couper garde les réglages."""
+    equipe = models.ForeignKey("Team", on_delete=models.CASCADE, related_name="alertes_coordination")
+    active = models.BooleanField(default=False)
+    modifie_le = models.DateTimeField(auto_now=True)
+    modifie_par = models.ForeignKey("User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["equipe", "environment"], name="uq_alertes_coordination_equipe")]
+
+
 class AlerteNaturelle(EnvironmentScopedModel):
     """Une alerte émise par le moteur : l'historique de la collectivité, l'anti-doublon (`cle` =
     l'événement), et le support des deux gestes « ouvrir une crise » et « demander les
@@ -264,6 +288,8 @@ class AlerteNaturelle(EnvironmentScopedModel):
     tempo = models.JSONField(default=dict, blank=True)
     #: La règle qui l'a émise : le secteur, ou le département (règle à seuils à part, 18/12/2026).
     portee = models.CharField(max_length=12, choices=PorteeAlerte.choices, default=PorteeAlerte.SECTEUR)
+    #: La coordination départementale qui l'a reçue (01/01/2027) ; vide = l'institution.
+    equipe = models.ForeignKey("Team", on_delete=models.SET_NULL, null=True, blank=True, related_name="alertes_naturelles")
     #: Suivi de l'événement (18/12/2026) : `fin_le` = dernier instant où il était encore là (dernière
     #: image radar de l'orage, dernier passage du satellite sur le feu, fin de la prévision) ;
     #: `suivi_le` = dernière mise à jour de la carte (core/suivi_alertes.py).

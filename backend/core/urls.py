@@ -48,7 +48,8 @@ from .views_alertes_radio import (
     CanalStructureView, CatalogueCanauxAlerteView, PasserellesCanalStructureView, PasserellesCatalogueView, RegionRadioCanalView,
 )
 from .views_alertes_naturelles import (  # noqa: E402
-    AlerteNaturelleView, AlertesAutomatiquesView, CriseDepuisAlerteView, DisponibilitesDepuisAlerteView,
+    AlerteNaturelleView, AlertesAutomatiquesView, CoordinationsAlertesView, CriseDepuisAlerteView,
+    DisponibilitesDepuisAlerteView, ReprendreModeleView,
     RegleAlerteView, ToutesReglesAlerteView, OptionsAlertesView, AlertesHistoriqueView, AlertesSurLaCarteView,
 )
 from .views_circuit_eau import (  # noqa: E402
@@ -610,6 +611,8 @@ urlpatterns = [
     path('alertes-automatiques/', AlertesAutomatiquesView.as_view(), name='alertes-automatiques'),
     path('alertes-automatiques/regle/', RegleAlerteView.as_view(), name='alertes-automatiques-regle'),
     path('alertes-automatiques/options/', OptionsAlertesView.as_view(), name='alertes-automatiques-options'),
+    path('alertes-automatiques/coordinations/', CoordinationsAlertesView.as_view(), name='alertes-automatiques-coordinations'),
+    path('alertes-automatiques/reprendre-modele/', ReprendreModeleView.as_view(), name='alertes-automatiques-reprendre-modele'),
     path('alertes-automatiques/toutes/', ToutesReglesAlerteView.as_view(), name='alertes-automatiques-toutes'),
     path('alertes-automatiques/moyens/', MoyensAlerteView.as_view(), name='alertes-automatiques-moyens'),
     path('alertes-automatiques/moyens/essai/', EssaiAlerteRadioView.as_view(), name='alertes-automatiques-essai-radio'),

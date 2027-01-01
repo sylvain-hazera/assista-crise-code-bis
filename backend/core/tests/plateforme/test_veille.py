@@ -735,6 +735,24 @@ class TestMesuresDesStations:
         assert corps["resultats"][0]["rafale_kmh"] == 85 and corps["resultats"][0]["vent_kmh"] is None
         assert corps["source"] == "Météo-France" and corps["emprise_connue"] is True
 
+    @pytest.mark.django_db
+    def test_le_vent_mesure_ne_rend_que_des_mesures_recentes_les_plus_fortes_d_abord(self, api_client):
+        def station(identifiant, vent, rafale, minutes=10):
+            ObservationMeteo.objects.create(
+                station=identifiant, nom=identifiant, location=Point(4.39, 45.44, srid=4326),
+                mesure_le=timezone.now() - datetime.timedelta(minutes=minutes), vent_kmh=vent, vent_direction=270,
+                rafale_kmh=rafale, releve_le=timezone.now())
+        station("faible", 10, 20)
+        station("forte", 60, 95)
+        station("sans-raf", 30, None)
+        station("sans-ane", None, None)
+        station("ancienne", 80, 130, minutes=90)
+
+        corps = api_client.get(reverse("observations_meteo"), {"bbox": "4,45,5,46", "vent": "1"}).json()
+
+        assert [r["station"] for r in corps["resultats"]] == ["forte", "faible", "sans-raf"]
+        assert corps["resultats"][0]["vent_direction"] == 270 and corps["tronque"] is False
+
 
 # ── Pluie prévue ────────────────────────────────────────────────────────────────────────────
 

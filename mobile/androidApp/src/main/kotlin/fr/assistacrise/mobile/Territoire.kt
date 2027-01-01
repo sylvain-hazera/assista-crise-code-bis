@@ -34,6 +34,9 @@ object Territoire {
      * sinon OpenStreetMap en ligne. */
     val styleCarte: String get() = if (avecPlanIgn) CartesHorsLigne.STYLE else styleLocal ?: CartesHorsLigne.STYLE_OSM
 
+    /** Vrai si la carte montre le fond téléchargé, qui porte déjà les noms de villes. */
+    val fondLocal: Boolean get() = !avecPlanIgn && styleLocal != null
+
     /** À appeler après un téléchargement ou une suppression des cartes du territoire. */
     fun relireStyle(contexte: Context) {
         styleLocal = if (avecPlanIgn) null else CartesTerritoire.styleLocal(contexte, code)

@@ -11,7 +11,7 @@ from rest_framework.exceptions import NotFound, PermissionDenied, ValidationErro
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from . import alertes_naturelles
+from . import alertes_coordination, alertes_naturelles
 from .audit import audit_log
 from .heure_locale import fuseau_pour, heure_pour, libelle
 from .models import AlerteNaturelle, Environment, Institution, PorteeAlerte, RegleAlerte, UserRole
@@ -40,6 +40,59 @@ def _institution(request, institution_id, ecriture=False):
     if ecriture and get_effective_role(request) == UserRole.ADMINISTRATOR and not administre(request, institution):
         raise PermissionDenied("En zone de formation, on ne règle pas les alertes d'une institution réelle.")
     return institution
+
+
+def _equipe(request, institution, valeur, ecriture=False):
+    """La coordination demandée (01/01/2027), ou None. L'écriture suit la règle de l'arbre :
+    le bureau, les cadres de la coordination et ceux des coordinations au-dessus."""
+    from .gestion_equipes import MESSAGE_REFUS, peut_gerer_equipe
+    from .models import Team
+
+    if not valeur:
+        return None
+    try:
+        equipe = (Team.objects.select_related("institution", "equipe_parente")
+                  .filter(pk=uuid.UUID(str(valeur)), institution=institution).first())
+    except (TypeError, ValueError, AttributeError):
+        equipe = None
+    if equipe is None or not alertes_coordination.departement_de(equipe):
+        raise NotFound("Coordination départementale introuvable.")
+    if ecriture:
+        _pas_depuis_la_formation(request, institution)
+        if not peut_gerer_equipe(request, equipe):
+            raise PermissionDenied(MESSAGE_REFUS)
+    return equipe
+
+
+def _pas_depuis_la_formation(request, institution):
+    if get_effective_role(request) == UserRole.ADMINISTRATOR and not administre(request, institution):
+        raise PermissionDenied("En zone de formation, on ne règle pas les alertes d'une institution réelle.")
+
+
+def _peut_regler_le_modele(request, institution):
+    """Le modèle vaut pour toute la France : le bureau, ou un administrateur."""
+    from .recrutement_association import peut_instruire
+
+    return administre(request, institution) or peut_instruire(request.user, institution)
+
+
+def _cible(request):
+    """(institution, coordination, portée) d'un réglage, droits vérifiés."""
+    portee = _portee(request)
+    vise_une_equipe = bool(request.data.get("equipe"))
+    # Un cadre de coordination peut avoir un compte simple : c'est l'arbre qui décide, pas le type.
+    institution = _institution(request, request.data.get("institution"),
+                               ecriture=not vise_une_equipe and portee != PorteeAlerte.MODELE)
+    equipe = _equipe(request, institution, request.data.get("equipe"), ecriture=True)
+    if equipe is not None:
+        return institution, equipe, PorteeAlerte.SECTEUR
+    if portee == PorteeAlerte.MODELE:
+        _pas_depuis_la_formation(request, institution)
+        if not alertes_coordination.coordinations(institution):
+            raise ValidationError({"portee": "Cette institution n'a pas de coordination départementale."})
+        if not _peut_regler_le_modele(request, institution):
+            raise PermissionDenied("Le modèle national se règle par le bureau de l'association.")
+    return institution, None, portee
 
 
 def _mes_institutions(request):
@@ -76,7 +129,7 @@ def _regle_en_dict(regle):
         return None
     return {"id": str(regle.id), "actif": regle.actif, "seuils": regle._valeurs(), "application": regle.application, "email": regle.email,
             "radio_si_exceptionnel": regle.radio_si_exceptionnel, "silence_nuit": regle.silence_nuit,
-            "destinataires": regle.destinataires, "modifie_le": regle.modifie_le}
+            "destinataires": regle.destinataires, "suit_modele": regle.suit_modele, "modifie_le": regle.modifie_le}
 
 
 def _etat_en_dict(alerte):
@@ -95,6 +148,9 @@ def alerte_en_dict(alerte, complet=True):
         "latitude": alerte.lieu.y if alerte.lieu else None, "longitude": alerte.lieu.x if alerte.lieu else None,
         "emise_le": alerte.emise_le, "bilan": alerte.bilan or {}, "institution": str(alerte.institution_id),
         "portee": alerte.portee,
+        "equipe": str(alerte.equipe_id) if alerte.equipe_id else None,
+        "departement": (alertes_naturelles.nom_departement(alertes_coordination.departement_de(alerte.equipe))
+                        if alerte.equipe_id else None),
         **_etat_en_dict(alerte),
         "crise": str(alerte.crise_id) if alerte.crise_id else None,
         "crise_nom": alerte.crise.name if alerte.crise_id else None,
@@ -116,30 +172,46 @@ def _pourquoi(alerte):
     from .models import RegleAlerte
 
     regle = RegleAlerte.objects.filter(institution_id=alerte.institution_id, phenomene=alerte.phenomene,
-                                       portee=alerte.portee, environment=alerte.environment).first()
+                                       equipe_id=alerte.equipe_id, portee=alerte.portee, environment=alerte.environment).first()
     try:
         return alertes_naturelles.pourquoi(regle, alerte)
     except Exception:
         return ""
 
 
-def matrice(request, institution):
+def matrice(request, institution, equipe=None):
+    """La page : celle d'une institution (avec la vue d'ensemble de ses coordinations, si elle en
+    a), ou celle d'une coordination départementale."""
     from . import sources_ouvertes
+    from .gestion_equipes import peut_gerer_equipe
 
     environment = get_active_environment(request)
-    regles = {(r.phenomene, r.portee): r for r in RegleAlerte.objects.filter(institution=institution, environment=environment)}
+    regles = {(r.phenomene, r.portee): r for r in RegleAlerte.objects.filter(
+        institution=institution, environment=environment, equipe=equipe)}
+    emises = AlerteNaturelle.objects.filter(institution=institution, environment=environment)
+    if equipe is not None:
+        emises = emises.filter(equipe=equipe)
+    vue = alertes_coordination.vue_d_ensemble(request, institution, environment) if equipe is None else None
+    modele = alertes_coordination.modele(institution, environment) if vue is not None else {}
     dernieres = {}
-    alertes = list(AlerteNaturelle.objects.filter(institution=institution, environment=environment)
-                   .select_related("crise")[:60])
+    # La vue nationale réunit jusqu'à cent départements : ses douze heures ne tiennent pas en 60 lignes.
+    alertes = list(emises.select_related("crise", "equipe")[:200 if vue is not None else 60])
     for alerte in alertes:
         dernieres.setdefault(alerte.phenomene, alerte.emise_le)
-    perimetre = alertes_naturelles.perimetre_de(institution)
+    perimetre = alertes_naturelles.perimetre_de(institution, equipe=equipe)
     lignes, muettes = [], {}
-    for p in alertes_naturelles.catalogue_de(institution):
+    if equipe is not None:
+        phenomenes = alertes_naturelles.catalogue_du_departement(alertes_coordination.departement_de(equipe))
+    else:
+        # Le modèle couvre la France entière, phénomènes d'outre-mer compris.
+        phenomenes = alertes_naturelles.CATALOGUE if vue is not None else alertes_naturelles.catalogue_de(institution)
+    for p in phenomenes:
         # La source qui couvre ce périmètre (outre-mer compris), celle que lit le moteur.
         code_source = alertes_naturelles.source_de(p, perimetre) if perimetre is not None else p.source
         source = sources_ouvertes.resume(code_source) if code_source in sources_ouvertes.SOURCES else {}
         actives = [r for r in (regles.get((p.code, "SECTEUR")), regles.get((p.code, "DEPARTEMENT"))) if r and r.actif]
+        if vue and any(c["active"] for c in vue) and modele[p.code].actif:
+            actives.append(modele[p.code])
         if source.get("perime") and actives:
             muette = muettes.setdefault(code_source, {"source": source["source"], "depuis": source["releve_le"],
                                                       "phenomenes": []})
@@ -152,6 +224,7 @@ def matrice(request, institution):
             "echelle": {str(k): v for k, v in (p.echelle or {}).items()},
             "source": source, "regle": _regle_en_dict(regles.get((p.code, "SECTEUR"))),
             "regle_departement": _regle_en_dict(regles.get((p.code, "DEPARTEMENT"))),
+            "regle_modele": _regle_en_dict(modele.get(p.code)),
             "derniere_alerte": dernieres.get(p.code),
         })
     choix = _mes_institutions(request)
@@ -161,8 +234,18 @@ def matrice(request, institution):
         "institution": {"id": str(institution.id), "nom": institution.nom},
         "choix": [{"id": str(i.pk), "nom": i.nom} for i in choix],
         "perimetre": _perimetre_en_dict(perimetre),
-        "perimetre_departement": _perimetre_en_dict(alertes_naturelles.perimetre_de(institution, "DEPARTEMENT")),
-        "options": _options(institution),
+        "perimetre_departement": (_perimetre_en_dict(alertes_naturelles.perimetre_de(institution, "DEPARTEMENT"))
+                                  if equipe is None else None),
+        "options": _options(institution) if equipe is None else None,
+        # Alertes par coordination départementale (01/01/2027, core/alertes_coordination.py).
+        "coordinations": vue,
+        "modele_modifiable": vue is not None and _peut_regler_le_modele(request, institution),
+        "equipe": None if equipe is None else {
+            "id": str(equipe.pk), "nom": equipe.name,
+            "departement": alertes_naturelles.nom_departement(alertes_coordination.departement_de(equipe)),
+            "active": alertes_coordination.actives(environment).filter(equipe=equipe).exists(),
+            "destinataires": len(alertes_coordination.membres(equipe)),
+            "peut_regler": peut_gerer_equipe(request, equipe)},
         "phenomenes": lignes,
         # Une source muette dont une alerte dépend (31/12/2026) : dite en tête de page, `depuis` =
         # son dernier relevé (vide : jamais relevée).
@@ -170,8 +253,7 @@ def matrice(request, institution):
         # 18/12/2026 : seules les alertes des douze dernières heures sont affichées ; les autres
         # restent lisibles dans l'historique (AlertesHistoriqueView), ouvert par un lien.
         "alertes": [alerte_en_dict(a, complet=False) for a in alertes if a.emise_le >= _limite_recente()],
-        "alertes_anciennes": AlerteNaturelle.objects.filter(institution=institution, environment=environment,
-                                                            emise_le__lt=_limite_recente()).count(),
+        "alertes_anciennes": emises.filter(emise_le__lt=_limite_recente()).count(),
         "fenetre_heures": FENETRE_RECENTE_H,
     }
 
@@ -221,7 +303,7 @@ class AlertesAutomatiquesView(APIView):
 
     def get(self, request):
         institution = _institution(request, request.query_params.get("institution"))
-        return Response(matrice(request, institution))
+        return Response(matrice(request, institution, _equipe(request, institution, request.query_params.get("equipe"))))
 
 
 class RegleAlerteView(APIView):
@@ -229,15 +311,17 @@ class RegleAlerteView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
-        institution = _institution(request, request.data.get("institution"), ecriture=True)
+        institution, equipe, portee = _cible(request)
         phenomene = alertes_naturelles.PAR_CODE.get(request.data.get("phenomene"))
         if phenomene is None:
             raise ValidationError({"phenomene": "Phénomène inconnu."})
         environment = get_active_environment(request)
-        portee = _portee(request)
         regle = RegleAlerte.objects.filter(institution=institution, phenomene=phenomene.code, portee=portee,
-                                           environment=environment).first() \
-            or RegleAlerte(institution=institution, phenomene=phenomene.code, portee=portee, environment=environment)
+                                           environment=environment, equipe=equipe).first()
+        if regle is None and portee == PorteeAlerte.MODELE:
+            regle = alertes_coordination.modele(institution, environment)[phenomene.code]
+        regle = regle or RegleAlerte(institution=institution, phenomene=phenomene.code, portee=portee,
+                                     environment=environment, equipe=equipe)
         try:
             regle.seuils = alertes_naturelles.valider_seuils(phenomene, request.data.get("seuils", regle.seuils))
         except (TypeError, ValueError) as erreur:
@@ -248,11 +332,16 @@ class RegleAlerteView(APIView):
         if request.data.get("destinataires") in dict(RegleAlerte.DESTINATAIRES):
             regle.destinataires = request.data["destinataires"]
         regle.modifie_par = request.user
+        regle.suit_modele = False
         regle.save()
+        if portee == PorteeAlerte.MODELE:
+            alertes_coordination.appliquer_modele(institution, environment, {phenomene.code})
         audit_log(request=request, action_code="MODIFICATION", objet_type="RegleAlerte", objet_id=regle.id,
                   commentaire=f"Alerte automatique « {phenomene.libelle} »"
                               f"{' (département)' if portee == PorteeAlerte.DEPARTEMENT else ''} "
-                              f"{'activée' if regle.actif else 'désactivée'} pour {institution.nom}", institution=institution)
+                              f"{'(modèle des coordinations) ' if portee == PorteeAlerte.MODELE else ''}"
+                              f"{'activée' if regle.actif else 'désactivée'} pour {alertes_naturelles.nom_de(regle)}",
+                  institution=institution)
         return Response(_regle_en_dict(regle))
 
 
@@ -294,18 +383,71 @@ class ToutesReglesAlerteView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
-        institution = _institution(request, request.data.get("institution"), ecriture=True)
-        actif = bool(request.data.get("actif"))
-        alertes_naturelles.regler_toutes(institution, actif, get_active_environment(request), par=request.user,
-                                         portee=_portee(request))
+        institution, equipe, portee = _cible(request)
+        actif, environment = bool(request.data.get("actif")), get_active_environment(request)
+        alertes_naturelles.regler_toutes(institution, actif, environment, par=request.user, portee=portee, equipe=equipe)
+        if portee == PorteeAlerte.MODELE:
+            alertes_coordination.appliquer_modele(institution, environment)
         audit_log(request=request, action_code="MODIFICATION", objet_type="RegleAlerte",
-                  commentaire=f"Toutes les alertes automatiques {'activées' if actif else 'désactivées'} pour {institution.nom}",
+                  commentaire=f"Toutes les alertes automatiques {'activées' if actif else 'désactivées'} pour "
+                              f"{equipe.name + ', ' if equipe else ''}{institution.nom}"
+                              f"{' (modèle des coordinations)' if portee == PorteeAlerte.MODELE else ''}",
                   institution=institution)
-        return Response(matrice(request, institution))
+        return Response(matrice(request, institution, equipe))
+
+
+class CoordinationsAlertesView(APIView):
+    """POST {institution, equipes: [id…], active} : allume ou coupe les alertes de coordinations
+    départementales. Chacune est traitée à part ; `refus` dit lesquelles ne l'ont pas été et
+    pourquoi (personne à prévenir, coordination qu'on ne gère pas)."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        institution = _institution(request, request.data.get("institution"))
+        demandees, active = request.data.get("equipes"), request.data.get("active")
+        if not isinstance(demandees, list) or not 0 < len(demandees) <= 150:
+            raise ValidationError({"equipes": "Indiquez les coordinations concernées."})
+        if not isinstance(active, bool):
+            raise ValidationError({"active": "Indiquez s'il faut activer ou couper."})
+        environment, faites, refus = get_active_environment(request), [], []
+        for valeur in demandees:
+            try:
+                equipe = _equipe(request, institution, valeur or "-", ecriture=True)
+                alertes_coordination.regler_activation(equipe, active, environment, par=request.user)
+            except (PermissionDenied, NotFound) as erreur:
+                refus.append({"equipe": str(valeur), "motif": str(erreur.detail)})
+                continue
+            except alertes_coordination.ActivationImpossible as erreur:
+                refus.append({"equipe": str(valeur), "motif": str(erreur)})
+                continue
+            faites.append(equipe.name)
+        if faites:
+            audit_log(request=request, action_code="MODIFICATION", objet_type="RegleAlerte",
+                      commentaire=f"Alertes automatiques {'activées' if active else 'coupées'} : {', '.join(faites)} "
+                                  f"({institution.nom})"[:1000], institution=institution)
+        return Response({"faites": len(faites), "refus": refus, **matrice(request, institution)})
+
+
+class ReprendreModeleView(APIView):
+    """POST {institution, equipe, phenomene?} : ramène une coordination aux réglages du modèle
+    national, pour un phénomène ou pour tous."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        institution = _institution(request, request.data.get("institution"))
+        equipe = _equipe(request, institution, request.data.get("equipe") or "-", ecriture=True)
+        phenomene = request.data.get("phenomene")
+        if phenomene and phenomene not in alertes_naturelles.PAR_CODE:
+            raise ValidationError({"phenomene": "Phénomène inconnu."})
+        alertes_coordination.completer(equipe, get_active_environment(request), par=request.user,
+                                       reprendre={phenomene} if phenomene else set(alertes_naturelles.PAR_CODE))
+        audit_log(request=request, action_code="MODIFICATION", objet_type="RegleAlerte",
+                  commentaire=f"Réglages du modèle national repris pour {equipe.name}", institution=institution)
+        return Response(matrice(request, institution, equipe))
 
 
 def _alerte(request, alerte_id):
-    alerte = get_object_or_404(AlerteNaturelle.objects.select_related("institution", "crise"), pk=alerte_id,
+    alerte = get_object_or_404(AlerteNaturelle.objects.select_related("institution", "crise", "equipe"), pk=alerte_id,
                                environment=get_active_environment(request))
     _institution(request, alerte.institution_id)
     return alerte
@@ -326,10 +468,16 @@ class AlertesSurLaCarteView(APIView):
             institutions = [_institution(request, request.query_params["institution"]).pk]
         else:
             institutions = [i.pk for i in _mes_institutions(request)]
-        alertes = (AlerteNaturelle.objects
-                   .filter(institution_id__in=institutions, environment=get_active_environment(request),
-                           emise_le__gte=timezone.now() - datetime.timedelta(hours=heures))
-                   .select_related("crise")[:100])
+        # D'une association nationale, les coordinations qu'on suit : pas la France entière sur la
+        # carte d'un membre des Landes (01/01/2027).
+        from django.db.models import Q
+        alertes = AlerteNaturelle.objects.filter(
+            institution_id__in=institutions, environment=get_active_environment(request),
+            emise_le__gte=timezone.now() - datetime.timedelta(hours=heures))
+        if get_effective_role(request) != UserRole.ADMINISTRATOR:
+            alertes = alertes.filter(Q(equipe=None) | Q(
+                equipe__in=alertes_coordination.equipes_suivies(request.user, institutions)))
+        alertes = alertes.select_related("crise", "equipe")[:100]
         return Response({"heures": heures, "alertes": [
             {**alerte_en_dict(a, complet=False), "carte": a.carte} for a in alertes
             if a.carte or a.lieu is not None]})
@@ -353,9 +501,10 @@ class AlertesHistoriqueView(APIView):
             if timezone.is_naive(borne):
                 borne = timezone.make_aware(borne)
             limite = min(limite, borne)
+        equipe = _equipe(request, institution, request.query_params.get("equipe"))
         alertes = list(AlerteNaturelle.objects.filter(institution=institution, environment=get_active_environment(request),
-                                                      emise_le__lt=limite)
-                       .select_related("crise").order_by("-emise_le")[:HISTORIQUE_PAR_PAGE + 1])
+                                                      emise_le__lt=limite, **({"equipe": equipe} if equipe else {}))
+                       .select_related("crise", "equipe").order_by("-emise_le")[:HISTORIQUE_PAR_PAGE + 1])
         suite = len(alertes) > HISTORIQUE_PAR_PAGE
         alertes = alertes[:HISTORIQUE_PAR_PAGE]
         return Response({"alertes": [alerte_en_dict(a, complet=False) for a in alertes],
@@ -376,7 +525,8 @@ class CriseDepuisAlerteView(APIView):
     def get(self, request, alerte_id):
         alerte = _alerte(request, alerte_id)
         donnees = alerte_en_dict(alerte)
-        fuseau = fuseau_pour(institution=alerte.institution)
+        fuseau = fuseau_pour(institution=alerte.institution,
+                             departement=alertes_coordination.departement_de(alerte.equipe) or None)
         emise = heure_pour(alerte.emise_le, "%d/%m/%Y à %H h %M", fuseau=fuseau, mention=False)
         return Response({"type": donnees["type_crise"], "titre": alerte.titre[:120],
                          "description": f"{alerte.titre}\n\n{alerte.detail}\n\n(Ouverte depuis une alerte automatique du "
@@ -406,8 +556,12 @@ class CriseDepuisAlerteView(APIView):
         return Response(alerte_en_dict(alerte))
 
 
-def _ciblage(institution):
-    """Le territoire de la collectivité : sa commune, ou son département ; national sinon."""
+def _ciblage(institution, equipe=None):
+    """Le territoire de la coordination ou de la collectivité : sa commune, ou son département ;
+    national sinon."""
+    departement = alertes_coordination.departement_de(equipe)
+    if departement:
+        return {"echelon": "DEPARTEMENT", "territoire_code": departement, "equipe": equipe}
     niveau = institution.secteur_niveau_effectif or "commune"
     if niveau == "commune" and institution.commune_code:
         return {"echelon": "COMMUNE", "territoire_code": institution.commune_code}
@@ -431,7 +585,7 @@ class DisponibilitesDepuisAlerteView(APIView):
         alerte = _alerte(request, alerte_id)
         if alerte.campagne_id:
             return Response({**alerte_en_dict(alerte), "campagne_creee": False})
-        if not peut_lancer_campagne(request.user, alerte.institution):
+        if not peut_lancer_campagne(request.user, alerte.institution, alerte.equipe):
             raise PermissionDenied("Demander les disponibilités est réservé aux responsables de la collectivité.")
         aujourd_hui = timezone.localdate()
         campagne = CampagneDisponibilite.objects.create(
@@ -439,7 +593,7 @@ class DisponibilitesDepuisAlerteView(APIView):
             intitule=f"Préparation : {alerte.titre}"[:200],
             texte=f"{alerte.titre}.\n{alerte.detail}\n\nMerci d'indiquer vos disponibilités pour les jours qui viennent.",
             crise=alerte.crise, periode_debut=aujourd_hui, periode_fin=aujourd_hui + datetime.timedelta(days=2),
-            canaux=[CANAL_APPLICATION, CANAL_EMAIL], environment=alerte.environment, **_ciblage(alerte.institution))
+            canaux=[CANAL_APPLICATION, CANAL_EMAIL], environment=alerte.environment, **_ciblage(alerte.institution, alerte.equipe))
         alerte.campagne = campagne
         alerte.save(update_fields=["campagne"])
         audit_log(request=request, action_code="CREATION", objet_type="CampagneDisponibilite", objet_id=campagne.id,

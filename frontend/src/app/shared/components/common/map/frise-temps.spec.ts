@@ -28,6 +28,9 @@ describe('frise de temps unique', () => {
     const frise = construireFrise(radar(), echeances);
     // Passé : le relevé seul, aucune prévision.
     expect(calquesDuPas(frise[0])).toEqual({ radar: true, pluie: false, autresPrevisions: false });
+    // Maintenant : la pluie mesurée, avec les rafales prévues du même instant.
+    expect(calquesDuPas(frise[2])).toEqual({ radar: true, pluie: false, autresPrevisions: true });
+    expect(frise[2].prevision).toBe(iso(T0));
     // Première heure : nos estimations pour la pluie, rafales et neige de Météo-France à côté.
     expect(calquesDuPas(frise[4])).toEqual({ radar: true, pluie: false, autresPrevisions: true });
     expect(frise[4].prevision).toBe(iso(T0 + 15 * MIN));       // +10 min : le quart d'heure le plus proche
