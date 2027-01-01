@@ -23,7 +23,7 @@ from rest_framework.views import APIView
 import json
 
 from . import (
-    antennes_mobiles, arretes_circulation, avalanche, circulation, contours_departements, hauteurs_eau, meteo_forets, sante_urgences, seismes, meteo_france, niveaux_mer, pluie, precipitations_hiver, qualite_air, rafales, restrictions_eau, routes_departementales, sources_ouvertes, trafic_routier, vent,
+    antennes_mobiles, arretes_circulation, avalanche, circulation, contours_departements, hauteurs_eau, meteo_forets, sante_urgences, seismes, meteo_france, nappes, niveaux_mer, pluie, precipitations_hiver, qualite_air, rafales, restrictions_eau, routes_departementales, sources_ouvertes, trafic_routier, vent,
     vigilance_crues,
 )
 from .models import (
@@ -1081,6 +1081,37 @@ class HauteursEauView(APIView):
                          "bilan": bilan, "resultats": lignes[:RESULTATS_MAX]})
 
 
+class NappesView(APIView):
+    """GET /api/nappes/ : les ouvrages qui mesurent une nappe dans une emprise (voir `_emprise`), les plus
+    proches de la surface d'abord, les nappes profondes à la fin. Une mesure de plus de trois jours n'est pas servie."""
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request):
+        from .models import OuvrageNappe
+        emprise, centre, rayon = _emprise(request)
+        entete = _entete("NAPPES", centre, rayon)
+        if emprise is None:
+            return Response({**entete, "emprise_connue": False, "tronque": False, "resultats": []})
+        lignes = []
+        for o in OuvrageNappe.objects.filter(
+                location__within=emprise, mesure_le__gte=timezone.now() - nappes.MESURE_VALABLE).defer("historique"):
+            latitude, longitude = _point(o.location)
+            lignes.append({
+                "code": o.code, "nom": o.nom, "commune": o.commune, "departement": o.departement,
+                "profondeur_m": o.profondeur_m, "niveau_ngf_m": o.niveau_ngf_m, "mesure_le": o.mesure_le,
+                "montee_24h_cm": o.montee_24h_cm, "montee_7j_cm": o.montee_7j_cm,
+                "profondeur_ouvrage_m": o.profondeur_ouvrage_m,
+                "nappe_profonde": o.profondeur_ouvrage_m is not None and o.profondeur_ouvrage_m > nappes.OUVRAGE_PROFOND_M,
+                "latitude": latitude, "longitude": longitude,
+                "distance_km": (round(_distance_km(centre["latitude"], centre["longitude"], latitude, longitude), 1)
+                                if centre else None),
+            })
+        # Les nappes proches de la surface d'abord : ce sont elles qui débordent.
+        lignes.sort(key=lambda l: (l["nappe_profonde"], l["profondeur_m"], l["code"]))
+        return Response({**entete, "emprise_connue": True, "tronque": len(lignes) > RESULTATS_MAX,
+                         "resultats": lignes[:RESULTATS_MAX]})
+
+
 class NiveauxMerView(APIView):
     """GET /api/niveaux-mer/ : les marégraphes d'une emprise (voir `_emprise`), les plus fortes
     surcotes d'abord. Niveau mesuré, marée calculée par ce serveur, surcote ESTIMÉE avec son
@@ -1302,8 +1333,8 @@ class MeteoForetsView(APIView):
 
 class RadioactiviteView(APIView):
     """GET /api/radioactivite/ : la dernière mesure des balises Téléray d'une emprise (voir
-    `_emprise`), de la plus proche à la plus lointaine. Un affichage : aucune alerte n'est
-    tirée de ces valeurs (voir core/radioactivite.py)."""
+    `_emprise`), de la plus proche à la plus lointaine. Un affichage ; l'alerte, sur demande,
+    exige trois mesures de suite (voir core/radioactivite.py)."""
     permission_classes = [permissions.AllowAny]
 
     def get(self, request):

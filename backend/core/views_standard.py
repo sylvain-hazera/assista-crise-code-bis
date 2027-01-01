@@ -8,6 +8,7 @@ from rest_framework.views import APIView
 
 from . import point_situation, standard_crise
 from .audit import audit_log
+from .une_seule_fois import une_seule_fois
 from .models import AppelStandard, Crisis, Dossier, NatureAppelStandard, SuiteAppelStandard
 from .permissions import IsInstitutionalActor, get_active_environment
 from .views_stocks import _du_perimetre, _institution_ou_refus
@@ -99,6 +100,7 @@ class AppelStandardViewSet(mixins.CreateModelMixin, mixins.ListModelMixin, mixin
         return Response(self.get_serializer(appel).data)
 
     @action(detail=True, methods=["post"], url_path="ouvrir-dossier")
+    @une_seule_fois(30)
     def ouvrir_dossier(self, request, pk=None):
         """Ouvre le dossier que les équipes traiteront. Une fiche n'en ouvre qu'un."""
         appel = self.get_object()

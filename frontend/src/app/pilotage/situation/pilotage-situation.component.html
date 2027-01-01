@@ -126,6 +126,12 @@
         }
       </article>
     </section>
+    @if (!mural()) {
+      <!-- Une autre crise, un autre département : le tableau repart de zéro. -->
+      @for (d of [t.veille.vigilance_meteo?.[0]?.departement ?? null]; track d) {
+        <app-tableau-pluie class="pluie" [departement]="d" />
+      }
+    }
   }
 
   <div class="colonnes">

@@ -393,6 +393,21 @@ export interface HauteursEau extends EnteteVeille {
   resultats: StationHydrometrique[];
 }
 
+/** Un ouvrage qui mesure une nappe souterraine, environ une fois par jour. */
+export interface OuvrageNappe {
+  code: string; nom: string; commune: string; departement: string;
+  /** Profondeur de l'eau sous le repère : plus elle est petite, plus la nappe est haute ; négative, l'eau est au-dessus. */
+  profondeur_m: number;
+  niveau_ngf_m: number | null;
+  mesure_le: string;
+  montee_24h_cm: number | null;
+  montee_7j_cm: number | null;
+  profondeur_ouvrage_m: number | null;
+  nappe_profonde: boolean;
+  latitude: number; longitude: number; distance_km: number | null;
+}
+export interface Nappes extends EnteteVeille { resultats: OuvrageNappe[]; }
+
 export const LIBELLES_TENDANCE_EAU: Record<TendanceEau, string> = {
   HAUSSE_RAPIDE: 'Hausse rapide', HAUSSE: 'En hausse', STABLE: 'Stable', BAISSE: 'En baisse', INCONNUE: 'Sans mesure récente',
 };

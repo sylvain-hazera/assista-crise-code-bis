@@ -5,7 +5,7 @@ import { Observable } from 'rxjs';
 import { BlocExport } from '../shared/utils/export-page';
 import { environment } from '../../environments/environment';
 import {
-  AntennesIndisponibles, ArretesCirculation, Circulation, QualiteAir, VentPrevu, ConfigurationAlerteFeu, ConfigurationAlerteVigilance, FoyersActifs, HauteursEau, NiveauxMer, Defibrillateurs, Radioactivite, Seismes, Volcans, EvenementsRoutiers, MeteoForets, ObservationsMeteo, VentMesure, RafalesPrevues, PluiePrevue, PrecipitationsHiver,
+  AntennesIndisponibles, ArretesCirculation, Circulation, QualiteAir, VentPrevu, ConfigurationAlerteFeu, ConfigurationAlerteVigilance, FoyersActifs, HauteursEau, Nappes, NiveauxMer, Defibrillateurs, Radioactivite, Seismes, Volcans, EvenementsRoutiers, MeteoForets, ObservationsMeteo, VentMesure, RafalesPrevues, PluiePrevue, PrecipitationsHiver,
   RestrictionsEau, RisqueAvalanche, SanteUrgences, StationsCarburant, VigilanceCrues, VigilanceMeteo, ZonesBrulees, OragesRadar, PluieAuPoint, PluieRadar, CumulsPluieCarte, EpisodePluie, FeuxSuivis, PotentielOrageFeu, PointsEau} from '../shared/models/veille.model';
 
 /** Zone à regarder : un rectangle (la carte), un point et un rayon, ou rien — le serveur prend
@@ -230,6 +230,11 @@ export class VeilleService {
   /** Hauteurs d'eau et débits mesurés en rivière (Hub'Eau), ce qui monte le plus vite d'abord. */
   hauteursEau(emprise: EmpriseVeille = {}): Observable<HauteursEau> {
     return this.http.get<HauteursEau>(`${this.api}/hauteurs-eau/`, { params: this.params(emprise) });
+  }
+
+  /** Niveau des nappes souterraines (Hub'Eau), les plus proches de la surface d'abord. */
+  nappes(emprise: EmpriseVeille = {}): Observable<Nappes> {
+    return this.http.get<Nappes>(`${this.api}/nappes/`, { params: this.params(emprise) });
   }
 
   /** Circulation mesurée sur le réseau routier national (Bison Futé). `trace` joint le trait

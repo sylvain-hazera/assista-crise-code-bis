@@ -62,7 +62,7 @@ from .views_points_eau import (  # noqa: E402
     PointsEauProchesView, PointsEauView, SignalementsPEIView, TransmisSignalementPEIView,
 )
 from .views_veille import (
-    AntennesIndisponiblesView, ArretesCirculationView, CirculationView, ConfigurationAlerteFeuViewSet, HauteursEauView, NiveauxMerView, ConfigurationAlerteVigilanceViewSet,
+    AntennesIndisponiblesView, ArretesCirculationView, CirculationView, NappesView, ConfigurationAlerteFeuViewSet, HauteursEauView, NiveauxMerView, ConfigurationAlerteVigilanceViewSet,
     FoyersActifsView, FeuxSuivisView, ImagePotentielOrageFeuView, PotentielOrageFeuView, CumulsPluieView, EpisodePluieView, ImageCumulPluieView, EvenementsRoutiersView, ImagePluieView, ImagePrecipitationHiverView, ImageRafalesView, BlitzortungView, FoudreView, OragesView, PluieRadarView, PluieAuPointView, ImagePluieRadarView, PrecipitationsHiverView, QualiteAirView, RafalesPrevuesView,
     DefibrillateursView, MeteoForetsView, ObservationsMeteoView, PluiePrevueView,
     RadioactiviteView, RestrictionsEauView, SeismesView, VolcansView,
@@ -558,6 +558,7 @@ urlpatterns = [
     path('antennes-indisponibles/', AntennesIndisponiblesView.as_view(), name='antennes_indisponibles'),
     path('arretes-circulation/', ArretesCirculationView.as_view(), name='arretes_circulation'),
     path('circulation/', CirculationView.as_view(), name='circulation'),
+    path('nappes/', NappesView.as_view(), name='nappes'),
     path('hauteurs-eau/', HauteursEauView.as_view(), name='hauteurs_eau'),
     path('niveaux-mer/', NiveauxMerView.as_view(), name='niveaux_mer'),
     path('qualite-air/', QualiteAirView.as_view(), name='qualite_air'),

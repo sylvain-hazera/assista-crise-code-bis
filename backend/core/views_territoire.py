@@ -5,6 +5,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from .une_seule_fois import une_seule_fois
 from .territoires import (
     CODES_POSTAUX_PAR_COMMUNE, COMMUNES_PAR_TERRITOIRE, DEPARTEMENTS_OUTRE_MER, POPULATION_PAR_COMMUNE,
     TERRITOIRES, en_dict, territoire_affichage, territoire_instance,
@@ -92,6 +93,7 @@ class AlertesTerritoireView(APIView):
             "levees": [alertes_territoire.en_dict(a) for a in levees],
         })
 
+    @une_seule_fois(30)
     def post(self, request):
         from . import alertes_territoire
         from .audit import audit_log

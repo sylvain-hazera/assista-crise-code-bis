@@ -73,6 +73,7 @@ fun EcranVeille(modele: ModeleApplication) {
                     HorizontalDivider()
                 }
             }
+            TableauPluie(modele)
             when {
                 v == null -> Text(if (modele.veilleErreur != null) "La veille n'a pas encore pu être lue." else "Lecture de la veille…",
                     style = MaterialTheme.typography.bodyMedium)

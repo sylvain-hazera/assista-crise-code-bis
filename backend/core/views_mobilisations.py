@@ -22,6 +22,7 @@ from rest_framework.response import Response
 
 from . import mobilisations
 from .mobilisations import RefusMobilisation
+from .une_seule_fois import une_seule_fois
 from .models import (
     ArticleStock, ContactInstitution, Crisis, DepotStock, Institution, MaterielMobilise,
     Mobilisation, PointOperationnel, StatutMobilisation, Team, User, Vehicule, VehiculeMobilise,
@@ -439,6 +440,7 @@ class MobilisationViewSet(viewsets.ReadOnlyModelViewSet):
         return self._rendu(mobilisation)
 
     @action(detail=True, methods=["post"])
+    @une_seule_fois(60)
     def valider(self, request, pk=None):
         mobilisation = self.get_object()
         self._bureau(mobilisation)

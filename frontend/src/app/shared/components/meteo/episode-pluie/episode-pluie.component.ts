@@ -79,6 +79,8 @@ import { pollWhileVisible } from '../../../utils/polling.util';
 export class EpisodePluieComponent implements OnInit, OnDestroy {
   readonly departementDe = departementDe;
   @Input({ required: true }) duree!: DureeEpisode;
+  /** Le département montré à l'ouverture ; sans lui, celui de la structure. */
+  @Input() departementInitial: string | null = null;
   readonly PREMIERES = 15;
   episode: EpisodePluie | null = null;
   toutes = false;
@@ -88,7 +90,10 @@ export class EpisodePluieComponent implements OnInit, OnDestroy {
 
   constructor(private service: VeilleService) {}
 
-  ngOnInit(): void { this.suivre(); }
+  ngOnInit(): void {
+    this.departement = this.departementInitial;
+    this.suivre();
+  }
   ngOnDestroy(): void { this.suivi?.unsubscribe(); }
 
   changer(departement: string | null): void {

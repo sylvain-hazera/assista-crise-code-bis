@@ -25,13 +25,13 @@ schema_config:
       index: { prefix: index_, period: 24h }
 
 limits_config:
-  retention_period: 90d
+  retention_period: 183d         # six mois, comme les journaux d'accès (01/01/2027)
   # Au premier démarrage, Alloy relit les journaux depuis leur début (audit WAF depuis le
   # 03/09/2026) : ces lignes anciennes doivent être acceptées.
   reject_old_samples: false
   ingestion_rate_mb: 16
   ingestion_burst_size_mb: 32
-  max_query_length: 91d          # tableaux de bord sur toute la rétention
+  max_query_length: 184d         # tableaux de bord sur toute la rétention
 
 compactor:
   working_directory: /loki/compactor

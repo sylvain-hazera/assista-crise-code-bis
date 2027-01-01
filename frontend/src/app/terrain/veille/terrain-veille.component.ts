@@ -4,6 +4,7 @@ import { RouterLink } from '@angular/router';
 import { HorsLigneService } from '../hors-ligne.service';
 import { positionPonctuelle } from '../position/position-du-moment';
 import { PluieAuPointComponent } from '../../shared/components/meteo/pluie-au-point/pluie-au-point.component';
+import { TableauPluieComponent } from '../../shared/components/meteo/episode-pluie/tableau-pluie.component';
 import { ReleveTerrainService } from '../releve/releve-terrain.service';
 import { StationVeille, VeilleTerrain, etatStation, important, texteSiVide, titreStation } from '../releve/regles-releve';
 
@@ -16,7 +17,7 @@ import { StationVeille, VeilleTerrain, etatStation, important, texteSiVide, titr
  */
 @Component({
   selector: 'app-terrain-veille',
-  imports: [DatePipe, RouterLink, PluieAuPointComponent],
+  imports: [DatePipe, RouterLink, PluieAuPointComponent, TableauPluieComponent],
   template: `
     <div class="entete">
       <a routerLink="/terrain/missions" class="retour" aria-label="Retour aux missions"><span class="material-icons" aria-hidden="true">arrow_back</span></a>
@@ -38,6 +39,7 @@ import { StationVeille, VeilleTerrain, etatStation, important, texteSiVide, titr
           <app-pluie-au-point [pluie]="pluie" />
         </section>
       }
+      <section class="zone"><app-tableau-pluie /></section>
       @if (!v.zones.length) {
         <p>Aucune crise ni manifestation en cours pour vous : rien à veiller.</p>
       }

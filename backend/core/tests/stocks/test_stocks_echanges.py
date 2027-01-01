@@ -5,6 +5,7 @@ import datetime
 from decimal import Decimal
 
 import pytest
+from django.core.cache import cache
 from django.contrib.gis.geos import Point
 from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework.test import APIClient
@@ -393,6 +394,7 @@ class TestDotationsTypes:
         assert incomplet.status_code == 400 and "il manque 1 unité de Lampe frontale" in incomplet.data["detail"]
         assert stocks.quantite_en_stock(asso["couvertures"]) == Decimal("10")                # rien n'est parti
 
+        cache.clear()   # une seconde lampe, plus de deux secondes après la première (core/une_seule_fois.py)
         asso["client"].post("/api/stocks/mouvements/", {"article": str(lampes.id), "depot": str(asso["local"].id), "type": "ENTREE", "quantite": 1}, format="json")
         assert asso["client"].post(url + "sortir/", {"depot": str(asso["local"].id)}, format="json").status_code == 201
         assert stocks.quantite_en_stock(asso["couvertures"]) == Decimal("6") and stocks.quantite_en_stock(lampes) == Decimal("0")

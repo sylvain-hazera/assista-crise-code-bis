@@ -19,12 +19,14 @@ celles d'une autorité publique déjà affichées à tous. Conséquences pour ce
 - aucun jeton n'est utilisé : le site en distribue un pour d'autres services, il ne nous est
   pas destiné et ce module n'y touche pas.
 
-PAS D'ALERTE SUR CES VALEURS
+PAS D'ALERTE SUR UNE MESURE ISOLÉE
 Une forte pluie fait monter la mesure pendant une heure ou deux (elle rabat au sol des
 descendants naturels du radon) sans qu'il y ait le moindre incident ; une balise en panne ou en
 étalonnage aussi. La plateforme européenne EURDEP le dit elle-même : une valeur élevée, même
-sur plusieurs balises voisines, ne prouve rien à elle seule. Ce module AFFICHE ; il n'annonce
-rien. L'alerte radiologique est l'affaire de l'ASNR et du préfet.
+sur plusieurs balises voisines, ne prouve rien à elle seule. Une structure peut demander à être
+prévenue (core/alertes_naturelles.py) : il faut alors MESURES_CONFIRMEES mesures valides de suite
+au-dessus du seuil (Sylvain, 01/01/2027), voir `debit_confirme`. L'alerte radiologique officielle
+reste l'affaire de l'ASNR et du préfet.
 
 Même règle que le reste de la veille : seul le serveur appelle, pour la France entière.
 """
@@ -54,6 +56,10 @@ STRATEGIES_IGNOREES = {"AMBASSADE", "INTERNATIONAL"}
 MINIMUM_PLAUSIBLE = 100
 # Une balise muette depuis une semaine est retirée de la copie.
 OUBLI_APRES = datetime.timedelta(days=7)
+MESURES_CONFIRMEES = 3
+MESURES_GARDEES = 6
+# Trois mesures étalées sur plus longtemps que cela ne se suivent plus.
+ETALEMENT_MAX = datetime.timedelta(hours=2)
 
 
 def telecharger(maintenant=None):
@@ -76,7 +82,7 @@ def _nombre(valeur):
 def analyser(donnees):
     """Réponse du service -> {identifiant de balise: dictionnaire prêt pour
     MesureRadioactivite}, la mesure la plus récente de chaque balise."""
-    mesures = {}
+    mesures, recentes = {}, {}
     for element in donnees.get("features") or []:
         proprietes = element.get("properties") or {}
         if proprietes.get("strategie") in STRATEGIES_IGNOREES:
@@ -91,6 +97,9 @@ def analyser(donnees):
             continue
         if instant is None or debit is None:
             continue
+        valide = proprietes.get("validation") == "valide"
+        if valide:
+            recentes.setdefault(identifiant, {})[instant] = round(debit, 1)
         connue = mesures.get(identifiant)
         if connue is not None and connue["mesure_le"] >= instant:
             continue
@@ -101,10 +110,29 @@ def analyser(donnees):
             "proche_installation": proprietes.get("strategie") == "INB",
             "debit_nsv_h": round(debit, 1),
             "bruit_de_fond_nsv_h": (lambda b: None if b is None else round(b, 1))(_nombre(proprietes.get("bruitdefond"))),
-            "valide": proprietes.get("validation") == "valide",
+            "valide": valide,
             "mesure_le": instant,
         }
+    for identifiant, mesure in mesures.items():
+        mesure["recentes"] = [[i.isoformat(), d] for i, d in sorted(recentes.get(identifiant, {}).items())]
     return mesures
+
+
+def fusionner(anciennes, nouvelles):
+    """Les dernières mesures valides, sans doublon d'heure : le service les livre par paquets."""
+    points = {parse_datetime(i): d for i, d in [*(anciennes or []), *(nouvelles or [])]}
+    return [[i.isoformat(), d] for i, d in sorted(points.items())[-MESURES_GARDEES:]]
+
+
+def debit_confirme(recentes):
+    """Le débit que les MESURES_CONFIRMEES dernières mesures atteignent toutes, None s'il en manque
+    ou si elles ne se suivent pas."""
+    dernieres = (recentes or [])[-MESURES_CONFIRMEES:]
+    if len(dernieres) < MESURES_CONFIRMEES:
+        return None
+    if parse_datetime(dernieres[-1][0]) - parse_datetime(dernieres[0][0]) > ETALEMENT_MAX:
+        return None
+    return min(debit for _instant, debit in dernieres)
 
 
 def enregistrer(mesures, maintenant=None):
@@ -113,12 +141,15 @@ def enregistrer(mesures, maintenant=None):
     if len(mesures) < MINIMUM_PLAUSIBLE:
         raise ValueError(f"{len(mesures)} balises seulement, copie précédente conservée")
     maintenant = maintenant or timezone.now()
+    connues = dict(MesureRadioactivite.objects.filter(station__in=mesures).values_list("station", "recentes"))
+    for station, mesure in mesures.items():
+        mesure["recentes"] = fusionner(connues.get(station), mesure.get("recentes"))
     lignes = [MesureRadioactivite(releve_le=maintenant, **mesure) for mesure in mesures.values()]
     with transaction.atomic():
         MesureRadioactivite.objects.bulk_create(
             lignes, update_conflicts=True, unique_fields=["station"],
             update_fields=["nom", "location", "proche_installation", "debit_nsv_h",
-                           "bruit_de_fond_nsv_h", "valide", "mesure_le", "releve_le"])
+                           "bruit_de_fond_nsv_h", "valide", "recentes", "mesure_le", "releve_le"])
         MesureRadioactivite.objects.filter(mesure_le__lt=maintenant - OUBLI_APRES).delete()
     return len(lignes)
 

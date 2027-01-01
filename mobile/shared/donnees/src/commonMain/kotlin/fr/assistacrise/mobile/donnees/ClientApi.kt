@@ -756,6 +756,12 @@ class ClientApi(
             json.decodeFromJsonElement(fr.assistacrise.mobile.domaine.VeilleTerrain.serializer(), it)
         }
 
+    /** L'épisode pluvieux d'un département, commune par commune ; sans lui, celui de ma structure. */
+    suspend fun episodePluie(departement: String? = null): Reponse<fr.assistacrise.mobile.domaine.EpisodePluie> =
+        authentifie(HttpMethod.Get, "cumuls-pluie/episode/" + (departement?.let { "?departement=$it" } ?: "")).transformer {
+            json.decodeFromJsonElement(fr.assistacrise.mobile.domaine.EpisodePluie.serializer(), it)
+        }
+
     // --- Navigateur hors ligne (28/11/2026, backend/core/itineraire.py) ---------------------
 
     /** Les tuiles d'itinéraire à télécharger pour ma position (arrondie à une centaine de mètres,

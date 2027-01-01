@@ -15,6 +15,7 @@ import { filDeLaCellule } from '../../shared/utils/main-courante';
 import { SaisieMainCouranteComponent } from '../../shared/components/common/saisie-main-courante/saisie-main-courante.component';
 import { pollWhileVisible } from '../../shared/utils/polling.util';
 import { dureeDepuis } from '../../shared/utils/duree.util';
+import { TableauPluieComponent } from '../../shared/components/meteo/episode-pluie/tableau-pluie.component';
 import { PilotageService, TableauxSituation } from '../pilotage.service';
 
 const CLOS = ['RESOLU', 'CLOTURE'];
@@ -47,7 +48,7 @@ export function dossiersPrioritaires(dossiers: Dossier[], criseId: string): Doss
  */
 @Component({
   selector: 'app-pilotage-situation',
-  imports: [DatePipe, FormsModule, RouterLink, SaisieMainCouranteComponent],
+  imports: [DatePipe, FormsModule, RouterLink, SaisieMainCouranteComponent, TableauPluieComponent],
   templateUrl: './pilotage-situation.component.html',
   styleUrl: './pilotage-situation.component.scss',
 })

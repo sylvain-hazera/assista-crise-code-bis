@@ -81,7 +81,7 @@ from .models_veille import (  # noqa: F401
     PointQualiteAir,
     AntenneIndisponible,
     Maregraphe,
-    StationHydrometrique,
+    OuvrageNappe, StationHydrometrique,
     RisqueAvalanche,
     TronconVigilanceCrues,
     RestrictionEau,

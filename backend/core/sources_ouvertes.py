@@ -26,7 +26,7 @@ from collections import namedtuple
 from django.utils import timezone
 
 from . import (
-    antennes_mobiles, cartographie_meshcore, points_eau_osm, arretes_circulation, avalanche, carburants, circulation, cumuls_pluie, defibrillateurs, feux_satellite, foyers_actifs, hauteurs_eau, meteo_forets, meteo_france, niveaux_mer,
+    antennes_mobiles, cartographie_meshcore, points_eau_osm, arretes_circulation, avalanche, carburants, circulation, cumuls_pluie, defibrillateurs, feux_satellite, foyers_actifs, hauteurs_eau, meteo_forets, meteo_france, nappes, niveaux_mer,
     doppler, feux_mtg, foudre, observations_meteo, orages, orages_de_feu, pluie, referentiel_adresses,
     precipitations_hiver, propagation, qualite_air, radioactivite, rafales, restrictions_eau, routes_departementales, sante_urgences, seismes, trafic_routier, vent,
     vigilance_crues,
@@ -100,6 +100,10 @@ SOURCES = {
         Source("HAUTEURS_EAU", "Hauteurs d'eau mesurées en rivière", hauteurs_eau.relever,
                datetime.timedelta(minutes=19), datetime.timedelta(hours=2),
                "Hub'Eau - plate-forme nationale d'hydrométrie"),
+        # Chaque ouvrage transmet environ une fois par jour : quatre lectures quotidiennes suffisent.
+        Source("NAPPES", "Niveau des nappes souterraines", nappes.relever,
+               datetime.timedelta(hours=6), datetime.timedelta(hours=36),
+               "Hub'Eau - réseau ADES (BRGM)"),
         # Une demande par marégraphe (140 environ), plus le (ré)ajustement de la marée de
         # quelques stations : une à deux minutes, deux fois par heure.
         Source("NIVEAUX_MER", "Niveau de la mer aux marégraphes", niveaux_mer.relever,

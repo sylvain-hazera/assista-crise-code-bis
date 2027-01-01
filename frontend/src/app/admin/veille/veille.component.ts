@@ -1,4 +1,5 @@
 import { Component, ElementRef, OnDestroy, OnInit, inject } from '@angular/core';
+import { NappesComponent } from './nappes.component';
 import { CommonModule } from '@angular/common';
 import { RouterLink } from '@angular/router';
 
@@ -45,7 +46,7 @@ const RELECTURE_MINIMALE_MS = 10 * 60_000;
 @Component({
   selector: 'app-veille',
   standalone: true,
-  imports: [CommonModule, RouterLink, CelluleOrageComponent, CumulsIciComponent, EpisodePluieComponent, PluieQuiVientComponent],
+  imports: [CommonModule, RouterLink, CelluleOrageComponent, CumulsIciComponent, EpisodePluieComponent, NappesComponent, PluieQuiVientComponent],
   templateUrl: './veille.component.html',
   styleUrl: './veille.component.scss',
 })
@@ -124,6 +125,8 @@ export class VeilleComponent implements OnInit, OnDestroy {
   arretes: ArretesCirculation | null = null;
   circulation: Circulation | null = null;
   hauteursEau: HauteursEau | null = null;
+  /** L'étendue de la dernière lecture, pour les blocs qui se lisent à la demande. */
+  emprise: EmpriseVeille = {};
   mer: NiveauxMer | null = null;
   antennes: AntennesIndisponibles | null = null;
   air: QualiteAir | null = null;
@@ -245,7 +248,7 @@ export class VeilleComponent implements OnInit, OnDestroy {
   chargerTerritoire(): void {
     this.derniereLecture = Date.now();
     this.autreLecture.next();
-    const emprise: EmpriseVeille = this.toutLeDepartement ? { etendue: 'departement' } : { rayon_km: this.rayonKm };
+    const emprise = this.emprise = this.toutLeDepartement ? { etendue: 'departement' } : { rayon_km: this.rayonKm };
     this.erreurObservations = this.erreurRoutes = this.erreurStations = false;
     this.erreurCrues = this.erreurFeux = false;
     this.service.vigilanceCrues(emprise).pipe(takeUntil(this.autreLecture)).subscribe({

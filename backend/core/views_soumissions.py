@@ -14,6 +14,7 @@ from rest_framework.generics import get_object_or_404 as drf_get_object_or_404
 from rest_framework.response import Response
 from rest_framework.permissions import AllowAny
 from .metrics import EMAILS_FAILED
+from .une_seule_fois import une_seule_fois
 from django.conf import settings
 from django_filters import rest_framework as filters
 from rest_framework.filters import OrderingFilter
@@ -481,6 +482,8 @@ class RequestViewSet(JetonDeDepotMixin, DepotUniqueMixin, AccesParDomaineMixin, 
         return Response({"dossier": str(dossier.id), "numero": dossier.numero, "regulateurs_notifies": regulateurs.count()})
 
     @action(detail=False, methods=["post"], permission_classes=[IsInstitutionalActor])
+    # Vers une mission existante, recommencer ne double rien : seule la mission créée à la volée.
+    @une_seule_fois(30, quand=lambda request: bool(request.data.get("new_mission")) and not request.data.get("mission"))
     def bulk_assign_mission(self, request):
         """Affecte plusieurs demandes en une fois à une mission (existante ou créée à la
         volée) et à une équipe — même mécanique que assign_team (un Dossier par demande,

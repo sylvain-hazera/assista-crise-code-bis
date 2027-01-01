@@ -1073,6 +1073,7 @@ def _qualite_air(perimetre, regle, maintenant, contexte):
 
 def _radioactivite(perimetre, regle, maintenant, contexte):
     from .models import MesureRadioactivite
+    from .radioactivite import MESURES_CONFIRMEES, debit_confirme
 
     rayon = regle.reglage("rayon_km")
     evenements = []
@@ -1081,11 +1082,16 @@ def _radioactivite(perimetre, regle, maintenant, contexte):
             continue
         if perimetre.distance_km(balise.location.y, balise.location.x) > rayon:
             continue
-        rapport = round(balise.debit_nsv_h / balise.bruit_de_fond_nsv_h, 1)
+        # Le seuil doit être atteint par chacune des dernières mesures, jamais par une seule.
+        debit = debit_confirme(balise.recentes)
+        if debit is None:
+            continue
+        rapport = round(debit / balise.bruit_de_fond_nsv_h, 1)
         evenements.append(Evenement(
             cle=f"radio-{balise.station}-{maintenant:%Y%m%d}", souche=f"radio-{balise.station}-", valeur=rapport,
             titre=f"Radioactivité ambiante ×{rapport} à la balise {balise.nom}",
-            detail=f"Balise {_lieu(perimetre, balise.location.y, balise.location.x)}. {balise.debit_nsv_h:.0f} nSv/h pour un bruit de fond de {balise.bruit_de_fond_nsv_h:.0f}. Source : IRSN, Téléray.",
+            detail=f"Balise {_lieu(perimetre, balise.location.y, balise.location.x)}. {debit:.0f} nSv/h au moins sur {MESURES_CONFIRMEES} mesures de suite, pour un bruit de fond de {balise.bruit_de_fond_nsv_h:.0f}. "
+                   "Une forte pluie peut faire monter la mesure une à deux heures. Source : ASNR, Téléray.",
             latitude=balise.location.y, longitude=balise.location.x))
     return evenements
 

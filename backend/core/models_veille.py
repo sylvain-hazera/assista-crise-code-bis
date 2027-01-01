@@ -257,7 +257,7 @@ class FoyerSignale(EnvironmentScopedModel):
 class MesureRadioactivite(models.Model):
     """Dernière mesure d'une balise du réseau Téléray (ASNR) : débit de dose gamma ambiant et
     bruit de fond habituel de la balise, en nanosieverts par heure -- voir
-    core/radioactivite.py. Donnée publique partagée PROD/DEMO. Un affichage, jamais une alerte."""
+    core/radioactivite.py. Donnée publique partagée PROD/DEMO."""
 
     station = models.PositiveIntegerField(primary_key=True)
     nom = models.CharField(max_length=120, blank=True, default="")
@@ -268,6 +268,8 @@ class MesureRadioactivite(models.Model):
     bruit_de_fond_nsv_h = models.FloatField(null=True, blank=True)
     # Validation de la mesure par l'ASNR ; une mesure « non valide » est gardée et signalée.
     valide = models.BooleanField(default=True)
+    # Dernières mesures valides, [[instant ISO, nSv/h]…] de la plus ancienne à la plus récente.
+    recentes = models.JSONField(default=list, blank=True)
     mesure_le = models.DateTimeField()
     releve_le = models.DateTimeField()
 
@@ -510,6 +512,27 @@ class StationHydrometrique(models.Model):
 
     def __str__(self):
         return self.nom or self.code
+
+
+class OuvrageNappe(models.Model):
+    """Ouvrage de mesure d'une nappe souterraine (Hub'Eau, réseau ADES) : profondeur de l'eau,
+    montée sur 24 heures et 7 jours -- voir core/nappes.py. Donnée publique partagée PROD/DEMO."""
+
+    code = models.CharField(max_length=30, primary_key=True)
+    nom = models.CharField(max_length=200, blank=True, default="")
+    commune = models.CharField(max_length=120, blank=True, default="")
+    departement = models.CharField(max_length=3, blank=True, default="", db_index=True)
+    location = gis_models.PointField(srid=4326)
+    profondeur_ouvrage_m = models.FloatField(null=True, blank=True)
+    profondeur_m = models.FloatField()
+    niveau_ngf_m = models.FloatField(null=True, blank=True)
+    mesure_le = models.DateTimeField()
+    montee_24h_cm = models.FloatField(null=True, blank=True)
+    montee_7j_cm = models.FloatField(null=True, blank=True)
+    historique = models.JSONField(default=list, blank=True)
+
+    def __str__(self):
+        return f"{self.commune or self.code} : {self.profondeur_m} m"
 
 
 class RisqueAvalanche(models.Model):

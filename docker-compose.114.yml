@@ -679,8 +679,11 @@ services:
     container_name: ac_rotation_journaux
     entrypoint: ["/bin/sh", "/usr/local/bin/tourner-journaux.sh"]
     environment:
-      - JOURS_ACCES=14          # journaux d'accès et d'erreurs, journal de fail2ban
-      - JOURS_AUDIT=7           # audit ModSecurity : le plus sensible, le plus court
+      # Six mois (01/01/2027) : le bas de la fourchette de la CNIL pour des traces de sécurité.
+      - JOURS_ACCES=183         # journaux d'accès et d'erreurs, journal de fail2ban
+      # Il garde le corps des requêtes refusées (mots de passe compris) : jamais plus longtemps. Ses
+      # champs utiles à une enquête sont dans Loki, sans corps ni en-tête, pour six mois.
+      - JOURS_AUDIT=7           # audit ModSecurity
       - TAILLE_MAX_MO=300       # au-delà, archivage sans attendre le lendemain
       - ARCHIVES_MAX_MO=1500    # plafond des archives de chaque journal, les plus vieilles partent
     network_mode: none

@@ -1327,6 +1327,22 @@ class ModeleApplication(private val app: Application) : ViewModel() {
         }
     }
 
+    // Tableau de pluie par commune (01/01/2027), lu seulement si la personne l'ouvre.
+    var episodePluie by mutableStateOf<fr.assistacrise.mobile.domaine.EpisodePluie?>(null); private set
+    var episodeErreur by mutableStateOf<String?>(null); private set
+    private var lectureEpisode: kotlinx.coroutines.Job? = null
+
+    fun lireEpisodePluie(departement: String? = episodePluie?.departement) {
+        lectureEpisode?.cancel()
+        lectureEpisode = viewModelScope.launch {
+            when (val r = app.api.episodePluie(departement)) {
+                is Reponse.Ok -> { episodePluie = r.valeur; episodeErreur = null }
+                is Reponse.Refus -> episodeErreur = r.message
+                is Reponse.Injoignable -> episodeErreur = "Pas de réseau : tableau non actualisé."
+            }
+        }
+    }
+
     // ── « Je pars », « je rentre » et relevé kilométrique (28/11/2026) ─────────────────────
     // L'heure est celle du serveur au moment du geste : sans réseau, le geste est refusé et
     // la personne complète ensuite son relevé sur le site.

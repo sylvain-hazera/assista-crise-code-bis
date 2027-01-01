@@ -13,6 +13,7 @@ from django.utils import timezone
 import datetime
 import uuid
 from .audit import audit_log
+from .une_seule_fois import une_seule_fois
 from .perimetre_admin import (
     admin_sans_filtre,
     est_administrateur as _est_administrateur_plateforme,
@@ -607,6 +608,7 @@ class CampagneDisponibiliteViewSet(EnvironmentScopedViewSetMixin, viewsets.Model
         })
 
     @action(detail=True, methods=["post"])
+    @une_seule_fois(60)
     def envoyer(self, request, pk=None):
         """Écrit aux cibles restant à contacter.
 
@@ -639,6 +641,7 @@ class CampagneDisponibiliteViewSet(EnvironmentScopedViewSetMixin, viewsets.Model
         })
 
     @action(detail=True, methods=["post"])
+    @une_seule_fois(120)
     def relancer(self, request, pk=None):
         """Remet en « à contacter » ceux qui n'ont rien répondu, puis renvoie.
 

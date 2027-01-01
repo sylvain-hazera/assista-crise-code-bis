@@ -14,6 +14,7 @@ from rest_framework.views import APIView
 
 from . import stocks, stocks_echanges, stocks_points
 from .audit import audit_log
+from .une_seule_fois import une_seule_fois
 from .models import (
     ArticleStock, CommandeStock, Crisis, DepotStock, Document, EtatMaterielPrete, FactureStock, MaterielCatalogue, MaterielPoint,
     Mission, MouvementStock, PointOperationnel, PretMateriel, SensPret, StatutCommandeStock, StatutPret, Team, TiersStock,
@@ -219,6 +220,8 @@ class MouvementStockViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mi
         """La crise, la mission ou l'équipe citée par le mouvement, dans la zone où l'on travaille."""
         return objet_de_la_zone(self.request, modele, self.request.data.get(cle))
 
+    # Deux secondes : assez pour un double appui, sans gêner qui scanne deux fois le même article.
+    @une_seule_fois(2)
     def create(self, request, *args, **kwargs):
         """POST /api/stocks/mouvements/ {article, depot, type, quantite[, depot_destination, lot,
         date_peremption, prix_unitaire, motif, tiers, crise, mission, equipe]}.
@@ -665,6 +668,7 @@ class CommandeStockViewSet(_StockViewSet):
         return self._rendre(commande)
 
     @action(detail=True, methods=["post"])
+    @une_seule_fois(30)
     def recevoir(self, request, pk=None):
         """POST {receptions: [{ligne, quantite[, lot, date_peremption]}][, depot]}."""
         commande = self.get_object()
@@ -816,6 +820,7 @@ class PretMaterielViewSet(_StockViewSet):
         raise ValidationError({"detail": "Un prêt ne se supprime pas : il se clôt par sa fiche de retour."})
 
     @action(detail=True, methods=["post"])
+    @une_seule_fois(30)
     def rendre(self, request, pk=None):
         """POST {etat_retour[, constat_retour, quantite_rendue, date_retour]} -- la fiche de retour."""
         pret = self.get_object()

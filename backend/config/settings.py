@@ -390,8 +390,11 @@ FEDERATION_CARTE_LIVE_DEPARTEMENT = os.environ.get("FEDERATION_CARTE_LIVE_DEPART
 # identique dans matrix-bridge et dans la config Synapse (voir core/matrix.py)
 MATRIX_SERVER_NAME = os.environ.get("MATRIX_SERVER_NAME", "matrix.assista-crise.local")
 
-# jours de conservation de l'AuditLog (purge : manage.py purge_audit_logs)
-AUDIT_LOG_RETENTION_DAYS = int(os.environ.get('AUDIT_LOG_RETENTION_DAYS', 30))
+# Jours de conservation de l'AuditLog (purge : manage.py purge_audit_logs). Six mois pour les
+# actions des personnes (CNIL, délibération 2021-122 : six mois à un an), trente jours pour les
+# traces de machines (01/01/2027).
+AUDIT_LOG_RETENTION_DAYS = int(os.environ.get('AUDIT_LOG_RETENTION_DAYS', 183))
+AUDIT_LOG_RETENTION_MACHINES_DAYS = int(os.environ.get('AUDIT_LOG_RETENTION_MACHINES_DAYS', 30))
 
 # Détection automatique de messages d'urgence (mots-clés, canal EMCOM) sur le réseau Meshtastic :
 # coupée le 22/10/2026 à la demande de l'exploitant -- trop de faux positifs sur les canaux
