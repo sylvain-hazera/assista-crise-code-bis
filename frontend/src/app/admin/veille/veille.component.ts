@@ -4,6 +4,7 @@ import { RouterLink } from '@angular/router';
 
 import { CelluleOrageComponent } from '../../shared/components/meteo/cellule-orage/cellule-orage.component';
 import { PluieQuiVientComponent } from '../../shared/components/meteo/pluie-qui-vient/pluie-qui-vient.component';
+import { CumulsIciComponent } from '../../shared/components/meteo/cumuls-ici/cumuls-ici.component';
 
 import { VeilleService } from '../../services/veille.service';
 import {
@@ -40,7 +41,7 @@ const RELECTURE_MINIMALE_MS = 10 * 60_000;
 @Component({
   selector: 'app-veille',
   standalone: true,
-  imports: [CommonModule, RouterLink, CelluleOrageComponent, PluieQuiVientComponent],
+  imports: [CommonModule, RouterLink, CelluleOrageComponent, CumulsIciComponent, PluieQuiVientComponent],
   templateUrl: './veille.component.html',
   styleUrl: './veille.component.scss',
 })

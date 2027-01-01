@@ -373,6 +373,15 @@
   small { flex-basis: 100%; color: var(--ac-text-muted, #6b7280); }
 }
 
+.cumul-dot { background: linear-gradient(90deg, #bfdbfe, #2563eb, #facc15, #a21caf); }
+.choix-cumul {
+  display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 4px 26px;
+  button { padding: 4px 9px; border: 1px solid var(--ac-border, #d1d5db); border-radius: 6px; cursor: pointer;
+           background: var(--ac-surface, #fff); color: var(--ac-text, #1f2937); font: inherit; font-size: .78rem;
+           &.actif { border-color: var(--brand-primary, #1d4ed8); background: var(--brand-primary, #1d4ed8); color: #fff; }
+           &:focus-visible { outline: 2px solid var(--brand-primary, #1d4ed8); outline-offset: 1px; } }
+}
+
 .pluie-au-point {
   margin: 2px 0 8px 26px; padding-left: 8px; border-left: 2px solid var(--ac-border, #d1d5db);
   strong { font-size: .8rem; color: var(--ac-text, #1f2937); }

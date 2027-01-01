@@ -1,5 +1,7 @@
 import { basculeSatelliteInterceptor } from './core/bascule-satellite.interceptor';
-import { ApplicationConfig, provideZoneChangeDetection } from '@angular/core';
+import { ApplicationConfig, LOCALE_ID, provideZoneChangeDetection } from '@angular/core';
+import { registerLocaleData } from '@angular/common';
+import localeFr from '@angular/common/locales/fr';
 import { provideRouter, withInMemoryScrolling, withNavigationErrorHandler } from '@angular/router';
 import { rechargerSiVersionPerimee } from './core/version-perimee';
 
@@ -9,8 +11,12 @@ import { authInterceptor } from './auth/interceptor/auth';
 import { collectiviteInterceptor } from './core/collectivite.interceptor';
 import { brouillonsEnvoiInterceptor } from './core/brouillons-envoi.interceptor';
 
+// Sans elle, les dates sortent à l'américaine : « Sat », « 1/2/27 » pour le 2 janvier (01/01/2027).
+registerLocaleData(localeFr);
+
 export const appConfig: ApplicationConfig = {
   providers: [
+    { provide: LOCALE_ID, useValue: 'fr-FR' },
     provideZoneChangeDetection({ eventCoalescing: true }),
     // Sans ça, Angular garde la position de scroll de la page précédente lors d'une navigation
     // (ex: admin/dossiers, tout en bas) — arriver sur une page plus courte (ex: admin/carte)

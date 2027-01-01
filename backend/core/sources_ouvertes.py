@@ -26,7 +26,7 @@ from collections import namedtuple
 from django.utils import timezone
 
 from . import (
-    antennes_mobiles, cartographie_meshcore, points_eau_osm, arretes_circulation, avalanche, carburants, circulation, defibrillateurs, feux_satellite, foyers_actifs, hauteurs_eau, meteo_forets, meteo_france, niveaux_mer,
+    antennes_mobiles, cartographie_meshcore, points_eau_osm, arretes_circulation, avalanche, carburants, circulation, cumuls_pluie, defibrillateurs, feux_satellite, foyers_actifs, hauteurs_eau, meteo_forets, meteo_france, niveaux_mer,
     doppler, feux_mtg, foudre, observations_meteo, orages, orages_de_feu, pluie, referentiel_adresses,
     precipitations_hiver, propagation, qualite_air, radioactivite, rafales, restrictions_eau, sante_urgences, seismes, trafic_routier, vent,
     vigilance_crues,
@@ -191,6 +191,10 @@ SOURCES = {
                datetime.timedelta(minutes=29), datetime.timedelta(hours=6), propagation.ATTRIBUTION),
         Source("POTENTIEL_ORAGE_FEU", "Potentiel d'orage de feu (nos estimations)", orages_de_feu.relever,
                datetime.timedelta(minutes=19), datetime.timedelta(hours=12), "Météo-France (ARPEGE), nos estimations"),
+        # Cumuls de pluie attendus (01/01/2027) : cinq grilles par heure, 8 Mo ; rien entre deux heures
+        # ni deux calculs, hormis « le suivant est-il paru ? ».
+        Source("CUMULS_PLUIE", "Cumuls de pluie attendus (6 à 48 h)", cumuls_pluie.relever,
+               datetime.timedelta(minutes=14), datetime.timedelta(hours=3), "Météo-France (AROME, ARPEGE)"),
         # Neige, verglas, grêle prévus : même service et même poids que les rafales (treize
         # grilles de 13 Mo par heure). Les deux sources lentes ferment la marche.
         Source("PRECIPITATIONS_HIVER", "Neige, verglas et grêle prévus (prévision immédiate)",

@@ -16,7 +16,7 @@ import io
 
 from django.utils import timezone
 
-from . import orages, pluie, prevision_immediate
+from . import cumuls_pluie, orages, pluie, prevision_immediate
 
 #: Opacité (sur 255) à partir de laquelle l'image de Météo-France est peinte de façon visible : sa
 #: première teinte s'éteint en fondu, et ses bords presque transparents ne se voient pas sur la carte.
@@ -27,7 +27,9 @@ AGE_MAX_CALCUL = datetime.timedelta(hours=4)
 AUTOUR = 1
 
 
-def _radar(zone, latitude, longitude, maintenant):
+def lire_radar(zone, latitude, longitude, maintenant):
+    """(image, intensité en mm/h autour du point), ou None : endroit que le radar ne voit pas, ou
+    dernière image trop ancienne."""
     from .models import ImageRadarOrage
     image = ImageRadarOrage.objects.filter(zone=zone).order_by("-heure").first() if zone else None
     if image is None or maintenant - image.heure > orages.FRAICHEUR_MAX:
@@ -42,7 +44,14 @@ def _radar(zone, latitude, longitude, maintenant):
         return None
     carre = valeurs[ligne - AUTOUR:ligne + AUTOUR + 1, colonne - AUTOUR:colonne + AUTOUR + 1]
     vus = carre[carre != orages.NODATA]
-    intensite = round(float(vus.mean()) / 10, 1)
+    return image, round(float(vus.mean()) / 10, 1)
+
+
+def _radar(zone, latitude, longitude, maintenant):
+    lu = lire_radar(zone, latitude, longitude, maintenant)
+    if lu is None:
+        return None
+    image, intensite = lu
     estimation = prevision_immediate.aux_points(
         zone, image.heure, {"point": (longitude, latitude)}, maintenant).get("point")
     return {"heure": image.heure, "intensite_mmh": intensite,
@@ -82,4 +91,6 @@ def au_point(latitude, longitude, maintenant=None):
     zone = _zone_radar_au_point(longitude, latitude)
     return {"latitude": latitude, "longitude": longitude,
             "radar": _radar(zone, latitude, longitude, maintenant),
-            "meteo_france": _meteo_france(zone, latitude, longitude, maintenant)}
+            "meteo_france": _meteo_france(zone, latitude, longitude, maintenant),
+            # Combien il est tombé et combien on attend (01/01/2027).
+            "cumuls": cumuls_pluie.au_point(zone, latitude, longitude, maintenant)}

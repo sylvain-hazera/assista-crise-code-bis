@@ -29,6 +29,14 @@ import { PluieAuPoint } from '../../../models/veille.model';
           @else { pas de pluie prévue d'ici {{ m.jusqua | date:'HH:mm' }} }
         } @else { indisponible à cet endroit }
       </p>
+      @if (p.cumuls; as c) {
+        <p class="cumuls">
+          <strong>Cumuls</strong> :
+          @if (c.tombe) { {{ quantite(c.tombe.mm['24h']) }} tombés en 24 h (radar) } @else { pluie tombée indisponible }
+          @if (attendu24; as a) { · {{ quantite(a.mm) }} attendus d'ici {{ a.fin | date:'EEE HH:mm' }} (Météo-France) }
+          @else { · pluie attendue indisponible }
+        </p>
+      }
       @if (p.radar || p.meteo_france) {
         <p class="heures">
           @if (p.radar) { Image de {{ p.radar.heure | date:'HH:mm' }} }
@@ -42,11 +50,16 @@ import { PluieAuPoint } from '../../../models/veille.model';
     p { margin: 0 0 3px; font-size: .85rem; line-height: 1.4; font-variant-numeric: tabular-nums; }
     .estimation { color: var(--ac-blue-text, #1e40af); }
     .prevision { color: var(--ac-amber-text, #92400e); }
+    .cumuls { color: var(--ac-text, #1f2937); }
     .heures { font-size: .75rem; color: var(--ac-text-muted, #6b7280); }
   `],
 })
 export class PluieAuPointComponent {
   @Input() pluie: PluieAuPoint | null = null;
+
+  get attendu24() {
+    return this.pluie?.cumuls?.attendu.find(a => a.heures === 24) ?? null;
+  }
 
   /** Mêmes mots que les paliers de la carte : « faible » sous 2 mm/h, « intense » dès 30. */
   nature(mmh: number): string {

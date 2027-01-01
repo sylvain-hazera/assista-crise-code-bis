@@ -923,6 +923,21 @@ class CumulPluieCommune(models.Model):
     heure = models.DateTimeField()
 
 
+class CumulPluiePrevu(models.Model):
+    """Pluie attendue sur les 6, 12, 24 et 48 heures à venir, toute la métropole (core/cumuls_pluie.py) :
+    quatre lignes, remplacées ensemble. Donnée publique partagée PROD/DEMO."""
+
+    heures = models.PositiveSmallIntegerField(primary_key=True)
+    debut = models.DateTimeField()
+    fin = models.DateTimeField()
+    calcul = models.DateTimeField()
+    grille = models.BinaryField()
+    releve_le = models.DateTimeField()
+
+    def __str__(self):
+        return f"Pluie attendue en {self.heures} h"
+
+
 class AnalyseOrages(models.Model):
     """Résumé de chaque analyse radar, gardé trente jours : de quoi comparer après coup les
     cellules détectées aux orages réellement signalés, et régler les seuils avant toute annonce.

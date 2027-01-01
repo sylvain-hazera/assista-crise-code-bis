@@ -5,7 +5,7 @@ import { Observable } from 'rxjs';
 import { environment } from '../../environments/environment';
 import {
   AntennesIndisponibles, ArretesCirculation, Circulation, QualiteAir, VentPrevu, ConfigurationAlerteFeu, ConfigurationAlerteVigilance, FoyersActifs, HauteursEau, NiveauxMer, Defibrillateurs, Radioactivite, Seismes, Volcans, EvenementsRoutiers, MeteoForets, ObservationsMeteo, VentMesure, RafalesPrevues, PluiePrevue, PrecipitationsHiver,
-  RestrictionsEau, RisqueAvalanche, SanteUrgences, StationsCarburant, VigilanceCrues, VigilanceMeteo, ZonesBrulees, OragesRadar, PluieAuPoint, PluieRadar, FeuxSuivis, PotentielOrageFeu, PointsEau} from '../shared/models/veille.model';
+  RestrictionsEau, RisqueAvalanche, SanteUrgences, StationsCarburant, VigilanceCrues, VigilanceMeteo, ZonesBrulees, OragesRadar, PluieAuPoint, PluieRadar, CumulsPluieCarte, FeuxSuivis, PotentielOrageFeu, PointsEau} from '../shared/models/veille.model';
 
 /** Zone à regarder : un rectangle (la carte), un point et un rayon, ou rien — le serveur prend
  * alors la commune de l'institution de l'appelant. */
@@ -117,6 +117,16 @@ export class VeilleService {
 
   imageRafalesUrl(echeance: string): string {
     return `${this.api}/rafales-prevues/image/?echeance=${encodeURIComponent(echeance)}`;
+  }
+
+  /** Cumuls de pluie tombés et attendus : pour la carte avec `bbox`, sinon pour la commune de l'institution. */
+  cumulsPluie(bbox?: [number, number, number, number]): Observable<CumulsPluieCarte> {
+    return this.http.get<CumulsPluieCarte>(`${this.api}/cumuls-pluie/`, bbox ? { params: { bbox: bbox.join(',') } } : {});
+  }
+
+  /** `version` : l'heure des données, pour ne jamais revoir une image d'avant. */
+  imageCumulUrl(quoi: 'tombe' | 'attendu', duree: string, version: string, zone = ''): string {
+    return `${this.api}/cumuls-pluie/image/?${quoi}=${duree}${zone ? '&zone=' + zone : ''}&v=${encodeURIComponent(version)}`;
   }
 
   /** Potentiel d'orage de feu (nos estimations), avec les valeurs au centre du territoire si

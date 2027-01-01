@@ -708,6 +708,31 @@ export interface PluieAuPoint {
   } | null;
   /** La prévision AROME-PI de Météo-France sur trois heures. */
   meteo_france: { calcul: string; premiere_pluie: string | null; jusqua: string } | null;
+  /** Absent d'un serveur plus ancien. */
+  cumuls?: CumulsAuPoint;
+}
+
+export type FenetreCumul = '1h' | '3h' | '24h';
+
+/** Pluie tombée selon le radar, et attendue selon Météo-France. `tombe` à null ou `attendu` vide :
+ * indisponible, jamais zéro. */
+export interface CumulsAuPoint {
+  tombe: { heure: string; mm: Record<FenetreCumul, number> } | null;
+  attendu: { heures: number; debut: string; fin: string; mm: number; max_autour_mm: number }[];
+}
+
+/** Les deux couches de cumuls de la carte (GET /api/cumuls-pluie/). */
+export interface CumulsPluieCarte {
+  legende: { a_partir_de_mm: number; couleur: string }[];
+  tombe: {
+    source: string; zone: string | null; heure: string | null; perime: boolean; coins: [number, number][] | null;
+    images: Partial<Record<FenetreCumul, number>>; attendues: Record<FenetreCumul, number>;
+  };
+  attendu: {
+    source: string; perime: boolean; calcul: string | null; coins: [number, number][];
+    durees: { heures: number; debut: string; fin: string }[];
+  };
+  ici: (CumulsAuPoint & { commune: string | null }) | null;
 }
 
 /** Nos estimations pour l'heure qui vient (extrapolation des images radar par pysteps), pluies

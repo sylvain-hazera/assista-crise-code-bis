@@ -127,7 +127,8 @@
         <span class="layer-dot pluie-radar-dot"></span>
         Pluie observée (radar)@if (layerVisibility.pluieRadar && pluieRadar?.heure) { <small [class.ancien]="pluieRadar!.perime">&nbsp;{{ pluieRadar!.heure | date:'HH:mm' }}</small> }
       </label>
-      @if (layerVisibility.pluieRadar) {
+      <ng-container [ngTemplateOutlet]="calqueCumulTombe" />
+      @if (layerVisibility.pluieRadar || layerVisibility.cumulTombe || layerVisibility.cumulAttendu) {
         <div class="pluie-au-point" aria-live="polite">
           @if (lieuPluie && pluieAuPoint) { <strong>{{ lieuPluie }}</strong> }
           <app-pluie-au-point [pluie]="pluieAuPoint" />
@@ -184,6 +185,7 @@
         <span class="layer-dot pluie-dot"></span>
         Pluie prévue
       </label>
+      <ng-container [ngTemplateOutlet]="calqueCumulAttendu" />
       <label class="layer-toggle-item" title="Rafales prévues dans les trois heures.">
         <input type="checkbox" [(ngModel)]="layerVisibility.rafales" (ngModelChange)="onLayerToggle()">
         <span class="layer-dot rafales-dot"></span>
@@ -324,6 +326,8 @@
         <span class="layer-dot pluie-radar-dot"></span>
         Pluie observée (radar)@if (layerVisibility.pluieRadar && pluieRadar?.heure) { <small [class.ancien]="pluieRadar!.perime">&nbsp;{{ pluieRadar!.heure | date:'HH:mm' }}</small> }
       </label>
+      <ng-container [ngTemplateOutlet]="calqueCumulTombe" />
+      <ng-container [ngTemplateOutlet]="calqueCumulAttendu" />
       <label class="layer-toggle-item" title="Cellules de pluie intense (30 mm/h et plus) selon le radar de Météo-France, toutes les cinq minutes, et en pointillé le couloir qu'elles balaieraient en une heure SI elles gardaient leur trajectoire — une estimation, pas une prévision. Métropole.">
         <input type="checkbox" [(ngModel)]="layerVisibility.orages" (ngModelChange)="onLayerToggle()">
         <span class="layer-dot orages-dot"></span>
@@ -583,3 +587,54 @@
     </div>
     }
 </div>
+
+<ng-template #calqueCumulTombe>
+  <label class="layer-toggle-item" title="Pluie tombée, commune par commune, selon le radar de Météo-France : une estimation, pas une mesure de pluviomètre. Remplace les autres couches de pluie.">
+    <input type="checkbox" [(ngModel)]="layerVisibility.cumulTombe" (ngModelChange)="onLayerToggle()">
+    <span class="layer-dot cumul-dot"></span>
+    Pluie tombée (cumul)@if (layerVisibility.cumulTombe && cumuls?.tombe?.heure; as heure) { <small [class.ancien]="cumuls!.tombe.perime">&nbsp;{{ heure | date:'HH:mm' }}</small> }
+  </label>
+  @if (layerVisibility.cumulTombe) {
+    @if (cumulsInjoignables) { <small class="layer-note ancien">Lecture impossible pour le moment.</small> }
+    @if (cumuls) {
+    <div class="choix-cumul" role="group" aria-label="Durée du cumul tombé">
+      @for (f of FENETRES_CUMUL; track f) {
+        <button type="button" [class.actif]="dureeTombee === f" [attr.aria-pressed]="dureeTombee === f" (click)="choisirDureeTombee(f)">{{ f.replace('h', ' h') }}</button>
+      }
+    </div>
+    @if (!cumuls.tombe.coins) { <small class="layer-note">Pas de radar ici : cumul indisponible.</small> }
+    @else if (cumuls.tombe.perime) { <small class="layer-note ancien">Radar muet : cumuls anciens.</small> }
+    @else if (heuresManquantes; as h) { <small class="layer-note">Relevés incomplets : {{ h }} h reçues sur {{ dureeTombee.replace('h', '') }}.</small> }
+    <ng-container [ngTemplateOutlet]="legendeCumul" />
+    }
+  }
+</ng-template>
+
+<ng-template #calqueCumulAttendu>
+  <label class="layer-toggle-item" title="Total de pluie prévu par Météo-France (modèle AROME, et ARPEGE pour la seconde journée). L'endroit exact des plus fortes pluies reste incertain. Métropole. Remplace les autres couches de pluie.">
+    <input type="checkbox" [(ngModel)]="layerVisibility.cumulAttendu" (ngModelChange)="onLayerToggle()">
+    <span class="layer-dot cumul-dot"></span>
+    Pluie attendue (cumul)
+  </label>
+  @if (layerVisibility.cumulAttendu && cumulsInjoignables) { <small class="layer-note ancien">Lecture impossible pour le moment.</small> }
+  @if (layerVisibility.cumulAttendu && cumuls) {
+    @if (dureeAttendueMontree; as d) {
+      <div class="choix-cumul" role="group" aria-label="Durée du cumul attendu">
+        @for (c of cumuls.attendu.durees; track c.heures) {
+          <button type="button" [class.actif]="d.heures === c.heures" [attr.aria-pressed]="d.heures === c.heures" (click)="choisirDureeAttendue(c.heures)">{{ c.heures }} h</button>
+        }
+      </div>
+      <small class="layer-note">De {{ d.debut | date:'EEE HH:mm' }} à {{ d.fin | date:'EEE HH:mm' }} · calcul de {{ cumuls.attendu.calcul | date:'HH:mm' }}</small>
+      <ng-container [ngTemplateOutlet]="legendeCumul" />
+    } @else { <small class="layer-note">Prévision indisponible pour le moment.</small> }
+  }
+</ng-template>
+
+<ng-template #legendeCumul>
+  <div class="rafales-legende radar-legende" aria-label="Légende des cumuls de pluie, en mm">
+    @for (palier of cumuls?.legende; track palier.a_partir_de_mm) {
+      <span><i [style.background]="palier.couleur"></i>{{ palier.a_partir_de_mm | number:'1.0-1' }}</span>
+    }
+    <span class="unite">mm</span>
+  </div>
+</ng-template>

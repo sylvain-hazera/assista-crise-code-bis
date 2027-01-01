@@ -30,7 +30,7 @@ import { PointOperationnel, CentreAccueilPublic } from '../../../models/point-op
 import { VeilleService } from '../../../../services/veille.service';
 import {
   EvenementRoutier, LIBELLES_ETAT_CIRCULATION, LIBELLES_ETAT_SURCOTE, LIBELLES_GRAVITE_ANTENNE,
-  LIBELLES_TENDANCE_EAU, ObservationMeteo, PluieAuPoint, PluiePrevue, PluieRadar, PrecipitationsHiver, RafalesPrevues, CelluleOrage,
+  LIBELLES_TENDANCE_EAU, ObservationMeteo, CumulsPluieCarte, FenetreCumul, PluieAuPoint, PluiePrevue, PluieRadar, PrecipitationsHiver, RafalesPrevues, CelluleOrage,
   FeuxSuivis, PotentielOrageFeu,
   StationCarburant,
   VentPrevu, sensDeCirculation, technologiesCoupees, variationEau, PointEau } from '../../../models/veille.model';
@@ -78,6 +78,10 @@ interface LayerVisibility {
   pluie: boolean;
   /** Rafales prévues dans les trois heures, sur la même réglette de temps que la pluie. */
   rafales: boolean;
+  /** Cumuls de pluie (01/01/2027) : tombés selon le radar, attendus selon Météo-France. Une seule
+   * image de pluie à la fois : voir `garderUneSeulePluie`. */
+  cumulTombe: boolean;
+  cumulAttendu: boolean;
   /** Neige, verglas et grêle prévus dans les trois heures, sur la même réglette. */
   hiver: boolean;
   /** Pluie observée par le radar (20/11/2026) : la dernière lame d'eau, peinte par paliers. */
@@ -228,6 +232,8 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
     ventMesure: false,
     pluie: false,
     rafales: false,
+    cumulTombe: false,
+    cumulAttendu: false,
     hiver: false,
     pluieRadar: false,
     oragesEstimations: true,
@@ -467,11 +473,13 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
   private montrerVilles(): void {
     const v = this.layerVisibility;
     this.applyLayerVisibility('reperes-villes', this.modeOuvert || this.modeMeteo
-      || v.pluieRadar || v.pluie || v.rafales || v.hiver || v.vent || v.potentielOrageFeu);
+      || v.pluieRadar || v.pluie || v.cumulTombe || v.cumulAttendu || v.rafales || v.hiver || v.vent || v.potentielOrageFeu);
   }
 
   onLayerToggle(): void {
+    this.garderUneSeulePluie();
     this.montrerVilles();
+    this.basculerCumuls();
     if (this.layerVisibility.carroyage && !this.carroyageCharge) {
       this.carroyageCharge = true;
       this.chargerCarroyage();
@@ -1251,6 +1259,121 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
       }
       this.animationVent.definirGrille(grille);
       this.animationVent.demarrer();
+    });
+  }
+
+  // ── Cumuls de pluie, tombés et attendus ──
+
+  readonly FENETRES_CUMUL = ['1h', '3h', '24h'] as const;
+  cumuls: CumulsPluieCarte | null = null;
+  cumulsInjoignables = false;
+  dureeTombee: FenetreCumul = '24h';
+  dureeAttendue = 24;
+  private suiviCumuls: ReturnType<typeof setInterval> | null = null;
+  private cumulsSuiventLaCarte = false;
+  private pluiesCochees: Partial<LayerVisibility> = {};
+
+  /** Un cumul couvre toute la carte, avec les couleurs de la pluie du radar : superposés, on ne
+   * saurait plus ce qu'on lit. La dernière couche cochée retire les autres. Le vent animé, lui, est
+   * celui de l'instant, et son voile ternit les couleurs : un cumul le retire, on peut le remettre. */
+  private garderUneSeulePluie(): void {
+    const v = this.layerVisibility;
+    const vientDEtreCochee = (c: 'pluieRadar' | 'pluie' | 'cumulTombe' | 'cumulAttendu') => v[c] && !this.pluiesCochees[c];
+    if (vientDEtreCochee('cumulTombe')) { v.pluieRadar = v.pluie = v.cumulAttendu = v.vent = false; }
+    else if (vientDEtreCochee('cumulAttendu')) { v.pluieRadar = v.pluie = v.cumulTombe = v.vent = false; }
+    else if (vientDEtreCochee('pluieRadar') || vientDEtreCochee('pluie')) { v.cumulTombe = v.cumulAttendu = false; }
+    this.pluiesCochees = { pluieRadar: v.pluieRadar, pluie: v.pluie, cumulTombe: v.cumulTombe, cumulAttendu: v.cumulAttendu };
+  }
+
+  private basculerCumuls(): void {
+    const v = this.layerVisibility;
+    this.applyLayerVisibility('cumul-tombe-layer', v.cumulTombe);
+    this.applyLayerVisibility('cumul-attendu-layer', v.cumulAttendu);
+    if (!v.cumulTombe && !v.cumulAttendu) {
+      if (this.suiviCumuls) { clearInterval(this.suiviCumuls); this.suiviCumuls = null; }
+      return;
+    }
+    if (this.suiviCumuls) { this.poserCumuls(); return; }
+    this.chargerCumuls();
+    if (!this.cumulsSuiventLaCarte) {
+      this.cumulsSuiventLaCarte = true;
+      this.runWhenMapReady(() => this.map?.on('moveend', () => { if (this.horsDuRadarAffiche()) this.chargerCumuls(); }));
+    }
+    this.suiviCumuls = setInterval(() => this.chargerCumuls(), 5 * 60 * 1000);
+  }
+
+  /** La carte regarde ailleurs que l'image du cumul tombé : outre-mer depuis la métropole, ou l'inverse. */
+  private horsDuRadarAffiche(): boolean {
+    if (!this.map || !this.layerVisibility.cumulTombe || !this.cumuls) return false;
+    const coins = this.cumuls.tombe.coins;
+    if (!coins) return true;
+    const { lng, lat } = this.map.getCenter();
+    return lng < coins[0][0] || lng > coins[1][0] || lat > coins[0][1] || lat < coins[2][1];
+  }
+
+  private chargerCumuls(): void {
+    this.runWhenMapReady(() => {
+      const b = this.map?.getBounds();
+      if (!b) return;
+      // L'endroit regardé dit quel radar répond : métropole, La Réunion, Antilles, Nouvelle-Calédonie.
+      const bbox: [number, number, number, number] = [Math.max(-180, b.getWest()), b.getSouth(), Math.min(180, b.getEast()), b.getNorth()];
+      this.veilleService.cumulsPluie(bbox).subscribe({
+        next: (cumuls) => { this.cumuls = cumuls; this.cumulsInjoignables = false; this.poserCumuls(); },
+        error: () => { this.cumulsInjoignables = true; },
+      });
+    });
+  }
+
+  choisirDureeTombee(duree: FenetreCumul): void {
+    this.dureeTombee = duree;
+    this.poserCumuls();
+  }
+
+  choisirDureeAttendue(heures: number): void {
+    this.dureeAttendue = heures;
+    this.poserCumuls();
+  }
+
+  /** La durée choisie, ou la plus longue des plus courtes si elle manque (48 h, parfois). */
+  get dureeAttendueMontree(): { heures: number; debut: string; fin: string } | null {
+    const durees = this.cumuls?.attendu.durees ?? [];
+    return durees.filter(d => d.heures <= this.dureeAttendue).at(-1) ?? durees[0] ?? null;
+  }
+
+  /** Heures de radar reçues quand il en manque (plus de 5 %), sinon null. */
+  get heuresManquantes(): string | null {
+    const tombe = this.cumuls?.tombe;
+    if (!tombe?.coins) return null;
+    const recues = tombe.images[this.dureeTombee] ?? 0;
+    return recues >= tombe.attendues[this.dureeTombee] * 0.95 ? null : (recues * 5 / 60).toFixed(1).replace('.', ',');
+  }
+
+  private poserCumuls(): void {
+    const c = this.cumuls;
+    if (!c) return;
+    if (this.layerVisibility.cumulTombe && c.tombe.coins && c.tombe.heure) {
+      this.poserImageCumul('tombe', this.veilleService.imageCumulUrl('tombe', this.dureeTombee, c.tombe.heure, c.tombe.zone ?? ''), c.tombe.coins);
+    }
+    const duree = this.dureeAttendueMontree;
+    if (this.layerVisibility.cumulAttendu && duree) {
+      this.poserImageCumul('attendu', this.veilleService.imageCumulUrl('attendu', `${duree.heures}`, `${duree.debut} ${c.attendu.calcul}`), c.attendu.coins);
+    }
+  }
+
+  private poserImageCumul(quoi: 'tombe' | 'attendu', url: string, coins: [number, number][]): void {
+    const nom = `cumul-${quoi}`;
+    const coordinates = coins as [[number, number], [number, number], [number, number], [number, number]];
+    this.runWhenMapReady(() => {
+      if (!this.map) return;
+      const source = this.map.getSource(nom) as maplibregl.ImageSource | undefined;
+      if (source) { source.updateImage({ url, coordinates }); return; }
+      this.map.addSource(nom, { type: 'image', url, coordinates });
+      const premierTexte = this.map.getStyle().layers?.find(calque => calque.type === 'symbol')?.id;
+      this.map.addLayer({
+        id: `${nom}-layer`, type: 'raster', source: nom,
+        layout: { visibility: this.layerVisibility[quoi === 'tombe' ? 'cumulTombe' : 'cumulAttendu'] ? 'visible' : 'none' },
+        paint: { 'raster-opacity': 0.8, 'raster-fade-duration': 0, 'raster-resampling': 'nearest' },
+      }, premierTexte);
     });
   }
 
@@ -2352,6 +2475,7 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
     this.animationVent?.arreter();
     if (this.rafraichissementVent) clearInterval(this.rafraichissementVent);
     if (this.rafraichissementOrages) clearInterval(this.rafraichissementOrages);
+    if (this.suiviCumuls) clearInterval(this.suiviCumuls);
     if (this.minuterieBoucle) clearInterval(this.minuterieBoucle);
     this.lecturePluie?.unsubscribe();
     if (this.minuterieFrise) clearInterval(this.minuterieFrise);

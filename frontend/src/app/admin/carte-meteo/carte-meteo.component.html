@@ -58,6 +58,10 @@
           </p>
         </section>
 
+        @if (perimetre === 'territoire') {
+          <section class="cumuls-ici"><app-cumuls-ici /></section>
+        }
+
         <section class="cellules">
           <h2>Cellules orageuses</h2>
           @for (c of cellules; track c.identifiant) {

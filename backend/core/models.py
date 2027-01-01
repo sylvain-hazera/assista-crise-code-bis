@@ -105,7 +105,7 @@ from .models_veille import (  # noqa: F401
     ProduitFeuMTG,
     DetectionFeuMTG,
     FeuSuivi,
-    CumulPluieCommune,
+    CumulPluieCommune, CumulPluiePrevu,
     AnalyseOrages,
     ChampVent,
     ImagePrecipitationHiver,

@@ -7,7 +7,7 @@ import { fournisseursDeTest } from '../../../../testing/test-providers';
 import { VeilleService } from '../../../../services/veille.service';
 import { of } from 'rxjs';
 import { environment } from '../../../../../environments/environment';
-import { PluiePrevue, PrecipitationsHiver, RafalesPrevues, VentPrevu } from '../../../models/veille.model';
+import { CumulsPluieCarte, PluiePrevue, PrecipitationsHiver, RafalesPrevues, VentPrevu } from '../../../models/veille.model';
 
 describe('MapComponent', () => {
   let component: MapComponent;
@@ -60,6 +60,60 @@ describe('MapComponent', () => {
       expect(component.zone.affichee).toBeFalse();
       component.effacerZone();
       expect(component.zone.erreur).toBe('');
+    });
+  });
+
+  /** Cumuls de pluie (01/01/2027) : tombés selon le radar, attendus selon Météo-France. */
+  describe('cumuls de pluie', () => {
+    const cumuls = (durees = [6, 12, 24, 48]): CumulsPluieCarte => ({
+      legende: [{ a_partir_de_mm: 0.2, couleur: '#a9b8c9' }], ici: null,
+      tombe: { source: 'Météo-France', zone: 'METROPOLE', heure: '2027-01-01T12:00:00Z', perime: false,
+               coins: [[-10, 54], [13, 54], [13, 40], [-10, 40]], images: { '1h': 12, '3h': 36, '24h': 144 }, attendues: { '1h': 12, '3h': 36, '24h': 288 } },
+      attendu: { source: 'Météo-France', perime: false, calcul: '2027-01-01T06:00:00Z', coins: [[-5.5, 51.5], [10, 51.5], [10, 41], [-5.5, 41]],
+                 durees: durees.map(heures => ({ heures, debut: '2027-01-01T12:00:00Z', fin: '2027-01-02T12:00:00Z' })) },
+    });
+    afterEach(() => component.ngOnDestroy());
+
+    it('ne laisse qu’une image de pluie à la fois, la dernière cochée', () => {
+      const v = component.layerVisibility;
+      v.pluieRadar = v.vent = true; component.onLayerToggle();
+      v.cumulTombe = true; component.onLayerToggle();
+      expect([v.pluieRadar, v.cumulTombe, v.vent]).toEqual([false, true, false]);
+      v.vent = true; component.onLayerToggle();
+      expect([v.cumulTombe, v.vent]).toEqual([true, true]);
+      v.cumulAttendu = true; component.onLayerToggle();
+      expect([v.cumulTombe, v.cumulAttendu]).toEqual([false, true]);
+      component.onLayerToggle();
+      expect(v.cumulAttendu).toBeTrue();
+      v.pluie = true; component.onLayerToggle();
+      expect([v.pluie, v.cumulAttendu]).toEqual([true, false]);
+    });
+
+    it('montre la durée choisie, ou la plus proche en dessous si elle manque', () => {
+      component.cumuls = cumuls();
+      expect(component.dureeAttendueMontree?.heures).toBe(24);
+      component.choisirDureeAttendue(48);
+      expect(component.dureeAttendueMontree?.heures).toBe(48);
+      component.cumuls = cumuls([6, 12, 24]);
+      expect(component.dureeAttendueMontree?.heures).toBe(24);
+      component.cumuls = cumuls([]);
+      expect(component.dureeAttendueMontree).toBeNull();
+    });
+
+    it('dit quand le serveur ne répond pas', () => {
+      component.layerVisibility.cumulAttendu = true;
+      component.modeMeteo = component.layersPanelOpen = true;
+      component.cumulsInjoignables = true;
+      fixture.changeDetectorRef.markForCheck();
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toContain('Lecture impossible');
+    });
+
+    it('dit quand des relevés du radar manquent', () => {
+      component.cumuls = cumuls();
+      expect(component.heuresManquantes).toBe('12,0');
+      component.choisirDureeTombee('3h');
+      expect(component.heuresManquantes).toBeNull();
     });
   });
 

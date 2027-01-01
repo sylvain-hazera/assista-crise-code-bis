@@ -740,6 +740,84 @@ class PluieAuPointView(APIView):
         return Response({"point": pluie_au_point.au_point(centre["latitude"], centre["longitude"]), "commune": commune})
 
 
+class CumulsPluieView(APIView):
+    """GET /api/cumuls-pluie/ : la pluie tombée (radar) et attendue (Météo-France), voir
+    core/cumuls_pluie.py.
+
+    - `tombe` : heure du radar, emprise de l'image, images reçues et voulues par durée ;
+    - `attendu` : les durées disponibles, leur début et leur fin ;
+    - `ici` : les deux pour `lat`/`lon`, sinon pour la commune de l'institution de l'appelant ; None
+      sans position. Dedans, `tombe` à None ou `attendu` vide : indisponible, jamais zéro."""
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request):
+        from . import cumuls_pluie, orages
+        from .models import ImageRadarOrage
+        zone = _zone_radar(request)
+        image = (ImageRadarOrage.objects.filter(zone=zone).order_by("-heure").only("images_par_fenetre").first()
+                 if zone else None)
+        heure = orages.derniere_image_pluie()
+        prevus = cumuls_pluie.attendus()
+        sans_position = _nombre(request.query_params.get("lat")) is None or _nombre(request.query_params.get("lon")) is None
+        ici = None
+        if not request.query_params.get("bbox"):
+            _zone, centre, _rayon = _emprise(request)
+            if centre:
+                commune = None
+                if sans_position:
+                    commune = Commune.objects.filter(
+                        code=_institution_de_l_appelant(request).commune_code).values_list("nom", flat=True).first()
+                ici = {"commune": commune, **cumuls_pluie.au_point(
+                    _zone_radar_au_point(centre["longitude"], centre["latitude"]), centre["latitude"], centre["longitude"])}
+
+        def coins(emprise):
+            ouest, sud, est, nord = emprise
+            return [[ouest, nord], [est, nord], [est, sud], [ouest, sud]]
+        return Response({
+            "legende": cumuls_pluie.legende(),
+            "tombe": {
+                **sources_ouvertes.resume(orages.ZONES[zone or orages.ZONE_PAR_DEFAUT]["source"]),
+                "zone": zone, "heure": heure if image else None,
+                "perime": image is None or heure is None or timezone.now() - heure > orages.FRAICHEUR_MAX,
+                "coins": coins(EMPRISES_ZONES_RADAR[zone]) if zone else None,
+                "images": image.images_par_fenetre if image else {}, "attendues": orages.FENETRES_CUMUL,
+            },
+            "attendu": {
+                **sources_ouvertes.resume("CUMULS_PLUIE"),
+                "calcul": max((c.calcul for c in prevus), default=None),
+                "coins": coins(cumuls_pluie.EMPRISE_IMAGE),
+                "durees": [{"heures": c.heures, "debut": c.debut, "fin": c.fin} for c in prevus],
+            },
+            "ici": ici,
+        })
+
+
+class ImageCumulPluieView(APIView):
+    """GET /api/cumuls-pluie/image/?tombe=24h&zone=… ou ?attendu=24 : PNG transparent. Sans
+    authentification, comme les autres images de la carte. L'heure que l'écran ajoute à l'adresse ne
+    sert qu'à ne pas resservir une image d'avant."""
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+
+    def get(self, request):
+        from . import cumuls_pluie, orages
+        fenetre, zone = request.query_params.get("tombe"), (request.query_params.get("zone") or orages.ZONE_PAR_DEFAUT).upper()
+        if fenetre:
+            heure = orages.derniere_image_pluie()
+            if fenetre not in orages.FENETRES_CUMUL or zone not in EMPRISES_ZONES_RADAR or heure is None:
+                return HttpResponseNotFound()
+            png = cumuls_pluie.image_tombee(EMPRISES_ZONES_RADAR[zone], fenetre, heure)
+        else:
+            cumul = next((c for c in cumuls_pluie.attendus(avec_grille=True)
+                          if str(c.heures) == request.query_params.get("attendu")), None)
+            if cumul is None:
+                return HttpResponseNotFound()
+            png = cumuls_pluie.image_attendue(cumul)
+        reponse = HttpResponse(png, content_type="image/png")
+        reponse["Cache-Control"] = "public, max-age=300"
+        return reponse
+
+
 class ImagePluieRadarView(APIView):
     """GET /api/orages/radar/image/?heure=… (image observée gardée) ou ?estimee=<minutes> (image
     estimée de l'heure qui vient) : PNG transparent. Sans authentification, comme les autres
