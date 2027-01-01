@@ -83,7 +83,19 @@ export interface EvenementRoutier {
   mis_a_jour_le: string | null;
 }
 
-export interface EvenementsRoutiers extends EnteteVeille { resultats: EvenementRoutier[]; }
+/** La page d'un département lue par le serveur (core/routes_departementales.py). */
+export interface RoutesDepartementales {
+  departement: string; nom: string; url: string; releve_le: string | null; perime: boolean;
+  /** L'heure que le Département écrit sur sa page. */
+  publie_le: string | null;
+  /** Routes lues sur la page sans qu'on sache où les placer. */
+  sans_position: string[];
+}
+
+export interface EvenementsRoutiers extends EnteteVeille {
+  resultats: EvenementRoutier[];
+  departementales?: RoutesDepartementales[];
+}
 
 export interface StationCarburant {
   reference: string;

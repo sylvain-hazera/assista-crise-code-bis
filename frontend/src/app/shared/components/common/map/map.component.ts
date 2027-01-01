@@ -1647,7 +1647,9 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
             + (e.commune_nom ? `<br>${this.echapper(e.commune_nom)}` : '')
             + `<br>${this.echapper(e.natures.join(' · '))}`
             + (e.description ? `<br>${this.echapper(e.description).replace(/\n/g, '<br>')}` : '')
-            + '<br><small>Source : Bison Futé (réseau national)</small>',
+            + (e.reference.startsWith('DEP')
+              ? `<br><small>${this.echapper(e.localisation)}<br>Source : ${this.echapper(e.gestionnaire)}</small>`
+              : '<br><small>Source : Bison Futé (réseau national)</small>'),
         },
       })),
     };

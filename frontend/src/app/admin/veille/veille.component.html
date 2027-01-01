@@ -1034,10 +1034,48 @@
         </p>
       }
 
-      <h3>Réseau national</h3>
-      @if (evenementsVisibles.length) {
+      @for (page of routes.departementales; track page.departement) {
+        <h3>Routes départementales : {{ page.nom }}</h3>
+        @if (page.perime) {
+          <p class="message avertissement" role="alert">
+            <span class="material-icons">warning_amber</span>
+            <span>
+              <strong>Liste du Département indisponible</strong>
+              @if (page.releve_le) { depuis le {{ page.releve_le | date:'dd/MM à HH:mm' }} }
+              : des routes peuvent être coupées sans apparaître ici.
+            </span>
+          </p>
+        }
+      }
+      @if (evenementsDe(true).length) {
         <ul class="evenements">
-          @for (evenement of evenementsVisibles; track evenement.reference) {
+          @for (evenement of evenementsDe(true); track evenement.reference) {
+            <li [attr.data-categorie]="evenement.categorie">
+              <p class="titre-evenement">
+                <span class="etiquette categorie">{{ evenement.categorie_libelle }}</span>
+                <strong>{{ evenement.route }}</strong>
+                @if (evenement.commune_nom) { <span>{{ evenement.commune_nom }}</span> }
+              </p>
+              <p class="description">{{ evenement.description }}</p>
+            </li>
+          }
+        </ul>
+      } @else if (routes.departementales?.length) {
+        <p class="calme">Aucune route départementale signalée coupée ou dangereuse dans ce rayon.</p>
+      }
+      @for (page of routes.departementales; track page.departement) {
+        <p class="note">
+          Source : <a [href]="page.url" target="_blank" rel="noopener noreferrer">{{ page.nom }}</a>@if (page.publie_le) {, liste
+          du {{ page.publie_le | date:'dd/MM à HH:mm' }}}@if (page.releve_le) {, relevée le {{ page.releve_le | date:'dd/MM à HH:mm' }}}.
+          L'emplacement sur la carte est approximatif. Les voies communales n'y figurent pas.
+          @if (page.sans_position.length) { Non placées sur la carte : {{ page.sans_position.join(', ') }}. }
+        </p>
+      }
+
+      <h3>Réseau national</h3>
+      @if (evenementsDe(false).length) {
+        <ul class="evenements">
+          @for (evenement of evenementsDe(false); track evenement.reference) {
             <li [attr.data-categorie]="evenement.categorie">
               <p class="titre-evenement">
                 <span class="etiquette categorie">{{ evenement.categorie_libelle }}</span>
@@ -1104,8 +1142,8 @@
       <p class="note">
         Source : {{ routes.source }}@if (routes.releve_le) {, relevé le {{ routes.releve_le | date:'dd/MM à HH:mm' }}}.
         <strong>Réseau routier national seulement</strong> (routes nationales et autoroutes de
-        l'État) : une liste vide ne dit rien des routes départementales, de la voirie communale
-        ni des autoroutes concédées.
+        l'État) : une liste vide ne dit rien de la voirie communale, des autoroutes concédées, ni des
+        routes départementales là où le département ne publie pas de liste lisible par le serveur.
       </p>
     }
   </section>

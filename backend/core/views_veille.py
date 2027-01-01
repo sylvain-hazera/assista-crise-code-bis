@@ -23,7 +23,7 @@ from rest_framework.views import APIView
 import json
 
 from . import (
-    antennes_mobiles, arretes_circulation, avalanche, circulation, hauteurs_eau, meteo_forets, sante_urgences, seismes, meteo_france, niveaux_mer, pluie, precipitations_hiver, qualite_air, rafales, restrictions_eau, sources_ouvertes, trafic_routier, vent,
+    antennes_mobiles, arretes_circulation, avalanche, circulation, hauteurs_eau, meteo_forets, sante_urgences, seismes, meteo_france, niveaux_mer, pluie, precipitations_hiver, qualite_air, rafales, restrictions_eau, routes_departementales, sources_ouvertes, trafic_routier, vent,
     vigilance_crues,
 )
 from .models import (
@@ -211,7 +211,8 @@ def _point(position):
 
 
 class EvenementsRoutiersView(APIView):
-    """GET /api/evenements-routiers/ : les événements du réseau routier national dans une
+    """GET /api/evenements-routiers/ : les événements du réseau routier national et les
+    routes départementales publiées par les départements (core/routes_departementales.py), dans une
     emprise (voir `_emprise`), les plus contraignants d'abord. `?categorie=FERMETURE,ACCIDENT`
     restreint la liste."""
     permission_classes = [permissions.AllowAny]
@@ -220,7 +221,7 @@ class EvenementsRoutiersView(APIView):
         emprise, centre, rayon = _emprise(request)
         entete = _entete("TRAFIC_ROUTIER", centre, rayon)
         if emprise is None:
-            return Response({**entete, "emprise_connue": False, "tronque": False, "resultats": []})
+            return Response({**entete, "emprise_connue": False, "tronque": False, "departementales": [], "resultats": []})
 
         evenements = EvenementRoutier.objects.filter(location__within=emprise)
         categories = [c for c in (request.query_params.get("categorie") or "").split(",") if c]
@@ -256,7 +257,13 @@ class EvenementsRoutiersView(APIView):
                 "debut": evenement.debut, "fin": evenement.fin,
                 "mis_a_jour_le": evenement.mis_a_jour_le,
             })
+        ouest, sud, est, nord = emprise.extent
+        departements = set(Commune.objects.filter(
+            departement_code__in=[page.departement for page in routes_departementales.PAGES.values()],
+            centre_latitude__range=(sud, nord), centre_longitude__range=(ouest, est),
+        ).values_list("departement_code", flat=True))
         return Response({**entete, "emprise_connue": True,
+                         "departementales": routes_departementales.resumes(departements),
                          "tronque": len(lignes) > RESULTATS_MAX, "resultats": resultats})
 
 

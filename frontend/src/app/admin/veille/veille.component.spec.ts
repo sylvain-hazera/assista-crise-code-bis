@@ -1040,6 +1040,23 @@ describe('VeilleComponent', () => {
     expect(liste().map(li => li.getAttribute('data-categorie'))).toEqual(['FERMETURE', 'TRAVAUX']);
   });
 
+  it('les départementales ont leur liste, leur source et leur heure', () => {
+    const departementales = [{ departement: '33', nom: 'Département de la Gironde', url: 'https://www.gironde.fr/x', perime: false,
+      releve_le: '2027-01-01T16:10:00Z', publie_le: '2027-01-01T14:00:00Z', sans_position: ['Ville Inconnue - D9'] }];
+    const route = { ...ROUTES.resultats[0], reference: 'DEP33:a', categorie: 'FERMETURE' as const, categorie_libelle: 'Route fermée',
+      route: 'D140', commune_nom: 'Capian', description: "route barrée en raison d'une inondation" };
+    const fixture = demarrer({ routes: { ...ROUTES, departementales, resultats: [route] } });
+    expect(texte(fixture)).toContain('D140');
+    expect(texte(fixture)).toContain("route barrée en raison d'une inondation");
+    expect(texte(fixture)).toContain('Non placées sur la carte : Ville Inconnue - D9');
+    expect(texte(fixture)).toContain('Aucune fermeture, aucun accident');        // le réseau national, lui, n'a rien
+    expect(texte(fixture)).not.toContain('Liste du Département indisponible');
+
+    fixture.componentInstance.routes = { ...ROUTES, departementales: [{ ...departementales[0], perime: true }], resultats: [] };
+    fixture.detectChanges();
+    expect(texte(fixture)).toContain('Liste du Département indisponible');
+  });
+
   it('rappelle que le réseau national n’est pas toutes les routes', () => {
     const fixture = demarrer({ routes: { ...ROUTES, resultats: [] } });
 

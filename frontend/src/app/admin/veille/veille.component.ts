@@ -512,6 +512,14 @@ export class VeilleComponent implements OnInit, OnDestroy {
     return this.avecTravaux ? tous : tous.filter(e => !this.SECONDAIRES.includes(e.categorie));
   }
 
+  /** Une ligne publiée par un département, et non par Bison Futé. */
+  departementale(e: EvenementRoutier): boolean { return e.reference.startsWith('DEP'); }
+
+  /** Les deux listes de l'écran : la source n'est pas la même, l'heure non plus. */
+  evenementsDe(departementales: boolean): EvenementRoutier[] {
+    return this.evenementsVisibles.filter(e => this.departementale(e) === departementales);
+  }
+
   get nombreSecondaires(): number {
     return (this.routes?.resultats ?? []).filter(e => this.SECONDAIRES.includes(e.categorie)).length;
   }

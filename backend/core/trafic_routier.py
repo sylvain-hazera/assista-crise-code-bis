@@ -280,6 +280,7 @@ def enregistrer(evenements, maintenant=None):
     Un flux VIDE n'efface rien : le réseau national a toujours des chantiers en cours, zéro
     événement est une anomalie du producteur, pas une bonne nouvelle."""
     from .models import EvenementRoutier
+    from .routes_departementales import PREFIXE
 
     if not evenements:
         raise ValueError("flux sans aucun événement, instantané précédent conservé")
@@ -290,7 +291,9 @@ def enregistrer(evenements, maintenant=None):
         EvenementRoutier.objects.bulk_create(
             lignes, update_conflicts=True, unique_fields=["reference"], update_fields=champs,
         )
-        EvenementRoutier.objects.exclude(reference__in=[l.reference for l in lignes]).delete()
+        # Les lignes des départements ont leur propre relevé (core/routes_departementales.py).
+        (EvenementRoutier.objects.exclude(reference__in=[l.reference for l in lignes])
+         .exclude(reference__startswith=PREFIXE).delete())
     return len(lignes)
 
 

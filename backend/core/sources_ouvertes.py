@@ -28,7 +28,7 @@ from django.utils import timezone
 from . import (
     antennes_mobiles, cartographie_meshcore, points_eau_osm, arretes_circulation, avalanche, carburants, circulation, cumuls_pluie, defibrillateurs, feux_satellite, foyers_actifs, hauteurs_eau, meteo_forets, meteo_france, niveaux_mer,
     doppler, feux_mtg, foudre, observations_meteo, orages, orages_de_feu, pluie, referentiel_adresses,
-    precipitations_hiver, propagation, qualite_air, radioactivite, rafales, restrictions_eau, sante_urgences, seismes, trafic_routier, vent,
+    precipitations_hiver, propagation, qualite_air, radioactivite, rafales, restrictions_eau, routes_departementales, sante_urgences, seismes, trafic_routier, vent,
     vigilance_crues,
 )
 
@@ -149,6 +149,9 @@ SOURCES = {
         Source("TRAFIC_ROUTIER", "Événements routiers", trafic_routier.relever,
                datetime.timedelta(minutes=9), datetime.timedelta(hours=1),
                "Bison Futé - ministère chargé des transports"),
+        # Routes départementales coupées (01/01/2027) : la liste tenue par le Département.
+        Source("ROUTES_GIRONDE", "Routes départementales de la Gironde", routes_departementales.relever_gironde,
+               datetime.timedelta(minutes=9), datetime.timedelta(hours=1), "Département de la Gironde"),
         # Les stations se déclarent au fil de la journée : une demi-heure suffit à voir une
         # pénurie s'installer, et 6 Mo toutes les dix minutes seraient du gaspillage.
         # Un fichier de 80 Mo, qui change au rythme des arrêtés municipaux : une fois par jour.

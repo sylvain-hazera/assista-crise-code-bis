@@ -191,7 +191,8 @@ class GrilleRadar:
 def heure_disponible(zone=ZONE_PAR_DEFAUT):
     """Heure (UTC) de la dernière image publiée, lue dans la fiche — sans la télécharger."""
     cle = meteo_france.lire_cle()
-    r = requests.get(url_zone(zone), headers={"apikey": cle, "accept": "application/json"}, timeout=DELAI_REPONSE_S)
+    r = meteo_france.avec_reprise(lambda: requests.get(
+        url_zone(zone), headers={"apikey": cle, "accept": "application/json"}, timeout=DELAI_REPONSE_S))
     r.raise_for_status()
     for lien in r.json().get("links", []):
         if lien.get("type") == "application/x-hdf" and lien.get("validity_time"):
@@ -201,8 +202,9 @@ def heure_disponible(zone=ZONE_PAR_DEFAUT):
 
 def telecharger(zone=ZONE_PAR_DEFAUT):
     cle = meteo_france.lire_cle()
-    r = requests.get(f"{url_zone(zone)}/produit", params={"maille": "500"},
-                     headers={"apikey": cle, "accept": "*/*"}, timeout=DELAI_REPONSE_S)
+    r = meteo_france.avec_reprise(lambda: requests.get(
+        f"{url_zone(zone)}/produit", params={"maille": "500"},
+        headers={"apikey": cle, "accept": "*/*"}, timeout=DELAI_REPONSE_S))
     r.raise_for_status()
     return r.content
 
