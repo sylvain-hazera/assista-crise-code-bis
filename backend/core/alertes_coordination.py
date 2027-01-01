@@ -8,7 +8,8 @@ ses membres, ses seuils.
 - **Le modèle national** : des règles de portée MODELE, jamais évaluées. Une coordination qu'on
   active en reçoit une copie ; tant qu'une ligne n'est pas modifiée sur place (`suit_modele`),
   elle suit les changements du modèle.
-- **Les destinataires** : les membres de la coordination encore rattachés à l'association. Plus
+- **Les destinataires** : les cadres de la coordination encore rattachés à l'association (sans
+  cadre, ses membres), ou son tableau « Qui est prévenu » (core/destinataires_alerte.py). Plus
   personne : la coordination au-dessus reçoit à sa place, pour qu'aucune alerte ne se perde.
 - **Les échelons au-dessus** (région, zone, national) : prévenus dans l'application de
   l'EXCEPTIONNEL seulement, une fois par événement, et tout se lit dans la vue d'ensemble.
@@ -77,9 +78,9 @@ def au_dessus(equipe):
 
 
 def destinataires(regle):
-    cadres = regle.destinataires == "PRINCIPAUX"
+    """Les cadres de la coordination (01/01/2027) ; sans cadre, ses membres."""
     for equipe in (regle.equipe, *au_dessus(regle.equipe)):
-        personnes = membres(equipe, cadres)
+        personnes = membres(equipe, cadres_seulement=True)
         if personnes:
             return personnes
     return []
@@ -95,7 +96,7 @@ def prevenir_au_dessus(regle, alerte, deja):
         return 0
     n, deja = 0, {p.pk for p in deja}
     for equipe in au_dessus(regle.equipe):
-        personnes = [p for p in membres(equipe) if p.pk not in deja]
+        personnes = [p for p in membres(equipe, cadres_seulement=True) if p.pk not in deja]
         choix = preferences_de(personnes)
         for personne in personnes:
             deja.add(personne.pk)
@@ -213,9 +214,12 @@ def vue_d_ensemble(request, institution, environment):
     allumees = set(actives(environment).filter(equipe__in=ids).values_list("equipe_id", flat=True))
     regles = {r["equipe"]: r for r in RegleAlerte.objects.filter(equipe__in=ids, environment=environment).values("equipe")
               .annotate(actives=Count("id", filter=Q(actif=True)), adaptees=Count("id", filter=Q(suit_modele=False)))}
-    rattaches = ContactInstitution.objects.filter(institution=institution, actif=True).values("utilisateur_id")
-    personnes = dict(Team.objects.filter(pk__in=ids).annotate(n=Count("members", distinct=True, filter=Q(
-        members__is_active=True, members__in=rattaches))).values_list("pk", "n"))
+    valides = set(ContactInstitution.objects.filter(institution=institution, actif=True, utilisateur__is_active=True)
+                  .values_list("utilisateur_id", flat=True))
+    personnes = {}
+    for e in Team.objects.filter(pk__in=ids).prefetch_related("members", "membres_encadrement"):
+        siens = {u.pk for u in e.members.all()} & valides
+        personnes[e.pk] = len(siens & ({u.pk for u in e.membres_encadrement.all()} | {e.leader_id}) or siens)
     dernieres = dict(AlerteNaturelle.objects.filter(equipe__in=ids, environment=environment).values("equipe")
                      .annotate(le=Max("emise_le")).values_list("equipe", "le"))
     return [{

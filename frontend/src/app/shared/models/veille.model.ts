@@ -737,6 +737,23 @@ export interface CumulsPluieCarte {
   ici: (CumulsAuPoint & { commune: string | null }) | null;
 }
 
+/** L'épisode pluvieux par commune (GET /api/cumuls-pluie/episode/) ; null = indisponible, jamais 0. */
+export type DureeEpisode = '24' | '48';
+export interface EpisodePluie {
+  departement: string | null;
+  ma_commune: string | null;
+  departements: { code: string; nom: string }[];
+  debut_prevision: string | null;
+  calcul: string | null;
+  heure_radar: string | null;
+  fins: Partial<Record<DureeEpisode, string>>;
+  /** Première pluie connue, tant que les 48 heures passées ne sont pas complètes. */
+  radar_depuis: string | null;
+  passe_48h_complet: boolean;
+  communes: { code: string; nom: string;
+    episodes: Record<DureeEpisode, { tombe_mm: number | null; attendu_mm: number | null; total_mm: number | null }> }[];
+}
+
 /** Nos estimations pour l'heure qui vient (extrapolation des images radar par pysteps), pluies
  * faibles comprises. `premiere_pluie` : à partir de quand il pleuvrait ; `jusqua` : dernière
  * échéance estimée. Absents quand seule la table des pluies d'au moins 0,5 mm a répondu. */

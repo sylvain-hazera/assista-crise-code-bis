@@ -96,7 +96,7 @@ from .models_veille import (  # noqa: F401
     RadarMeteo,
     ImpactBlitzortung,
     ProduitFoudre,
-    PluieCommunesImage,
+    PluieCommunesImage, PluieCommunesHeure,
     PrevisionPluieCommune,
     ImageRadarEstimee,
     PotentielOrageFeu,
@@ -185,7 +185,7 @@ from .models_alertes import (  # noqa: F401
     PasserelleAlerte,
     DiffusionAlerteRadio,
     AlerteTerritoriale,
-    AlerteNaturelle, AlertesCoordination,
+    AlerteNaturelle, AlertesCoordination, DestinataireAlerte, TitulaireAlerte,
     VigilanceDiffusee,
 )
 from .models_comptes import (  # noqa: F401

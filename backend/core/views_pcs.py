@@ -652,7 +652,7 @@ class ExercicePCSViewSet(_ListeDuDossierPCS):
 class AstreintePCSSerializer(serializers.ModelSerializer):
     class Meta:
         model = AstreintePCS
-        fields = ["id", "personne", "telephone", "debut", "fin"]
+        fields = ["id", "personne", "telephone", "courriel", "debut", "fin"]
         read_only_fields = ["id"]
 
     def validate(self, donnees):

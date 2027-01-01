@@ -8,6 +8,12 @@
       régulier ; votre navigateur n'interroge aucun service extérieur, et consulter cette page
       n'apprend rien à personne.
     </p>
+    <div class="exports" data-hors-export>
+      <button type="button" (click)="exporter('pdf')" [disabled]="exportEnCours">{{ exportEnCours ? 'Préparation…' : 'Exporter en PDF' }}</button>
+      <button type="button" (click)="exporter('txt')" [disabled]="exportEnCours">Exporter en texte</button>
+      <small>Toute la page, telle qu'elle est affichée (listes dépliées comprises), sans les images.</small>
+      @if (erreurExport) { <p role="alert">{{ erreurExport }}</p> }
+    </div>
   </header>
 
   <!-- ════ Vigilance météorologique ════ -->
@@ -214,7 +220,16 @@
       <app-cumuls-ici />
       @if (orages.cumuls; as cumuls) {
         <div class="cumuls">
-          <h3>Pluie tombée, selon les relevés du radar</h3>
+          <h3>Pluie par commune</h3>
+          <div class="periodes" role="group" aria-label="Période du tableau">
+            @for (p of PERIODES_PLUIE; track p.valeur) {
+              <button type="button" [attr.aria-pressed]="periodePluie === p.valeur" (click)="periodePluie = p.valeur">{{ p.libelle }}</button>
+            }
+          </div>
+          @if (periodePluie !== 'releves') {
+            <app-episode-pluie [duree]="periodePluie" />
+          } @else {
+          <h4>Pluie tombée, selon les relevés du radar</h4>
           <div class="defilement">
             <table>
               <thead><tr><th>Commune</th><th>1 h</th><th>3 h</th><th>24 h</th><th class="estime">heure qui vient*</th></tr></thead>
@@ -257,6 +272,7 @@
               Le cumul sur 24 h ne couvre encore que {{ ((cumuls.fenetres['24h'] ?? 0) * 5 / 60) | number:'1.0-1' }} h d'images.
             }
           </p>
+          }
         </div>
       }
       @if (orages.blitzortung; as b) {

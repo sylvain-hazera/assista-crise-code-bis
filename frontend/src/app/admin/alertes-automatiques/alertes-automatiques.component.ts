@@ -6,6 +6,7 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import {
   AlerteNaturelle, AlertesAutomatiquesService, MatriceAlertes, PhenomeneAlerte, PorteeAlerte, RegleAlerte,
 } from '../../services/alertes-automatiques.service';
+import { DestinatairesAlerteComponent } from './destinataires-alerte.component';
 import { MoyensAlerteComponent } from './moyens-alerte.component';
 import { CoordinationsAlertesComponent } from './coordinations-alertes.component';
 import { CarteAlerteComponent } from '../../shared/components/common/carte-alerte/carte-alerte.component';
@@ -33,7 +34,8 @@ interface Ligne {
 @Component({
   selector: 'app-alertes-automatiques',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, CarteAlerteComponent, MoyensAlerteComponent, CoordinationsAlertesComponent],
+  imports: [CommonModule, FormsModule, RouterLink, CarteAlerteComponent, MoyensAlerteComponent,
+            DestinatairesAlerteComponent, CoordinationsAlertesComponent],
   templateUrl: './alertes-automatiques.component.html',
   styleUrl: './alertes-automatiques.component.scss',
 })

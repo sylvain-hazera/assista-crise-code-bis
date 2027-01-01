@@ -1,10 +1,12 @@
-import { Component, OnDestroy, OnInit } from '@angular/core';
+import { Component, ElementRef, OnDestroy, OnInit, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterLink } from '@angular/router';
 
 import { CelluleOrageComponent } from '../../shared/components/meteo/cellule-orage/cellule-orage.component';
 import { PluieQuiVientComponent } from '../../shared/components/meteo/pluie-qui-vient/pluie-qui-vient.component';
 import { CumulsIciComponent } from '../../shared/components/meteo/cumuls-ici/cumuls-ici.component';
+
+import { EpisodePluieComponent } from '../../shared/components/meteo/episode-pluie/episode-pluie.component';
 
 import { VeilleService } from '../../services/veille.service';
 import {
@@ -14,10 +16,11 @@ import {
   ObservationMeteo, ObservationsMeteo, RafalesPrevues, PrecipitationsHiver, PhenomeneVigilance, RestrictionsEau, RisqueAvalanche,
   Radioactivite, SanteUrgences, Seisme, Seismes, Volcan,
   VigilanceCrues, ZonesBrulees, StationCarburant, StationsCarburant, VigilanceDepartement, VigilanceMeteo,
-  OragesRadar,
+  DureeEpisode, OragesRadar,
 } from '../../shared/models/veille.model';
 import { EMPTY, Subscription } from 'rxjs';
 import { pollWhileVisible } from '../../shared/utils/polling.util';
+import { blocsDeLaPage, enTexte, enregistrerFichier } from '../../shared/utils/export-page';
 import { sourceCouverte } from '../../shared/utils/territoire';
 
 /** Veille du territoire : ce que les services de l'État publient en ce moment pour le
@@ -41,11 +44,37 @@ const RELECTURE_MINIMALE_MS = 10 * 60_000;
 @Component({
   selector: 'app-veille',
   standalone: true,
-  imports: [CommonModule, RouterLink, CelluleOrageComponent, CumulsIciComponent, PluieQuiVientComponent],
+  imports: [CommonModule, RouterLink, CelluleOrageComponent, CumulsIciComponent, EpisodePluieComponent, PluieQuiVientComponent],
   templateUrl: './veille.component.html',
   styleUrl: './veille.component.scss',
 })
 export class VeilleComponent implements OnInit, OnDestroy {
+  private element: ElementRef<HTMLElement> = inject(ElementRef);
+  exportEnCours = false;
+  erreurExport = '';
+
+  /** Toute la page, telle qu'elle est affichée : période, département et listes dépliées compris. */
+  exporter(format: 'pdf' | 'txt'): void {
+    if (this.exportEnCours) { return; }
+    this.erreurExport = '';
+    const le = new Date();
+    const fuseau = { timeZone: 'Europe/Paris' } as const;
+    const jour = le.toLocaleDateString('fr-CA', fuseau);
+    const heure = le.toLocaleTimeString('fr-FR', { ...fuseau, hour: '2-digit', minute: '2-digit' });
+    const nom = `veille-du-territoire-${jour}-${heure.replace(':', 'h')}.${format}`;
+    const blocs = blocsDeLaPage(this.element.nativeElement);
+    if (format === 'txt') {
+      const edition = `Édité le ${le.toLocaleDateString('fr-FR', fuseau)} à ${heure} (heure de Paris) avec Assista-Crise, d'après la page affichée.`;
+      enregistrerFichier(new Blob([enTexte('Veille du territoire', edition, blocs)], { type: 'text/plain;charset=utf-8' }), nom);
+      return;
+    }
+    this.exportEnCours = true;
+    this.service.exporterPdf(blocs).subscribe({
+      next: (pdf) => { this.exportEnCours = false; enregistrerFichier(pdf, nom); },
+      error: () => { this.exportEnCours = false; this.erreurExport = "Le PDF n'a pas pu être préparé. Réessayez, ou exportez en texte."; },
+    });
+  }
+
   /** Source nationale disponible sur le territoire de l'instance (19/12/2026 : hors métropole,
    * Vigilance, Vigicrues, VigiEau, Bison Futé… ne couvrent rien). */
   couverte(source: string): boolean {
@@ -56,6 +85,13 @@ export class VeilleComponent implements OnInit, OnDestroy {
   /** Orages selon le radar (une image toutes les 5 min) : relu toutes les 2 min, onglet visible. */
   orages: OragesRadar | null = null;
   readonly FENETRES_CUMUL = ['1h', '3h', '24h'] as const;
+  /** Tableau de la pluie par commune : les derniers relevés, ou tout l'épisode, passé et à venir. */
+  readonly PERIODES_PLUIE: { valeur: 'releves' | DureeEpisode; libelle: string }[] = [
+    { valeur: 'releves', libelle: 'Derniers relevés' },
+    { valeur: '24', libelle: 'De −24 h à +24 h' },
+    { valeur: '48', libelle: 'De −48 h à +48 h' },
+  ];
+  periodePluie: 'releves' | DureeEpisode = 'releves';
   erreurOrages = false;
   private suiviOrages?: Subscription;
   /** Relecture périodique de la vigilance et des blocs du territoire (page laissée ouverte). */

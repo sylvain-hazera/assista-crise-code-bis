@@ -884,7 +884,7 @@ def cumuler_pluie(grille, maintenant=None, zone=ZONE_PAR_DEFAUT):
     existante = PluieCommunesImage.objects.filter(heure=grille.heure).values_list("valeurs", flat=True).first() or {}
     valeurs = {code: mm for code, mm in existante.items() if code not in miennes} | valeurs
     PluieCommunesImage.objects.update_or_create(heure=grille.heure, defaults={"valeurs": valeurs})
-    PluieCommunesImage.objects.filter(heure__lt=grille.heure - datetime.timedelta(hours=25)).delete()
+    ramasser_par_heure(grille.heure)
 
     images = list(PluieCommunesImage.objects.filter(
         heure__gt=grille.heure - datetime.timedelta(hours=24)).order_by("-heure").values_list("heure", "valeurs"))
@@ -904,6 +904,32 @@ def cumuler_pluie(grille, maintenant=None, zone=ZONE_PAR_DEFAUT):
                    for code, s in sommes.items() if s[2] >= CUMUL_MIN_24H_MM}, grille.heure)
     _ecrire_disponibilite(disponibles, grille.heure, zone)
     return len(sommes)
+
+
+#: Pluie gardée par heure : l'épisode « 48 h passées » part du début de la prévision, qui peut avoir
+#: trois heures de retard.
+HEURES_GARDEES = 52
+
+
+def ramasser_par_heure(heure):
+    """Les images de plus de 25 heures rejoignent le total de leur heure, puis disparaissent. Une
+    image est donc toujours dans UNE des deux tables, jamais dans les deux."""
+    from django.db import transaction
+
+    from .models import PluieCommunesHeure, PluieCommunesImage
+
+    with transaction.atomic():
+        vieilles = list(PluieCommunesImage.objects.select_for_update().filter(
+            heure__lt=heure - datetime.timedelta(hours=25)).order_by("heure"))
+        for image in vieilles:
+            ligne, _ = PluieCommunesHeure.objects.select_for_update().get_or_create(
+                heure=image.heure.replace(minute=0, second=0, microsecond=0))
+            for code, mm in image.valeurs.items():
+                ligne.valeurs[code] = round(ligne.valeurs.get(code, 0) + mm, 2)
+            ligne.images += 1
+            ligne.save()
+        PluieCommunesImage.objects.filter(pk__in=[i.pk for i in vieilles]).delete()
+        PluieCommunesHeure.objects.filter(heure__lt=heure - datetime.timedelta(hours=HEURES_GARDEES)).delete()
 
 
 def ecrire_cumuls(nouveaux, heure):

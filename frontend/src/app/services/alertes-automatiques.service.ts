@@ -196,7 +196,7 @@ export interface AlerteNaturelle {
   latitude: number | null;
   longitude: number | null;
   emise_le: string;
-  bilan: { personnes?: number; courriels?: number; radio?: number; au_dessus?: number };
+  bilan: { personnes?: number; courriels?: number; sms?: number; radio?: number; au_dessus?: number; rattrapage?: number };
   institution: string;
   crise: string | null;
   crise_nom: string | null;
@@ -258,6 +258,48 @@ export interface MatriceAlertes {
   alertes: AlerteNaturelle[];
 }
 
+/** Le tableau « Qui est prévenu » (01/01/2027, backend/core/destinataires_alerte.py). */
+export type GenreDestinataire = 'PERSONNE' | 'ROLE' | 'ASTREINTE';
+export interface TitulaireAlerte {
+  /** Un compte de la structure, ou null : nom, courriel et téléphone saisis. */
+  utilisateur: string | null;
+  nom: string;
+  courriel: string;
+  telephone: string;
+  debut: string | null;
+  fin: string | null;
+  /** Ne fait plus partie de la structure : il n'est plus prévenu. */
+  parti?: boolean;
+}
+export interface DestinataireSaisi {
+  id?: string;
+  genre: GenreDestinataire;
+  libelle: string;
+  toutes: boolean;
+  phenomenes: string[];
+  exceptionnel_seulement: boolean;
+  application: boolean;
+  email: boolean;
+  sms: boolean;
+  titulaires: TitulaireAlerte[];
+}
+export interface DestinataireAlerte extends DestinataireSaisi {
+  id: string;
+  /** Qui tient la ligne ce jour, et ce qui l'atteindra vraiment. */
+  aujourd_hui: { nom: string; compte: boolean; application: boolean; email: boolean; sms: boolean }[];
+}
+export interface TableauDestinataires {
+  lignes: DestinataireAlerte[];
+  phenomenes: { code: string; libelle: string; famille: string; active: boolean }[];
+  contacts: { id: string; nom: string; fonction: string }[];
+  sms_pret: boolean;
+  association: boolean;
+  astreinte_possible: boolean;
+  /** Alertes actives qui partiraient aujourd'hui en rattrapage, et à qui. */
+  a_rattraper: string[];
+  rattrapage: string[];
+}
+
 export interface PreremplissageCrise {
   type: string;
   titre: string;
@@ -287,6 +329,25 @@ export class AlertesAutomatiquesService {
 
   toutes(institution: string, actif: boolean, portee: PorteeAlerte = 'SECTEUR', equipe?: string | null): Observable<MatriceAlertes> {
     return this.http.post<MatriceAlertes>(`${this.api}/toutes/`, { institution, actif, portee, ...(equipe ? { equipe } : {}) });
+  }
+
+  destinataires(institution: string, equipe?: string | null): Observable<TableauDestinataires> {
+    return this.http.get<TableauDestinataires>(`${this.api}/destinataires/`, { params: this.cible(institution, equipe) });
+  }
+
+  enregistrerDestinataire(institution: string, equipe: string | null, ligne: DestinataireSaisi): Observable<TableauDestinataires> {
+    return this.http.post<TableauDestinataires>(`${this.api}/destinataires/`,
+      { institution, ...(equipe ? { equipe } : {}), ...ligne });
+  }
+
+  retirerDestinataire(institution: string, equipe: string | null, id: string): Observable<TableauDestinataires> {
+    return this.http.delete<TableauDestinataires>(`${this.api}/destinataires/`,
+      { params: this.cible(institution, equipe).set('id', id) });
+  }
+
+  private cible(institution: string, equipe?: string | null): HttpParams {
+    const params = new HttpParams().set('institution', institution);
+    return equipe ? params.set('equipe', equipe) : params;
   }
 
   /** Active ou coupe des coordinations départementales ; `refus` dit lesquelles ne l'ont pas été. */

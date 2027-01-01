@@ -1,0 +1,167 @@
+@if (!reserve) {
+<section class="destinataires" aria-labelledby="titre-destinataires">
+  <h2 id="titre-destinataires">Qui est prévenu</h2>
+  @if (erreur && !saisie) { <p class="bandeau erreur" role="alert">{{ erreur }}</p> }
+  @if (message) { <p class="bandeau succes" role="status">{{ message }}</p> }
+
+  @if (tableau; as t) {
+    @if (!t.lignes.length) {
+      <p class="aide">
+        Sans réglage, {{ parDefaut }} reçoivent chaque alerte active. Ajoutez des personnes ou des rôles pour choisir
+        qui reçoit quoi : seuls ceux de la liste seront alors prévenus.
+      </p>
+    } @else {
+      <div class="defile">
+        <table>
+          <thead><tr><th>Personne ou rôle</th><th>Alertes reçues</th><th>Niveau</th><th>Moyens</th><th><span class="sr-only">Actions</span></th></tr></thead>
+          <tbody>
+            @for (l of t.lignes; track l.id) {
+              <tr [attr.data-ligne]="l.id">
+                <td data-titre="Personne ou rôle">
+                  <strong>{{ titre(l) }}</strong>
+                  @if (l.genre !== 'PERSONNE') {
+                    @if (l.aujourd_hui.length) {
+                      <span class="tenu">Aujourd'hui : {{ nomsDuJour(l) }}</span>
+                    } @else {
+                      <span class="manque">Tenu par personne aujourd'hui</span>
+                    }
+                  } @else if (l.titulaires[0]?.parti) {
+                    <span class="manque">Ne fait plus partie de la structure</span>
+                  }
+                  @for (p of l.aujourd_hui; track $index) {
+                    @if (injoignable(p)) { <span class="manque">{{ p.nom }} : aucun de ces moyens ne peut l'atteindre</span> }
+                  }
+                </td>
+                <td data-titre="Alertes reçues">{{ alertesDe(l) }}</td>
+                <td data-titre="Niveau">{{ l.exceptionnel_seulement ? 'Exceptionnelles seulement' : 'Toutes' }}</td>
+                <td data-titre="Moyens">{{ moyens(l) }}</td>
+                <td class="actions">
+                  @if (aRetirer === l.id) {
+                    <button type="button" class="btn-danger" [disabled]="enCours" (click)="retirer(l)">Confirmer le retrait</button>
+                    <button type="button" class="btn-secondaire" (click)="aRetirer = null">Garder</button>
+                  } @else {
+                    <button type="button" class="btn-secondaire" [attr.aria-label]="'Modifier ' + titre(l)" (click)="modifier(l)">Modifier</button>
+                    <button type="button" class="btn-secondaire" [attr.aria-label]="'Retirer ' + titre(l)" (click)="aRetirer = l.id">Retirer</button>
+                  }
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+      @if (t.a_rattraper.length) {
+        <p class="bandeau attention" role="status">
+          <strong>Rattrapage en place aujourd'hui.</strong> L'astreinte ou un rôle n'est tenu par personne de joignable, ou
+          personne n'a choisi ces alertes : {{ aRattraper }}.
+        </p>
+      }
+      <p class="aide">
+        Rattrapage, toujours actif : si l'astreinte ou un rôle n'est pas renseigné, ou si personne n'est désigné, l'alerte part
+        aux {{ t.association ? 'cadres' : 'élus et responsables' }}, par l'application et par courriel :
+        {{ t.rattrapage.join(', ') || 'aucun compte pour l’instant' }}.
+      </p>
+    }
+
+    @if (!saisie) {
+      <div class="ajouts">
+        <button type="button" class="btn-secondaire" (click)="ajouter('PERSONNE')">Ajouter une personne</button>
+        <button type="button" class="btn-secondaire" (click)="ajouter('ROLE')">Ajouter un rôle</button>
+        @if (t.astreinte_possible && !t.association && !astreinteDejaLa) {
+          <button type="button" class="btn-secondaire" (click)="ajouter('ASTREINTE')">Ajouter l'astreinte</button>
+        }
+      </div>
+    }
+
+    @if (saisie; as s) {
+      <form class="saisie" (ngSubmit)="enregistrer()" aria-label="Personne ou rôle à prévenir">
+        @if (s.genre !== 'PERSONNE') {
+          <label class="champ">Nom du rôle
+            <input type="text" name="libelle" [(ngModel)]="s.libelle" maxlength="120" placeholder="Technicien d'astreinte, maire, responsable voirie…">
+          </label>
+        }
+        @if (s.genre === 'ASTREINTE') {
+          <p class="aide">
+            L'alerte va à la personne d'astreinte du jour, d'après le
+            <a routerLink="/admin/pcs-astreinte">planning d'astreinte</a>. Renseignez-y un courriel ou un téléphone.
+          </p>
+        }
+        @for (p of s.titulaires; track $index) {
+          <fieldset class="titulaire">
+            <legend>{{ s.genre === 'ROLE' ? 'Tenu par' : 'Personne' }}</legend>
+            <label class="champ">Compte
+              <select [name]="'compte-' + $index" [(ngModel)]="p.utilisateur">
+                <option [ngValue]="null">Sans compte : saisir ses coordonnées</option>
+                @if (p.parti) { <option [ngValue]="p.utilisateur">{{ p.nom }} (parti de la structure)</option> }
+                @for (c of t.contacts; track c.id) {
+                  <option [ngValue]="c.id">{{ c.nom }}{{ c.fonction ? ' — ' + c.fonction : '' }}</option>
+                }
+              </select>
+            </label>
+            @if (!p.utilisateur) {
+              <label class="champ">Nom <input type="text" [name]="'nom-' + $index" [(ngModel)]="p.nom" maxlength="200"></label>
+              <label class="champ">Courriel <input type="email" [name]="'courriel-' + $index" [(ngModel)]="p.courriel"></label>
+            }
+            @if (!p.utilisateur || s.sms) {
+              <label class="champ">{{ p.utilisateur ? 'Téléphone (vide : celui de son compte)' : 'Téléphone' }}
+                <input type="tel" [name]="'telephone-' + $index" [(ngModel)]="p.telephone" maxlength="30">
+              </label>
+            }
+            @if (s.genre === 'ROLE') {
+              <label class="champ">Du (facultatif) <input type="date" [name]="'debut-' + $index" [(ngModel)]="p.debut"></label>
+              <label class="champ">Au (inclus) <input type="date" [name]="'fin-' + $index" [(ngModel)]="p.fin"></label>
+              @if (s.titulaires.length > 1) {
+                <button type="button" class="btn-secondaire" (click)="retirerTitulaire($index)">Retirer cette personne</button>
+              }
+            }
+          </fieldset>
+        }
+        @if (s.genre === 'ROLE') {
+          <button type="button" class="btn-secondaire ajout-titulaire" (click)="ajouterTitulaire()">Ajouter une personne à ce rôle</button>
+        }
+
+        <fieldset class="choix">
+          <legend>Alertes reçues</legend>
+          <label><input type="radio" name="toutes" [value]="true" [ngModel]="s.toutes" (ngModelChange)="choisirToutes($event)"> Toutes</label>
+          <label><input type="radio" name="toutes" [value]="false" [ngModel]="s.toutes" (ngModelChange)="choisirToutes($event)"> Seulement celles que je choisis</label>
+        </fieldset>
+        @if (!s.toutes) {
+          <div class="familles">
+            @for (f of familles; track f.nom) {
+              <fieldset class="famille">
+                <legend>{{ f.nom }}</legend>
+                <label class="tout"><input type="checkbox" [name]="'famille-' + f.nom" [ngModel]="tousCoches(codes(f))"
+                       (ngModelChange)="cocher(codes(f), $event)"> Tout cocher</label>
+                @for (p of f.phenomenes; track p.code) {
+                  <label><input type="checkbox" [name]="'ph-' + p.code" [ngModel]="s.phenomenes.includes(p.code)"
+                         (ngModelChange)="cocher([p.code], $event)"> {{ p.libelle }}
+                    @if (!p.active) { <span class="inactive">(alerte non activée)</span> }
+                  </label>
+                }
+              </fieldset>
+            }
+          </div>
+        }
+
+        <fieldset class="choix">
+          <legend>Niveau</legend>
+          <label><input type="radio" name="niveau" [value]="false" [(ngModel)]="s.exceptionnel_seulement"> Tous les niveaux</label>
+          <label><input type="radio" name="niveau" [value]="true" [(ngModel)]="s.exceptionnel_seulement"> Exceptionnel seulement</label>
+        </fieldset>
+        <fieldset class="choix">
+          <legend>Moyens</legend>
+          <label><input type="checkbox" name="application" [(ngModel)]="s.application"> Application (avec un compte)</label>
+          <label><input type="checkbox" name="email" [(ngModel)]="s.email"> Courriel</label>
+          <label><input type="checkbox" name="sms" [(ngModel)]="s.sms" [disabled]="!t.sms_pret && !s.sms"> SMS</label>
+          @if (!t.sms_pret) { <span class="aide">SMS : aucun fournisseur n'est configuré pour la structure.</span> }
+        </fieldset>
+
+        @if (erreur) { <p class="bandeau erreur" role="alert">{{ erreur }}</p> }
+        <div class="ajouts">
+          <button type="submit" class="btn-primary" [disabled]="enCours">{{ enCours ? 'Enregistrement…' : 'Enregistrer' }}</button>
+          <button type="button" class="btn-secondaire" (click)="saisie = null; erreur = null">Annuler</button>
+        </div>
+      </form>
+    }
+  }
+</section>
+}

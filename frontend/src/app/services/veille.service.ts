@@ -2,10 +2,11 @@ import { Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable } from 'rxjs';
 
+import { BlocExport } from '../shared/utils/export-page';
 import { environment } from '../../environments/environment';
 import {
   AntennesIndisponibles, ArretesCirculation, Circulation, QualiteAir, VentPrevu, ConfigurationAlerteFeu, ConfigurationAlerteVigilance, FoyersActifs, HauteursEau, NiveauxMer, Defibrillateurs, Radioactivite, Seismes, Volcans, EvenementsRoutiers, MeteoForets, ObservationsMeteo, VentMesure, RafalesPrevues, PluiePrevue, PrecipitationsHiver,
-  RestrictionsEau, RisqueAvalanche, SanteUrgences, StationsCarburant, VigilanceCrues, VigilanceMeteo, ZonesBrulees, OragesRadar, PluieAuPoint, PluieRadar, CumulsPluieCarte, FeuxSuivis, PotentielOrageFeu, PointsEau} from '../shared/models/veille.model';
+  RestrictionsEau, RisqueAvalanche, SanteUrgences, StationsCarburant, VigilanceCrues, VigilanceMeteo, ZonesBrulees, OragesRadar, PluieAuPoint, PluieRadar, CumulsPluieCarte, EpisodePluie, FeuxSuivis, PotentielOrageFeu, PointsEau} from '../shared/models/veille.model';
 
 /** Zone à regarder : un rectangle (la carte), un point et un rayon, ou rien — le serveur prend
  * alors la commune de l'institution de l'appelant. */
@@ -122,6 +123,16 @@ export class VeilleService {
   /** Cumuls de pluie tombés et attendus : pour la carte avec `bbox`, sinon pour la commune de l'institution. */
   cumulsPluie(bbox?: [number, number, number, number]): Observable<CumulsPluieCarte> {
     return this.http.get<CumulsPluieCarte>(`${this.api}/cumuls-pluie/`, bbox ? { params: { bbox: bbox.join(',') } } : {});
+  }
+
+  /** Met en page ce que l'écran affiche. */
+  exporterPdf(blocs: BlocExport[]): Observable<Blob> {
+    return this.http.post(`${this.api}/veille/export-pdf/`, { blocs }, { responseType: 'blob' });
+  }
+
+  /** Pluie tombée, attendue et totale des communes d'un département (le sien par défaut). */
+  episodePluie(departement?: string | null): Observable<EpisodePluie> {
+    return this.http.get<EpisodePluie>(`${this.api}/cumuls-pluie/episode/`, departement ? { params: { departement } } : {});
   }
 
   /** `version` : l'heure des données, pour ne jamais revoir une image d'avant. */

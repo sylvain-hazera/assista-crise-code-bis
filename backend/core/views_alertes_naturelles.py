@@ -244,7 +244,7 @@ def matrice(request, institution, equipe=None):
             "id": str(equipe.pk), "nom": equipe.name,
             "departement": alertes_naturelles.nom_departement(alertes_coordination.departement_de(equipe)),
             "active": alertes_coordination.actives(environment).filter(equipe=equipe).exists(),
-            "destinataires": len(alertes_coordination.membres(equipe)),
+            "destinataires": len(alertes_coordination.membres(equipe, cadres_seulement=True)),
             "peut_regler": peut_gerer_equipe(request, equipe)},
         "phenomenes": lignes,
         # Une source muette dont une alerte dépend (31/12/2026) : dite en tête de page, `depuis` =

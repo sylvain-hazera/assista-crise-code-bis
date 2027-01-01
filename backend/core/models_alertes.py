@@ -6,7 +6,7 @@
 import uuid
 from django.contrib.gis.db import models as gis_models
 from django.db import models
-from .crypto_fields import EncryptedTextField
+from .crypto_fields import EncryptedEmailField, EncryptedTextField
 from .models_base import EnvironmentScopedModel
 from .models_mesh_commun import PROTOCOLES_RADIO
 
@@ -325,3 +325,50 @@ class VigilanceDiffusee(EnvironmentScopedModel):
 
     def __str__(self):
         return f"Vigilance {self.couleur} phénomène {self.phenomene} -> {self.institution.nom}"
+
+
+class DestinataireAlerte(EnvironmentScopedModel):
+    """Une ligne du tableau « Qui est prévenu » (01/01/2027, core/destinataires_alerte.py) : une
+    personne, un rôle tenu par quelqu'un, ou l'astreinte du plan communal ; et les alertes
+    automatiques, le niveau et les moyens qui la concernent."""
+
+    class Genre(models.TextChoices):
+        PERSONNE = "PERSONNE", "Une personne"
+        ROLE = "ROLE", "Un rôle"
+        ASTREINTE = "ASTREINTE", "La personne d'astreinte"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    institution = models.ForeignKey("Institution", on_delete=models.CASCADE, related_name="destinataires_alerte")
+    #: La coordination départementale à qui est ce tableau ; vide = l'institution.
+    equipe = models.ForeignKey("Team", on_delete=models.CASCADE, null=True, blank=True, related_name="destinataires_alerte")
+    genre = models.CharField(max_length=10, choices=Genre.choices, default=Genre.PERSONNE)
+    #: Nom du rôle (« Élu d'astreinte ») ; vide pour une personne, dont le nom est chez son titulaire.
+    libelle = models.CharField(max_length=120, blank=True, default="")
+    #: Vrai : toutes les alertes, y compris celles que le catalogue recevra plus tard.
+    toutes = models.BooleanField(default=True)
+    phenomenes = models.JSONField(default=list, blank=True)
+    exceptionnel_seulement = models.BooleanField(default=False)
+    application = models.BooleanField(default=True)
+    email = models.BooleanField(default=True)
+    sms = models.BooleanField(default=False)
+    date_creation = models.DateTimeField(auto_now_add=True)
+    modifie_par = models.ForeignKey("User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+
+    class Meta:
+        ordering = ["date_creation"]
+
+
+class TitulaireAlerte(models.Model):
+    """Qui est derrière une ligne : un compte de la structure, ou quelqu'un sans compte (nom,
+    courriel, téléphone chiffrés). Les dates, facultatives et incluses, font un tour de rôle."""
+
+    destinataire = models.ForeignKey(DestinataireAlerte, on_delete=models.CASCADE, related_name="titulaires")
+    utilisateur = models.ForeignKey("User", on_delete=models.CASCADE, null=True, blank=True, related_name="+")
+    nom = EncryptedTextField(blank=True, default="")
+    courriel = EncryptedEmailField(blank=True, default="")
+    telephone = EncryptedTextField(blank=True, default="")
+    debut = models.DateField(null=True, blank=True)
+    fin = models.DateField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["debut", "id"]

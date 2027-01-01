@@ -332,6 +332,80 @@ def episodes(communes, maintenant, memoire=None):
     return resultat
 
 
+_AVANT = {}
+
+
+def tombe_plus_tot(heure, debut):
+    """Ce qui est tombé entre 48 h avant `debut` et 24 h avant `heure` (dernière image) : ({code: mm},
+    nombre d'images lues, heure de la première donnée ou None). À ajouter au cumul sur 24 h."""
+    from .models import PluieCommunesHeure, PluieCommunesImage
+
+    cle = (heure, debut)
+    if cle not in _AVANT:
+        depuis = debut - datetime.timedelta(hours=48)
+        morceaux = [(h, v, n) for h, v, n in PluieCommunesHeure.objects.filter(heure__gte=depuis)
+                    .values_list("heure", "valeurs", "images")]
+        morceaux += [(h, v, 1) for h, v in PluieCommunesImage.objects.filter(
+            heure__gte=depuis, heure__lte=heure - datetime.timedelta(hours=24)).values_list("heure", "valeurs")]
+        sommes = {}
+        for _h, valeurs, _n in morceaux:
+            for code, mm in valeurs.items():
+                sommes[code] = sommes.get(code, 0.0) + mm
+        _AVANT.clear()
+        _AVANT[cle] = (sommes, sum(n for *_, n in morceaux), min((h for h, *_ in morceaux), default=None))
+    return _AVANT[cle]
+
+
+#: Durées d'un épisode : autant d'heures passées que d'heures à venir.
+EPISODES = (24, 48)
+
+
+def tableau(communes, maintenant=None):
+    """L'épisode pluvieux par commune (Sylvain, 01/01/2027) : 24 h passées et 24 h à venir, 48 et 48.
+    `communes` : [(code, nom, latitude, longitude)]. Chaque valeur vaut None si elle manque, jamais 0."""
+    from . import orages
+    from .models import CumulPluieCommune
+
+    maintenant = maintenant or timezone.now()
+    prevus = {c.heures: (c, decoder(c.grille)) for c in attendus(maintenant, avec_grille=True) if c.heures in EPISODES}
+    heure = orages.derniere_image_pluie()
+    radar = heure is not None and maintenant - heure <= orages.FRAICHEUR_MAX
+    # Sans prévision, le passé se compte jusqu'à la dernière image.
+    debut = next(iter(prevus.values()))[0].debut if prevus else heure
+    tombes, plus_tot, images_plus_tot, depuis = {}, {}, 0, None
+    if radar:
+        tombes = {code: {"1h": a, "3h": b, "24h": c} for code, a, b, c in CumulPluieCommune.objects.filter(
+            commune_code__in=[c[0] for c in communes]).values_list("commune_code", "mm_1h", "mm_3h", "mm_24h")}
+        plus_tot, images_plus_tot, depuis = tombe_plus_tot(heure, debut)
+    lignes = []
+    for code, nom, latitude, longitude in communes:
+        en_grille = OUEST <= longitude <= EST and SUD <= latitude <= NORD
+        ligne, colonne = round((NORD - latitude) / PAS_AROME), round((longitude - OUEST) / PAS_AROME)
+        episodes_ = {}
+        for duree in EPISODES:
+            tombe = attendu = None
+            if radar:
+                mm = dict(tombes.get(code) or dict.fromkeys(FENETRES, 0.0))
+                if duree == 48:
+                    mm["24h"] += plus_tot.get(code, 0.0)
+                tombe = round(tombe_avant(mm, debut, heure), 1)
+            if en_grille and duree in prevus:
+                lu = float(prevus[duree][1][ligne, colonne])
+                attendu = None if math.isnan(lu) else round(lu, 1)
+            episodes_[str(duree)] = {"tombe_mm": tombe, "attendu_mm": attendu,
+                                     "total_mm": None if tombe is None or attendu is None else round(tombe + attendu, 1)}
+        lignes.append({"code": code, "nom": nom, "episodes": episodes_})
+    return {
+        "debut_prevision": debut if prevus else None, "calcul": max((c.calcul for c, _ in prevus.values()), default=None),
+        "heure_radar": heure if radar else None,
+        "fins": {str(h): c.fin for h, (c, _g) in prevus.items()},
+        # Première pluie connue, tant que les 48 heures passées ne sont pas complètes.
+        "radar_depuis": depuis if radar and images_plus_tot < 0.95 * 288 else None,
+        "passe_48h_complet": bool(radar and images_plus_tot >= 0.95 * 288),
+        "communes": lignes,
+    }
+
+
 def au_point(zone, latitude, longitude, maintenant=None):
     maintenant = maintenant or timezone.now()
     tombe = _tombe_au_point(zone, latitude, longitude, maintenant)

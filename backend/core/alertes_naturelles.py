@@ -1453,21 +1453,22 @@ def _tenir_a_jour_les_couleurs(regle, phenomene, evenements, maintenant):
 
 
 def destinataires(regle):
+    """Qui est prévenu sans réglage particulier (Sylvain, 01/01/2027) : tous les comptes de la
+    structure ; pour une association, ses cadres seulement (bureau et contacts principaux, ou
+    encadrement de la coordination). À défaut de cadre, tout le monde : rien ne se perd."""
     if regle.equipe_id:
         from . import alertes_coordination
         return alertes_coordination.destinataires(regle)
-    from .models import ContactInstitution, User
-    from .permissions import INSTITUTIONAL_TYPES
+    from .destinataires_alerte import comptes_de, est_association
 
-    contacts = list(ContactInstitution.objects.filter(institution_id=regle.institution_id, actif=True,
-                                                      utilisateur__is_active=True).select_related("utilisateur"))
-    if regle.destinataires == "PRINCIPAUX":
-        contacts = [c for c in contacts if c.contact_principal] or contacts
-    personnes = {c.utilisateur.pk: c.utilisateur for c in contacts}
-    if not personnes:
-        personnes = {u.pk: u for u in User.objects.filter(institution_id=regle.institution_id, is_active=True,
-                                                          type__in=INSTITUTIONAL_TYPES)}
-    return list(personnes.values())
+    comptes = comptes_de(regle.institution)
+    if est_association(regle.institution):
+        retenus = [c for c in comptes.values() if c.contact and (c.contact.membre_bureau or c.contact.contact_principal)]
+    elif regle.destinataires == "PRINCIPAUX":
+        retenus = [c for c in comptes.values() if c.contact and c.contact.contact_principal]
+    else:
+        retenus = []
+    return [c.utilisateur for c in retenus or comptes.values()]
 
 
 def _ascii(texte):
@@ -1613,16 +1614,19 @@ def _lien(alerte, personne=None):
     return f"/admin/alertes-automatiques?alerte={alerte.id}"
 
 
-def _courriel(regle, alerte, personnes):
+def _courriel(regle, alerte, personnes, note=""):
     from django.conf import settings
 
     from .branding import send_branded_mail
 
     lien = f"{settings.SERVER_URL.rstrip('/')}{_lien(alerte)}"
     sujet = f"{'ALERTE EXCEPTIONNELLE' if alerte.niveau == EXCEPTIONNEL else 'Alerte'} — {alerte.titre}"
-    adresses = sorted({p.email for p in personnes if p.email and "@" in p.email})
+    adresses = sorted({a for a in (getattr(p, "adresse", None) or p.email for p in personnes)
+                       if isinstance(a, str) and "@" in a})
     image = _image_carte(alerte) if adresses else None
     corps = _corps_courriel(regle, alerte, lien, carte_jointe=image is not None)
+    if note:
+        corps = f"{note}\n\n{corps}"
     pieces = ([(f"carte-alerte-{timezone.localtime(alerte.emise_le):%Y%m%d-%H%M}.png", image, "image/png")]
               if image else None)
     envoyes = 0
@@ -1636,10 +1640,23 @@ def _courriel(regle, alerte, personnes):
     return envoyes
 
 
+#: Dit à chacun pourquoi il reçoit l'alerte (core/destinataires_alerte.py).
+RATTRAPAGE = ("Personne n'est d'astreinte ou désigné et joignable pour cette alerte : les responsables de la structure "
+              "sont prévenus.")
+
+
 def _prevenir(regle, alerte, maintenant):
+    from . import destinataires_alerte
     from .notifications_application import prevenir
 
-    personnes = destinataires(regle)
+    # Le tableau « Qui est prévenu » de la structure, s'il est rempli (01/01/2027).
+    choisis = destinataires_alerte.pour_alerte(regle, alerte.niveau, maintenant)
+    table, rattraper = choisis if choisis is not None else (None, False)
+    personnes = destinataires(regle) if table is None else [j.utilisateur for j in table if j.utilisateur]
+    # Rattrapage : ni les moyens décochés, ni les choix personnels ne le retiennent.
+    rattrapes = {p.pk: p for p in destinataires_alerte.rattrapage(regle)} if rattraper else {}
+    deja_la = {p.pk for p in personnes}
+    personnes = personnes + [p for pk, p in rattrapes.items() if pk not in deja_la]
     # Les associations qui ont obtenu « alertes de la commune » pour une manifestation en cours
     # (26/11/2026, core/partage_manifestation.py) : bureau et inscrits.
     try:
@@ -1653,17 +1670,29 @@ def _prevenir(regle, alerte, maintenant):
     tempo, cause = quand(alerte), (alerte.tempo or {}).get("cause")
     texte = " ".join(t for t in (f"{tempo}." if tempo else "", f"Déclenchée par : {cause}." if cause else "",
                                  alerte.detail) if t)
+    if rattraper:
+        texte = f"{RATTRAPAGE} {texte}"
     choix = preferences_de(personnes)
+    voulu = {j.utilisateur.pk: j for j in table or [] if j.utilisateur}
+    sans_compte = [j for j in table or [] if not j.utilisateur]
+
+    def recoit(personne, canal, moyen):
+        if personne.pk in rattrapes:
+            return True
+        return (getattr(regle, moyen) and accepte(choix, personne, canal, alerte.niveau)
+                and (personne.pk not in voulu or getattr(voulu[personne.pk], moyen)))
+
     notifiees = 0
-    if regle.application:
-        for personne in personnes:
-            if not accepte(choix, personne, "application", alerte.niveau):
-                continue
-            prevenir(personne, alerte.titre, texte, urgent=urgent,
-                     lien=_lien(alerte, personne), institution=regle.institution,
-                     environment=regle.environment)
-            notifiees += 1
-    bilan = {"personnes": len(personnes), "notifications": notifiees, "courriels": 0, "radio": 0, "canaux": 0}
+    for personne in personnes:
+        if not recoit(personne, "application", "application"):
+            continue
+        prevenir(personne, alerte.titre, texte, urgent=urgent,
+                 lien=_lien(alerte, personne), institution=regle.institution,
+                 environment=regle.environment)
+        notifiees += 1
+    bilan = {"personnes": len(personnes) + len(sans_compte), "notifications": notifiees, "courriels": 0, "radio": 0, "canaux": 0}
+    if rattraper:
+        bilan["rattrapage"] = len(rattrapes)
     if regle.equipe_id:
         from . import alertes_coordination
         try:
@@ -1678,9 +1707,11 @@ def _prevenir(regle, alerte, maintenant):
     if regle.environment == Environment.DEMO:
         bilan["demo"] = True
         return bilan
-    if regle.email:
-        bilan["courriels"] = _courriel(regle, alerte, [p for p in personnes
-                                                       if accepte(choix, p, "courriel", alerte.niveau)])
+    bilan["courriels"] = _courriel(regle, alerte, [
+        *(p for p in personnes if recoit(p, "courriel", "email")), *(j for j in sans_compte if j.email)],
+        note=RATTRAPAGE if rattraper else "")
+    if table:
+        bilan["sms"] = destinataires_alerte.envoyer_sms(regle, alerte, table, tempo)
     phenomene = PAR_CODE[regle.phenomene]
     if urgent and regle.radio_si_exceptionnel and phenomene.radio:
         try:

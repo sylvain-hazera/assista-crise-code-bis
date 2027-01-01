@@ -192,6 +192,9 @@ export class PcsListeComponent implements OnInit {
     if (contact?.utilisateur_telephone && champ.telephone && !this.saisie[champ.telephone]) {
       this.saisie[champ.telephone] = contact.utilisateur_telephone;
     }
+    if (contact?.utilisateur_email && champ.courriel && !this.saisie[champ.courriel]) {
+      this.saisie[champ.courriel] = contact.utilisateur_email;
+    }
   }
 
   /** Quelqu'un qui n'est pas encore sur la plateforme : il reçoit une invitation par courriel,

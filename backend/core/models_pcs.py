@@ -519,6 +519,8 @@ class AstreintePCS(EnvironmentScopedModel):
     dossier = models.ForeignKey(DossierPCS, on_delete=models.CASCADE, related_name="astreintes")
     personne = EncryptedTextField()
     telephone = EncryptedTextField(blank=True, default="")
+    #: Pour recevoir les alertes automatiques (01/01/2027, core/destinataires_alerte.py).
+    courriel = EncryptedEmailField(blank=True, default="")
     debut = models.DateField()
     fin = models.DateField()
     date_creation = models.DateTimeField(auto_now_add=True)

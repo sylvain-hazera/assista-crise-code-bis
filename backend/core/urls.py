@@ -52,6 +52,8 @@ from .views_alertes_naturelles import (  # noqa: E402
     DisponibilitesDepuisAlerteView, ReprendreModeleView,
     RegleAlerteView, ToutesReglesAlerteView, OptionsAlertesView, AlertesHistoriqueView, AlertesSurLaCarteView,
 )
+from .export_veille import ExportVeillePdfView
+from .views_destinataires_alerte import DestinatairesAlerteView
 from .views_circuit_eau import (  # noqa: E402
     ActiverCircuitEauView, CarteCodisPublicView, CircuitEauView, EtatActivationPointEauView, LienCodisView,
 )
@@ -61,7 +63,7 @@ from .views_points_eau import (  # noqa: E402
 )
 from .views_veille import (
     AntennesIndisponiblesView, ArretesCirculationView, CirculationView, ConfigurationAlerteFeuViewSet, HauteursEauView, NiveauxMerView, ConfigurationAlerteVigilanceViewSet,
-    FoyersActifsView, FeuxSuivisView, ImagePotentielOrageFeuView, PotentielOrageFeuView, CumulsPluieView, ImageCumulPluieView, EvenementsRoutiersView, ImagePluieView, ImagePrecipitationHiverView, ImageRafalesView, BlitzortungView, FoudreView, OragesView, PluieRadarView, PluieAuPointView, ImagePluieRadarView, PrecipitationsHiverView, QualiteAirView, RafalesPrevuesView,
+    FoyersActifsView, FeuxSuivisView, ImagePotentielOrageFeuView, PotentielOrageFeuView, CumulsPluieView, EpisodePluieView, ImageCumulPluieView, EvenementsRoutiersView, ImagePluieView, ImagePrecipitationHiverView, ImageRafalesView, BlitzortungView, FoudreView, OragesView, PluieRadarView, PluieAuPointView, ImagePluieRadarView, PrecipitationsHiverView, QualiteAirView, RafalesPrevuesView,
     DefibrillateursView, MeteoForetsView, ObservationsMeteoView, PluiePrevueView,
     RadioactiviteView, RestrictionsEauView, SeismesView, VolcansView,
     RisqueAvalancheView, SanteUrgencesView,
@@ -535,6 +537,8 @@ urlpatterns = [
     path('feux-suivis/', FeuxSuivisView.as_view(), name='feux_suivis'),
     path('orages/', OragesView.as_view(), name='orages'),
     path('cumuls-pluie/', CumulsPluieView.as_view(), name='cumuls_pluie'),
+    path('veille/export-pdf/', ExportVeillePdfView.as_view(), name='veille_export_pdf'),
+    path('cumuls-pluie/episode/', EpisodePluieView.as_view(), name='cumuls_pluie_episode'),
     path('cumuls-pluie/image/', ImageCumulPluieView.as_view(), name='cumuls_pluie_image'),
     path('pluie-au-point/', PluieAuPointView.as_view(), name='pluie_au_point'),
     path('orages/radar/', PluieRadarView.as_view(), name='orages_radar'),
@@ -612,6 +616,7 @@ urlpatterns = [
     path('circuit-eau/activer/', ActiverCircuitEauView.as_view(), name='circuit-eau-activer'),
     path('alertes-automatiques/', AlertesAutomatiquesView.as_view(), name='alertes-automatiques'),
     path('alertes-automatiques/regle/', RegleAlerteView.as_view(), name='alertes-automatiques-regle'),
+    path('alertes-automatiques/destinataires/', DestinatairesAlerteView.as_view(), name='alertes-automatiques-destinataires'),
     path('alertes-automatiques/options/', OptionsAlertesView.as_view(), name='alertes-automatiques-options'),
     path('alertes-automatiques/coordinations/', CoordinationsAlertesView.as_view(), name='alertes-automatiques-coordinations'),
     path('alertes-automatiques/reprendre-modele/', ReprendreModeleView.as_view(), name='alertes-automatiques-reprendre-modele'),

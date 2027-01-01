@@ -14,6 +14,8 @@ export interface ChampListe {
   options?: { valeur: string; libelle: string }[];
   /** Champ `personne` : la clé du champ téléphone à remplir quand on choisit un contact. */
   telephone?: string;
+  /** De même pour son courriel. */
+  courriel?: string;
   indication?: string;
   /** Clé d'un texte fourni par le serveur, montré sous le champ tant qu'il est vide (la fiche
    * réflexe type de la trame, sous les consignes propres à la commune). */
@@ -133,13 +135,15 @@ export const PARAGRAPHES_EN_LISTE: Record<string, ParagrapheListe> = {
     ajouter: 'Ajouter une période',
     vide: "Aucune astreinte n'est organisée.",
     champs: [
-      { cle: 'personne', libelle: "Personne d'astreinte", type: 'personne', telephone: 'telephone' },
+      { cle: 'personne', libelle: "Personne d'astreinte", type: 'personne', telephone: 'telephone', courriel: 'courriel' },
       { cle: 'telephone', libelle: 'Téléphone joignable 24 h/24', type: 'telephone' },
+      { cle: 'courriel', libelle: 'Courriel', type: 'texte',
+        indication: "Pour les alertes automatiques, si l'astreinte figure dans « Qui est prévenu » (page Alertes automatiques)." },
       { cle: 'debut', libelle: 'Du', type: 'date' },
       { cle: 'fin', libelle: 'Au', type: 'date' },
     ],
     titreLigne: (l) => `${date(l['debut'])} → ${date(l['fin'])} — ${l['personne']}`,
-    detailLigne: (l) => l['telephone'] || 'Pas de téléphone',
+    detailLigne: (l) => [l['telephone'] || 'Pas de téléphone', l['courriel']].filter(Boolean).join(' · '),
   },
 
   exercices: {

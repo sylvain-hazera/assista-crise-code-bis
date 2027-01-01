@@ -792,6 +792,30 @@ class CumulsPluieView(APIView):
         })
 
 
+class EpisodePluieView(APIView):
+    """GET /api/cumuls-pluie/episode/?departement=33 : pluie tombée, attendue et totale de toutes les
+    communes d'un département (le sien par défaut), sur 24 h + 24 h et 48 h + 48 h."""
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request):
+        from . import cumuls_pluie
+        from .models import Departement
+        institution = _institution_de_l_appelant(request)
+        ma_commune = (institution.commune_code if institution else None) or None
+        le_sien = (Commune.objects.filter(code=ma_commune).values_list("departement_code", flat=True).first()
+                   or (institution.departement_code if institution else None) or None)
+        demande = (request.query_params.get("departement") or "").strip().upper() or le_sien
+        connus = dict(Departement.objects.values_list("code", "nom"))
+        if demande is not None and demande not in connus:
+            raise ValidationError({"departement": "Département inconnu."})
+        communes = [(code, nom, lat, lon) for code, nom, lat, lon in Commune.objects.filter(
+            departement_code=demande, centre_latitude__isnull=False, centre_longitude__isnull=False)
+            .values_list("code", "nom", "centre_latitude", "centre_longitude")] if demande else []
+        return Response({"departement": demande, "ma_commune": ma_commune,
+                         "departements": [{"code": c, "nom": n} for c, n in sorted(connus.items())],
+                         **cumuls_pluie.tableau(communes)})
+
+
 class ImageCumulPluieView(APIView):
     """GET /api/cumuls-pluie/image/?tombe=24h&zone=… ou ?attendu=24 : PNG transparent. Sans
     authentification, comme les autres images de la carte. L'heure que l'écran ajoute à l'adresse ne

@@ -298,6 +298,10 @@
       </fieldset>
     </section>
 
+    @if (institution && portee !== 'MODELE' && (matrice.equipe ? matrice.equipe.peut_regler : true)) {
+      <app-destinataires-alerte [institution]="institution" [equipe]="equipe" [actives]="actives"></app-destinataires-alerte>
+    }
+
     @if (institution && !matrice.equipe && portee !== 'MODELE') {
       <app-moyens-alerte [institution]="institution"></app-moyens-alerte>
     }
@@ -356,7 +360,9 @@
         {{ a.phenomene_libelle }} · prévenus : {{ a.bilan.personnes ?? 0 }} personne(s)
         @if (a.bilan.au_dessus) { · {{ a.bilan.au_dessus }} aux échelons au-dessus }
         @if (a.bilan.courriels) { · {{ a.bilan.courriels }} courriel(s) }
+        @if (a.bilan.sms) { · {{ a.bilan.sms }} SMS }
         @if (a.bilan.radio) { · {{ a.bilan.radio }} message(s) radio direct(s) }
+        @if (a.bilan.rattrapage) { · rattrapage : personne d'astreinte ou désigné n'était joignable }
       </p>
       <div class="gestes">
         @if (ouverte.carte?.features?.length || ouverte.latitude !== null) {

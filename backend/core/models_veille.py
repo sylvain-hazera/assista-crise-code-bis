@@ -783,6 +783,15 @@ class PluieCommunesImage(models.Model):
     valeurs = models.JSONField(default=dict, blank=True, help_text="code INSEE -> mm en cinq minutes")
 
 
+class PluieCommunesHeure(models.Model):
+    """La même pluie, ramassée par heure quand ses images quittent la table ci-dessus : de quoi
+    remonter à 48 heures sans garder 600 images (01/01/2027, core/cumuls_pluie.py)."""
+
+    heure = models.DateTimeField(primary_key=True)
+    valeurs = models.JSONField(default=dict, blank=True, help_text="code INSEE -> mm dans l'heure")
+    images = models.PositiveSmallIntegerField(default=0)
+
+
 class PrevisionPluieCommune(models.Model):
     """Estimation de la pluie de l'heure qui vient par commune, par extrapolation des images radar
     (core/prevision_immediate.py, pysteps) : NOS ESTIMATIONS, pas une prévision officielle.
