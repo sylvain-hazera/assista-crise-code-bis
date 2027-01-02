@@ -1307,7 +1307,10 @@ class SatelliteViewSet(
         # commune) reste servi : c'est le travail de toute la crise.
         dossiers_qs = _dossiers_et_biens_du_satellite(request, satellite, dossiers_qs, "Dossier")
         missions_qs = Mission.objects.filter(environment=env).filter(
-            Q(crise_id__in=crise_ids)
+            Q(crise_id__in=Crisis.objects.filter(pk__in=crise_ids, zone_departements=[]).values("pk"))
+            # Crise départementale ou plus (02/01/2027) : les siennes, pas celles du pays.
+            | Q(crise_id__in=crise_ids, institution=satellite.institution)
+            | Q(crise_id__in=crise_ids, equipes__institution=satellite.institution)
             # Hors crise : les siennes, pas celles de toute la plateforme (22/12/2026).
             | Q(crise__isnull=True, institution=satellite.institution)
             | Q(crise__isnull=True, equipes__institution=satellite.institution)).distinct()

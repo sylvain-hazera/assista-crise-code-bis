@@ -79,6 +79,18 @@ def test_sans_reglage_tous_les_comptes_d_une_mairie(mairie):
     assert prevenir(mairie)[1] == ["agent@essai.test", "maire@essai.test"]
 
 
+def test_ni_satellite_ni_compte_machine(mairie):
+    """02/01/2027 : l'adresse interne d'un satellite faisait échouer un courriel à chaque alerte."""
+    from core.models import Satellite
+    from core.destinataires_alerte import comptes_de
+    humain = compte(mairie, "humain")
+    service, pont, machine = (compte(mairie, n) for n in ("service", "pont", "machine"))
+    Satellite.objects.create(institution=mairie, nom="Satellite", profil="FULL", compte_service=service)
+    type(pont).objects.filter(pk=pont.pk).update(compte_service_pont=True)
+    type(machine).objects.filter(pk=machine.pk).update(compte_machine=True)
+    assert set(comptes_de(mairie)) == {humain.pk}
+
+
 def test_sans_reglage_les_cadres_d_une_association(mairie):
     mairie.type, _ = InstitutionType.objects.get_or_create(code="aasc", defaults={"libelle": "AASC"})
     mairie.save()

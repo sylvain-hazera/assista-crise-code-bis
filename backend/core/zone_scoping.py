@@ -278,7 +278,8 @@ def _calculer_communes_accordees(request) -> list:
     from .permissions import get_active_environment
     environment = get_active_environment(request)
     from .visibilite_communes import communes_ouvertes_a, est_collectivite
-    collectivite = est_collectivite(institution)
+    from .role_crise import _publique
+    collectivite, publique = est_collectivite(institution), _publique(institution)
 
     # 1. Les crises en cours où l'institution est acteur VALIDÉ. `end_date__isnull=True` :
     #    une crise close ne doit plus rien ouvrir, l'acceptation ne valant que pour elle.
@@ -312,6 +313,11 @@ def _calculer_communes_accordees(request) -> list:
             continue
         # Liste vide = toute la crise. On prend sa zone telle qu'elle est déclarée, départements
         # compris : une crise déclarée au département ne nomme pas ses communes une par une.
+        # Une institution publique (police municipale, SDIS, préfecture…) sur une crise qui dépasse son
+        # échelon n'y gagne rien (02/01/2027) : son propre territoire est déjà dans son périmètre.
+        if zone_departements and not renfort and publique and (
+                len(zone_departements) > 1 or (institution.secteur_niveau_effectif or "commune") in ("commune", "epci")):
+            continue
         zones.update(("commune", c) for c in (zone_communes or []) if c)
         zones.update(("departement", d) for d in (zone_departements or []) if d)
 

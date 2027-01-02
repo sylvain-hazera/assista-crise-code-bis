@@ -2797,6 +2797,15 @@ crise se ferme quand la dernière collectivité a terminé, ou sur décision d'u
 la préfecture. `end_date` ne s'écrit plus par une modification ordinaire. Un administrateur qui
 ouvre une crise sans nommer d'institution n'active le plan de personne et ne prévient personne.
 
+**Une crise départementale, régionale ou nationale** (02/01/2027, `core/territoire_crise.py`). Une tempête ne
+tient pas à une adresse : l'administrateur et les autorités départementales ou plus la déclarent pour des
+départements, des régions ou tout le pays (`Crisis.zone_departements`). Le serveur en déduit le contour, le
+point de la carte et le nom affiché (« Gironde », « Nouvelle-Aquitaine »). Cette étendue ne donne aucun droit :
+une mairie n'écoute et n'accepte une association que chez elle, et seule une autorité qui couvre tous les
+départements de la crise peut en changer l'étendue ou la fermer pour toutes. Un habitant y dépose une demande dès
+que sa mairie, ou une autorité qui couvre sa commune, l'a rejointe. Au-delà d'un département, les adresses ne sont
+chargées que pour les communes qui rejoignent la crise.
+
 - **À la proposition**, un courriel part aux personnes qui ont bénéficié d'un dossier (le
   demandeur), à celles qui y ont participé, et aux propriétaires des biens sinistrés dont on a
   l'adresse. Il porte un lien personnel par rapport (`DemandeRapport`, page `/rapport/<jeton>`).

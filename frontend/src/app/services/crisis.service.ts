@@ -2,7 +2,7 @@ import { Injectable } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { map, Observable } from 'rxjs';
 import { environment } from '../../environments/environment';
-import { CandidaturesCrises, Crisis, CrisisPayload, DroitsCrise, MaterielEngage, ResteEnCours } from '../shared/models/crisis.model';
+import { CandidaturesCrises, TerritoiresCrise, Crisis, CrisisPayload, DroitsCrise, MaterielEngage, ResteEnCours } from '../shared/models/crisis.model';
 import { StatsResponse, PageResponse } from '../shared/models/api.model';
 import { StocksComparaison } from '../shared/models/materiel-point.model';
 import { geoPointToLatLng, latLngToGeoJson } from '../shared/models/geopoint.model';
@@ -74,6 +74,11 @@ export class CrisisService {
    * (backend/core/role_crise.py) : l'écran du détail n'affiche que ce qui lui revient. */
   mesDroits(id: string): Observable<DroitsCrise> {
     return this.http.get<DroitsCrise>(`${this.apiUrl}/${id}/mes-droits/`);
+  }
+
+  /** Départements et régions, pour une crise qui dépasse une commune. */
+  territoires(): Observable<TerritoiresCrise> {
+    return this.http.get<TerritoiresCrise>(`${this.apiUrl}/territoires/`);
   }
 
   /** GET /api/crises/candidatures/ — toutes les crises en cours en France, avec la situation
@@ -251,6 +256,10 @@ export class CrisisService {
           type: 'Point',
           coordinates: [payload.longitude, payload.latitude]
         }));
+      }
+
+      if (payload.zone_departements?.length) {
+        fd.append('zone_departements', JSON.stringify(payload.zone_departements));
       }
 
       if (payload.zone) {

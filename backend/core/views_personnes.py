@@ -955,7 +955,9 @@ def recherches_visibles(request, fiches):
     # `ville` est chiffrée : comparée ici, jamais en SQL.
     sans_crise = []
     mes_institutions = list(Institution.objects.filter(pk__in=miennes))
-    for pk, ville in fiches.filter(crise=None).values_list("pk", "ville"):
+    # Crise départementale ou plus (02/01/2027) : comme sans crise, par la ville de la personne.
+    etendues = role_crise.crises_etendues(request, fiches.exclude(crise=None).values("crise_id"))
+    for pk, ville in fiches.filter(Q(crise=None) | Q(crise_id__in=etendues)).values_list("pk", "ville"):
         communes = list(Commune.objects.filter(nom__iexact=(ville or "").strip()).values_list("code", flat=True)[:50])
         larges = any(i.secteur_niveau_effectif in ("departement", "region", "national") for i in mes_institutions)
         if (larges and not communes) or any(_institution_couvre_commune(i, c) for i in mes_institutions for c in communes):
@@ -1578,7 +1580,7 @@ class RegistrePresenceViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewS
                       pk__in=concernes).select_related('crise', 'equipe')
                   if _peut_gerer_stock_point(self.request, p)
                   or (get_effective_role(self.request) in INSTITUTIONAL_TYPES
-                      and p.crise_id and role_crise.est_membre(self.request, p.crise))]
+                      and role_crise.suit_le_point(self.request, p))]
         return qs.filter(point_id__in=points)
 
     def _can_manage(self, request, point):

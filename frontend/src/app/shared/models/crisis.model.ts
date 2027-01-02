@@ -39,6 +39,8 @@ export interface Crisis {
   author: string | null;
   author_nom?: string | null;
   commune?: string | null;
+  /** « Gironde », « Toute la France »… ; vide pour une crise locale. */
+  territoire?: string;
   has_photo: boolean;
   severity: string | null;
   is_open?: boolean;
@@ -54,8 +56,10 @@ export interface CrisisPayload {
   type: string;
   description?: string | null;
   status?: string;
-  latitude: number;
-  longitude: number;
+  latitude?: number;
+  longitude?: number;
+  /** Crise départementale, régionale ou nationale : ses départements, à la place d'un lieu. */
+  zone_departements?: string[];
   zone?: string | null;
   end_date?: string | null;
   validator?: string | null;
@@ -104,6 +108,16 @@ export interface MaterielEngage {
   quantite: number | null;
   unite?: string;
   commentaire?: string;
+}
+
+export interface Territoire { code: string; nom: string; }
+
+/** GET /api/crises/territoires/ : de quoi déclarer une crise au-delà d'une commune. */
+export interface TerritoiresCrise {
+  /** L'administrateur et les autorités départementales ou plus. */
+  peut_declarer: boolean;
+  departements: Territoire[];
+  regions: (Territoire & { departements: string[] })[];
 }
 
 export interface CriseACandidater {

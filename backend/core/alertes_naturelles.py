@@ -1840,6 +1840,11 @@ def dire_les_retenues(maintenant=None) -> list:
         # Encore la nuit : on attend, sauf si la règle ne demande plus le silence.
         if regle.silence_nuit and de_nuit(maintenant, departement_de_regle(alerte)):
             continue
+        # Trois relevés partent ensemble à 7 h (02/01/2027) : chacun disait les mêmes alertes, et le
+        # récapitulatif des administrateurs arrivait en trois exemplaires. Le premier les prend ;
+        # le verrou tombe seul, pour qu'une prévenance en échec soit retentée.
+        if not cache.add(f"alerte-naturelle:matin:{alerte.pk}", 1, 300):
+            continue
         if not alerte.titre.startswith(PREFIXE_NUIT):
             alerte.titre = (PREFIXE_NUIT + alerte.titre)[:200]
             alerte.save(update_fields=["titre"])

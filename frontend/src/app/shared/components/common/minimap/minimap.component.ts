@@ -2,7 +2,7 @@ import { AfterViewInit, Component, ElementRef, Input, OnChanges, OnDestroy, Simp
 import { CommonModule } from '@angular/common';
 import { styleCarte } from '../../../utils/carte-style';
 import maplibregl from 'maplibre-gl';
-import type { Polygon } from 'geojson';
+import type { MultiPolygon, Polygon } from 'geojson';
 
 export interface MinimapPointInteret {
   latitude: number;
@@ -42,7 +42,9 @@ export class MinimapComponent implements AfterViewInit, OnChanges, OnDestroy {
   @Input() zoom = 15;
   @Input() pointsInteret: MinimapPointInteret[] = [];
   /** Contour précis (ex: Crisis.zone_geojson) ; la carte s'ajuste pour l'englober. */
-  @Input() zoneGeojson: Polygon | null = null;
+  @Input() zoneGeojson: Polygon | MultiPolygon | null = null;
+  /** Faux sur un territoire entier : son milieu n'est pas le lieu de la crise. */
+  @Input() repere = true;
 
   private map: maplibregl.Map | null = null;
   private pointMarker: maplibregl.Marker | null = null;
@@ -114,9 +116,11 @@ export class MinimapComponent implements AfterViewInit, OnChanges, OnDestroy {
     });
     this.map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
 
-    this.pointMarker = new maplibregl.Marker({ color: '#dc2626' })
-      .setLngLat([this.longitude, this.latitude])
-      .addTo(this.map);
+    if (this.repere) {
+      this.pointMarker = new maplibregl.Marker({ color: '#dc2626' })
+        .setLngLat([this.longitude, this.latitude])
+        .addTo(this.map);
+    }
 
     this.syncArrowMarker();
     this.syncPoiMarkers();
@@ -140,7 +144,7 @@ export class MinimapComponent implements AfterViewInit, OnChanges, OnDestroy {
   private syncZonePolygon(): void {
     if (!this.map) return;
     const source = this.map.getSource(ZONE_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
-    const data: GeoJSON.Feature<Polygon> | GeoJSON.FeatureCollection = this.zoneGeojson
+    const data: GeoJSON.Feature<Polygon | MultiPolygon> | GeoJSON.FeatureCollection = this.zoneGeojson
       ? { type: 'Feature', properties: {}, geometry: this.zoneGeojson }
       : { type: 'FeatureCollection', features: [] };
 
@@ -161,9 +165,9 @@ export class MinimapComponent implements AfterViewInit, OnChanges, OnDestroy {
     if (this.zoneGeojson) this.fitToZone(this.zoneGeojson);
   }
 
-  private fitToZone(polygon: Polygon): void {
+  private fitToZone(zone: Polygon | MultiPolygon): void {
     if (!this.map) return;
-    const coords = polygon.coordinates[0];
+    const coords = zone.type === 'MultiPolygon' ? zone.coordinates.flatMap(p => p[0]) : zone.coordinates[0];
     if (!coords || coords.length === 0) return;
     const bounds = coords.reduce(
       (b, [lng, lat]) => b.extend([lng, lat] as [number, number]),

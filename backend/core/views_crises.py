@@ -14,7 +14,7 @@ from rest_framework.permissions import AllowAny
 from django_filters import rest_framework as filters
 from rest_framework.filters import OrderingFilter
 from django.db import transaction
-from django.db.models import Count
+from django.db.models import Count, Q
 from django.db.models.functions import TruncDate
 from dateutil.relativedelta import relativedelta
 from django.utils import timezone
@@ -487,6 +487,10 @@ class CrisisViewSet(DepotUniqueMixin, AccesParDomaineMixin, EnvironmentScopedVie
             ).values_list("crise_id", "type_implication", "statut"):
                 par_crise.setdefault(crise_id, {})[type_implication] = statut
         commune_code = getattr(institution, "commune_code", None)
+        from . import territoire_crise
+        # Le département ne situe qu'une collectivité : une association y a son siège, sans plus.
+        departement = (role_crise._departement_de(institution)
+                       if institution is not None and _institution_est_publique(institution) else None)
         # « Rejoindre une crise » (02/01/2027) : trop loin, la déclaration deviendrait un renfort.
         # Calculé à la demande seulement, le tableau de bord relit cette liste sans cesse.
         distance = institution is not None and request.query_params.get("distance") == "1"
@@ -498,13 +502,14 @@ class CrisisViewSet(DepotUniqueMixin, AccesParDomaineMixin, EnvironmentScopedVie
             "crises": [
                 {
                     "id": str(c.id), "name": c.name, "type_display": c.get_type_display(),
-                    "commune": commune_from_point_cached(c.location),
+                    "commune": territoire_crise.libelle(c) or commune_from_point_cached(c.location),
                     "start_date": c.start_date, "nb_communes": len(c.zone_communes or []),
                     "essai": c.essai,
                     "situation": {
                         "impliquee": TypeImplication.IMPLIQUE in par_crise.get(c.id, {}),
                         "acteur": par_crise.get(c.id, {}).get(TypeImplication.ACTEUR),
-                        "dans_la_zone": bool(commune_code and commune_code in (c.zone_communes or [])),
+                        "dans_la_zone": bool(commune_code and commune_code in (c.zone_communes or []))
+                        or bool(departement and departement in (c.zone_departements or [])),
                         # Dans le périmètre d'intervention d'une association (16/12/2026) : hors de
                         # lui, elle ne se mobilise qu'à titre exceptionnel, motif à l'appui.
                         "dans_perimetre": (adhesion_association.crise_dans_etendue(institution, c)
@@ -529,7 +534,8 @@ class CrisisViewSet(DepotUniqueMixin, AccesParDomaineMixin, EnvironmentScopedVie
         de LA CRISE elle-même (pas celui de l'institution qui la pilote, qui peut être plus
         large ou différent) — demande utilisateur du 2026-09-15."""
         crise = self.get_object()
-        code = commune_code_from_point(crise.location)
+        # D'une crise départementale ou plus, le point n'est que le milieu du territoire.
+        code = None if crise.zone_departements else commune_code_from_point(crise.location)
         return Response({"commune_code": code})
 
     @action(detail=True, methods=["post"], url_path="fusionner-zone")
@@ -705,6 +711,14 @@ class CrisisViewSet(DepotUniqueMixin, AccesParDomaineMixin, EnvironmentScopedVie
             d["distance_km"] = round(distance.km, 1)
         return d
 
+    @action(detail=False, methods=['get'])
+    def territoires(self, request):
+        """Départements et régions proposés pour déclarer une crise au-delà d'une commune (02/01/2027)."""
+        from . import territoire_crise
+
+        return Response({"peut_declarer": bool(request.user.is_authenticated) and territoire_crise.peut_declarer(request),
+                         **territoire_crise.catalogue()})
+
     @action(detail=False, methods=['get'], url_path='proximite')
     def proximite(self, request):
         """Crises ouvertes à moins de `rayon_km` (50 par défaut) d'un point, les plus proches
@@ -724,8 +738,11 @@ class CrisisViewSet(DepotUniqueMixin, AccesParDomaineMixin, EnvironmentScopedVie
         origine = Point(lon, lat, srid=4326)
         from django.contrib.gis.db.models.functions import Distance
 
-        crises = Crisis.objects.filter(end_date__isnull=True, environment=environnement,
-                                       location__distance_lte=(origine, D(km=rayon))) \
+        # Une crise départementale est « ici » dans tout son territoire, même loin de son centre.
+        crises = Crisis.objects.filter(
+            Q(location__distance_lte=(origine, D(km=rayon)))
+            | (~Q(zone_departements=[]) & Q(zone_secteurs__contains=origine)),
+            end_date__isnull=True, environment=environnement) \
             .annotate(distance=Distance("location", origine)).order_by("distance")
         sortie = [self._crise_radio_en_dict(c, environnement) for c in crises]
         connus = {d["code_radio"] for d in sortie}
@@ -848,6 +865,14 @@ class CrisisViewSet(DepotUniqueMixin, AccesParDomaineMixin, EnvironmentScopedVie
         if not self._peut_modifier(self.request, crise):
             raise PermissionDenied(
                 "Seules les institutions impliquées sur cette crise (ou son auteur) peuvent la modifier.")
+        from . import territoire_crise
+        if set(serializer.validated_data.get('zone_departements', crise.zone_departements or [])) != territoire_crise.codes(crise):
+            # Ajouter ou retirer un département change l'étendue de la crise pour tout le monde.
+            if not (territoire_crise.peut_declarer(self.request)
+                    and (not crise.zone_departements or crise.author_id == self.request.user.id
+                         or territoire_crise.couvre_toute_la_crise(self.request, crise))):
+                raise PermissionDenied("Seule une autorité qui couvre tout le territoire de la crise, ou l'administrateur, "
+                                       "peut en changer les départements.")
         anciens_codes = set(crise.zone_communes)
         nouveaux_codes = serializer.validated_data.get('zone_communes')
 
@@ -917,7 +942,7 @@ class CrisisViewSet(DepotUniqueMixin, AccesParDomaineMixin, EnvironmentScopedVie
         # association validée n'ont plus ce droit. Seule la collectivité qui pilote
         # (core/role_crise.py).
         from . import role_crise
-        return role_crise.est_gestionnaire(request, crise)
+        return role_crise.peut_modifier_la_crise(request, crise)
 
     def _peut_cloturer(self, request, crise) -> bool:
         from . import role_crise

@@ -6,7 +6,7 @@ import { ActivatedRoute, Router } from '@angular/router';
 import { AlertesAutomatiquesService } from '../../../services/alertes-automatiques.service';
 import { Status } from '../../../shared/models/status.model';
 import { CommonModule } from '@angular/common';
-import { CriseACandidater, CrisisPayload } from '../../../shared/models/crisis.model';
+import { CriseACandidater, CrisisPayload, Territoire, TerritoiresCrise } from '../../../shared/models/crisis.model';
 import { forkJoin } from 'rxjs';
 import { AuthService } from '../../../auth/services/auth.service';
 import { ZoneMapComponent } from '../../../shared/components/common/zone-map/zone-map.component';
@@ -25,6 +25,7 @@ import { ValidationSummaryComponent } from '../../../shared/components/public/va
 import { messageErreurServeur } from '../../../shared/utils/message-erreur';
 import { centreParDefaut } from '../../../shared/utils/territoire';
 
+type Lieu = 'commune' | 'adresse' | 'departements' | 'regions' | 'pays';
 type ResponsableMode = 'moi' | 'contact' | 'email';
 
 @Component({
@@ -66,12 +67,56 @@ export class DeclareCrisisFormComponent implements OnInit{
 
   /** Une mairie déclare le plus souvent pour toute sa commune : c'est proposé d'office, sans
    * adresse à chercher (02/01/2027, une mairie avait abandonné sur ce champ). */
-  lieu: 'commune' | 'adresse' = 'adresse';
+  lieu: Lieu = 'adresse';
   commune: AddressResult | null = null;
 
-  choisirLieu(lieu: 'commune' | 'adresse'): void {
+  choisirLieu(lieu: Lieu): void {
     this.lieu = lieu;
+    this.choisis = [];
+    if (this.surTerritoire) this.zoneWkt = null;   // la carte de dessin disparaît avec son tracé
     this.onAddressSelected(lieu === 'commune' ? this.commune : null);
+  }
+
+  /** Une tempête ne tient pas à une adresse : département, région ou pays (02/01/2027, Sylvain).
+   * Réservé à l'administrateur et aux autorités de ce niveau ; une mairie déclare chez elle. */
+  territoires: TerritoiresCrise | null = null;
+  /** Codes des départements ou des régions retenus, selon `lieu`. */
+  choisis: string[] = [];
+  outreMer = true;
+
+  get surTerritoire(): boolean { return this.lieu === 'departements' || this.lieu === 'regions' || this.lieu === 'pays'; }
+
+  private get listeTerritoires(): Territoire[] {
+    return (this.lieu === 'regions' ? this.territoires?.regions : this.territoires?.departements) ?? [];
+  }
+
+  get territoiresAProposer(): Territoire[] { return this.listeTerritoires.filter(t => !this.choisis.includes(t.code)); }
+
+  get territoiresChoisis(): Territoire[] { return this.listeTerritoires.filter(t => this.choisis.includes(t.code)); }
+
+  ajouterTerritoire(code: string): void {
+    if (code && !this.choisis.includes(code)) this.choisis = [...this.choisis, code];
+  }
+
+  retirerTerritoire(code: string): void { this.choisis = this.choisis.filter(c => c !== code); }
+
+  /** Les départements de la crise ; vide quand elle a une adresse. */
+  get departementsDeLaCrise(): string[] {
+    if (this.lieu === 'departements') return this.choisis;
+    if (this.lieu === 'regions') {
+      return (this.territoires?.regions ?? []).filter(r => this.choisis.includes(r.code)).flatMap(r => r.departements);
+    }
+    if (this.lieu === 'pays') {
+      return (this.territoires?.departements ?? []).map(d => d.code).filter(c => this.outreMer || !/^9[78]/.test(c));
+    }
+    return [];
+  }
+
+  private chargerTerritoires(): void {
+    this.crisisService.territoires().subscribe({
+      next: t => this.territoires = t.peut_declarer ? t : null,
+      error: () => { /* la déclaration à une adresse reste possible */ },
+    });
   }
 
   private proposerLaCommune(): void {
@@ -85,7 +130,7 @@ export class DeclareCrisisFormComponent implements OnInit{
         next: ({ nom, centre }) => {
           if (this.selectedInstitutionId !== institution!.id) return;
           this.commune = { label: nom.name, street: '', postcode: nom.codePostal ?? '', city: nom.name, citycode: code, ...centre };
-          if (!this.selectedAddress) this.choisirLieu('commune');   // jamais par-dessus un lieu déjà choisi
+          if (!this.selectedAddress && !this.surTerritoire) this.choisirLieu('commune');   // jamais par-dessus un lieu déjà choisi
         },
         error: () => { /* l'adresse reste à choisir, comme avant */ },
       });
@@ -245,6 +290,7 @@ export class DeclareCrisisFormComponent implements OnInit{
     this.initForm();
     this.preremplirDepuisAlerte();
     this.loadInstitutionContext();
+    this.chargerTerritoires();
   }
 
   /** Une crise ouverte depuis une alerte automatique arrive préremplie (type, titre, lieu) ;
@@ -342,7 +388,11 @@ export class DeclareCrisisFormComponent implements OnInit{
     if (f.get('eventType')?.invalid) errors.push("Le type d'événement est obligatoire.");
     if (f.get('title')?.invalid) errors.push('Le titre est obligatoire.');
     if (f.get('description')?.invalid) errors.push('La description doit contenir au moins 10 caractères.');
-    if (!this.selectedAddress) errors.push('Indiquez où se passe la crise : choisissez une adresse dans la liste proposée.');
+    if (this.surTerritoire) {
+      if (!this.departementsDeLaCrise.length) {
+        errors.push(`Indiquez où se passe la crise : ajoutez au moins ${this.lieu === 'regions' ? 'une région' : 'un département'}.`);
+      }
+    } else if (!this.selectedAddress) errors.push('Indiquez où se passe la crise : choisissez une adresse dans la liste proposée.');
     if (this.selectedInstitutionId && this.selectedThemes.length === 0) {
       errors.push("Cochez au moins un thème à l'écoute.");
     }
@@ -367,8 +417,10 @@ export class DeclareCrisisFormComponent implements OnInit{
         name: formValue.title,
         type: formValue.eventType,
         description: formValue.description,
-        latitude: this.selectedAddress!.latitude,
-        longitude: this.selectedAddress!.longitude,
+        // Sur un territoire, le serveur situe la crise lui-même.
+        latitude: this.selectedAddress?.latitude,
+        longitude: this.selectedAddress?.longitude,
+        zone_departements: this.departementsDeLaCrise,
         zone: this.zoneWkt,
         author: this.authService.getCurrentUser()?.id,
         status: 'NON_TRAITEE'

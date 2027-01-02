@@ -528,6 +528,23 @@ class PositionsEquipesView(generics.ListAPIView):
     serializer_class = DernierePositionUtilisateurSerializer
     permission_classes = [permissions.IsAuthenticated]
 
+    def _equipes_de_mon_territoire(self, env):
+        """Sur une crise départementale ou plus (02/01/2027) : les équipes des structures de son
+        territoire qui y sont engagées, pas celles de tout le pays."""
+        from . import role_crise
+        from .habitations import _institution_couvre_commune
+        from .models import Crisis, Institution, Team
+
+        etendues = role_crise.crises_etendues(self.request, Crisis.objects.filter(
+            environment=env, end_date__isnull=True).values('pk'))
+        if not etendues:
+            return Q(pk__in=[])
+        miennes = list(Institution.objects.filter(pk__in=role_crise.institutions_de(self.request)))
+        engagees = Team.objects.filter(Q(assigned_crises__in=etendues) | Q(missions__crise_id__in=etendues))
+        voisines = Institution.objects.filter(pk__in=engagees.values('institution_id')).exclude(commune_code=None)
+        retenues = [v.pk for v in voisines if any(_institution_couvre_commune(m, v.commune_code) for m in miennes)]
+        return Q(pk__in=engagees.values('pk'), institution_id__in=retenues)
+
     def get_queryset(self):
         # Élargi le 26/11/2026 (décision de Sylvain : « tous les intervenants de la même crise
         # ou de la même manifestation se voient ») : en plus de mes équipes, les membres des
@@ -561,7 +578,8 @@ class PositionsEquipesView(generics.ListAPIView):
                 environment=env, end_date__isnull=True).values('pk'))
             equipes = Team.objects.filter(
                 Q(institution_id__in=miennes) | Q(members=moi) | Q(leader=moi) | Q(regulateur=moi)
-                | Q(assigned_crises__in=suivies) | Q(missions__crise_id__in=suivies)).values('pk')
+                | Q(assigned_crises__in=suivies) | Q(missions__crise_id__in=suivies)
+                | self._equipes_de_mon_territoire(env)).values('pk')
             communes = [c for c in Institution.objects.filter(pk__in=miennes).values_list('commune_code', flat=True) if c]
             presents = presents.filter(Q(poste__manifestation__institution_id__in=miennes)
                                        | Q(poste__manifestation__commune_code__in=communes))

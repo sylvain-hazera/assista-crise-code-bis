@@ -189,6 +189,10 @@ def communes_de_crise(crise):
     from .models import Commune
 
     communes = set(crise.zone_communes or [])
+    # Plusieurs départements (02/01/2027) : seulement les communes qui rejoignent la crise. Une crise
+    # nationale ferait télécharger toutes les adresses du pays.
+    if crise.zone_departements and (len(crise.zone_departements) > 1):
+        return communes
     if crise.zone_departements:
         communes |= set(Commune.objects.filter(departement_code__in=crise.zone_departements).values_list("code", flat=True))
     if not communes and crise.zone is not None:

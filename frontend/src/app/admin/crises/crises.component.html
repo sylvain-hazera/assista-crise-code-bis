@@ -181,7 +181,8 @@
                 class="crisis-apercu-map"
                 [latitude]="selectedCrisis.latitude"
                 [longitude]="selectedCrisis.longitude"
-                [zoneGeojson]="selectedCrisis.zone_geojson ?? null"
+                [zoneGeojson]="selectedCrisis.zone_geojson ?? (selectedCrisis.zone_departements?.length ? selectedCrisis.zone_secteurs_geojson : null) ?? null"
+                [repere]="!selectedCrisis.zone_departements?.length"
                 [zoom]="12">
               </app-minimap>
             }
@@ -209,6 +210,7 @@
             @if (!showZoneEditor) {
               <p class="crisis-meta">
                 @if (selectedCrisis.zone_geojson) { Une zone précise est définie pour cette crise. }
+                @else if (selectedCrisis.zone_departements?.length) { La crise couvre tout son territoire : {{ selectedCrisis.territoire }}. }
                 @else { Aucune zone précise : la crise est représentée par le rayon par défaut ({{ selectedCrisis.radius }} km). }
               </p>
               @if (selectedCrisis.is_open !== false) {
@@ -300,6 +302,9 @@
                   }
                 </span>
               }
+              @if ((selectedCrisis.zone_departements || []).length > 15) {
+                <span class="chip chip-departement">{{ selectedCrisis.territoire }}</span>
+              } @else {
               @for (code of (selectedCrisis.zone_departements || []); track code) {
                 <span class="chip chip-departement">
                   {{ zoneDepartementNoms[code] || code }} <span class="chip-sublabel">({{ code }})</span>
@@ -307,6 +312,7 @@
                     <button type="button" [disabled]="zoneSecteursLoading" (click)="removeZoneDepartement(code)">×</button>
                   }
                 </span>
+              }
               }
               @if (!selectedCrisis.zone_communes?.length && !selectedCrisis.zone_departements?.length) {
                 <span class="chip-empty">Aucun secteur ajouté — la crise reste représentée par son rayon par défaut.</span>

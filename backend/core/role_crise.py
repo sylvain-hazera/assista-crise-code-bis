@@ -206,7 +206,72 @@ def crises_suivies(request, crises) -> list:
     personnes recherchées ne se voient plus dans toute la France)."""
     from .models import Crisis
 
-    return [c.pk for c in Crisis.objects.filter(pk__in=crises) if est_membre(request, c)]
+    # Crise départementale ou plus (02/01/2027) : à qui en couvre tout le territoire. Les autres n'y
+    # reçoivent que ce qui est chez eux (`crises_etendues`), pas les positions de tout un pays.
+    return [c.pk for c in Crisis.objects.filter(pk__in=crises) if est_membre(request, c) and not deborde(request, c)]
+
+
+def deborde(request, crise) -> bool:
+    """Crise départementale ou plus, dont l'appelant ne couvre pas tout le territoire."""
+    if not crise.zone_departements:
+        return False
+    from .territoire_crise import couvre_toute_la_crise
+    return not couvre_toute_la_crise(request, crise)
+
+
+def crises_etendues(request, crises) -> list:
+    """Celles où l'appelant intervient sans en couvrir le territoire : seulement ce qui est chez lui."""
+    from .models import Crisis
+
+    return [c.pk for c in Crisis.objects.filter(pk__in=crises).exclude(zone_departements=[])
+            if est_membre(request, c) and deborde(request, c)]
+
+
+def releve_d_une_autre(request, crise, commune) -> bool:
+    """Cette commune de la crise a-t-elle quelqu'un d'autre que l'appelant pour la suivre ?
+
+    « Le détail chez soi, la synthèse chez les voisines » (12/12/2026) tenait pour les listes, pas
+    pour un dossier ouvert ou affecté par son identifiant : toute mairie qui pilotait une crise
+    commune le pouvait chez sa voisine (02/01/2027). Une commune que personne n'a engagée reste
+    suivie par celles qui pilotent ; sauf sur une crise départementale ou plus, où elle revient aux
+    autorités qui la couvrent."""
+    from . import accords_communes
+    from .habitations import _institution_couvre_commune
+    from .models import Institution
+
+    if not commune or crise is None or _est_administrateur(request):
+        return False
+    declarees = list(ImplicationInstitution.objects.filter(
+        crise=crise, actif=True, statut=StatutImplication.VALIDEE).select_related("institution__type"))
+    siennes = set(institutions_de(request))
+    miennes = [i for i in declarees if i.institution_id in siennes or i.responsable_id == request.user.pk]
+    mes_institutions = {i.institution_id: i.institution for i in miennes}
+    mes_institutions.update({i.pk: i for i in Institution.objects.filter(pk__in=siennes - set(mes_institutions))})
+    if any(_institution_couvre_commune(i, commune) for i in mes_institutions.values()):
+        return False
+    if any(accords_communes.soumise_a_accord(i) and accords_communes.commune_acceptee(i, commune) for i in miennes):
+        return False
+    if deborde(request, crise):
+        return True
+    return any(i.institution.commune_code == commune and not i.renfort and i.institution_id not in mes_institutions
+               and (i.institution.secteur_niveau_effectif or "commune") == "commune" and _publique(i.institution)
+               for i in declarees)
+
+
+def suit_le_point(request, point) -> bool:
+    """Les noms relevés dans un centre (personnes accueillies) : les membres de sa crise ; sur une
+    crise départementale ou plus, pour les centres de leur territoire seulement."""
+    if not (point.crise_id and est_membre(request, point.crise)):
+        return False
+    tenant = point.equipe.institution if point.equipe_id else None
+    return not (deborde(request, point.crise) and releve_d_une_autre(
+        request, point.crise, tenant.commune_code if tenant is not None else None))
+
+
+def peut_modifier_la_crise(request, crise) -> bool:
+    """Son nom, son étendue, sa zone : qui la pilote ; d'une crise départementale ou plus, qui en
+    couvre le territoire, ou l'a ouverte."""
+    return est_gestionnaire(request, crise) and (crise.author_id == request.user.pk or not deborde(request, crise))
 
 
 def est_gestionnaire(request, crise) -> bool:
@@ -224,10 +289,10 @@ def pouvoirs(request, crise) -> dict:
     gestionnaire = r == GESTIONNAIRE
     return {
         "role": r,
-        "modifier": gestionnaire,
+        "modifier": gestionnaire and peut_modifier_la_crise(request, crise),
         "cloturer": gestionnaire,
         "exporter": gestionnaire,
-        "zone": gestionnaire,
+        "zone": gestionnaire and peut_modifier_la_crise(request, crise),
         "demarrage": gestionnaire,
         "voir_acteurs": ORDRE[r] >= ORDRE[ACTEUR],
         "points": ORDRE[r] >= ORDRE[ACTEUR],
@@ -257,6 +322,13 @@ def departements_de(crise) -> set:
     return {d for d in departements if d}
 
 
+def _departement_de(institution):
+    from .habitations import _departement_code
+
+    return institution.departement_code or (
+        _departement_code(institution.commune_code) if institution.commune_code else None)
+
+
 def loin_de_la_crise(crise, institution) -> bool:
     """Cette collectivité est-elle sans rapport de territoire avec la crise : ni chez elle, ni
     dans son département, ni dans un département voisin ?
@@ -266,7 +338,6 @@ def loin_de_la_crise(crise, institution) -> bool:
     sur place ou voisin (c'est ainsi qu'une crise s'étend à la commune d'à côté) ; au-delà, on
     vient en renfort, et les communes concernées donnent leur accord. Dans le doute (territoire
     inconnu d'un côté ou de l'autre), la réponse est non : on ne freine pas sur une donnée absente."""
-    from .habitations import _departement_code
     from .models import Departement
 
     niveau = institution.secteur_niveau_effectif or "commune"
@@ -282,8 +353,7 @@ def loin_de_la_crise(crise, institution) -> bool:
         siens = set(Commune.objects.filter(region_code=institution.region_code)
                     .values_list("departement_code", flat=True).distinct())
     else:
-        sien = institution.departement_code or (
-            _departement_code(institution.commune_code) if institution.commune_code else None)
+        sien = _departement_de(institution)
         if not sien:
             return False
         siens = {sien}
@@ -411,7 +481,8 @@ def peut_reguler(request, dossier, equipe=None) -> bool:
         from .models import Institution
         return any(_publique(i) for i in Institution.objects.filter(
             pk__in=institutions_de(request)).select_related("type"))
-    if est_gestionnaire(request, dossier.crise):
+    if est_gestionnaire(request, dossier.crise) and not releve_d_une_autre(
+            request, dossier.crise, _commune_et_point(dossier)[0]):
         return True
     gestions = implications_en_gestion(request, dossier)
     if not gestions:
@@ -441,10 +512,11 @@ def peut_voir_dossier(request, dossier, dans_ma_zone) -> bool:
         if dossier.equipe_id and {dossier.equipe.institution_id, dossier.equipe.institution_delegataire_id} & miennes:
             return True
     if dossier.crise_id:
-        if est_gestionnaire(request, dossier.crise):
-            return True
         commune, _ = _commune_et_point(dossier)
-        if commune and any(accords_communes.commune_acceptee(impl, commune) for impl in
+        ailleurs = releve_d_une_autre(request, dossier.crise, commune)
+        if est_gestionnaire(request, dossier.crise) and not ailleurs:
+            return True
+        if commune and not ailleurs and any(accords_communes.commune_acceptee(impl, commune) for impl in
                            ImplicationInstitution.objects.filter(crise_id=dossier.crise_id, institution_id__in=miennes)
                            .exclude(mobilisation__statut__in=["DEMOBILISEE", "ANNULEE"])):
             return True

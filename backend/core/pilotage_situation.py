@@ -26,6 +26,8 @@ def emprise(crise):
     """La zone de la crise, ou un carré autour de son point (son rayon, en km)."""
     if crise.zone is not None:
         return crise.zone
+    if crise.zone_departements and crise.zone_secteurs is not None:
+        return crise.zone_secteurs
     p = crise.location
     d = max(1, crise.radius or 10) / 111.0
     return Polygon.from_bbox((p.x - d * 1.4, p.y - d, p.x + d * 1.4, p.y + d))
@@ -104,7 +106,10 @@ def degats(crise, environment):
     biens = Habitation.objects.filter(crise=crise, environment=environment, fusionne_dans__isnull=True)
     par_statut = dict(biens.values_list("statut_evaluation").annotate(n=Count("id")).values_list("statut_evaluation", "n"))
     evalues = sum(n for s, n in par_statut.items() if s and s != "NON_EVALUEE")
-    adresses = AdresseBAN.objects.filter(retiree_le__isnull=True, location__within=emprise(crise)).count()
+    adresses = AdresseBAN.objects.filter(retiree_le__isnull=True)
+    # Par code de commune sur un territoire entier : chercher dans le contour d'un pays serait trop long.
+    adresses = (adresses.filter(commune_code__in=[c for c in crise.zone_communes or [] if c]) if crise.zone_departements
+                else adresses.filter(location__within=emprise(crise))).count()
     communes = list(biens.exclude(commune_code=None).values("commune_code")
                     .annotate(biens=Count("id"), touches=Count("id", filter=Q(statut_evaluation__in=["DEGATS_FAIBLES", "DEGATS_FORTS", "DETRUITE"])))
                     .order_by("-touches")[:8])

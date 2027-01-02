@@ -117,6 +117,11 @@ def _declarer_une_crise(request, serializer, institution_du_plan=None):
         institution = institution_du_plan or getattr(request.user, 'institution', None)
         if institution is not None and institution.type_id and (institution.type.code or '').upper() == 'MAIRIE':
             save_kwargs['radius'] = 1
+    if serializer.validated_data.get('zone_departements'):
+        from . import territoire_crise
+        if not territoire_crise.peut_declarer(request):
+            raise PermissionDenied("Une commune ou une intercommunalité déclare une crise sur son territoire. Une crise "
+                                   "départementale, régionale ou nationale s'ouvre par une autorité de ce niveau.")
     crise = serializer.save(**save_kwargs)
     audit_log(
         request=request,

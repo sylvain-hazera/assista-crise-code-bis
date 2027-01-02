@@ -160,7 +160,7 @@ def dans_le_perimetre(satellite, crise=None, commune=None, institution=None) -> 
         if objet is None:
             return True  # crise inconnue ici : la clé étrangère refusera d'elle-même
         return (objet.environment == "DEMO" and (sienne.type.code or "").upper() == "SDIS") \
-            or _implication_validee(objet, sienne)
+            or _acceptee_sur(objet, sienne, commune)
     memo = satellite.__dict__.setdefault("_crises_du_perimetre", {})
     if str(crise) not in memo:
         from .role_crise import _crise_chez, commune_du_point_de
@@ -175,6 +175,18 @@ def dans_le_perimetre(satellite, crise=None, commune=None, institution=None) -> 
         memo[str(crise)] = objet is None or muette or sdis_en_demo or commune_a_nous(objet.zone_communes or []) or _crise_chez(objet, sienne) \
             or _implication_validee(objet, sienne)
     return memo[str(crise)]
+
+
+def _acceptee_sur(crise, institution, commune) -> bool:
+    """Accueillie sur cette commune : renfort ou association acceptés là (02/01/2027). Une collectivité
+    déclarée chez elle n'écrit pas chez sa voisine."""
+    from . import accords_communes
+    from .models import ImplicationInstitution, StatutImplication
+
+    return any(accords_communes.soumise_a_accord(i) and accords_communes.commune_acceptee(i, commune)
+               or not accords_communes.soumise_a_accord(i) and commune in (i.communes or [])
+               for i in ImplicationInstitution.objects.filter(
+                   crise=crise, institution=institution, actif=True, statut=StatutImplication.VALIDEE))
 
 
 def _implication_validee(crise, institution) -> bool:

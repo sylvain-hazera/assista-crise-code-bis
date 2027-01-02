@@ -4,7 +4,7 @@ import { Component, OnInit, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { FormsModule, ReactiveFormsModule, FormBuilder, FormGroup, Validators } from '@angular/forms';
-import { forkJoin, map, of, timeout } from 'rxjs';
+import { catchError, forkJoin, map, of, timeout } from 'rxjs';
 
 import { CrisisService } from '../../services/crisis.service';
 import { ImplicationService } from '../../services/implication.service';
@@ -503,7 +503,7 @@ export class CrisesComponent implements OnInit {
 
     forkJoin({
       communes: this.fetchContours(crisis.zone_communes ?? [], code => this.locationService.getCommuneContour(code)),
-      departements: this.fetchContours(crisis.zone_departements ?? [], code => this.locationService.getDepartementContour(code)),
+      departements: crisis.zone_departements?.length ? this.locationService.getDepartments().pipe(catchError(() => of([]))) : of([]),
     }).subscribe(({ communes, departements }) => {
       communes.forEach(c => {
         this.zoneCommuneNoms[c.code] = c.name;
@@ -596,14 +596,14 @@ export class CrisesComponent implements OnInit {
 
     // Une commune entrée par une zone dessinée reste dans la liste (c'est elle qui porte les
     // droits et l'accord de son maire), mais son contour entier ne fait pas partie de la zone.
-    const entieres = zone_communes.filter(code => !this.estPartielle(code));
+    // Les départements, et les communes qui s'y trouvent, sont composés par le serveur (02/01/2027) :
+    // une crise nationale demandait cent contours à chaque geste.
+    const entieres = zone_communes.filter(code => !this.estPartielle(code)
+      && !zone_departements.some(d => code.startsWith(d)));
 
-    forkJoin({
-      communes: this.fetchContours(entieres, code => this.locationService.getCommuneContour(code)),
-      departements: this.fetchContours(zone_departements, code => this.locationService.getDepartementContour(code)),
-    }).subscribe({
-      next: ({ communes, departements }) => {
-        const contours = [...communes, ...departements].map(c => c.contour);
+    this.fetchContours(entieres, code => this.locationService.getCommuneContour(code)).subscribe({
+      next: communes => {
+        const contours = communes.map(c => c.contour);
         const composed = composeZoneSecteurs(contours, crisis.radius ?? 10);
 
         this.crisisService.patch(crisis.id, {
@@ -1031,7 +1031,8 @@ export class CrisesComponent implements OnInit {
           this.showSuccess('Institution déclarée impliquée.');
           // Le serveur a ajouté la commune à la zone ; le contour, lui, se compose ici.
           this.rechargerCriseOuverte(criseId, crise => {
-            if (crise.zone_communes?.length || crise.zone_departements?.length) {
+            // Crise départementale ou plus : son contour ne change pas quand une commune la rejoint.
+            if (crise.zone_communes?.length && !crise.zone_departements?.length) {
               this.recomputeAndSaveZoneSecteurs(crise.zone_communes ?? [], crise.zone_departements ?? []);
             }
           });

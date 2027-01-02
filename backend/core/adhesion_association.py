@@ -141,7 +141,25 @@ def crise_dans_etendue(institution, crise) -> bool:
     communes = list(crise.zone_communes or [])
     if not communes and getattr(crise, "commune_code", None):
         communes = [crise.commune_code]
-    return any(commune_dans_etendue(institution, c) for c in communes)
+    return any(commune_dans_etendue(institution, c) for c in communes) or _departement_dans_etendue(institution, crise)
+
+
+def _departement_dans_etendue(institution, crise) -> bool:
+    """Crise départementale ou plus (02/01/2027) : elle touche l'étendue de l'association si elle
+    couvre le département de son siège, ou un autre de sa région ou de sa zone de défense."""
+    from .models import Departement
+
+    siens, siege = {d for d in (crise.zone_departements or []) if d}, _commune(institution.commune_code)
+    if not siens or siege is None or not siege.departement_code:
+        return False
+    if siege.departement_code in siens:
+        return True
+    if institution.echelon_intervention == EchelonIntervention.REGION:
+        return bool(siege.region_code) and Departement.objects.filter(code__in=siens, region_code=siege.region_code).exists()
+    if institution.echelon_intervention == EchelonIntervention.ZONE:
+        zone = zone_de_departement(siege.departement_code)
+        return zone is not None and any(zone_de_departement(d) == zone for d in siens)
+    return False
 
 
 def message_hors_etendue(institution) -> str:

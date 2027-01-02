@@ -1002,7 +1002,7 @@ class LectureParPointMixin:
         institutionnel = effective_role_or_none(requete) in INSTITUTIONAL_TYPES
         points = [p.pk for p in PointOperationnel.objects.filter(pk__in=concernes).select_related("crise", "equipe")
                   if _peut_gerer_stock_point(requete, p)
-                  or (institutionnel and p.crise_id and role_crise.est_membre(requete, p.crise))]
+                  or (institutionnel and role_crise.suit_le_point(requete, p))]
         visibles = Q(**{f"{cle}__in": points})
         if self.champ_personnel:
             visibles |= Q(**{self.champ_personnel: requete.user})

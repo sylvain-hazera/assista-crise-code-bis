@@ -44,11 +44,16 @@ def _delegation_couvre_commune(delegation: DelegationCompetence, commune_code: s
         # le territoire de l'institution qui délègue.
         if delegation.crise_id:
             crise = delegation.crise
+            # Un département de la crise n'élargit pas ce que la mairie peut déléguer (02/01/2027).
             return (commune_code in (crise.zone_communes or [])
-                    or _departement_code(commune_code) in (crise.zone_departements or []))
+                    or (_departement_code(commune_code) in (crise.zone_departements or [])
+                        and _institution_couvre_commune(delegation.institution_source, commune_code)))
         return _institution_couvre_commune(delegation.institution_source, commune_code)
     if delegation.zone_precise is not None:
         from .models import Commune
+        # Un tracé qui déborde chez la voisine ne délègue pas ce qu'elle tient (02/01/2027).
+        if not _institution_couvre_commune(delegation.institution_source, commune_code):
+            return False
         commune = Commune.objects.filter(code=commune_code).first()
         if commune and commune.centre_latitude is not None and commune.centre_longitude is not None:
             from django.contrib.gis.geos import Point

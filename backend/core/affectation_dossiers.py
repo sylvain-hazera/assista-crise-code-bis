@@ -332,6 +332,13 @@ def team_zone_specificity(team, demande):
     d'exclure silencieusement faute de données."""
     if not (team.departements or team.communes or team.zone_precise):
         crise = demande.crisis
+        commune = (demande.commune_code or '').strip()
+        if crise and crise.zone_departements and team.institution_id and commune:
+            # Crise départementale ou plus (02/01/2027) : chez elle, pas partout dans le pays.
+            from .adhesion_association import commune_dans_etendue, soumise_a_l_etendue
+            from .habitations import _institution_couvre_commune
+            couvre = commune_dans_etendue if soumise_a_l_etendue(team.institution) else _institution_couvre_commune
+            return 0 if couvre(team.institution, commune) else None
         if crise and demande.location:
             from . import zones_crise
             emprise = zones_crise.dessinee(crise)

@@ -310,7 +310,8 @@ class DossierViewSet(AccesParDomaineMixin, EnvironmentScopedViewSetMixin, viewse
             return True
         if dossier.crise_id is None:
             return False
-        if role_crise.est_gestionnaire(self.request, dossier.crise):
+        if role_crise.est_gestionnaire(self.request, dossier.crise) and not role_crise.releve_d_une_autre(
+                self.request, dossier.crise, role_crise._commune_et_point(dossier)[0]):
             return True
         return dossier.crise.implications.filter(responsable=user, actif=True,
                                                  statut=StatutImplication.VALIDEE).exists()

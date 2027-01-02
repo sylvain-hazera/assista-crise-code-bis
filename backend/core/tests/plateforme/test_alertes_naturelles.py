@@ -165,6 +165,17 @@ class TestLeMoteur:
         assert dite.phenomene == "CRUES" and dite.niveau == "ALERTE" and len(mail.outbox) == 1
         assert AlerteNaturelle.objects.count() == 2
 
+    def test_trois_releves_du_matin_ne_la_disent_qu_une_fois(self, mairie, agent, monkeypatch):
+        """02/01/2027 : à 7 h, trois relevés partis ensemble donnaient trois récapitulatifs."""
+        from core.models import AlerteNaturelle
+        _regle(mairie)
+        _evaluer([_seisme("nuit3", 3.8, lat=46.0)], maintenant=MINUIT)
+        # La prévenance est encore en file : le bilan dit toujours « retenue ».
+        monkeypatch.setattr(alertes_naturelles, "confier_la_prevenance", lambda *a, **k: None)
+        matin = MINUIT + datetime.timedelta(hours=8)
+        assert [len(alertes_naturelles.dire_les_retenues(matin)) for _ in range(3)] == [1, 0, 0]
+        assert AlerteNaturelle.objects.get().bilan == {"retenue": "nuit"}
+
     def test_l_alerte_de_la_nuit_est_notee_puis_dite_au_matin(self, mairie, agent):
         """22/12/2026 : sautée sans trace, elle n'était jamais dite si l'événement avait disparu à 7 h."""
         from core.models import AlerteNaturelle

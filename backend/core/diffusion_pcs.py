@@ -194,10 +194,14 @@ def fiche_situation(crise, commune, etat, fuseau=None):
 
     # Localisation
     lieu = ["", "LOCALISATION"]
-    if crise.location:
+    from .territoire_crise import libelle as territoire_de
+    territoire = territoire_de(crise)
+    if territoire:
+        lieu.append(f"- Territoire : {territoire}")
+    elif crise.location:
         lat, lon = crise.location.y, crise.location.x
         lieu.append(f"- Point : {lat:.5f}, {lon:.5f} — https://www.openstreetmap.org/?mlat={lat:.5f}&mlon={lon:.5f}#map=14/{lat:.5f}/{lon:.5f}")
-    if crise.radius:
+    if crise.radius and not territoire:
         lieu.append(f"- Rayon : {crise.radius} km")
     noms = [commune_from_code_cached(c) or c for c in (crise.zone_communes or [])[:15]]
     if noms:

@@ -57,6 +57,13 @@ def themes_ecoutes(implication, commune_code=None) -> set:
     from . import accords_communes
     tous = set(implication.themes.values_list("id", flat=True))
     if not accords_communes.soumise_a_accord(implication):
+        # Crise départementale ou plus (02/01/2027) : dans une commune que sa mairie n'a pas engagée,
+        # seules les autorités qui la couvrent écoutent. Une mairie ne suit pas tout un pays.
+        from .territoire_crise import sans_commune_engagee
+        if commune_code is not None and sans_commune_engagee(implication.crise, commune_code):
+            from .habitations import _institution_couvre_commune
+            if not _institution_couvre_commune(implication.institution, commune_code):
+                return set()
         return tous
     if commune_code is not None:
         if not accords_communes.commune_acceptee(implication, commune_code):

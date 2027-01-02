@@ -59,7 +59,7 @@ def est_association(institution):
 def comptes_de(institution, equipe=None):
     """{identifiant: Compte} : les comptes actifs de la structure (ses contacts, et les comptes qui
     lui sont rattachés), ou ceux d'une coordination et des coordinations au-dessus d'elle."""
-    from .models import ContactInstitution, User
+    from .models import ContactInstitution, Satellite, User
 
     contacts = {c.utilisateur_id: c for c in ContactInstitution.objects.filter(institution=institution)
                 .select_related("utilisateur")}
@@ -72,7 +72,11 @@ def comptes_de(institution, equipe=None):
         # Un contact désactivé a quitté la structure : son compte ne l'y ramène pas.
         if u.pk not in contacts:
             comptes[u.pk] = Compte(u)
-    return comptes
+    # Ni satellite, ni pont radio, ni compte machine (02/01/2027) : personne ne lit leur alerte,
+    # et l'adresse interne d'un satellite faisait échouer un courriel à chaque fois.
+    satellites = set(Satellite.objects.filter(compte_service__in=list(comptes)).values_list("compte_service_id", flat=True))
+    return {pk: c for pk, c in comptes.items() if pk not in satellites
+            and not c.utilisateur.compte_service_pont and not c.utilisateur.compte_machine}
 
 
 def nom_de(utilisateur):

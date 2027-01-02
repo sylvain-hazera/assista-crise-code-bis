@@ -440,3 +440,30 @@ textarea {
   text-decoration: underline;
   cursor: pointer;
 }
+
+.territoires-choisis {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+
+  .territoire {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.15rem 0.25rem 0.15rem 0.75rem;
+    border: 1px solid currentColor;
+    border-radius: 999px;
+  }
+
+  button {
+    min-width: 2rem;
+    min-height: 2rem;
+    border: 0;
+    background: none;
+    color: inherit;
+    font-size: 1.25rem;
+    line-height: 1;
+    cursor: pointer;
+  }
+}

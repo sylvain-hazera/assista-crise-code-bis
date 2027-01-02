@@ -28,7 +28,7 @@
             <div class="crise-ouverte">
                 <div>
                     <strong>{{ c.name }}</strong>
-                    <span>{{ c.type_display }}@if (c.commune) { · {{ c.commune }} } · {{ c.nb_communes }} commune(s) · depuis le {{ c.start_date | date:'d MMMM' }}</span>
+                    <span>{{ c.type_display }}@if (c.commune) { · {{ c.commune }} }@if (c.nb_communes) { · {{ c.nb_communes }} commune(s) } · depuis le {{ c.start_date | date:'d MMMM' }}</span>
                 </div>
                 @if (c.situation.acteur === 'VALIDEE') {
                 <button type="button" class="btn-submit" (click)="ouvrir(c)">Ouvrir (vous y êtes déjà)</button>
@@ -121,19 +121,77 @@
             <div class="form-section">
                 <h2 class="section-title">Où se passe la crise ? <span class="required">*</span></h2>
 
-                @if (commune) {
+                @if (commune || territoires) {
                 <div class="form-group checkbox-group">
+                    @if (commune) {
                     <label class="checkbox-label">
                         <input type="radio" name="lieu" class="form-checkbox"
                                [checked]="lieu === 'commune'" (change)="choisirLieu('commune')">
                         <span class="checkbox-text">Toute la commune : {{ commune.label }}</span>
                     </label>
+                    }
                     <label class="checkbox-label">
                         <input type="radio" name="lieu" class="form-checkbox"
                                [checked]="lieu === 'adresse'" (change)="choisirLieu('adresse')">
-                        <span class="checkbox-text">À une adresse précise</span>
+                        <span class="checkbox-text">{{ territoires ? 'Une commune ou une adresse précise' : 'À une adresse précise' }}</span>
+                    </label>
+                    @if (territoires) {
+                    <label class="checkbox-label">
+                        <input type="radio" name="lieu" class="form-checkbox"
+                               [checked]="lieu === 'departements'" (change)="choisirLieu('departements')">
+                        <span class="checkbox-text">Un ou plusieurs départements</span>
+                    </label>
+                    <label class="checkbox-label">
+                        <input type="radio" name="lieu" class="form-checkbox"
+                               [checked]="lieu === 'regions'" (change)="choisirLieu('regions')">
+                        <span class="checkbox-text">Une ou plusieurs régions</span>
+                    </label>
+                    <label class="checkbox-label">
+                        <input type="radio" name="lieu" class="form-checkbox"
+                               [checked]="lieu === 'pays'" (change)="choisirLieu('pays')">
+                        <span class="checkbox-text">Tout le pays</span>
+                    </label>
+                    }
+                </div>
+                }
+
+                @if (lieu === 'departements' || lieu === 'regions') {
+                <div class="form-group">
+                    <label class="form-label" for="ajoutTerritoire">
+                        {{ lieu === 'regions' ? 'Ajouter une région' : 'Ajouter un département' }} <span class="required">*</span>
+                    </label>
+                    <div class="select-wrapper">
+                        <select id="ajoutTerritoire" class="form-select" #ajout
+                                (change)="ajouterTerritoire(ajout.value); ajout.value = ''">
+                            <option value="">— Choisir —</option>
+                            @for (t of territoiresAProposer; track t.code) {
+                                <option [value]="t.code">{{ lieu === 'departements' ? t.nom + ' (' + t.code + ')' : t.nom }}</option>
+                            }
+                        </select>
+                        <span class="material-icons select-arrow">arrow_drop_down</span>
+                    </div>
+                    <div class="territoires-choisis" aria-live="polite">
+                        @for (t of territoiresChoisis; track t.code) {
+                        <span class="territoire">{{ t.nom }}
+                            <button type="button" (click)="retirerTerritoire(t.code)" [attr.aria-label]="'Retirer ' + t.nom">×</button>
+                        </span>
+                        }
+                    </div>
+                </div>
+                }
+                @if (lieu === 'pays') {
+                <div class="form-group checkbox-group">
+                    <label class="checkbox-label">
+                        <input type="checkbox" class="form-checkbox" [checked]="outreMer" (change)="outreMer = !outreMer">
+                        <span class="checkbox-text">Outre-mer compris</span>
                     </label>
                 </div>
+                }
+                @if (surTerritoire) {
+                <p class="section-description">
+                    Chaque commune du territoire peut ensuite rejoindre cette crise. Les habitants y déposent leurs
+                    demandes dès que leur mairie l'a rejointe.
+                </p>
                 }
 
                 @if (lieu === 'adresse') {
@@ -250,6 +308,7 @@
             </div>
             }
 
+            @if (!surTerritoire) {
             <div class="form-section">
                 <h2 class="section-title">Zone précise (optionnel)</h2>
                 <p class="section-description">
@@ -259,6 +318,7 @@
                 </p>
                 <app-zone-map [center]="zoneMapCenter" [zoom]="zoneMapZoom" (zoneChange)="onZoneChange($event)"></app-zone-map>
             </div>
+            }
 
       <app-validation-summary [errors]="formErrors"></app-validation-summary>
 

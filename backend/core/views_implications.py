@@ -1131,12 +1131,19 @@ class ImplicationInstitutionViewSet(
             "communes": communes,
             # « Toute la crise » n'est proposable qu'à qui la couvre entièrement — un conseil
             # départemental, typiquement. Une commune ne verra donc pas ce raccourci.
-            "couvre_toute_la_crise": (
+            "couvre_toute_la_crise": self._decide_pour_toute_la_crise(request, implication.crise) and (
                 len(communes) == len([c for c in (implication.crise.zone_communes or []) if c])
                 and len(communes) > 0
             ),
             "deja_accordees": mien["acceptees"],
         })
+
+    @staticmethod
+    def _decide_pour_toute_la_crise(request, crise) -> bool:
+        """Accorder « toute la crise » vaut aussi pour les communes qui la rejoindront : sur une crise
+        départementale ou plus, il faut en couvrir tous les départements (02/01/2027)."""
+        from .territoire_crise import couvre_toute_la_crise
+        return not crise.zone_departements or couvre_toute_la_crise(request, crise)
 
     def _autorite_sur(self, request, implication):
         """Les communes de la crise sur lesquelles l'appelant décide, ou PermissionDenied.
@@ -1189,9 +1196,13 @@ class ImplicationInstitutionViewSet(
             # une crise sans commune nommée (déclarée au département) aussi, comme avant.
             # Une commune, elle, n'accorde qu'elle-même : avant le 17/11/2026 ce chemin lui
             # faisait accorder TOUTE la crise, voisines comprises.
-            tout = not de_la_crise or set(siennes) >= set(de_la_crise) or (
+            entiere = self._decide_pour_toute_la_crise(request, implication.crise)
+            if not entiere and not siennes:
+                raise PermissionDenied(
+                    "Cette crise dépasse votre territoire : chaque commune qui la rejoint accepte l'association chez elle.")
+            tout = entiere and (not de_la_crise or set(siennes) >= set(de_la_crise) or (
                 not siennes and administre(request, implication)
-            )
+            ))
             acceptees = siennes
         if refusees == "miennes":
             refusees = siennes if de_la_crise else []
@@ -1207,6 +1218,8 @@ class ImplicationInstitutionViewSet(
             )
 
         if not de_la_crise and not tout:
+            if not self._decide_pour_toute_la_crise(request, implication.crise):
+                raise PermissionDenied("Cette crise dépasse votre territoire : vous ne pouvez pas refuser pour les autres.")
             # Refus d'une crise sans commune nommée : il ne peut être qu'entier.
             if implication.statut != StatutImplication.EN_ATTENTE:
                 raise ValidationError({"statut": "Cette déclaration n'est pas en attente de validation."})
@@ -1307,7 +1320,8 @@ class ImplicationInstitutionViewSet(
         codes = [c for c in (demandees if demandees is not None else siennes)
                  if accords_communes.commune_acceptee(implication, c)]
         if accords_communes.toute_la_crise(implication) and "*" in (implication.accords or {}) and (
-                set(siennes) >= set(accords_communes.communes_de_la_crise(implication.crise))
+                (self._decide_pour_toute_la_crise(request, implication.crise)
+                 and set(siennes) >= set(accords_communes.communes_de_la_crise(implication.crise)))
                 or administre(request, implication)):
             codes = ["*"]
         if not codes:

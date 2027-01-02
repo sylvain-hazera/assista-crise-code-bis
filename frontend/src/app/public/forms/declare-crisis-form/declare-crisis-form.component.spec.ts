@@ -57,6 +57,41 @@ describe('DeclareCrisisFormComponent', () => {
       expect(alerte.calls.mostRecent().args[0]).toContain('Pas de réseau');
     });
 
+    it('une tempête se déclare pour des départements, une région ou le pays, sans adresse', () => {
+      const departements = [{ code: '33', nom: 'Gironde' }, { code: '40', nom: 'Landes' }, { code: '974', nom: 'La Réunion' }];
+      component.territoires = { peut_declarer: true, departements,
+                                regions: [{ code: '75', nom: 'Nouvelle-Aquitaine', departements: ['33', '40'] }] };
+      const creer = spyOn(service, 'create').and.returnValue(new Subject<any>());
+      component.choisirLieu('departements');
+      component.onSubmit();
+      expect(creer).not.toHaveBeenCalled();
+      expect(component.formErrors.join()).toContain('au moins un département');
+      fixture.detectChanges();
+      const liste: HTMLSelectElement = fixture.nativeElement.querySelector('#ajoutTerritoire');
+      liste.value = '33';
+      liste.dispatchEvent(new Event('change'));
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('.territoires-choisis').textContent).toContain('Gironde');
+      component.onSubmit();
+      const envoi = creer.calls.mostRecent().args[0] as FormData;
+      expect(envoi.get('zone_departements')).toBe('["33"]');
+      expect(envoi.get('location')).toBeNull();
+
+      component.choisirLieu('regions');
+      component.ajouterTerritoire('75');
+      expect(component.departementsDeLaCrise).toEqual(['33', '40']);
+      component.choisirLieu('pays');
+      expect(component.departementsDeLaCrise).toEqual(['33', '40', '974']);
+      component.outreMer = false;
+      expect(component.departementsDeLaCrise).toEqual(['33', '40']);
+    });
+
+    it('une mairie ne se voit pas proposer le pays', () => {
+      spyOn(service, 'territoires').and.returnValue(of({ peut_declarer: false, departements: [], regions: [] }));
+      component.ngOnInit();
+      expect(component.territoires).toBeNull();
+    });
+
     it('une mairie déclare pour toute sa commune sans chercher d\'adresse', () => {
       const lieux = TestBed.inject(LocationService);
       spyOn(lieux, 'getCommuneName').and.returnValue(of({ code: '33294', name: 'Morizès', codePostal: '33190' }));

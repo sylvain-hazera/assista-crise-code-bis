@@ -372,13 +372,19 @@ def _communes_candidates(d) -> list:
     """Communes à tester pour une délégation sans liste : celles de la crise, sinon celles du
     secteur de l'institution qui délègue (une commune, ou les communes de son EPCI, de son
     département, de sa région)."""
-    from .models import Commune
     if d.crise_id:
         codes = set(d.crise.zone_communes or [])
         deps = d.crise.zone_departements or []
         if deps:
-            codes.update(Commune.objects.filter(departement_code__in=deps).values_list("code", flat=True))
+            # Celles de la source seulement : une crise nationale ferait tester tout le pays.
+            from .habitations import _departement_code
+            codes.update(c for c in _communes_de_la_source(d) if _departement_code(c) in deps)
         return sorted(codes)
+    return _communes_de_la_source(d)
+
+
+def _communes_de_la_source(d) -> list:
+    from .models import Commune
     source = d.institution_source
     niveau = source.secteur_niveau_effectif or "commune"
     if niveau == "commune":

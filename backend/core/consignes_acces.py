@@ -18,7 +18,8 @@ def lisibles(request, dossier) -> bool:
     if equipe is not None and dossier.statut not in ("RESOLU", "CLOTURE") and (
             user.pk in (equipe.leader_id, equipe.regulateur_id) or equipe.members.filter(pk=user.pk).exists()):
         return True
-    return dossier.crise is not None and role_crise.est_gestionnaire(request, dossier.crise)
+    return dossier.crise is not None and role_crise.est_gestionnaire(request, dossier.crise) \
+        and not role_crise.releve_d_une_autre(request, dossier.crise, dossier.demande.commune_code)
 
 
 def effacer(demande) -> None:

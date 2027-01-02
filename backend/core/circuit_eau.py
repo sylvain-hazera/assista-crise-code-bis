@@ -114,6 +114,8 @@ def candidats(crise):
     plus loin, sans ceux déjà activés."""
     from . import points_eau
 
+    if crise.zone_departements:
+        return []   # pas de lieu d'intervention : les points d'eau se cherchent sur la carte
     rayon = (crise.radius or 10) + MARGE_KM
     deja = set(crise.activations_point_eau.exclude(statut="ANNULE").values_list("pei_id", flat=True))
     qs = (points_eau.visibles(crise.environment).filter(location__distance_lte=(crise.location, D(km=rayon)))

@@ -1057,11 +1057,13 @@ class CrisisSerializer(serializers.ModelSerializer):
     # `type` reste le code technique (ex: "INCENDIE") : `type_display` est le libellé humain
     # ("Incendie") à afficher partout côté frontend, jamais le code brut.
     type_display = serializers.CharField(source='get_type_display', read_only=True)
+    territoire = serializers.SerializerMethodField()
 
     class Meta:
         model = Crisis
         fields = '__all__'
-        extra_kwargs = {'photo': {'write_only': True}}
+        # Le lieu se déduit du territoire quand la crise couvre des départements (02/01/2027).
+        extra_kwargs = {'photo': {'write_only': True}, 'location': {'required': False}}
         # La clôture se propose par son action dédiée (courriels, échéance) : ces dates ne
         # s'écrivent pas par une modification ordinaire de la crise.
         # Radio (03/12/2026) : code, identifiant de tablette et déclaration radio ne se posent
@@ -1071,6 +1073,35 @@ class CrisisSerializer(serializers.ModelSerializer):
                             # 02/01/2027 : une simple modification fermait la crise pour toutes
                             # les communes, sans purge, sans journal et sans prévenir personne.
                             'end_date']
+
+    def validate_zone_departements(self, valeur):
+        from .geo_reference import DEPARTEMENTS
+        if not isinstance(valeur, list) or any(not isinstance(c, str) for c in valeur):
+            raise serializers.ValidationError("Liste de codes de département attendue.")
+        inconnus = sorted(set(valeur) - set(DEPARTEMENTS))
+        if inconnus:
+            raise serializers.ValidationError("Département inconnu : " + ", ".join(inconnus))
+        return sorted(set(valeur))
+
+    def validate(self, attrs):
+        from . import territoire_crise
+        attrs = super().validate(attrs)
+        avant = list(self.instance.zone_departements or []) if self.instance else []
+        siens = attrs.get('zone_departements', avant)
+        if siens and ('zone_departements' in attrs or 'zone_secteurs' in attrs):
+            attrs['zone_secteurs'] = territoire_crise.composer(attrs.get(
+                'zone_secteurs', self.instance.zone_secteurs if self.instance and set(avant) <= set(siens) else None), siens)
+        elif avant and not siens:
+            attrs.setdefault('zone_secteurs', None)
+        if self.instance is None and not attrs.get('location'):
+            attrs['location'] = territoire_crise.centre(siens) if siens else None
+            if attrs['location'] is None:
+                raise serializers.ValidationError({'location': "Indiquez où se passe la crise."})
+        return attrs
+
+    def get_territoire(self, obj):
+        from . import territoire_crise
+        return territoire_crise.libelle(obj)
 
     def get_latitude(self, obj):
         return obj.location.y if obj.location else None
@@ -1084,6 +1115,10 @@ class CrisisSerializer(serializers.ModelSerializer):
         return nom_affichable(obj.author, self.context.get("request")) or obj.author.username
 
     def get_commune(self, obj):
+        # Le lieu à afficher : d'une crise départementale, son territoire, pas la commune du milieu.
+        territoire = self.get_territoire(obj)
+        if territoire:
+            return territoire
         # Pas de géocodage réseau en liste (coût par ligne) ; seulement sur un retrieve.
         view = self.context.get('view')
         if view is not None and getattr(view, 'action', None) == 'list':
@@ -1096,7 +1131,11 @@ class CrisisSerializer(serializers.ModelSerializer):
         return json.loads(obj.zone.geojson) if obj.zone else None
 
     def get_zone_secteurs_geojson(self, obj):
-        return json.loads(obj.zone_secteurs.geojson) if obj.zone_secteurs else None
+        if not obj.zone_secteurs:
+            return None
+        # Servi dans la liste publique : au mètre près, un contour de pays pèserait pour rien.
+        return json.loads(obj.zone_secteurs.geojson if not obj.zone_departements else
+                          json.dumps(json.loads(obj.zone_secteurs.geojson, parse_float=lambda x: round(float(x), 3))))
 
     def get_zones_ajoutees(self, obj):
         """Les zones dessinées en plus de la zone initiale, avec qui peut les retirer."""

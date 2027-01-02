@@ -156,6 +156,10 @@ def situation(request, crise) -> dict:
     pour_toutes = pilote and (not autres or _est_administrateur(request) or any(
         (i.type.code or "").upper() in TYPES_POUR_TOUTES
         for i in Institution.objects.filter(pk__in=institutions_de(request)).select_related("type") if i.type_id))
+    # Une crise qui dépasse son territoire (région, pays) ne se ferme pas depuis un seul département.
+    if pour_toutes and crise.zone_departements:
+        from .territoire_crise import couvre_toute_la_crise
+        pour_toutes = couvre_toute_la_crise(request, crise) or (not autres and len(crise.zone_departements) == 1)
     terminee = mienne is not None and not any(i.institution_id == mienne.pk for i in en_cours)
     return {"mienne": mienne, "pour_toutes": pour_toutes, "autres": autres, "terminee_chez_nous": terminee}
 

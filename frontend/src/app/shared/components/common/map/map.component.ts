@@ -3435,7 +3435,8 @@ private addHoverEffect() { // Show convex hull around clusters on hover
           source: 'location-radius',
           paint: {
             'fill-color': '#8CCFFF',
-            'fill-opacity': 0.5
+            // Un département ou un pays teinté à moitié rendrait la carte illisible.
+            'fill-opacity': ['case', ['==', ['get', 'vaste'], true], 0.12, 0.5]
           }
         });
 
@@ -3497,6 +3498,7 @@ private addHoverEffect() { // Show convex hull around clusters on hover
           type: 'Feature',
           geometry: crisis.zone_secteurs_geojson,
           properties: {
+            vaste: !!crisis.zone_departements?.length,
             center: [crisis.longitude, crisis.latitude],
             radius: crisis.radius,
             name: crisis.name,

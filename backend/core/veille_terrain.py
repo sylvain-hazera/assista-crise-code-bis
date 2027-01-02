@@ -69,6 +69,8 @@ def _autour(latitude, longitude, rayon_km):
 
 
 def perimetre_de_crise(crise):
+    from django.db.models import F
+
     from .accords_communes import communes_de_la_crise
     from .models import Commune
 
@@ -76,7 +78,11 @@ def perimetre_de_crise(crise):
     if codes:
         communes = _communes(Commune.objects.filter(code__in=codes))
     elif crise.zone_departements:
-        communes = _communes(Commune.objects.filter(departement_code__in=[d for d in crise.zone_departements if d]))
+        # Chaque département représenté par ses communes les plus peuplées, plutôt que les premières lues.
+        siens = [d for d in crise.zone_departements if d]
+        part = max(1, COMMUNES_MAX // len(siens))
+        communes = [c for d in siens for c in _communes(
+            Commune.objects.filter(departement_code=d).order_by(F("population").desc(nulls_last=True)))[:part]]
     elif crise.location:
         communes = _autour(crise.location.y, crise.location.x, crise.radius or 10)
     else:

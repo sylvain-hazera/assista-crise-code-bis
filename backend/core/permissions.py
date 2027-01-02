@@ -195,7 +195,8 @@ def institution_agit_sur(request, obj) -> bool:
         return True
     if object_in_viewer_zone_via_commune(request, obj):
         return True
-    if crise is not None and role_crise.est_membre(request, crise):
+    if crise is not None and role_crise.est_membre(request, crise) and not role_crise.releve_d_une_autre(
+            request, crise, getattr(obj, "commune_code", None)):
         return True
     miennes = role_crise.institutions_de(request)
     if getattr(obj, "institution_id", None) in miennes:
