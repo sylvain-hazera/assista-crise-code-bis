@@ -62,6 +62,7 @@ from .views_points_eau import (  # noqa: E402
     CouverturePEIView, DeciderSignalementPEIView, ExportPEIView, ImportPEIView, PhotoSignalementPEIView,
     PointsEauProchesView, PointsEauView, SignalementsPEIView, TransmisSignalementPEIView,
 )
+from .views_motifs import ExportSignalementsView
 from .views_veille import (
     AntennesIndisponiblesView, ArretesCirculationView, CirculationView, NappesView, ConfigurationAlerteFeuViewSet, HauteursEauView, NiveauxMerView, ConfigurationAlerteVigilanceViewSet,
     FoyersActifsView, FeuxSuivisView, ImagePotentielOrageFeuView, PotentielOrageFeuView, CumulsPluieView, EpisodePluieView, ImageCumulPluieView, EvenementsRoutiersView, ImagePluieView, ImagePrecipitationHiverView, ImageRafalesView, BlitzortungView, FoudreView, OragesView, PluieRadarView, PluieAuPointView, ImagePluieRadarView, PrecipitationsHiverView, QualiteAirView, RafalesPrevuesView,
@@ -610,6 +611,7 @@ urlpatterns = [
     path('points-eau/couverture/', CouverturePEIView.as_view(), name='points-eau-couverture'),
     path('points-eau/export/', ExportPEIView.as_view(), name='points-eau-export'),
     path('points-eau/import/', ImportPEIView.as_view(), name='points-eau-import'),
+    path('signalements/export/', ExportSignalementsView.as_view(), name='signalements-export'),
     path('points-eau/signalements/', SignalementsPEIView.as_view(), name='points-eau-signalements'),
     path('points-eau/signalements/photo/', PhotoSignalementPEIView.as_view(), name='points-eau-signalement-photo'),
     path('points-eau/signalements/<uuid:ident>/decider/', DeciderSignalementPEIView.as_view(), name='points-eau-signalement-decider'),

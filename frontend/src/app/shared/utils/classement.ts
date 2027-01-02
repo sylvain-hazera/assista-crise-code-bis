@@ -22,6 +22,7 @@ export const FAMILLES: Record<string, Record<AxeClassement, Beneficiaire[]>> = {
   ADMIN: { demande: [P], offre: [P] },
   LANG: { demande: [], offre: [] },
   NETT: { demande: [B], offre: [B] },
+  INOND: { demande: [B], offre: [] },
   MAT: { demande: [], offre: [] },
   AUTRE: { demande: [P, A, B], offre: [P, A, B] },
 };

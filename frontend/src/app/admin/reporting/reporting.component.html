@@ -16,10 +16,21 @@
       <button class="btn-ghost" (click)="load()" [disabled]="isLoading" title="Rafraîchir">
         <span class="material-icons" [class.spin]="isLoading">refresh</span>
       </button>
-      <button class="btn-primary" (click)="exportCSV()" [disabled]="isLoading || pagedRows.length === 0" [title]="isOverview ? 'Exporte uniquement l\'aperçu affiché' : 'Exporte la page affichée'">
-        <span class="material-icons">download</span>
-        Exporter CSV
-      </button>
+      @if (exportComplet) {
+        <button class="btn-primary" (click)="exporterTableau('csv')" [disabled]="isLoading || exportEnCours || pagedRows.length === 0" title="Toutes les fiches retenues par les filtres, avec les coordonnées">
+          <span class="material-icons">{{ exportEnCours ? 'hourglass_top' : 'download' }}</span>
+          Exporter CSV
+        </button>
+        <button class="btn-primary" (click)="exporterTableau('pdf')" [disabled]="isLoading || exportEnCours || pagedRows.length === 0" title="Le même tableau, à imprimer">
+          <span class="material-icons">{{ exportEnCours ? 'hourglass_top' : 'picture_as_pdf' }}</span>
+          Exporter PDF
+        </button>
+      } @else {
+        <button class="btn-primary" (click)="exportCSV()" [disabled]="isLoading || pagedRows.length === 0" [title]="isOverview ? 'Exporte uniquement l\'aperçu affiché' : 'Exporte la page affichée'">
+          <span class="material-icons">download</span>
+          Exporter CSV
+        </button>
+      }
     </div>
   </header>
 
@@ -128,6 +139,13 @@
         />
       }
 
+      <select class="filter-select" [ngModel]="filterMotif" (ngModelChange)="choisirMotif($event)" title="Motif de la demande d'aide" aria-label="Motif de la demande d'aide">
+        <option value="ALL">Demandes : tous motifs</option>
+        @for (m of motifs; track m.id) {
+          <option [value]="m.id">{{ m.type }}</option>
+        }
+      </select>
+
       <select class="filter-select" [(ngModel)]="filterCompetence" (ngModelChange)="currentPage = 1; load()" title="Ne s'applique qu'aux offres">
         <option value="ALL">Toutes compétences</option>
         @for (c of competences; track c.id) {
@@ -153,7 +171,7 @@
         Afficher aussi les éléments désactivés
       </label>
 
-      @if (searchQuery || filterKind !== 'ALL' || filterStatus !== 'ALL' || filterCommune || filterCompetence !== 'ALL' || filterMaterielLivraison !== 'ALL') {
+      @if (searchQuery || filterKind !== 'ALL' || filterStatus !== 'ALL' || filterCommune || filterCompetence !== 'ALL' || filterMaterielLivraison !== 'ALL' || filterMotif !== 'ALL') {
         <button class="btn-ghost sm" (click)="resetFilters()">
           <span class="material-icons">filter_alt_off</span>
           Réinitialiser
@@ -193,6 +211,11 @@
       <button class="btn-primary sm" (click)="openBulkRequestModal()">
         <span class="material-icons">assignment_add</span> Affecter à une mission + une équipe
       </button>
+      <select class="filter-select" [(ngModel)]="motifAChoisir" [ngModelOptions]="{ standalone: true }" aria-label="Nouveau motif">
+        <option value="">Changer le motif…</option>
+        @for (m of motifs; track m.id) { <option [value]="m.id">{{ m.type }}</option> }
+      </select>
+      <button class="btn-secondary sm" [disabled]="!motifAChoisir || gesteEnCours" (click)="changerMotifSelection()">Appliquer</button>
       <button class="btn-ghost sm" (click)="annulerSelection('Request')">Annuler la sélection</button>
       @if (!bulkRequestsShareCrisis) {
         <span class="bulk-warning">
@@ -222,7 +245,7 @@
       <div class="empty">
         <span class="material-icons">manage_search</span>
         <p>Aucun signalement trouvé</p>
-        @if (searchQuery || filterKind !== 'ALL' || filterStatus !== 'ALL' || filterCommune || filterCompetence !== 'ALL' || filterMaterielLivraison !== 'ALL') {
+        @if (searchQuery || filterKind !== 'ALL' || filterStatus !== 'ALL' || filterCommune || filterCompetence !== 'ALL' || filterMaterielLivraison !== 'ALL' || filterMotif !== 'ALL') {
           <button class="btn-ghost sm" (click)="resetFilters()">Effacer les filtres</button>
         }
       </div>
@@ -290,6 +313,7 @@
                           <span class="material-icons">domain</span> {{ row.organisationNom }}
                         </span>
                       }
+                      @if (row.motif) { <span class="motif-badge">{{ row.motif }}</span> }
                       @if (row.pourAutrui) {
                         <span class="crise-link" title="Enregistrée par la collectivité à la demande de la personne (téléphone, guichet)">
                           <span class="material-icons">support_agent</span> saisie pour la personne
@@ -484,6 +508,20 @@
             </div>
           }
         </div>
+
+        @if (selectedRow.kind === 'Request') {
+          <div class="detail-section">
+            <h3>Motif</h3>
+            <p>{{ selectedRow.motif || 'Non précisé' }}</p>
+            <div class="assign-row">
+              <select class="filter-select" [(ngModel)]="motifAChoisir" [ngModelOptions]="{ standalone: true }" aria-label="Nouveau motif">
+                <option value="">Changer le motif…</option>
+                @for (m of motifs; track m.id) { <option [value]="m.id">{{ m.type }}</option> }
+              </select>
+              <button class="btn-secondary sm" [disabled]="!motifAChoisir || gesteEnCours" (click)="changerMotif([selectedRow.id])">Appliquer</button>
+            </div>
+          </div>
+        }
 
         <!-- Contact -->
         @if (selectedRow.contact !== '—') {

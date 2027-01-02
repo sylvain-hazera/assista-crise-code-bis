@@ -41,7 +41,7 @@ const NIVEAU_LABEL: Record<string, string> = {
   national: 'National',
 };
 
-type FiltreDemande = 'total' | 'non_affectee' | 'affectee' | 'en_cours' | 'traitee';
+type FiltreDemande = 'total' | 'non_affectee' | 'affectee' | 'en_cours' | 'traitee' | 'maison_inondee';
 
 type CategorieLimite = 'demandes' | 'offres' | 'benevoles' | 'signalements';
 
@@ -345,6 +345,7 @@ export class VueMairieComponent implements OnInit {
       affectee: this.demandes.filter(d => !!d.est_affectee).length,
       en_cours: this.demandes.filter(d => d.status === Status.IN_PROGRESS).length,
       traitee: this.demandes.filter(d => d.status === Status.PROCESSED).length,
+      maison_inondee: this.demandes.filter(d => d.request_type_code === 'INOND').length,
     };
   }
 
@@ -354,6 +355,7 @@ export class VueMairieComponent implements OnInit {
       case 'affectee':     return this.demandes.filter(d => !!d.est_affectee);
       case 'en_cours':     return this.demandes.filter(d => d.status === Status.IN_PROGRESS);
       case 'traitee':      return this.demandes.filter(d => d.status === Status.PROCESSED);
+      case 'maison_inondee': return this.demandes.filter(d => d.request_type_code === 'INOND');
       default:             return this.demandes;
     }
   }

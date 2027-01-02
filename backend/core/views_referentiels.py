@@ -3,6 +3,7 @@
 # Module sorti de core/views.py, qui réexporte tous ses noms : `from core.views import …` marche
 # toujours. Le code a été déplacé tel quel. Règle à garder : ne jamais importer core.views au
 # premier niveau d'ici (import circulaire) ; importer le module qui définit le nom.
+from django.db.models import Case, IntegerField, When
 from rest_framework import viewsets, status, generics, permissions
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
@@ -389,7 +390,10 @@ class RequestTypeViewSet(viewsets.ModelViewSet):
         return [IsAdministrateurReelOuLecture()]
 
     def get_queryset(self):
-        return RequestType.objects.filter(actif=True)
+        # « Maison inondée » en tête, « Autre » à la fin : le formulaire public et l'application
+        # montrent la liste dans cet ordre.
+        rang = Case(When(code="INOND", then=0), When(code="AUTRE", then=2), default=1, output_field=IntegerField())
+        return RequestType.objects.filter(actif=True).order_by(rang, "type")
 
     def perform_destroy(self, instance):
         # Request.request_type est en PROTECT : supprimer un type encore utilisé lève

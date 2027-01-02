@@ -19,9 +19,9 @@
       <div class="divider-header">
         <span class="line"></span>
         @if(state === 1) {
-          <h1 class="form-title">Votre besoin</h1>
+          <h1 class="form-title">Vos coordonnées</h1>
         } @else if(state === 2) {
-          <h1 class="form-title">Vos informations</h1>
+          <h1 class="form-title">Votre besoin</h1>
         }
         <span class="line"></span>
       </div>
@@ -30,9 +30,106 @@
     <app-bandeau-urgence></app-bandeau-urgence>
 
     @if(state === 1) {
+      <form [formGroup]="informationForm">
+          <!-- Étape 1 : les coordonnées d'abord (02/01/2027), le besoin ensuite -->
+
+            <div class="form-section">
+                <!-- Nom -->
+                <div class="form-group">
+                <label for="lastName" class="form-label">
+                    Nom <span class="required">*</span>
+                </label>
+                <input 
+                    type="text" 
+                    id="lastName" 
+                    formControlName="lastName"
+                    class="form-input"
+                    placeholder="Votre nom"
+                    [class.invalid]="informationForm.get('lastName')?.invalid && informationForm.get('lastName')?.touched">
+                    @if(informationForm.get('lastName')?.invalid && informationForm.get('lastName')?.touched) {
+                        <div class="error-message" role="alert">
+                            Veuillez entrer votre nom
+                        </div>
+                    } 
+                </div>
+    
+                <!-- Prénom -->
+                <div class="form-group">
+                <label for="firstName" class="form-label">
+                    Prénom <span class="required">*</span>
+                </label>
+                <input 
+                    type="text" 
+                    id="firstName" 
+                    formControlName="firstName"
+                    class="form-input"
+                    placeholder="Votre prénom"
+                    [class.invalid]="informationForm.get('firstName')?.invalid && informationForm.get('firstName')?.touched">
+                    @if(informationForm.get('firstName')?.invalid && informationForm.get('firstName')?.touched) {
+                        <div class="error-message" role="alert">
+                            Veuillez entrer votre prénom
+                        </div>
+                    } 
+                </div>
+                <!-- Email -->
+                <div class="form-group">
+                <label for="email" class="form-label">
+                    Email <span class="required">*</span>
+                </label>
+                <input 
+                    type="email" 
+                    id="email" 
+                    formControlName="email"
+                    class="form-input"
+                    placeholder="prenom.nom@exemple.fr"
+                    [class.invalid]="informationForm.get('email')?.invalid && informationForm.get('email')?.touched">
+                    @if(informationForm.get('email')?.invalid && informationForm.get('email')?.touched) {
+                        <div class="error-message" role="alert">
+                            Veuillez entrer une adresse email valide
+                        </div>
+                    } 
+                </div>
+                <!-- Téléphone -->     
+                <div class="form-group">
+                <label for="phone" class="form-label">
+                    Téléphone <span class="required">*</span>
+                </label>
+                <input 
+                    type="tel" inputmode="tel" autocomplete="tel"
+                    id="phone" 
+                    formControlName="phoneNumber"
+                    class="form-input"
+                    [placeholder]="exempleTelephone"
+                    [class.invalid]="informationForm.get('phoneNumber')?.invalid && informationForm.get('phoneNumber')?.touched">
+                    @if(informationForm.get('phoneNumber')?.invalid && informationForm.get('phoneNumber')?.touched) {
+                        <div class="error-message" role="alert">
+                            Veuillez entrer un numéro de téléphone valide
+                        </div>
+                    }
+                </div>
+            </div>
+
+      <app-rgpd-notice purpose="traiter votre demande d'aide"></app-rgpd-notice>
+
+      <app-validation-summary [errors]="formErrorsStep1"></app-validation-summary>
+
+      <!-- Bouton Submit -->
+      <div class="form-actions">
+          <button
+            type="button"
+            class="btn-submit"
+            (click)="onContinue()">
+            Suivant >
+          </button>
+      </div>
+      </form>
+    }
+
+    <!-- Masquée et non retirée : revenir corriger ses coordonnées ne fait pas ressaisir le besoin. -->
+    <div [hidden]="state !== 2">
       <form [formGroup]="requestForm">
       
-        <!-- Étape 1 : crise, lieu, puis thèmes à l'écoute -->
+        <!-- Étape 2 : crise, lieu, puis thèmes à l'écoute -->
         <app-crise-lieu-theme
           axe="request"
           (criseSelectionnee)="onCriseSelectionnee($event)"
@@ -325,100 +422,6 @@
                 <app-photo-gallery-picker (selectionChanged)="onPhotosSelected($event)"></app-photo-gallery-picker>
             </div>
 
-      <app-validation-summary [errors]="formErrorsStep1"></app-validation-summary>
-
-      <!-- Bouton Submit -->
-      <div class="form-actions">
-          <button
-            type="button"
-            class="btn-submit"
-            (click)="onContinue()">
-            Suivant >
-          </button>
-      </div>
-      </form>
-        } @else if(state === 2) {
-      <form [formGroup]="informationForm">
-          <!-- Étape 2 : Informations personnelles -->
-
-            <div class="form-section">
-                <!-- Nom -->
-                <div class="form-group">
-                <label for="lastName" class="form-label">
-                    Nom <span class="required">*</span>
-                </label>
-                <input 
-                    type="text" 
-                    id="lastName" 
-                    formControlName="lastName"
-                    class="form-input"
-                    placeholder="Votre nom"
-                    [class.invalid]="informationForm.get('lastName')?.invalid && informationForm.get('lastName')?.touched">
-                    @if(informationForm.get('lastName')?.invalid && informationForm.get('lastName')?.touched) {
-                        <div class="error-message" role="alert">
-                            Veuillez entrer un numéro et une voie
-                        </div>
-                    } 
-                </div>
-    
-                <!-- Prénom -->
-                <div class="form-group">
-                <label for="firstName" class="form-label">
-                    Prénom <span class="required">*</span>
-                </label>
-                <input 
-                    type="text" 
-                    id="firstName" 
-                    formControlName="firstName"
-                    class="form-input"
-                    placeholder="Votre prénom"
-                    [class.invalid]="informationForm.get('firstName')?.invalid && informationForm.get('firstName')?.touched">
-                    @if(informationForm.get('firstName')?.invalid && informationForm.get('firstName')?.touched) {
-                        <div class="error-message" role="alert">
-                            Veuillez entrer un numéro et une voie
-                        </div>
-                    } 
-                </div>
-                <!-- Email -->
-                <div class="form-group">
-                <label for="email" class="form-label">
-                    Email <span class="required">*</span>
-                </label>
-                <input 
-                    type="email" 
-                    id="email" 
-                    formControlName="email"
-                    class="form-input"
-                    placeholder="prenom.nom@exemple.fr"
-                    [class.invalid]="informationForm.get('email')?.invalid && informationForm.get('email')?.touched">
-                    @if(informationForm.get('email')?.invalid && informationForm.get('email')?.touched) {
-                        <div class="error-message" role="alert">
-                            Veuillez entrer une adresse email valide
-                        </div>
-                    } 
-                </div>
-                <!-- Téléphone -->     
-                <div class="form-group">
-                <label for="phone" class="form-label">
-                    Téléphone <span class="required">*</span>
-                </label>
-                <input 
-                    type="tel" inputmode="tel" autocomplete="tel"
-                    id="phone" 
-                    formControlName="phoneNumber"
-                    class="form-input"
-                    [placeholder]="exempleTelephone"
-                    [class.invalid]="informationForm.get('phoneNumber')?.invalid && informationForm.get('phoneNumber')?.touched">
-                    @if(informationForm.get('phoneNumber')?.invalid && informationForm.get('phoneNumber')?.touched) {
-                        <div class="error-message" role="alert">
-                            Veuillez entrer un numéro de téléphone valide
-                        </div>
-                    }
-                </div>
-            </div>
-
-      <app-rgpd-notice purpose="traiter votre demande d'aide"></app-rgpd-notice>
-
       <app-validation-summary [errors]="formErrorsStep2"></app-validation-summary>
 
       @if (erreurEnvoi) {
@@ -428,15 +431,15 @@
       <!-- Bouton Submit -->
       <div class="form-actions">
           <button
-            type="submit"
+            type="button"
             class="btn-submit"
-            [disabled]="informationForm.invalid || envoiEnCours"
+            [disabled]="envoiEnCours"
             (click)="onSubmit()">
             {{ envoiEnCours ? 'Envoi en cours…' : 'Soumettre' }}
           </button>
       </div>
       </form>
-        }
+    </div>
 
   </div>
 </div>

@@ -3669,6 +3669,14 @@ central ; elle s'y traite.
 `retirer-mission` en retire une (refusé s'il y reste des dossiers ouverts). `mission_active` est la
 principale : c'est elle que lisent la radio et le partage de position.
 
+**Motif « Maison inondée »** (02/01/2027, migration 0472, code `INOND`) : au premier niveau des
+demandes d'aide, rangé dans la famille « Pompage & citernes ». `POST /api/demandes/changer-motif/`
+permet à la collectivité de corriger le motif d'une ou de plusieurs demandes (tracé).
+`GET /api/signalements/export/?sortie=csv|pdf` rend toutes les fiches retenues par les filtres de la
+page Signalements (`motif_demande` compris), avec coordonnées (export tracé). L'adresse est celle de
+la BAN la plus proche du point, à 60 m au plus : une fiche n'enregistre qu'un point.
+Le formulaire public demande les coordonnées de la personne d'abord, le besoin ensuite.
+
 ### 6.3 Cartographie (MapLibre)
 
 **MapLibre exige WebGL, et son absence n'est pas théorique** : accélération matérielle

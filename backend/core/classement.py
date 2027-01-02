@@ -32,6 +32,7 @@ FAMILLES = {
     "ADMIN": {"demande": [P], "offre": [P], "libelle": "Accompagnement administratif"},
     "LANG": {"demande": [], "offre": [], "libelle": "Interprétariat / traduction"},
     "NETT": {"demande": [B], "offre": [B], "libelle": "Nettoyage / déblaiement"},
+    "INOND": {"demande": [B], "offre": [], "libelle": "Maison inondée"},
     "MAT": {"demande": [], "offre": [], "libelle": "Matériel et engins"},
     "AUTRE": {"demande": [P, A, B], "offre": [P, A, B], "libelle": "Autre"},
 }

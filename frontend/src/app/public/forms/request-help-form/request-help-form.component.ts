@@ -357,33 +357,36 @@ export class RequestHelpFormComponent implements OnInit {
     return this.needsType.controls.some((_c, i) => !this.estRechercheLogement(i));
   }
 
+  /** Étape 1 : les coordonnées de la personne. */
   private step1ValidationErrors(): string[] {
-    const errors: string[] = [];
-    if (this.needsType.invalid) errors.push('Précisez chaque besoin (choisissez un type dans la liste).');
-    if (this.needsType.controls.some((_c, i) => this.beneficiairesPour(i).length > 1 && !this.beneficiaires[i])) {
-      errors.push('Précisez pour qui est chaque besoin : des personnes, des animaux ou des biens.');
-    }
-    if (this.addressRequired() && !this.selectedAddress) errors.push('Sélectionnez une adresse dans la liste proposée.');
-    return errors;
-  }
-
-  private step2ValidationErrors(): string[] {
     const errors: string[] = [];
     const f = this.informationForm;
     if (f.get('lastName')?.invalid) errors.push('Le nom est obligatoire.');
     if (f.get('firstName')?.invalid) errors.push('Le prénom est obligatoire.');
     if (f.get('email')?.invalid) errors.push('L\'email est obligatoire et doit être valide.');
     if (f.get('phoneNumber')?.invalid) errors.push('Le téléphone est obligatoire et doit être valide.');
-    if (this.addressRequired() && (!this.latitude || !this.longitude)) {
-      errors.push('Erreur de géolocalisation : vérifiez l\'adresse sélectionnée à l\'étape précédente.');
+    return errors;
+  }
+
+  /** Étape 2 : la crise, le lieu et le besoin. */
+  private step2ValidationErrors(): string[] {
+    const errors: string[] = [];
+    if (this.needsType.invalid) errors.push('Précisez chaque besoin (choisissez un type dans la liste).');
+    if (this.needsType.controls.some((_c, i) => this.beneficiairesPour(i).length > 1 && !this.beneficiaires[i])) {
+      errors.push('Précisez pour qui est chaque besoin : des personnes, des animaux ou des biens.');
     }
-    if (this.needsType.invalid) errors.push('Précisez chaque besoin (retournez à l\'étape précédente).');
+    if (this.addressRequired() && !this.selectedAddress) errors.push('Sélectionnez une adresse dans la liste proposée.');
+    else if (this.addressRequired() && (!this.latitude || !this.longitude)) {
+      errors.push('Erreur de géolocalisation : vérifiez l\'adresse sélectionnée.');
+    }
     return errors;
   }
 
   onSubmit(): void {
     this.informationForm.markAllAsTouched();
     this.needsType.markAllAsTouched();
+    this.formErrorsStep1 = this.step1ValidationErrors();
+    if (this.formErrorsStep1.length > 0) { this.state = 1; return; }
     this.formErrorsStep2 = this.step2ValidationErrors();
     if (this.formErrorsStep2.length > 0) return;
     if (this.envoiEnCours) return;
@@ -501,10 +504,7 @@ export class RequestHelpFormComponent implements OnInit {
   }
 
   onContinue(): void {
-    Object.keys(this.requestForm.controls).forEach(key => {
-      this.requestForm.get(key)?.markAsTouched();
-    });
-    this.needsType.markAllAsTouched();
+    this.informationForm.markAllAsTouched();
     this.formErrorsStep1 = this.step1ValidationErrors();
     if (this.formErrorsStep1.length > 0) return;
     this.state = 2;

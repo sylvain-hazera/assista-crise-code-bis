@@ -1188,6 +1188,8 @@ class RequestSerializer(SaisieStandardMixin, SansIndexAveugleMixin, serializers.
     author_email = serializers.CharField(source="author.email", read_only=True, default=None)
     author_type = serializers.CharField(source="author.type", read_only=True, default=None)
     crisis_nom = serializers.CharField(source="crisis.name", read_only=True, default=None)
+    request_type_nom = serializers.CharField(source="request_type.type", read_only=True, default=None)
+    request_type_code = serializers.CharField(source="request_type.code", read_only=True, default=None)
     has_photo = serializers.SerializerMethodField()
     commune = serializers.SerializerMethodField()
     distance_from_crisis_km = serializers.SerializerMethodField()

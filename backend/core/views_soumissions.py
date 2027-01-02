@@ -54,6 +54,7 @@ from .zone_scoping import (
     widen_zone_from_request,
 )
 from django.contrib.gis.geos import Point
+from .views_motifs import ChangerMotifMixin
 from .views_socle import (
     logger,
     EnvironmentScopedViewSetMixin,
@@ -142,7 +143,7 @@ def _poser_secteur(depot, commune_code):
     depot.save(update_fields=["commune_code", "epci_code", "departement_code", "region_code"])
 
 
-class RequestViewSet(JetonDeDepotMixin, DepotUniqueMixin, AccesParDomaineMixin, EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
+class RequestViewSet(ChangerMotifMixin, JetonDeDepotMixin, DepotUniqueMixin, AccesParDomaineMixin, EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
     domaine_acces = Domaine.DEMANDES   # accès limité : core/acces_limite.py
     # RequestSerializer déréférence author/crisis pour chaque demande — même optimisation que
     # OfferViewSet.queryset (221 requêtes mesurées pour 220 demandes DEMO sans select_related).
@@ -166,13 +167,13 @@ class RequestViewSet(JetonDeDepotMixin, DepotUniqueMixin, AccesParDomaineMixin, 
         # demande de n'importe qui d'autre — voir IsOwnerOrInstitutional.
         if self.action in ('update', 'partial_update', 'destroy'):
             return [IsOwnerOrInstitutional()]
-        if self.action in ('assign_team', 'bulk_assign_mission', 'vue_mairie', 'vue_secteur', 'transformer', 'reactiver'):
+        if self.action in ('assign_team', 'bulk_assign_mission', 'vue_mairie', 'vue_secteur', 'transformer', 'reactiver', 'changer_motif'):
             return [IsInstitutionalActor()]
         return [AllowAny()]
 
     def get_queryset(self):
         qs = annotate_distance_from_crisis(
-            super().get_queryset().select_related('crisis', 'author')
+            super().get_queryset().select_related('crisis', 'author', 'request_type')
         )
         # L'action reactiver doit pouvoir retrouver une demande désactivée pour la réactiver —
         # déjà réservée à IsInstitutionalActor, pas besoin de repasser par ?actif=all ici.

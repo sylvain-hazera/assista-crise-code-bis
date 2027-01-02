@@ -150,4 +150,22 @@ describe('RequestHelpFormComponent', () => {
       expect(component.erreurEnvoi).toContain('112');
     });
   });
+
+  it('demande les coordonnées avant le besoin, et garde le besoin si on revient les corriger', () => {
+    const titre = () => fixture.nativeElement.querySelector('.form-title').textContent;
+    expect(titre()).toContain('Vos coordonnées');
+    component.onContinue();
+    expect(component.state).toBe(1);
+    expect(component.formErrorsStep1.length).toBe(4);
+    component.informationForm.setValue({ lastName: 'Perrin', firstName: 'Jeanne', email: 'j@courriel.exemple', phoneNumber: '0612345678' });
+    component.onContinue();
+    fixture.detectChanges();
+    expect(component.state).toBe(2);
+    expect(titre()).toContain('Votre besoin');
+    const bloc = fixture.nativeElement.querySelector('app-crise-lieu-theme');
+    component.goBack();
+    fixture.detectChanges();
+    expect(titre()).toContain('Vos coordonnées');
+    expect(fixture.nativeElement.querySelector('app-crise-lieu-theme')).toBe(bloc);
+  });
 });

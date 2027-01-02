@@ -4,6 +4,7 @@ import { ReportingComponent } from './reporting.component';
 import { fournisseursDeTest } from '../../testing/test-providers';
 import { of, Subject } from 'rxjs';
 import { RequestService } from '../../services/request.service';
+import { ExportSignalementsService } from '../../services/export-signalements.service';
 import { TeamService } from '../../services/team.service';
 
 describe('ReportingComponent', () => {
@@ -85,5 +86,40 @@ describe('ReportingComponent', () => {
     expect(ligne).toContain(`"Jean ""le Grand"""`);
     expect(ligne).toContain(`"'+33600000000"`);
     expect(ligne).toContain('"-0.57"');          // un nombre n'est pas un texte saisi
+  });
+
+  it('choisir un motif mène aux demandes, et le filtre ne touche pas les autres onglets', () => {
+    component.choisirMotif('t-inond');
+    expect(component.filterKind).toBe('Request');
+    expect((component as any).buildParams('Request')['motif_demande']).toBe('t-inond');
+    expect((component as any).buildParams('Information')['motif_demande']).toBeUndefined();
+    component.changeKind('Offer');
+    expect(component.filterMotif).toBe('ALL');
+  });
+
+  it('exporte le tableau complet du serveur, avec les filtres affichés', () => {
+    const exporter = spyOn(TestBed.inject(ExportSignalementsService), 'exporter').and.returnValue(new Subject<Blob>());
+    expect(component.exportComplet).toBeFalse();
+    component.choisirMotif('t-inond');
+    component.filterCommune = 'Mios';
+    component.sortField = 'contact';
+    component.sortAsc = true;
+    component.exporterTableau('pdf');
+    component.exporterTableau('pdf');   // second clic pendant la préparation : rien de plus
+    expect(exporter).toHaveBeenCalledOnceWith(jasmine.objectContaining({
+      genres: 'Request', sortie: 'pdf', motif_demande: 't-inond', commune: 'Mios', tri: 'nom', sens: 'asc', scope: 'zone',
+    }));
+  });
+
+  it('corrige le motif de la sélection, puis la vide', () => {
+    const corriger = spyOn(TestBed.inject(RequestService), 'changerMotif').and.returnValue(of({ modifiees: 1 }));
+    component.motifs = [{ id: 't-inond', type: 'Maison inondée' } as any];
+    component.toggleRowSelection({ id: 'd1', kind: 'Request', crisis: 'c1' } as any);
+    component.changerMotif(['d1']);
+    expect(corriger).not.toHaveBeenCalled();   // aucun motif choisi
+    component.motifAChoisir = 't-inond';
+    component.changerMotif(['d1']);
+    expect(corriger).toHaveBeenCalledOnceWith(['d1'], 't-inond');
+    expect(component.selectedRequestIds.size).toBe(0);
   });
 });

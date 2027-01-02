@@ -98,6 +98,11 @@ class RequestSearchFilter(AuthorEmailFilter):
     point d'usage pour l'instant (voir OfferSearchFilter.filter_search, même raisonnement).
     Alimente la page Signalements (ReportingComponent), onglet Demandes."""
     search = filters.CharFilter(method='filter_search')
+    # ?motif_demande=<uuid> : ce motif et ses précisions (« Matériel » rend aussi « Pompage »).
+    motif_demande = filters.UUIDFilter(method='filter_motif')
+
+    def filter_motif(self, queryset, name, value):
+        return queryset.filter(Q(request_type=value) | Q(request_type__parent=value))
 
     def filter_search(self, queryset, name, value):
         value_lower = value.lower()

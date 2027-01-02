@@ -27,6 +27,7 @@ object Classement {
         "ADMIN" to (listOf(P) to listOf(P)),
         "LANG" to (emptyList<String>() to emptyList()),
         "NETT" to (listOf(B) to listOf(B)),
+        "INOND" to (listOf(B) to emptyList()),
         "MAT" to (emptyList<String>() to emptyList()),
         "AUTRE" to (listOf(P, A, B) to listOf(P, A, B)),
     )
@@ -51,7 +52,7 @@ object Classement {
     /** Les familles qu'un intervenant peut relever par radio, avec leur libellé. */
     val FAMILLES_RADIO = listOf(
         "EVAC" to "Évacuation / transport", "ABRI" to "Hébergement", "SOIN" to "Soins (animaux)",
-        "NOUR" to "Nourriture et eau", "NETT" to "Nettoyage / déblaiement", "MAT" to "Matériel", "AUTRE" to "Autre",
+        "NOUR" to "Nourriture et eau", "INOND" to "Maison inondée", "NETT" to "Nettoyage / déblaiement", "MAT" to "Matériel", "AUTRE" to "Autre",
     )
 
     fun admis(code: String?, offre: Boolean): List<String> =

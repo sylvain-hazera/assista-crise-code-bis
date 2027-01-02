@@ -114,6 +114,22 @@ fun EcranDepot(modele: ModeleApplication, compte: Compte) {
     val lieu = modele.lieuChoisi
     val position = lieu ?: positionLue
 
+    val coordonnees: @Composable () -> Unit = {
+        Titre(if (genre == GenreDepot.DEMANDE) "Vos coordonnées" else "Qui")
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Champ(prenom, { prenom = it }, "Prénom", Modifier.weight(1f), erreur = etat.champs[ChampsDepot.PRENOM],
+                clavier = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next))
+            Champ(nom, { nom = it }, "Nom", Modifier.weight(1f), erreur = etat.champs[ChampsDepot.NOM],
+                clavier = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next))
+        }
+        Champ(telephone, { telephone = it }, "Téléphone", Modifier.fillMaxWidth(), erreur = etat.champs[ChampsDepot.TELEPHONE],
+            clavier = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Next))
+        if (genre != GenreDepot.SECURITE) {
+            Champ(email, { email = it }, "Adresse e-mail", Modifier.fillMaxWidth(), erreur = etat.champs[ChampsDepot.EMAIL],
+                clavier = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Done))
+        }
+    }
+
     Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp, top = 4.dp)) {
             IconButton(onClick = { modele.fermerDepot() }) {
@@ -127,6 +143,8 @@ fun EcranDepot(modele: ModeleApplication, compte: Compte) {
 
         Column(Modifier.padding(horizontal = 24.dp).widthIn(max = 480.dp).fillMaxWidth()) {
             Spacer(Modifier.height(8.dp))
+            // Une demande d'aide commence par qui appelle (02/01/2027).
+            if (genre == GenreDepot.DEMANDE) coordonnees()
             when (genre) {
                 GenreDepot.SECURITE -> {
                     Titre("Votre situation")
@@ -224,19 +242,7 @@ fun EcranDepot(modele: ModeleApplication, compte: Compte) {
             }
             etat.champs[ChampsDepot.POSITION]?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
 
-            Titre("Qui")
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Champ(prenom, { prenom = it }, "Prénom", Modifier.weight(1f), erreur = etat.champs[ChampsDepot.PRENOM],
-                    clavier = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next))
-                Champ(nom, { nom = it }, "Nom", Modifier.weight(1f), erreur = etat.champs[ChampsDepot.NOM],
-                    clavier = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next))
-            }
-            Champ(telephone, { telephone = it }, "Téléphone", Modifier.fillMaxWidth(), erreur = etat.champs[ChampsDepot.TELEPHONE],
-                clavier = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Next))
-            if (genre != GenreDepot.SECURITE) {
-                Champ(email, { email = it }, "Adresse e-mail", Modifier.fillMaxWidth(), erreur = etat.champs[ChampsDepot.EMAIL],
-                    clavier = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Done))
-            }
+            if (genre != GenreDepot.DEMANDE) coordonnees()
 
             etat.erreur?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp)) }
             Spacer(Modifier.height(16.dp))

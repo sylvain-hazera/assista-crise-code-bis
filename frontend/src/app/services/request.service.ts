@@ -144,6 +144,11 @@ export class RequestService {
     );
   }
 
+  /** POST /api/demandes/changer-motif/ — la collectivité corrige le motif d'une ou plusieurs demandes. */
+  changerMotif(ids: string[], requestType: string): Observable<{ modifiees: number }> {
+    return this.http.post<{ modifiees: number }>(`${this.url}/changer-motif/`, { ids, request_type: requestType });
+  }
+
   // ── PRIVÉ ────────────────────────────────────────────────────
 
   private normalize = (d: any): Request => {

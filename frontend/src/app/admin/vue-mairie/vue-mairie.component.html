@@ -200,6 +200,9 @@
         <button type="button" class="recap-chip" [class.active]="filtreDemande === 'traitee'" (click)="setFiltreDemande('traitee')">
           Traitée <strong>{{ recapDemandes.traitee }}</strong>
         </button>
+        <button type="button" class="recap-chip" [class.active]="filtreDemande === 'maison_inondee'" (click)="setFiltreDemande('maison_inondee')">
+          Maison inondée <strong>{{ recapDemandes.maison_inondee }}</strong>
+        </button>
       </div>
 
       @if (demandes.length === 0) {
@@ -208,11 +211,12 @@
         <p class="empty-text">Aucune demande ne correspond à ce filtre.</p>
       } @else {
         <table class="data-table">
-          <thead><tr><th>Titre</th><th>Contact</th><th>Affectation</th><th>Statut</th><th>Date</th></tr></thead>
+          <thead><tr><th>Titre</th><th>Motif</th><th>Contact</th><th>Affectation</th><th>Statut</th><th>Date</th></tr></thead>
           <tbody>
             @for (d of demandesAffichees; track d.id) {
               <tr>
                 <td class="cell-titre">{{ d.title }}</td>
+                <td>{{ d.request_type_nom || '—' }}</td>
                 <td>
                   <div class="contact-stack">
                     <span>{{ d.first_name_request }} {{ d.last_name_request }}</span>

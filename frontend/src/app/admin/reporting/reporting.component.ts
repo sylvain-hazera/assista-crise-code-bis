@@ -33,6 +33,7 @@ import { Offer }       from '../../shared/models/offer.model';
 import { Request }     from '../../shared/models/request.model';
 import { Information } from '../../shared/models/information.model';
 import { Status }      from '../../shared/models/status.model';
+import { RequestType } from '../../shared/models/request.model';
 import { PageResponse } from '../../shared/models/api.model';
 
 // ── Unified row displayed in the table ───────────────────────────────────────
@@ -65,6 +66,8 @@ export interface ReportRow {
   isSecoursAccount: boolean;
   competencesLibelles: string[];
   description: string | null;
+  /** Motif de la demande (« Maison inondée », « Pompage »…). */
+  motif?: string | null;
   // Offres uniquement (voir propose-help-form).
   materielLivraison?: string | null;
   diplomeSecourisme?: boolean;
@@ -96,6 +99,7 @@ const ORDERING_FIELD_MAP: Partial<Record<SortField, string>> = {
   distanceFromCrisisKm: 'distance_from_crisis',
 };
 
+import { ExportSignalementsService } from '../../services/export-signalements.service';
 import { TelephonePipe } from '../../shared/pipes/telephone.pipe';
 import { ligneCsv } from '../../shared/utils/cellule-csv';
 import { jourLocal } from '../../shared/utils/jour-local';
@@ -151,6 +155,12 @@ export class ReportingComponent implements OnInit, OnDestroy {
   filterCommune   = '';
   filterCompetence = 'ALL';
   filterMaterielLivraison: 'ALL' | 'A_RECUPERER' | 'LIVRAISON_POSSIBLE' = 'ALL';
+  /** Motif de demande affiché seul : ne concerne que l'onglet Demandes. */
+  filterMotif = 'ALL';
+  motifs: RequestType[] = [];
+  /** Motif choisi pour corriger la sélection, ou la fiche ouverte. */
+  motifAChoisir = '';
+  exportEnCours = false;
   sortField:    SortField    = 'date';
   sortAsc                    = false;
   // Les éléments désactivés sont masqués par le backend ; ?actif=all les fait réapparaître.
@@ -272,6 +282,7 @@ export class ReportingComponent implements OnInit, OnDestroy {
     private userService:        UserService,
     private competenceService:  CompetenceService,
     private pointOperationnelService: PointOperationnelService,
+    private exportService: ExportSignalementsService,
   ) {}
 
   /** Arrivée depuis le détail d'une équipe : bouton « Ajouter à l'équipe » par offre. */
@@ -318,6 +329,10 @@ export class ReportingComponent implements OnInit, OnDestroy {
       });
     }
 
+    this.requestService.getTypes().subscribe({
+      next: types => { this.motifs = [...types].sort((a, b) => (a.type ?? '').localeCompare(b.type ?? '', 'fr')); },
+      error: () => {},
+    });
     this.competenceService.getAll().subscribe({
       next: (competences) => { this.competences = competences; },
       error: () => {},
@@ -406,6 +421,7 @@ export class ReportingComponent implements OnInit, OnDestroy {
     const q = this.searchQuery.trim();
     if (q) params['search'] = q;
     if (this.filterStatus !== 'ALL' && kind !== 'Crisis') params['status'] = this.filterStatus;
+    if (kind === 'Request' && this.filterMotif !== 'ALL') params['motif_demande'] = this.filterMotif;
     if (kind === 'Offer') {
       if (this.filterCompetence !== 'ALL') params['competence'] = this.filterCompetence;
       if (this.filterMaterielLivraison !== 'ALL') params['materiel_livraison'] = this.filterMaterielLivraison;
@@ -625,7 +641,7 @@ export class ReportingComponent implements OnInit, OnDestroy {
           telephone: d.phone_request, status: d.status, date: d.created_at, dateExp: d.expires_at,
           crisis: d.crisis, crisis_nom: d.crisis_nom ?? null, author: d.author,
           author_nom: d.author_nom ?? null, latitude: d.latitude ?? null, longitude: d.longitude ?? null,
-          has_photo: !!d.has_photo, commune: d.commune ?? null,
+          motif: d.request_type_nom ?? null, has_photo: !!d.has_photo, commune: d.commune ?? null,
           distanceFromCrisisKm: d.distance_from_crisis_km ?? null, authorType: d.author_type ?? null,
           isSecoursAccount: d.author_type === 'SECOURS', competencesLibelles: [],
           description: d.description ?? null, actif: d.actif !== false, _raw: d,
@@ -669,6 +685,15 @@ export class ReportingComponent implements OnInit, OnDestroy {
 
   changeKind(kind: FilterKind): void {
     this.filterKind = kind;
+    if (kind !== 'Request') this.filterMotif = 'ALL';   // une offre n'a pas de motif de demande
+    this.currentPage = 1;
+    this.load();
+  }
+
+  /** Choisir un motif mène à l'onglet Demandes, le seul concerné. */
+  choisirMotif(id: string): void {
+    this.filterMotif = id;
+    if (id !== 'ALL') this.filterKind = 'Request';
     this.currentPage = 1;
     this.load();
   }
@@ -695,6 +720,7 @@ export class ReportingComponent implements OnInit, OnDestroy {
     this.filterCommune = '';
     this.filterCompetence = 'ALL';
     this.filterMaterielLivraison = 'ALL';
+    this.filterMotif = 'ALL';
     this.currentPage   = 1;
     this.load();
   }
@@ -710,6 +736,7 @@ export class ReportingComponent implements OnInit, OnDestroy {
   openDetail(row: ReportRow, ficheChargee = false): void {
     this.selectedRow    = row;
     this.showDetailModal = true;
+    this.motifAChoisir = '';
     this.isLoadingFiche = !ficheChargee;
     if (!ficheChargee) this.chargerFiche(row);
     this.selectedRowAddress = null;
@@ -1264,7 +1291,8 @@ export class ReportingComponent implements OnInit, OnDestroy {
   }
 
   // ────────────────────────────────────────────────────────────────────────────
-  // EXPORT CSV (page affichée uniquement ; un export serveur complet reste à faire)
+  // EXPORT : tableau complet (CSV, PDF) des demandes ou des signalements par le serveur ; CSV de la
+  // page affichée pour les offres, les crises et l'aperçu « Tout ».
   // ────────────────────────────────────────────────────────────────────────────
 
   /** Coordonnées des lignes à exporter : les listes arrivent sans, on les relit en une requête
@@ -1290,6 +1318,64 @@ export class ReportingComponent implements OnInit, OnDestroy {
         return complete ? { ...r, email: complete.email, telephone: complete.telephone } : r;
       });
     }));
+  }
+
+  /** L'onglet affiché relève-t-il du tableau serveur, toutes pages comprises ? */
+  get exportComplet(): boolean { return this.filterKind === 'Request' || this.filterKind === 'Information'; }
+
+  exporterTableau(sortie: 'csv' | 'pdf'): void {
+    if (this.exportEnCours || !this.exportComplet) return;
+    const genre = this.filterKind as ReportKind;
+    const params = this.buildParams(genre);
+    delete params['ordering'];
+    params['genres'] = genre;
+    params['sortie'] = sortie;
+    const tri: Partial<Record<SortField, string>> = { contact: 'nom', commune: 'commune', status: 'statut', title: 'titre', date: 'date' };
+    params['tri'] = tri[this.sortField] ?? 'date';
+    params['sens'] = this.sortAsc ? 'asc' : 'desc';
+    const commune = this.filterCommune.trim();
+    if (commune) params['commune'] = commune;
+    const motif = this.motifs.find(m => m.id === this.filterMotif)?.type;
+    this.exportEnCours = true;
+    this.exportService.exporter(params).pipe(takeUntil(this.destroy$)).subscribe({
+      next: blob => {
+        this.exportEnCours = false;
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `${motif ?? (genre === 'Request' ? 'Demandes' : 'Signalements')} ${jourLocal()}.${sortie}`.replace(/[\\/:*?"<>|]+/g, '-');
+        a.click();
+        URL.revokeObjectURL(a.href);
+      },
+      error: err => {
+        this.exportEnCours = false;
+        this.showError(err?.status === 400
+          ? 'Trop de fiches pour un seul export : resserrez les filtres (motif, statut, étendue).'
+          : "L'export n'a pas pu être préparé.");
+      },
+    });
+  }
+
+  changerMotifSelection(): void { this.changerMotif([...this.selectedRequestIds]); }
+
+  /** La collectivité corrige le motif de la sélection, ou de la fiche ouverte. */
+  changerMotif(ids: string[]): void {
+    const motif = this.motifs.find(m => m.id === this.motifAChoisir);
+    if (this.gesteEnCours || !motif || !ids.length) return;
+    this.gesteEnCours = true;
+    this.requestService.changerMotif(ids, motif.id).pipe(takeUntil(this.destroy$)).subscribe({
+      next: () => {
+        this.gesteEnCours = false;
+        this.motifAChoisir = '';
+        if (this.selectedRow && ids.includes(this.selectedRow.id)) this.selectedRow.motif = motif.type;
+        if (!this.showDetailModal) this.annulerSelection('Request');
+        this.showSuccess(`Motif « ${motif.type} » enregistré (${ids.length} demande${ids.length > 1 ? 's' : ''}).`);
+        this.reload();
+      },
+      error: err => {
+        this.gesteEnCours = false;
+        this.showError(err?.error?.detail || err?.error?.error || "Le motif n'a pas pu être modifié.");
+      },
+    });
   }
 
   exportCSV(): void {
