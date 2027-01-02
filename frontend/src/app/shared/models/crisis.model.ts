@@ -109,6 +109,7 @@ export interface CriseACandidater {
   commune: string | null;
   start_date: string;
   nb_communes: number;
+  essai?: boolean;
   situation: {
     /** Déjà déclarée « impliquée » (son territoire est touché). */
     impliquee: boolean;
@@ -119,6 +120,8 @@ export interface CriseACandidater {
     /** Dans le périmètre d'intervention de l'association ; hors de lui, seulement à titre
      * exceptionnel, avec un motif (16/12/2026). Absent = pas de périmètre. */
     dans_perimetre?: boolean;
+    /** Ni chez elle, ni dans un département voisin (seulement avec `distance`). */
+    loin?: boolean;
   };
 }
 

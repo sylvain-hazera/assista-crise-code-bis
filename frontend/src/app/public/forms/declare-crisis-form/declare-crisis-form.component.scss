@@ -402,3 +402,41 @@ textarea {
     font-size: 1.1rem;
   }
 }
+
+.crise-ouverte {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 0;
+  border-top: 1px solid var(--ac-border, #e5e7eb);
+
+  > div { display: grid; gap: 4px; flex: 1 1 240px; }
+  span { font-size: 0.9rem; color: var(--ac-text-muted, #64748b); }
+
+  button {
+    min-height: 44px;
+    padding: 10px 18px;
+    border: 0;
+    border-radius: 4px;
+    background: #007bff;
+    color: #fff;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+
+    &:disabled { opacity: 0.6; cursor: default; }
+  }
+}
+
+.btn-autre {
+  margin-top: 16px;
+  padding: 10px 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}

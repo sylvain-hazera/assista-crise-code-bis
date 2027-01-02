@@ -114,3 +114,28 @@ class TestMaCommunePeutAider:
         besoin = Besoin.objects.create(nom="Hébergement candidature")
         reponse = _aider(client, crise, themes=[str(besoin.id)])
         assert (reponse.data["statut"], reponse.data["renfort"]) == ("VALIDEE", False)
+
+
+@pytest.mark.django_db
+class TestUneSeuleCrise:
+    """Un même événement, une seule crise (02/01/2027) : la commune voisine la rejoint."""
+
+    def test_la_voisine_rejoint_et_la_zone_s_etend(self, create_user, crise):
+        voisine, _, client = _mairie(create_user, "42218")
+        besoin = Besoin.objects.create(nom="Pompage commun")
+        ligne = client.get(reverse("crisis-candidatures"), {"distance": "1"}).data["crises"][0]
+        assert ligne["situation"]["loin"] is False and ligne["situation"]["acteur"] is None
+
+        reponse = client.post("/api/implications-crises/", {
+            "crise": str(crise.id), "institution": str(voisine.id), "type_implication": "ACTEUR",
+            "themes": [str(besoin.id)]}, format="json")
+
+        assert (reponse.status_code, reponse.data["statut"]) == (201, "VALIDEE"), reponse.data
+        crise.refresh_from_db()
+        assert sorted(crise.zone_communes) == ["42095", "42218"]
+        assert Crisis.objects.count() == 1
+
+    def test_trop_loin_est_signale_et_seulement_a_la_demande(self, create_user, crise):
+        _, _, client = _mairie(create_user, "29019", "Mairie de Brest")
+        assert client.get(reverse("crisis-candidatures"), {"distance": "1"}).data["crises"][0]["situation"]["loin"] is True
+        assert "loin" not in client.get(reverse("crisis-candidatures")).data["crises"][0]["situation"]

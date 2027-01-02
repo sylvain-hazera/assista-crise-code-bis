@@ -78,8 +78,8 @@ export class CrisisService {
 
   /** GET /api/crises/candidatures/ — toutes les crises en cours en France, avec la situation
    * de l'institution de l'appelant sur chacune et le catalogue des aides proposables. */
-  candidatures(): Observable<CandidaturesCrises> {
-    return this.http.get<CandidaturesCrises>(`${this.apiUrl}/candidatures/`);
+  candidatures(distance = false): Observable<CandidaturesCrises> {
+    return this.http.get<CandidaturesCrises>(`${this.apiUrl}/candidatures/`, distance ? { params: { distance: '1' } } : {});
   }
 
   preview(id: string): Observable<Blob> {

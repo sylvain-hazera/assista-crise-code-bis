@@ -11,6 +11,32 @@
             <span class="line"></span>
         </div>
 
+        @if (proposerDeRejoindre) {
+        <section class="form-section" aria-labelledby="titre-rejoindre">
+            <h2 class="section-title" id="titre-rejoindre">Une crise est déjà ouverte près de chez vous</h2>
+            <p class="section-description">
+            Un même événement se gère dans une seule crise : chaque commune la rejoint et garde la main sur
+            ses propres demandes. Les habitants n'ont ainsi qu'une seule crise à choisir.
+            </p>
+            @for (c of crisesOuvertes; track c.id) {
+            <div class="crise-ouverte">
+                <div>
+                    <strong>{{ c.name }}</strong>
+                    <span>{{ c.type_display }}@if (c.commune) { · {{ c.commune }} } · {{ c.nb_communes }} commune(s) · depuis le {{ c.start_date | date:'d MMMM' }}</span>
+                </div>
+                @if (c.situation.acteur === 'VALIDEE') {
+                <button type="button" class="btn-submit" (click)="ouvrir(c)">Ouvrir (vous y êtes déjà)</button>
+                } @else {
+                <button type="button" class="btn-submit" [disabled]="!!rejointe || !besoins.length" (click)="rejoindre(c)">
+                    {{ rejointe === c.id ? 'Ajout en cours…' : 'Rejoindre avec ma commune' }}
+                </button>
+                }
+            </div>
+            }
+            @if (erreurRejoindre) { <div class="error-message" role="alert">{{ erreurRejoindre }}</div> }
+            <button type="button" class="btn-autre" (click)="autreEvenement = true">C'est un autre événement : déclarer une nouvelle crise</button>
+        </section>
+        } @else {
         <form [formGroup]="crisisForm">
             
             <div class="form-group">
@@ -288,5 +314,6 @@
           </button>
       </div>
         </form>
+        }
     </div>
 </div>

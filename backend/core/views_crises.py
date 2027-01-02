@@ -460,6 +460,7 @@ class CrisisViewSet(DepotUniqueMixin, AccesParDomaineMixin, EnvironmentScopedVie
         toutes les trente secondes."""
         from . import adhesion_association, aides_renfort
         from .geo_lookup import commune_from_point_cached
+        from . import role_crise
         from .zone_scoping import _institution_regardee
 
         institution = _institution_regardee(request) or getattr(request.user, "institution", None)
@@ -470,7 +471,7 @@ class CrisisViewSet(DepotUniqueMixin, AccesParDomaineMixin, EnvironmentScopedVie
         crises = list(
             Crisis.objects.filter(end_date__isnull=True, environment=get_active_environment(request))
             .order_by("-start_date")
-            .only("id", "name", "type", "location", "start_date", "zone_communes", "essai")
+            .only("id", "name", "type", "location", "start_date", "zone_communes", "zone_departements", "essai")
         )
         par_crise = {}
         if institution is not None:
@@ -479,6 +480,9 @@ class CrisisViewSet(DepotUniqueMixin, AccesParDomaineMixin, EnvironmentScopedVie
             ).values_list("crise_id", "type_implication", "statut"):
                 par_crise.setdefault(crise_id, {})[type_implication] = statut
         commune_code = getattr(institution, "commune_code", None)
+        # « Rejoindre une crise » (02/01/2027) : trop loin, la déclaration deviendrait un renfort.
+        # Calculé à la demande seulement, le tableau de bord relit cette liste sans cesse.
+        distance = institution is not None and request.query_params.get("distance") == "1"
         return Response({
             # Une association ne se dit pas « touchée » : elle propose son aide (15/12/2026).
             "institution": {"id": str(institution.id), "nom": institution.nom,
@@ -498,6 +502,7 @@ class CrisisViewSet(DepotUniqueMixin, AccesParDomaineMixin, EnvironmentScopedVie
                         # lui, elle ne se mobilise qu'à titre exceptionnel, motif à l'appui.
                         "dans_perimetre": (adhesion_association.crise_dans_etendue(institution, c)
                                            if institution is not None else True),
+                        **({"loin": role_crise.loin_de_la_crise(c, institution)} if distance else {}),
                     },
                 }
                 for c in crises

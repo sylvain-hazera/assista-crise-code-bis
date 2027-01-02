@@ -73,6 +73,29 @@ describe('DeclareCrisisFormComponent', () => {
       expect(component.selectedAddress).toBeNull();
     });
 
+    it('une crise ouverte alentour se rejoint, au lieu d\'en créer une seconde', () => {
+      const crise = (id: string, plus = {}, situation = {}) => ({ id, name: 'Tempête Éric', type_display: 'Inondation', commune: 'Morizès',
+        start_date: '2027-01-02T06:00:00Z', nb_communes: 1, ...plus, situation: { impliquee: false, acteur: null, dans_la_zone: false, ...situation } });
+      spyOn(service, 'candidatures').and.returnValue(of({ institution: { id: 'i2', nom: 'Mairie', publique: true }, aides: [],
+        crises: [crise('c1'), crise('essai', { essai: true }), crise('loin', {}, { loin: true })] } as any));
+      component.selectedInstitutionId = 'i2';
+      component.besoins = [{ id: 't1', nom: 'Pompage' } as any];
+      (component as any).chargerCrisesOuvertes();
+      expect(component.crisesOuvertes.map(c => c.id)).toEqual(['c1']);
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('form')).toBeNull();
+      const creer = spyOn(service, 'create');
+      const impliquer = spyOn(TestBed.inject(ImplicationService), 'create').and.returnValue(of({} as any));
+      const aller = spyOn(TestBed.inject(Router), 'navigate').and.resolveTo(true);
+      component.rejoindre(component.crisesOuvertes[0]);
+      expect(creer).not.toHaveBeenCalled();
+      expect(impliquer.calls.mostRecent().args[0] as any).toEqual(jasmine.objectContaining({ crise: 'c1', institution: 'i2', type_implication: 'ACTEUR', themes: ['t1'] }));
+      expect(aller).toHaveBeenCalledWith(['/admin/crises'], { queryParams: { id: 'c1' } });
+      component.autreEvenement = true;
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('form')).not.toBeNull();
+    });
+
     it('un lieu déjà choisi n\'est pas remplacé par la commune', () => {
       const lieux = TestBed.inject(LocationService);
       spyOn(lieux, 'getCommuneName').and.returnValue(of({ code: '33294', name: 'Morizès' }));

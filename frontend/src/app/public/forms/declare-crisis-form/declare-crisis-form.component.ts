@@ -6,7 +6,7 @@ import { ActivatedRoute, Router } from '@angular/router';
 import { AlertesAutomatiquesService } from '../../../services/alertes-automatiques.service';
 import { Status } from '../../../shared/models/status.model';
 import { CommonModule } from '@angular/common';
-import { CrisisPayload } from '../../../shared/models/crisis.model';
+import { CriseACandidater, CrisisPayload } from '../../../shared/models/crisis.model';
 import { forkJoin } from 'rxjs';
 import { AuthService } from '../../../auth/services/auth.service';
 import { ZoneMapComponent } from '../../../shared/components/common/zone-map/zone-map.component';
@@ -22,6 +22,7 @@ import { Besoin } from '../../../shared/models/besoin.model';
 import { UserRole } from '../../../shared/models/user.model';
 import { AddressResult } from '../../../shared/models/address-result.model';
 import { ValidationSummaryComponent } from '../../../shared/components/public/validation-summary/validation-summary.component';
+import { messageErreurServeur } from '../../../shared/utils/message-erreur';
 import { centreParDefaut } from '../../../shared/utils/territoire';
 
 type ResponsableMode = 'moi' | 'contact' | 'email';
@@ -88,6 +89,51 @@ export class DeclareCrisisFormComponent implements OnInit{
         },
         error: () => { /* l'adresse reste à choisir, comme avant */ },
       });
+  }
+
+  /** Un même événement = une seule crise, que chaque commune rejoint (02/01/2027, Sylvain) : les
+   * crises ouvertes alentour passent avant le formulaire. */
+  crisesOuvertes: CriseACandidater[] = [];
+  autreEvenement = false;
+  rejointe = '';
+  erreurRejoindre = '';
+
+  get proposerDeRejoindre(): boolean { return this.crisesOuvertes.length > 0 && !this.autreEvenement; }
+
+  private chargerCrisesOuvertes(): void {
+    this.crisisService.candidatures(true).subscribe({
+      next: ({ institution, crises }) => {
+        // Une association propose son aide, elle n'est pas touchée : ce chemin n'est pas le sien.
+        if (!institution?.publique || institution.id !== this.selectedInstitutionId) return;
+        this.crisesOuvertes = crises.filter(c => !c.essai && !c.situation.loin);
+      },
+      error: () => { /* la déclaration reste possible sans cette liste */ },
+    });
+  }
+
+  rejoindre(crise: CriseACandidater): void {
+    if (this.rejointe) return;
+    this.rejointe = crise.id;
+    this.erreurRejoindre = '';
+    this.implicationService.create({
+      crise: crise.id, institution: this.selectedInstitutionId, type_implication: 'ACTEUR',
+      themes: this.besoins.map(b => b.id), responsable: this.authService.getCurrentUser()?.id,
+    } as any).subscribe({
+      next: () => {
+        if (this.alerteSource) {
+          this.alertesService.relierCrise(this.alerteSource, crise.id).subscribe({ error: () => {} });
+        }
+        this.ouvrir(crise);
+      },
+      error: (err) => {
+        this.rejointe = '';
+        this.erreurRejoindre = messageErreurServeur(err, "Votre commune n'a pas pu être ajoutée. Réessayez.");
+      },
+    });
+  }
+
+  ouvrir(crise: CriseACandidater): void {
+    this.router.navigate(['/admin/crises'], { queryParams: { id: crise.id } });
   }
 
   onInstitutionChange(id: string): void {
@@ -240,6 +286,7 @@ export class DeclareCrisisFormComponent implements OnInit{
         if (!this.isAdmin && this.myInstitutions.length > 0) {
           const principal = mesContacts.find(c => c.contact_principal);
           this.onInstitutionChange(principal?.institution ?? this.myInstitutions[0].id!);
+          this.chargerCrisesOuvertes();
         }
       },
       error: (err) => console.error('Erreur chargement contexte institution:', err),
