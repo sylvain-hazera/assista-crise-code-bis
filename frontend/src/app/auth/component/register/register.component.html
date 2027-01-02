@@ -272,6 +272,9 @@
           class="form-input"
           placeholder="prenom.nom@exemple.fr"
           [class.invalid]="isFieldInvalid('email')">
+        @if (registerForm.get('institutionType')?.value?.toLowerCase() === 'mairie') {
+          <p class="form-hint">L'adresse officielle de votre mairie, celle publiée sur service-public.fr.</p>
+        }
         <div class="error-message" *ngIf="isFieldInvalid('email')">
           {{ getFieldError('email') }}
         </div>

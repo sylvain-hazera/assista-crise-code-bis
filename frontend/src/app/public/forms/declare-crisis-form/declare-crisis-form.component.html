@@ -7,7 +7,7 @@
 
         <div class="divider-header">
             <span class="line"></span>
-                <h1 class="form-title">Declaration de crise</h1>
+                <h1 class="form-title">Déclaration de crise</h1>
             <span class="line"></span>
         </div>
 
@@ -15,7 +15,7 @@
             
             <div class="form-group">
                 <label for="eventType" class="form-label">
-                Pour l'événement <span class="required">*</span>
+                Type d'événement <span class="required">*</span>
                 </label>
                 <div class="select-wrapper">
                 <select 
@@ -69,7 +69,7 @@
             </div>
             <div class="form-group">
                 <label for="description" class="form-label">
-                    Description de la crise 
+                    Description de la crise (facultatif)
                 </label>
                 <textarea 
                     id="description" 
@@ -81,15 +81,34 @@
                 </textarea>
                 @if(crisisForm.get('description')?.invalid && crisisForm.get('description')?.touched) {
                     <div class="error-message" role="alert">
-                        Veuillez entrer une description
+                        Écrivez au moins 10 caractères, ou laissez vide
                     </div>
                 }
 
             </div>
             <div class="form-section">
-                <h2 class="section-title">Votre adresse <span class="required">*</span></h2>
+                <h2 class="section-title">Où se passe la crise ? <span class="required">*</span></h2>
 
+                @if (commune) {
+                <div class="form-group checkbox-group">
+                    <label class="checkbox-label">
+                        <input type="radio" name="lieu" class="form-checkbox"
+                               [checked]="lieu === 'commune'" (change)="choisirLieu('commune')">
+                        <span class="checkbox-text">Toute la commune : {{ commune.label }}</span>
+                    </label>
+                    <label class="checkbox-label">
+                        <input type="radio" name="lieu" class="form-checkbox"
+                               [checked]="lieu === 'adresse'" (change)="choisirLieu('adresse')">
+                        <span class="checkbox-text">À une adresse précise</span>
+                    </label>
+                </div>
+                }
+
+                @if (lieu === 'adresse') {
                 <div class="form-group">
+                  @if (selectedAddress && !selectedAddress.city) {
+                    <p class="section-description">{{ selectedAddress.label }}</p>
+                  }
                   <app-address-picker
                     label="Adresse de la crise"
                     [required]="true"
@@ -97,28 +116,18 @@
                   </app-address-picker>
                   @if (crisisForm.touched && !selectedAddress) {
                     <div class="error-message" role="alert">
-                      Veuillez sélectionner une adresse dans la liste proposée
+                      Choisissez une adresse dans la liste proposée
                     </div>
                   }
                 </div>
-
-                <!-- Checkbox adresse visible -->
-                <div class="form-group checkbox-group">
-                <label class="checkbox-label">
-                    <input
-                    type="checkbox"
-                    formControlName="addressVisible"
-                    class="form-checkbox">
-                    <span class="checkbox-text">J'accepte que mon adresse soit visible</span>
-                </label>
-                </div>
+                }
             </div>
 
-            <!-- Images liées à l'annonce -->
+            <!-- Photo de la situation -->
             <div class="form-section">
-                <h2 class="section-title">Images liées à l'annonce</h2>
+                <h2 class="section-title">Photo de la situation (facultatif)</h2>
                 <p class="section-description">
-                Ajouter des images pour illustrer le(s) services dont vous avez besoin
+                Une photo aide les autres intervenants à comprendre la situation.
                 </p>
 
                 <div class="file-upload-wrapper">
@@ -275,7 +284,7 @@
             class="btn-submit"
             [disabled]="envoiEnCours"
             (click)="onSubmit()">
-            {{ envoiEnCours ? 'Envoi en cours…' : 'Suivant >' }}
+            {{ envoiEnCours ? 'Envoi en cours…' : 'Déclarer la crise' }}
           </button>
       </div>
         </form>

@@ -14,6 +14,7 @@ import { identifiantClient, messageEchecEnvoi } from '../../../shared/utils/envo
 import { AddressPickerComponent } from '../../../shared/components/common/address-picker/address-picker.component';
 import { ContactInstitutionService } from '../../../services/contact-institution.service';
 import { InstitutionService } from '../../../services/institution.service';
+import { LocationService } from '../../../services/location.service';
 import { BesoinService } from '../../../services/besoin.service';
 import { ImplicationService } from '../../../services/implication.service';
 import { ContactInstitution, Institution } from '../../../shared/models/institution.model';
@@ -35,7 +36,7 @@ type ResponsableMode = 'moi' | 'contact' | 'email';
 export class DeclareCrisisFormComponent implements OnInit{
   crisisForm!: FormGroup;
   selectedFile: File | null = null;
-  fileName: string = 'Select';
+  fileName: string = 'Choisir une photo';
   zoneWkt: string | null = null;
 
   onZoneChange(wkt: string | null): void {
@@ -62,12 +63,40 @@ export class DeclareCrisisFormComponent implements OnInit{
   responsableContactId: string | null = null;
   responsableEmail = '';
 
+  /** Une mairie déclare le plus souvent pour toute sa commune : c'est proposé d'office, sans
+   * adresse à chercher (02/01/2027, une mairie avait abandonné sur ce champ). */
+  lieu: 'commune' | 'adresse' = 'adresse';
+  commune: AddressResult | null = null;
+
+  choisirLieu(lieu: 'commune' | 'adresse'): void {
+    this.lieu = lieu;
+    this.onAddressSelected(lieu === 'commune' ? this.commune : null);
+  }
+
+  private proposerLaCommune(): void {
+    const institution = this.selectableInstitutions.find(i => i.id === this.selectedInstitutionId);
+    const code = institution?.commune_code;
+    if (this.lieu === 'commune') this.choisirLieu('adresse');
+    this.commune = null;
+    if (!code) return;
+    forkJoin({ nom: this.locationService.getCommuneName(code), centre: this.locationService.getCommuneCentre(code) })
+      .subscribe({
+        next: ({ nom, centre }) => {
+          if (this.selectedInstitutionId !== institution!.id) return;
+          this.commune = { label: nom.name, street: '', postcode: nom.codePostal ?? '', city: nom.name, citycode: code, ...centre };
+          if (!this.selectedAddress) this.choisirLieu('commune');   // jamais par-dessus un lieu déjà choisi
+        },
+        error: () => { /* l'adresse reste à choisir, comme avant */ },
+      });
+  }
+
   onInstitutionChange(id: string): void {
     this.selectedInstitutionId = id || null;
     this.institutionContacts = this.selectedInstitutionId
       ? this.allContacts.filter(c => c.institution === this.selectedInstitutionId && c.actif)
       : [];
     this.responsableContactId = null;
+    this.proposerLaCommune();
   }
 
   toggleTheme(besoinId: string, checked: boolean): void {
@@ -157,6 +186,7 @@ export class DeclareCrisisFormComponent implements OnInit{
     private implicationService: ImplicationService,
   ) {}
 
+  private locationService = inject(LocationService);
   private route = inject(ActivatedRoute, { optional: true });
   private alertesService = inject(AlertesAutomatiquesService);
   /** L'alerte automatique d'où vient cette déclaration (24/11/2026) : reliée à la crise créée. */
@@ -221,7 +251,6 @@ export class DeclareCrisisFormComponent implements OnInit{
       eventType: ['', Validators.required],
       title: ['', Validators.required],
       description: ['', [Validators.minLength(10)]],
-      addressVisible: [false],
       image: [null],
     });
 
@@ -238,7 +267,7 @@ export class DeclareCrisisFormComponent implements OnInit{
       if (!validTypes.includes(this.selectedFile.type)) {
         alert('Veuillez sélectionner une image valide (JPEG, PNG, GIF)');
         this.selectedFile = null;
-        this.fileName = 'Select';
+        this.fileName = 'Choisir une photo';
         return;
       }
 
@@ -246,7 +275,7 @@ export class DeclareCrisisFormComponent implements OnInit{
       if (this.selectedFile.size > 5 * 1024 * 1024) {
         alert('L\'image ne doit pas dépasser 5MB');
         this.selectedFile = null;
-        this.fileName = 'Select';
+        this.fileName = 'Choisir une photo';
         return;
       }
 
@@ -263,7 +292,7 @@ export class DeclareCrisisFormComponent implements OnInit{
     if (f.get('eventType')?.invalid) errors.push("Le type d'événement est obligatoire.");
     if (f.get('title')?.invalid) errors.push('Le titre est obligatoire.');
     if (f.get('description')?.invalid) errors.push('La description doit contenir au moins 10 caractères.');
-    if (!this.selectedAddress) errors.push('Sélectionnez une adresse dans la liste proposée.');
+    if (!this.selectedAddress) errors.push('Indiquez où se passe la crise : choisissez une adresse dans la liste proposée.');
     if (this.selectedInstitutionId && this.selectedThemes.length === 0) {
       errors.push("Cochez au moins un thème à l'écoute.");
     }

@@ -145,7 +145,35 @@ class InstitutionEmailValidator:
         data = InstitutionEmailValidator._fetch_json(url)
         if not isinstance(data, dict):
             return None
-        return data.get("records")
+        records = data.get("records")
+        # L'annuaire ne connaît que « Mairie - X » : « Commune de X » ou « Ville de X » n'y trouvait
+        # rien, et la mairie était refusée avec sa propre adresse officielle (02/01/2027).
+        if records == [] and "refine.code_insee_commune" in params \
+                and re.match(r"(commune|ville|village|municipalit[ée])\b", institution_name.strip().lower()):
+            return InstitutionEmailValidator._search_annuaire("mairie", zone)
+        return records
+
+    @staticmethod
+    def _message_pour_une_mairie(institution_name: str, commune_name: str, commune_code: str) -> str:
+        """Pourquoi l'adresse est refusée, et laquelle utiliser (Morizès, 02/01/2027 : trois refus
+        sans explication). L'adresse citée est celle que l'État publie déjà pour la mairie."""
+        zone = InstitutionEmailValidator._resolve_zone_code(commune_name, commune_code)
+        records = InstitutionEmailValidator._search_annuaire(institution_name or "mairie", zone)
+        if records is None:
+            return ("L'annuaire de l'administration ne répond pas : votre adresse n'a pas pu être vérifiée. "
+                    "Réessayez dans quelques minutes.")
+        if zone and zone.get("level") == "commune":
+            for record in records:
+                fields = record.get("fields", record) or {}
+                adresse = InstitutionEmailValidator._maybe_parse_json(fields.get("adresse_courriel"))
+                adresse = adresse[0] if isinstance(adresse, list) and adresse else adresse
+                adresse = adresse.get("valeur") if isinstance(adresse, dict) else adresse
+                if "mairie" in (fields.get("nom") or "").lower() and isinstance(adresse, str) and "@" in adresse:
+                    return (f"Inscrivez-vous avec l'adresse officielle de votre mairie. L'annuaire de "
+                            f"l'administration indique : {adresse.strip().lower()}. "
+                            "Si elle n'est plus utilisée, écrivez-nous à contact@assista-crise.fr.")
+        return ("Inscrivez-vous avec l'adresse officielle de votre mairie. L'annuaire de l'administration n'en "
+                "indique aucune pour votre commune : écrivez-nous à contact@assista-crise.fr.")
 
     @staticmethod
     def _extract_domain_candidates(record: dict):
@@ -569,6 +597,9 @@ class InstitutionEmailValidator:
 
         email_valid, email_message = InstitutionEmailValidator.validate_email_domain(email)
         if not email_valid:
+            if normalized_type in {"mairie", "commune"}:
+                email_message = InstitutionEmailValidator._message_pour_une_mairie(
+                    institution_name, commune_name, commune_code)
             return False, email_message, {"email": email_message}
 
         # Nouvelle-Calédonie (19/12/2026) : ni l'annuaire de service-public ni les données

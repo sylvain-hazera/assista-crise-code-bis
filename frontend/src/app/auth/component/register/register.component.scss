@@ -431,3 +431,9 @@
   background: color-mix(in srgb, var(--primary, #3c4d81) 10%, transparent); }
 .invitation-invalide { margin: .4rem 0; padding: .6rem .8rem; border-radius: 8px;
   background: color-mix(in srgb, #b42318 10%, transparent); color: #8a1c12; }
+
+.form-hint {
+  margin: 6px 0 0;
+  font-size: 0.85rem;
+  color: var(--ac-text-muted, #64748b);
+}

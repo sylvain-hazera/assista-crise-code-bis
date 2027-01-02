@@ -540,8 +540,10 @@ export class RegisterComponent implements OnInit, OnDestroy {
           }
           proceedToRegister();
         },
-        error: () => {
-          this.errorMessage = 'Impossible de valider l’institution. Veuillez vérifier les informations saisies.';
+        error: (erreur) => {
+          // Le refus du serveur dit quoi corriger (quelle adresse utiliser) : c'est lui qu'on montre.
+          this.errorMessage = messageErreurServeur(
+            erreur, 'L’institution n’a pas pu être vérifiée. Vérifiez votre connexion, puis réessayez.');
           this.isSubmitting = false;
         }
       });

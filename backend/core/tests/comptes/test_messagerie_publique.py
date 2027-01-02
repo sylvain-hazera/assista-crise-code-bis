@@ -98,3 +98,33 @@ def test_une_mairie_a_domaine_propre_inchangee():
         match = InstitutionEmailValidator._match_annuaire_domain(
             "mairie-bordeaux.fr", "Mairie de Bordeaux", email="agent@mairie-bordeaux.fr")
     assert match["matched"] is True and match["domain"] == "mairie-bordeaux.fr"
+
+
+def test_le_refus_donne_l_adresse_officielle_a_utiliser():
+    """Morizès, 02/01/2027 : trois refus de suite sans savoir quelle adresse employer."""
+    valide, message, _details = _valider("secretaire@gmail.com")
+    assert valide is False and "mairie.saint-petit@wanadoo.fr" in message
+
+
+def test_annuaire_en_panne_ou_sans_adresse_le_refus_le_dit():
+    for reponse, attendu in ((None, "ne répond pas"), ([], "contact@assista-crise.fr")):
+        with patch(RECHERCHE, return_value=reponse):
+            valide, message, _d = InstitutionEmailValidator.validate_institution_account(
+                email="secretaire@gmail.com", institution_name="Mairie de Saint-Petit", institution_type="mairie",
+                commune_name="Saint-Petit", commune_code="42999")
+        assert valide is False and attendu in message
+
+
+def test_commune_de_x_trouve_la_mairie_dans_l_annuaire():
+    demandes = []
+
+    def annuaire(url):
+        demandes.append(url)
+        return {"records": [MAIRIE_WANADOO] if "q=mairie" in url else []}
+
+    with patch("core.auth_validation.InstitutionEmailValidator._fetch_json", side_effect=annuaire):
+        zone = {"level": "commune", "code": "42999"}
+        assert InstitutionEmailValidator._search_annuaire("Commune de Saint-Petit", zone) == [MAIRIE_WANADOO]
+        assert len(demandes) == 2
+        # Un autre service de la commune ne se fait pas passer pour la mairie.
+        assert InstitutionEmailValidator._search_annuaire("Police municipale", zone) == []

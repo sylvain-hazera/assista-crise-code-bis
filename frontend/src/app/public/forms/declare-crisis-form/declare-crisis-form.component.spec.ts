@@ -5,6 +5,7 @@ import { fournisseursDeTest } from '../../../testing/test-providers';
 import { Router } from '@angular/router';
 import { Subject, of, throwError } from 'rxjs';
 import { CrisisService } from '../../../services/crisis.service';
+import { LocationService } from '../../../services/location.service';
 import { ImplicationService } from '../../../services/implication.service';
 
 describe('DeclareCrisisFormComponent', () => {
@@ -54,6 +55,32 @@ describe('DeclareCrisisFormComponent', () => {
       component.onSubmit();
       expect(component.envoiEnCours).toBeFalse();
       expect(alerte.calls.mostRecent().args[0]).toContain('Pas de réseau');
+    });
+
+    it('une mairie déclare pour toute sa commune sans chercher d\'adresse', () => {
+      const lieux = TestBed.inject(LocationService);
+      spyOn(lieux, 'getCommuneName').and.returnValue(of({ code: '33294', name: 'Morizès', codePostal: '33190' }));
+      spyOn(lieux, 'getCommuneCentre').and.returnValue(of({ latitude: 44.61, longitude: -0.1 }));
+      const creer = spyOn(service, 'create').and.returnValue(new Subject<any>());
+      component.selectedAddress = null;
+      component.selectedThemes = ['t1'];
+      component.myInstitutions = [{ id: 'i1', nom: 'Mairie - Morizès', commune_code: '33294' } as any];
+      component.onInstitutionChange('i1');
+      expect(component.lieu).toBe('commune');
+      component.onSubmit();
+      expect(creer).toHaveBeenCalledTimes(1);
+      component.choisirLieu('adresse');
+      expect(component.selectedAddress).toBeNull();
+    });
+
+    it('un lieu déjà choisi n\'est pas remplacé par la commune', () => {
+      const lieux = TestBed.inject(LocationService);
+      spyOn(lieux, 'getCommuneName').and.returnValue(of({ code: '33294', name: 'Morizès' }));
+      spyOn(lieux, 'getCommuneCentre').and.returnValue(of({ latitude: 44.61, longitude: -0.1 }));
+      component.myInstitutions = [{ id: 'i1', nom: 'Mairie', commune_code: '33294' } as any];
+      component.onInstitutionChange('i1');
+      expect(component.selectedAddress?.label).toBe('Mairie');
+      expect(component.lieu).toBe('adresse');
     });
 
     it('sans thème coché, rien ne part et la cause est affichée', () => {

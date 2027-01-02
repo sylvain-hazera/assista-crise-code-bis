@@ -2,6 +2,8 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 
 import { RegisterComponent } from './register.component';
 import { fournisseursDeTest } from '../../../testing/test-providers';
+import { throwError } from 'rxjs';
+import { AuthService } from '../../services/auth.service';
 import { UserRole } from '../../../shared/models/user.model';
 
 describe('RegisterComponent', () => {
@@ -57,6 +59,20 @@ describe('RegisterComponent', () => {
       component.registerForm.get('userType')!.setValue(UserRole.LOCAL_AUTH);
       expect(component.registerForm.get('firstName')!.value).toBe('Jean');
     });
+  });
+
+  it('montre le refus du serveur, qui dit quelle adresse utiliser (02/01/2027)', () => {
+    const auth = TestBed.inject(AuthService);
+    const inscrire = spyOn(auth, 'register');
+    spyOn(auth, 'validateInstitution').and.returnValue(throwError(() => ({
+      status: 400, error: { valid: false, message: "Inscrivez-vous avec l'adresse officielle de votre mairie." },
+    })));
+    spyOnProperty(component.registerForm, 'invalid').and.returnValue(false);
+    component.registerForm.patchValue({ userType: UserRole.LOCAL_AUTH });
+    component.onSubmit();
+    expect(component.errorMessage).toContain('adresse officielle de votre mairie');
+    expect(component.isSubmitting).toBeFalse();
+    expect(inscrire).not.toHaveBeenCalled();
   });
 
   /** Secours organisés › AASC (14/12/2026) : l'association se choisit dans l'annuaire, ou s'inscrit. */
