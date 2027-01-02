@@ -150,8 +150,13 @@ export class CrisisService {
   }
 
   /** POST /api/crises/<id>/cloturer/ — réservé au responsable actif ou à un admin. */
-  cloturer(id: string): Observable<{ status: string; end_date: string }> {
-    return this.http.post<{ status: string; end_date: string }>(`${this.apiUrl}/${id}/cloturer/`, {});
+  cloturer(id: string): Observable<{ status: string; end_date: string | null; autres_collectivites?: string[] }> {
+    return this.http.post<{ status: string; end_date: string | null; autres_collectivites?: string[] }>(`${this.apiUrl}/${id}/cloturer/`, {});
+  }
+
+  /** POST /api/crises/<id>/reprendre/ — la crise repart chez une collectivité qui l'avait terminée. */
+  reprendre(id: string): Observable<{ status: string }> {
+    return this.http.post<{ status: string }>(`${this.apiUrl}/${id}/reprendre/`, {});
   }
 
   /** POST /api/crises/<id>/proposer-fermeture/ — la crise sera close sept jours plus tard ; les

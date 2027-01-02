@@ -547,6 +547,26 @@ class VerifierDemandeMobilisationJsonView(APIView):
         return Response(verdict_mobilisation(demande, complet=connecte))
 
 
+def _accueillir_collectivite(request, implication):
+    """Une collectivité rejoint une crise déjà ouverte (02/01/2027). Elle y trouve la même liste
+    d'alerte PCS que si elle l'avait déclarée (rien ne part sans son clic), et une clôture
+    proposée avant son arrivée tombe : l'événement continue chez elle."""
+    from . import cloture_crise
+    from .alertes_pcs import preparer_checklist_pcs
+    from .models import NotificationAlertePCS
+
+    crise, institution = implication.crise, implication.institution
+    if not NotificationAlertePCS.objects.filter(crise=crise, institution=institution).exists():
+        preparer_checklist_pcs(crise, institution)
+    if crise.fermeture_proposee_le is not None and crise.end_date is None:
+        cloture_crise.annuler(crise)
+        audit_log(request=request, action_code="MODIFICATION", objet_type="Crisis", objet_id=crise.id, crise=crise,
+                  commentaire=f"Proposition de clôture retirée : {institution.nom} rejoint la crise {crise.name}")
+        _notifier_institutions_impliquees_crise(
+            request, crise, f"La crise continue : {crise.name}",
+            f"{institution.nom} vient de la rejoindre : la clôture proposée est retirée.")
+
+
 def _notifier_institutions_impliquees_crise(request, crise, titre, message):
     """Angle mort relevé en audit : clôture/réouverture d'une crise ne notifiait personne
     (seul un audit_log était écrit) — les équipes/institutions impliquées l'apprenaient en
@@ -1063,6 +1083,9 @@ class ImplicationInstitutionViewSet(
             renfort=renfort, communes=communes, communes_refusees=[],
         )
         _etendre_zone_crise_pour_implication(implication, partielle=territoire_partiel)
+        if statut == StatutImplication.VALIDEE and type_implication == TypeImplication.ACTEUR and not renfort \
+                and _institution_est_publique(institution):
+            _accueillir_collectivite(self.request, implication)
 
         if invited:
             send_crisis_regulateur_invite_email(self.request, resolved_responsable, implication.crise, institution)

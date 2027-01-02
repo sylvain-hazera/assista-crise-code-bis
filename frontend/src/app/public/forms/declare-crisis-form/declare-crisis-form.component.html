@@ -18,6 +18,12 @@
             Un même événement se gère dans une seule crise : chaque commune la rejoint et garde la main sur
             ses propres demandes. Les habitants n'ont ainsi qu'une seule crise à choisir.
             </p>
+            @if (resteARejoindre) {
+            <div class="form-group">
+                <label class="form-label">Vos thèmes à l'écoute (tous cochés : décochez ceux que vous ne suivez pas)</label>
+                <ng-container [ngTemplateOutlet]="choixDesThemes"></ng-container>
+            </div>
+            }
             @for (c of crisesOuvertes; track c.id) {
             <div class="crise-ouverte">
                 <div>
@@ -27,7 +33,7 @@
                 @if (c.situation.acteur === 'VALIDEE') {
                 <button type="button" class="btn-submit" (click)="ouvrir(c)">Ouvrir (vous y êtes déjà)</button>
                 } @else {
-                <button type="button" class="btn-submit" [disabled]="!!rejointe || !besoins.length" (click)="rejoindre(c)">
+                <button type="button" class="btn-submit" [disabled]="!!rejointe || !selectedThemes.length" (click)="rejoindre(c)">
                     {{ rejointe === c.id ? 'Ajout en cours…' : 'Rejoindre avec ma commune' }}
                 </button>
                 }
@@ -202,54 +208,7 @@
 
                 <div class="form-group">
                     <label class="form-label">Thèmes à l'écoute</label>
-                    <div class="theme-dropdown">
-                        <button type="button" class="theme-dropdown-toggle" (click)="besoinsDropdownOpen = !besoinsDropdownOpen">
-                            <span class="material-icons">{{ besoinsDropdownOpen ? 'expand_less' : 'expand_more' }}</span>
-                            {{ selectedThemes.length > 0 ? (selectedThemes.length + ' thème(s) sélectionné(s)') : 'Choisir des thèmes' }}
-                        </button>
-                        @if (besoinsDropdownOpen) {
-                            <div class="theme-dropdown-panel">
-                                @if (besoins.length > 0) {
-                                    <label class="checkbox-label theme-check-item theme-select-all">
-                                        <input type="checkbox" class="form-checkbox"
-                                               [checked]="allBesoinsChecked"
-                                               (change)="toggleAllBesoins()">
-                                        <span class="checkbox-text"><strong>Tout cocher</strong></span>
-                                    </label>
-                                }
-                                @for (group of besoinGroups; track group.parent.id) {
-                                    <div class="theme-check-item theme-parent-item">
-                                        @if (group.children.length > 0) {
-                                            <button type="button" class="theme-group-expand-btn" (click)="toggleBesoinGroupExpand(group.parent.id)"
-                                                    [attr.aria-label]="isBesoinGroupExpanded(group.parent.id) ? 'Replier' : 'Déplier'">
-                                                <span class="material-icons">{{ isBesoinGroupExpanded(group.parent.id) ? 'expand_more' : 'chevron_right' }}</span>
-                                            </button>
-                                        }
-                                        <label class="checkbox-label">
-                                            <input type="checkbox" class="form-checkbox"
-                                                   [checked]="besoinGroupState(group) === 'all'"
-                                                   [indeterminate]="besoinGroupState(group) === 'some'"
-                                                   (change)="toggleBesoinGroup(group)">
-                                            <span class="checkbox-text">{{ group.parent.nom }}</span>
-                                        </label>
-                                    </div>
-                                    @if (group.children.length > 0 && isBesoinGroupExpanded(group.parent.id)) {
-                                        @for (child of group.children; track child.id) {
-                                            <label class="checkbox-label theme-check-item theme-child-item">
-                                                <input type="checkbox" class="form-checkbox"
-                                                       [checked]="selectedThemes.includes(child.id)"
-                                                       (change)="toggleTheme(child.id, $any($event.target).checked)">
-                                                <span class="checkbox-text">{{ child.nom }}</span>
-                                            </label>
-                                        }
-                                    }
-                                }
-                                @if (besoins.length === 0) {
-                                    <p class="theme-empty">Aucun thème défini.</p>
-                                }
-                            </div>
-                        }
-                    </div>
+                    <ng-container [ngTemplateOutlet]="choixDesThemes"></ng-container>
                 </div>
 
                 <div class="form-group checkbox-group">
@@ -317,3 +276,55 @@
         }
     </div>
 </div>
+
+<!-- Le même choix pour déclarer une crise et pour en rejoindre une : tout est coché d'office. -->
+<ng-template #choixDesThemes>
+                    <div class="theme-dropdown">
+                        <button type="button" class="theme-dropdown-toggle" (click)="besoinsDropdownOpen = !besoinsDropdownOpen">
+                            <span class="material-icons">{{ besoinsDropdownOpen ? 'expand_less' : 'expand_more' }}</span>
+                            {{ selectedThemes.length > 0 ? (selectedThemes.length + ' thème(s) sélectionné(s)') : 'Choisir des thèmes' }}
+                        </button>
+                        @if (besoinsDropdownOpen) {
+                            <div class="theme-dropdown-panel">
+                                @if (besoins.length > 0) {
+                                    <label class="checkbox-label theme-check-item theme-select-all">
+                                        <input type="checkbox" class="form-checkbox"
+                                               [checked]="allBesoinsChecked"
+                                               (change)="toggleAllBesoins()">
+                                        <span class="checkbox-text"><strong>Tout cocher</strong></span>
+                                    </label>
+                                }
+                                @for (group of besoinGroups; track group.parent.id) {
+                                    <div class="theme-check-item theme-parent-item">
+                                        @if (group.children.length > 0) {
+                                            <button type="button" class="theme-group-expand-btn" (click)="toggleBesoinGroupExpand(group.parent.id)"
+                                                    [attr.aria-label]="isBesoinGroupExpanded(group.parent.id) ? 'Replier' : 'Déplier'">
+                                                <span class="material-icons">{{ isBesoinGroupExpanded(group.parent.id) ? 'expand_more' : 'chevron_right' }}</span>
+                                            </button>
+                                        }
+                                        <label class="checkbox-label">
+                                            <input type="checkbox" class="form-checkbox"
+                                                   [checked]="besoinGroupState(group) === 'all'"
+                                                   [indeterminate]="besoinGroupState(group) === 'some'"
+                                                   (change)="toggleBesoinGroup(group)">
+                                            <span class="checkbox-text">{{ group.parent.nom }}</span>
+                                        </label>
+                                    </div>
+                                    @if (group.children.length > 0 && isBesoinGroupExpanded(group.parent.id)) {
+                                        @for (child of group.children; track child.id) {
+                                            <label class="checkbox-label theme-check-item theme-child-item">
+                                                <input type="checkbox" class="form-checkbox"
+                                                       [checked]="selectedThemes.includes(child.id)"
+                                                       (change)="toggleTheme(child.id, $any($event.target).checked)">
+                                                <span class="checkbox-text">{{ child.nom }}</span>
+                                            </label>
+                                        }
+                                    }
+                                }
+                                @if (besoins.length === 0) {
+                                    <p class="theme-empty">Aucun thème défini.</p>
+                                }
+                            </div>
+                        }
+                    </div>
+</ng-template>

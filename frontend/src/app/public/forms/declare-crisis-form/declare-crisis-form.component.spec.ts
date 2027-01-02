@@ -79,7 +79,8 @@ describe('DeclareCrisisFormComponent', () => {
       spyOn(service, 'candidatures').and.returnValue(of({ institution: { id: 'i2', nom: 'Mairie', publique: true }, aides: [],
         crises: [crise('c1'), crise('essai', { essai: true }), crise('loin', {}, { loin: true })] } as any));
       component.selectedInstitutionId = 'i2';
-      component.besoins = [{ id: 't1', nom: 'Pompage' } as any];
+      component.besoins = [{ id: 't1', nom: 'Pompage' } as any, { id: 't2', nom: 'Transport' } as any];
+      component.selectedThemes = ['t1'];   // « Transport » décoché
       (component as any).chargerCrisesOuvertes();
       expect(component.crisesOuvertes.map(c => c.id)).toEqual(['c1']);
       fixture.detectChanges();
@@ -90,7 +91,7 @@ describe('DeclareCrisisFormComponent', () => {
       component.rejoindre(component.crisesOuvertes[0]);
       expect(creer).not.toHaveBeenCalled();
       expect(impliquer.calls.mostRecent().args[0] as any).toEqual(jasmine.objectContaining({ crise: 'c1', institution: 'i2', type_implication: 'ACTEUR', themes: ['t1'] }));
-      expect(aller).toHaveBeenCalledWith(['/admin/crises'], { queryParams: { id: 'c1' } });
+      expect(aller).toHaveBeenCalledWith(['/admin/crises', 'c1', 'demarrage']);
       component.autreEvenement = true;
       fixture.detectChanges();
       expect(fixture.nativeElement.querySelector('form')).not.toBeNull();

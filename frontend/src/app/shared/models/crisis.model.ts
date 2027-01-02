@@ -86,6 +86,10 @@ export interface DroitsCrise {
   role: 'GESTIONNAIRE' | 'ACTEUR' | 'EN_ATTENTE' | 'AUCUN';
   modifier: boolean;
   cloturer: boolean;
+  /** Faux : d'autres collectivités gèrent encore la crise, on ne la termine que chez soi. */
+  cloturer_pour_toutes?: boolean;
+  autres_collectivites?: string[];
+  terminee_chez_nous?: boolean;
   exporter: boolean;
   zone: boolean;
   demarrage: boolean;

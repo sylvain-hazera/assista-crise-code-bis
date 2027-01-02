@@ -52,6 +52,30 @@ describe('CrisesComponent — droits sur la crise', () => {
     http.expectNone(r => r.url.endsWith('/crises/c1/cloturer/'));
   });
 
+  it('sur une crise partagée, une mairie termine chez elle et peut reprendre', () => {
+    ouvrir(droits('GESTIONNAIRE', { cloturer_pour_toutes: false, autres_collectivites: ['Mairie B'], terminee_chez_nous: false }));
+    const demande = spyOn(window, 'confirm').and.returnValue(true);
+    composant.cloturerCrisis();
+    http.expectOne(r => r.url.endsWith('/crises/c1/reste-en-cours/')).flush({ dossiers_ouverts: 0, equipes_engagees: 0, personnes_en_centre: 0 });
+    expect(demande.calls.mostRecent().args[0]).toContain('pour votre collectivité');
+    http.expectOne(r => r.url.endsWith('/crises/c1/cloturer/')).flush({ status: 'terminee_chez_nous', end_date: null });
+    expect(composant.selectedCrisis?.is_open).toBeTrue();
+    expect(composant.droits?.terminee_chez_nous).toBeTrue();
+
+    composant.reprendreCrisis();
+    http.expectOne(r => r.url.endsWith('/crises/c1/reprendre/')).flush({ status: 'ok' });
+    expect(composant.droits?.terminee_chez_nous).toBeFalse();
+  });
+
+  it('qui ferme pour toutes lit d\'abord quelles collectivités gèrent encore la crise', () => {
+    ouvrir(droits('GESTIONNAIRE', { cloturer_pour_toutes: true, autres_collectivites: ['Mairie B'] }));
+    const demande = spyOn(window, 'confirm').and.returnValue(false);
+    composant.cloturerCrisis();
+    http.expectOne(r => r.url.endsWith('/crises/c1/reste-en-cours/')).flush({ dossiers_ouverts: 0, equipes_engagees: 0, personnes_en_centre: 0 });
+    expect(demande.calls.mostRecent().args[0]).toContain('Mairie B');
+    http.expectNone(r => r.url.endsWith('/crises/c1/cloturer/'));
+  });
+
   it('une association sans rôle ne pilote rien et peut proposer son aide', () => {
     ouvrir(droits('AUCUN'));
     expect(composant.gere).toBeFalse();

@@ -91,7 +91,7 @@ from .serializers import (
 from django.shortcuts import get_object_or_404
 
 
-def _declarer_une_crise(request, serializer):
+def _declarer_une_crise(request, serializer, institution_du_plan=None):
     """Déclarer une crise, d'où que ce soit (22/12/2026) : le formulaire, ou « Activer le plan sur
     une nouvelle crise », qui créait la crise sans liste d'alerte PCS, sans annonce aux
     partenaires abonnés et sans le garde-fou du rattachement. Rend la crise."""
@@ -108,8 +108,13 @@ def _declarer_une_crise(request, serializer):
     # utilisateur du 2026-09-15. Reste un simple défaut : modifiable ensuite comme toujours
     # depuis la fiche crise (updateZoneRadius).
     save_kwargs = {'author': request.user, 'environment': get_active_environment(request)}
-    if 'radius' not in serializer.validated_data:
-        institution = getattr(request.user, 'institution', None)
+    # Un administrateur qui ouvre la crise commune d'un événement (02/01/2027) n'active le plan
+    # de personne, sauf s'il nomme l'institution : sa propre mairie de rattachement aurait été
+    # annoncée « PCS activé » au SDIS et à la gendarmerie.
+    sans_plan = (get_effective_role(request) == UserRole.ADMINISTRATOR
+                 and not request.data.get('institution') and institution_du_plan is None)
+    if 'radius' not in serializer.validated_data and not sans_plan:
+        institution = institution_du_plan or getattr(request.user, 'institution', None)
         if institution is not None and institution.type_id and (institution.type.code or '').upper() == 'MAIRIE':
             save_kwargs['radius'] = 1
     crise = serializer.save(**save_kwargs)
@@ -127,8 +132,9 @@ def _declarer_une_crise(request, serializer):
     # (aucun envoi ici, voir NotificationAlertePCSViewSet.envoyer_lot pour l'envoi explicite
     # après relecture par l'utilisateur). Ne doit jamais empêcher la création de la crise.
     try:
-        institution_pcs = _resolve_institution_or_400(request)
-        preparer_checklist_pcs(crise, institution_pcs)
+        institution_pcs = None if sans_plan else (institution_du_plan or _resolve_institution_or_400(request))
+        if institution_pcs is not None:
+            preparer_checklist_pcs(crise, institution_pcs)
     except Exception:
         logger.exception("Échec de préparation de la checklist PCS/PICS pour la crise %s.", crise.id)
         institution_pcs = None
@@ -932,7 +938,8 @@ class PlanViewSet(EnvironmentScopedViewSetMixin, viewsets.ModelViewSet):
                                        "proposez votre aide depuis la page Crises.")
             crisis_serializer = CrisisSerializer(data=nouvelle_crise, context={'request': request})
             crisis_serializer.is_valid(raise_exception=True)
-            crise = _declarer_une_crise(request, crisis_serializer)
+            admin = get_effective_role(request) == UserRole.ADMINISTRATOR
+            crise = _declarer_une_crise(request, crisis_serializer, plan.institution if admin else None)
         else:
             return Response(
                 {"error": "Précisez crise_id (crise existante) ou nouvelle_crise (à créer)."},

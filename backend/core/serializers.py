@@ -1067,7 +1067,10 @@ class CrisisSerializer(serializers.ModelSerializer):
         # Radio (03/12/2026) : code, identifiant de tablette et déclaration radio ne se posent
         # que par crises/rattacher et crises/<id>/declaration-radio.
         read_only_fields = ['fermeture_proposee_le', 'fermeture_proposee_par', 'fermeture_prevue_le',
-                            'code_radio', 'cle_client', 'declaration_radio', 'fusionnee_dans']
+                            'code_radio', 'cle_client', 'declaration_radio', 'fusionnee_dans',
+                            # 02/01/2027 : une simple modification fermait la crise pour toutes
+                            # les communes, sans purge, sans journal et sans prévenir personne.
+                            'end_date']
 
     def get_latitude(self, obj):
         return obj.location.y if obj.location else None
@@ -4176,6 +4179,8 @@ class ImplicationInstitutionSerializer(
     territoire_partiel = serializers.BooleanField(write_only=True, required=False, default=False)
     # Posés par les mairies seulement (accepter, regler), jamais par l'association (15/12/2026).
     accords = serializers.JSONField(read_only=True)
+    # Posé par « Terminer pour ma commune » (core/cloture_crise.py).
+    terminee_le = serializers.DateTimeField(read_only=True)
     reglages = serializers.SerializerMethodField()
     # Une association venue hors de son périmètre, à titre exceptionnel (16/12/2026) : la
     # commune le voit, avec le motif, avant d'accepter.

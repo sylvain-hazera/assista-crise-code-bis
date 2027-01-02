@@ -101,7 +101,7 @@
               <app-bouton-rapport nature="crise" [id]="selectedCrisis.id" [reference]="selectedCrisis.name"
                                   [clos]="selectedCrisis.is_open === false"></app-bouton-rapport>
             }
-            @if (canCloturerCrisis && !selectedCrisis.fermeture_prevue_le) {
+            @if (canCloturerCrisis && pourToutes && !selectedCrisis.fermeture_prevue_le) {
               <button class="btn-secondary sm" (click)="proposerFermeture()"
                       title="La crise sera close dans 7 jours ; les personnes concernées reçoivent un lien pour se faire envoyer leur rapport.">
                 <span class="material-icons">event_available</span> Proposer la clôture
@@ -113,7 +113,20 @@
               </span>
               <button class="btn-secondary sm" (click)="annulerFermeture()">Annuler la proposition</button>
             }
-            @if (canCloturerCrisis) {
+            @if (canCloturerCrisis && !pourToutes) {
+              @if (droits?.terminee_chez_nous) {
+                <span class="cloture-prevue" role="status">
+                  <span class="material-icons">check_circle</span> Terminée pour votre collectivité
+                </span>
+                <button class="btn-secondary sm" (click)="reprendreCrisis()">Reprendre</button>
+              } @else {
+                <button class="btn-secondary sm" (click)="cloturerCrisis()"
+                        title="La crise continue pour les autres collectivités ; elle se ferme quand toutes ont terminé.">
+                  <span class="material-icons">task_alt</span> Terminer pour ma collectivité
+                </button>
+              }
+            }
+            @if (canCloturerCrisis && pourToutes) {
               <button class="btn-secondary sm" (click)="cloturerCrisis()" title="Sans attendre les 7 jours.">
                 <span class="material-icons">lock</span> Clôturer tout de suite
               </button>

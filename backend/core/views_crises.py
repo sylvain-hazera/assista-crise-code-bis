@@ -357,7 +357,7 @@ class CrisisViewSet(DepotUniqueMixin, AccesParDomaineMixin, EnvironmentScopedVie
             return [IsInstitutionalActor()]
         if self.action == "destroy":
             return [IsAdministrator()]
-        if self.action in ("cloturer", "rapport", "proposer_fermeture", "annuler_fermeture", "reste_en_cours"):
+        if self.action in ("cloturer", "rapport", "proposer_fermeture", "annuler_fermeture", "reste_en_cours", "reprendre"):
             return [IsInstitutionalActor()]
         if self.action == "reouvrir":
             return [IsAdministrator()]
@@ -388,7 +388,14 @@ class CrisisViewSet(DepotUniqueMixin, AccesParDomaineMixin, EnvironmentScopedVie
         """Ce que l'appelant peut voir et faire sur cette crise (core/role_crise.py) : l'écran du
         détail s'en sert pour n'afficher que ce qui lui revient."""
         from . import role_crise
-        return Response(role_crise.pouvoirs(request, self.get_object()))
+        from . import cloture_crise
+        crise = self.get_object()
+        s = cloture_crise.situation(request, crise)
+        visibles = role_crise.est_membre(request, crise)
+        return Response({**role_crise.pouvoirs(request, crise),
+                         "cloturer_pour_toutes": s["pour_toutes"],
+                         "autres_collectivites": s["autres"] if visibles else [],
+                         "terminee_chez_nous": s["terminee_chez_nous"]})
 
     @action(detail=True, methods=["get"], url_path="referents")
     def referents(self, request, pk=None):
@@ -925,7 +932,8 @@ class CrisisViewSet(DepotUniqueMixin, AccesParDomaineMixin, EnvironmentScopedVie
         crise = self.get_object()
         if not self._peut_cloturer(request, crise):
             raise PermissionDenied("Réservé aux collectivités qui pilotent cette crise.")
-        return Response(cloture_crise.reste_en_cours(crise))
+        s = cloture_crise.situation(request, crise)
+        return Response(cloture_crise.reste_en_cours(crise, None if s["pour_toutes"] else s["mienne"]))
 
     @action(detail=True, methods=["post"], url_path="proposer-fermeture")
     def proposer_fermeture(self, request, pk=None):
@@ -939,6 +947,10 @@ class CrisisViewSet(DepotUniqueMixin, AccesParDomaineMixin, EnvironmentScopedVie
         crise = self.get_object()
         if not self._peut_cloturer(request, crise):
             return Response({"error": "Seule une collectivité qui pilote cette crise peut en proposer la clôture."},
+                            status=status.HTTP_403_FORBIDDEN)
+        if not cloture_crise.situation(request, crise)["pour_toutes"]:
+            return Response({"error": "D'autres collectivités gèrent encore cette crise : terminez-la pour votre "
+                                      "commune. Elle se fermera quand toutes auront terminé."},
                             status=status.HTTP_403_FORBIDDEN)
         try:
             bilan = cloture_crise.proposer(crise, request, institution=institution_regardee(request))
@@ -1013,7 +1025,15 @@ class CrisisViewSet(DepotUniqueMixin, AccesParDomaineMixin, EnvironmentScopedVie
             return Response({"error": "Cette crise est déjà clôturée."}, status=status.HTTP_400_BAD_REQUEST)
 
         from . import cloture_crise
-        bilan = cloture_crise.cloturer(crise)
+        with transaction.atomic():
+            # Deux mairies qui terminent au même instant : la seconde voit la première, et ferme.
+            Crisis.objects.select_for_update().get(pk=crise.pk)
+            situation = cloture_crise.situation(request, crise)
+            if not situation["pour_toutes"]:
+                return self._terminer_chez_soi(request, crise, situation)
+            if situation["mienne"] is not None:
+                cloture_crise.terminer_chez_soi(crise, situation["mienne"])
+            bilan = cloture_crise.cloturer(crise)
 
         audit_log(
             request=request,
@@ -1044,6 +1064,47 @@ class CrisisViewSet(DepotUniqueMixin, AccesParDomaineMixin, EnvironmentScopedVie
 
         return Response({"status": "ok", "end_date": crise.end_date})
 
+    def _terminer_chez_soi(self, request, crise, situation):
+        """La crise continue chez les autres (02/01/2027) : seule cette collectivité la termine."""
+        from . import cloture_crise
+        from .diffusion_pcs import annoncer
+        from .models import EnvoiActivationPCS, EvenementPCS
+
+        mienne = situation["mienne"]
+        if mienne is None:
+            return Response({"error": "D'autres collectivités gèrent encore cette crise : vous ne pouvez pas la fermer "
+                                      "pour elles."}, status=status.HTTP_403_FORBIDDEN)
+        if situation["terminee_chez_nous"]:
+            return Response({"error": "Cette crise est déjà terminée pour votre collectivité."},
+                            status=status.HTTP_400_BAD_REQUEST)
+        cloture_crise.terminer_chez_soi(crise, mienne)
+        audit_log(request=request, action_code="MODIFICATION", objet_type="Crisis", objet_id=crise.id, crise=crise,
+                  commentaire=f"Crise {crise.name} terminée pour {mienne.nom} ; elle continue pour "
+                              f"{len(situation['autres'])} collectivité(s)")
+        _notifier_institutions_impliquees_crise(
+            request, crise, f"{mienne.nom} a terminé : {crise.name}",
+            f"{mienne.nom} a terminé la crise « {crise.name} » chez elle. Elle continue pour vous.")
+        if EnvoiActivationPCS.objects.filter(crise=crise, commune=mienne).exists():
+            annoncer(crise, mienne, EvenementPCS.SUIVI, "Fin de crise", "SUIVI:fin", auteur=request.user)
+        return Response({"status": "terminee_chez_nous", "end_date": None, "autres_collectivites": situation["autres"]})
+
+    @action(detail=True, methods=["post"], permission_classes=[IsInstitutionalActor])
+    def reprendre(self, request, pk=None):
+        """POST /api/crises/<id>/reprendre/ -- la crise repart chez une collectivité qui l'avait
+        terminée, tant qu'elle est ouverte ailleurs."""
+        from . import cloture_crise
+
+        crise = self.get_object()
+        mienne = cloture_crise.situation(request, crise)["mienne"]
+        if mienne is None or not self._peut_cloturer(request, crise):
+            raise PermissionDenied("Votre collectivité ne pilote pas cette crise.")
+        if crise.end_date is not None:
+            return Response({"error": "Cette crise est clôturée."}, status=status.HTTP_400_BAD_REQUEST)
+        if cloture_crise.reprendre_chez_soi(crise, mienne):
+            audit_log(request=request, action_code="MODIFICATION", objet_type="Crisis", objet_id=crise.id, crise=crise,
+                      commentaire=f"Crise {crise.name} reprise par {mienne.nom}")
+        return Response({"status": "ok"})
+
     @action(detail=True, methods=["post"], permission_classes=[IsAdministrator])
     def reouvrir(self, request, pk=None):
         """Réouvre une crise clôturée par erreur — réservé aux administrateurs."""
@@ -1054,6 +1115,8 @@ class CrisisViewSet(DepotUniqueMixin, AccesParDomaineMixin, EnvironmentScopedVie
 
         crise.end_date = None
         crise.save()
+        # Sans cela, la crise rouvrirait sans aucune collectivité à l'écoute.
+        crise.implications.filter(terminee_le__isnull=False).update(terminee_le=None)
 
         audit_log(
             request=request,

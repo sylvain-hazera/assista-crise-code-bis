@@ -262,6 +262,10 @@ class ImplicationInstitution(EnvironmentScopedModel):
     # zone: id d'une Zone nommée de la mairie | None, par, le}. Voir core/accords_communes.py.
     accords = models.JSONField(default=dict, blank=True)
 
+    # Une crise commune à plusieurs collectivités (02/01/2027) : chacune la termine chez elle, et
+    # la crise ne se ferme qu'avec la dernière. Voir core/cloture_crise.py.
+    terminee_le = models.DateTimeField(null=True, blank=True)
+
     class Meta:
         constraints = [
             models.UniqueConstraint(

@@ -41,6 +41,13 @@ def _commune_dans_zone_crise(crise, commune_code: str) -> bool:
     return commune_code_from_point(crise.location) == commune_code
 
 
+def _commune_suivie(crise, commune_code: str) -> bool:
+    """Dans la zone, et pas terminée par sa mairie (02/01/2027) : une voisine à l'écoute sur toute
+    la zone ne suit pas les demandes d'une commune qui a fini."""
+    from .cloture_crise import communes_terminees
+    return _commune_dans_zone_crise(crise, commune_code) and commune_code not in communes_terminees(crise)
+
+
 def themes_ecoutes(implication, commune_code=None) -> set:
     """Les thèmes qu'une implication écoute réellement (15/12/2026) : une association acceptée
     sur une commune n'écoute que là, et seulement les thèmes que la mairie a acceptés. Sans
@@ -74,12 +81,12 @@ def besoins_a_lecoute(crise, commune_code: str | None = None):
     depuis Bordeaux...), contrairement à un demandeur ou un signalement qui, eux, sont
     naturellement dans/près de la zone concernée. Fourni : filtre en plus sur la zone de la
     crise (voir _commune_dans_zone_crise)."""
-    if commune_code is not None and not _commune_dans_zone_crise(crise, commune_code):
+    if commune_code is not None and not _commune_suivie(crise, commune_code):
         return Besoin.objects.none()
 
     implications = ImplicationInstitution.objects.filter(
         crise=crise, actif=True, statut=StatutImplication.VALIDEE,
-        type_implication=TypeImplication.ACTEUR,
+        type_implication=TypeImplication.ACTEUR, terminee_le__isnull=True,
     ).prefetch_related("themes")
 
     besoin_ids = set()
@@ -108,11 +115,11 @@ def restrictions_par_besoin(crise, commune_code: str | None = None):
     qui écoute « Transport » pour les animaux, équidés seulement, donne
     {transport: ({"ANIMAUX"}, {"EQUIDES"})} ; une mairie qui écoute Transport sans restriction
     l'élargit à (None, None)."""
-    if commune_code is not None and not _commune_dans_zone_crise(crise, commune_code):
+    if commune_code is not None and not _commune_suivie(crise, commune_code):
         return {}
     implications = ImplicationInstitution.objects.filter(
         crise=crise, actif=True, statut=StatutImplication.VALIDEE,
-        type_implication=TypeImplication.ACTEUR,
+        type_implication=TypeImplication.ACTEUR, terminee_le__isnull=True,
     ).prefetch_related("themes")
     resultat = {}
     for implication in implications:

@@ -100,6 +100,8 @@ export class DeclareCrisisFormComponent implements OnInit{
 
   get proposerDeRejoindre(): boolean { return this.crisesOuvertes.length > 0 && !this.autreEvenement; }
 
+  get resteARejoindre(): boolean { return this.crisesOuvertes.some(c => c.situation.acteur !== 'VALIDEE'); }
+
   private chargerCrisesOuvertes(): void {
     this.crisisService.candidatures(true).subscribe({
       next: ({ institution, crises }) => {
@@ -117,13 +119,14 @@ export class DeclareCrisisFormComponent implements OnInit{
     this.erreurRejoindre = '';
     this.implicationService.create({
       crise: crise.id, institution: this.selectedInstitutionId, type_implication: 'ACTEUR',
-      themes: this.besoins.map(b => b.id), responsable: this.authService.getCurrentUser()?.id,
+      themes: this.selectedThemes, responsable: this.authService.getCurrentUser()?.id,
     } as any).subscribe({
       next: () => {
         if (this.alerteSource) {
           this.alertesService.relierCrise(this.alerteSource, crise.id).subscribe({ error: () => {} });
         }
-        this.ouvrir(crise);
+        // Comme après une déclaration : ses points, ses équipes.
+        this.router.navigate(['/admin/crises', crise.id, 'demarrage']);
       },
       error: (err) => {
         this.rejointe = '';
@@ -377,6 +380,8 @@ export class DeclareCrisisFormComponent implements OnInit{
       );
 
       formData.append('identifiant_client', this.identifiantDepot);
+      // Celle dont le plan est activé. Un administrateur qui n'en choisit pas n'active celui de personne.
+      if (this.selectedInstitutionId) formData.append('institution', this.selectedInstitutionId);
 
       this.envoiEnCours = true;
       this.crisisService.create(formData).subscribe({
@@ -420,6 +425,13 @@ export class DeclareCrisisFormComponent implements OnInit{
   /** La crise existe. Sans responsable, les habitants ne peuvent encore rien y déposer : on le dit
    * et on ouvre la crise, où l'institution peut se déclarer. */
   private apresDeclaration(crisisId: string, responsable: boolean): void {
+    if (!responsable && this.isAdmin && !this.selectedInstitutionId) {
+      alert("La crise est ouverte. Aucun plan communal n'est activé et personne n'est prévenu.\n\n" +
+            "Les habitants pourront y déposer leurs demandes dès qu'une mairie l'aura rejointe " +
+            "(« Déclarer une crise », puis « Rejoindre avec ma commune »).");
+      this.router.navigate(['/admin/crises'], { queryParams: { id: crisisId } });
+      return;
+    }
     if (!responsable) {
       alert("La crise est enregistrée, mais elle n'a pas encore de responsable : les habitants ne " +
             "peuvent pas y déposer de demande.\n\nDéclarez votre institution sur la fiche de la crise.");

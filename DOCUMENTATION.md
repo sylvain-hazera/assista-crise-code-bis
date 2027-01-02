@@ -2790,6 +2790,13 @@ La clôture se **propose** (`POST /api/crises/<id>/proposer-fermeture/`) et n'in
 sept jours plus tard, le temps que chacun récupère son rapport ; elle s'annule d'ici là
 (`…/annuler-fermeture/`). La clôture immédiate reste possible pour qui en a le droit.
 
+**Une crise, plusieurs communes** (02/01/2027, migration `0470`, `ImplicationInstitution.terminee_le`).
+Un même événement se gère dans une seule crise. Une mairie la **termine chez elle**
+(`POST …/cloturer/` rend alors `terminee_chez_nous`) ; elle peut la reprendre (`…/reprendre/`). La
+crise se ferme quand la dernière collectivité a terminé, ou sur décision d'un administrateur ou de
+la préfecture. `end_date` ne s'écrit plus par une modification ordinaire. Un administrateur qui
+ouvre une crise sans nommer d'institution n'active le plan de personne et ne prévient personne.
+
 - **À la proposition**, un courriel part aux personnes qui ont bénéficié d'un dossier (le
   demandeur), à celles qui y ont participé, et aux propriétaires des biens sinistrés dont on a
   l'adresse. Il porte un lien personnel par rapport (`DemandeRapport`, page `/rapport/<jeton>`).

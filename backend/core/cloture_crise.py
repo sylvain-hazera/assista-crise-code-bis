@@ -80,8 +80,9 @@ def effacer_les_rapports(crise) -> int:
     return nombre
 
 
-def reste_en_cours(crise) -> dict:
-    """Ce qui n'est pas fini au moment de clore : à lire avant de décider, jamais bloquant."""
+def reste_en_cours(crise, institution=None) -> dict:
+    """Ce qui n'est pas fini au moment de clore : à lire avant de décider, jamais bloquant. Avec
+    `institution`, seulement ce qui la concerne : elle termine chez elle, pas chez ses voisines."""
     from django.db.models import Q, Sum
 
     from .models import Mission, RegistrePresence, Team
@@ -90,13 +91,98 @@ def reste_en_cours(crise) -> dict:
         statut__in=[Dossier.Statut.RESOLU, Dossier.Statut.CLOTURE])
     missions = Mission.objects.filter(crise=crise, environment=crise.environment).exclude(
         statut=Mission.Statut.TERMINEE)
+    if institution is not None:
+        from .role_crise import institution_regule
+        dossiers = Dossier.objects.filter(pk__in=[
+            d.pk for d in dossiers.select_related("demande", "information", "crise") if institution_regule(institution, d)])
     equipes = Team.objects.filter(
         Q(pk__in=dossiers.exclude(equipe=None).values("equipe_id"))
         | Q(pk__in=missions.exclude(equipes=None).values("equipes")))
     presents = RegistrePresence.objects.filter(
         point__crise=crise, point__environment=crise.environment, date_depart__isnull=True)
+    if institution is not None:
+        equipes = equipes.filter(institution=institution)
+        presents = presents.filter(point__equipe__institution=institution)
     return {"dossiers_ouverts": dossiers.count(), "equipes_engagees": equipes.count(),
             "personnes_en_centre": presents.aggregate(n=Sum("nombre"))["n"] or 0}
+
+
+# ───────────────────────── une crise, plusieurs collectivités (02/01/2027) ─────────────────────────
+#
+# Un même événement se gère dans une seule crise. N'importe quelle mairie qui la pilotait pouvait
+# la fermer pour toutes les autres : chacune la termine désormais chez elle, et la crise se ferme
+# avec la dernière. L'administrateur et la préfecture gardent la main sur l'ensemble.
+
+#: Les institutions qui peuvent fermer la crise pour toutes (elles doivent déjà la piloter).
+TYPES_POUR_TOUTES = {"PREFECTURE", "HAUT_COMMISSARIAT", "DSCGR"}
+
+
+def collectivites_en_cours(crise) -> list:
+    """Les déclarations des collectivités qui gèrent encore la crise chez elles."""
+    from .models import ImplicationInstitution, StatutImplication
+    from .role_crise import _publique
+
+    return [i for i in ImplicationInstitution.objects.filter(
+                crise=crise, actif=True, statut=StatutImplication.VALIDEE, renfort=False, terminee_le__isnull=True,
+            ).select_related("institution__type").order_by("institution__nom") if _publique(i.institution)]
+
+
+def _la_mienne(request, crise):
+    """L'institution au nom de laquelle l'appelant termine. Une seule à la fois : un délégué qui
+    gère trente communes ne les termine pas toutes d'un geste."""
+    from .models import ImplicationInstitution, StatutImplication
+    from .perimetre_admin import institution_regardee
+    from .role_crise import institutions_de
+
+    siennes = set(institutions_de(request))
+    engagees = {i.institution_id: i.institution for i in ImplicationInstitution.objects.filter(
+        crise=crise, actif=True, statut=StatutImplication.VALIDEE, renfort=False).select_related("institution__type")
+        if i.institution_id in siennes or i.responsable_id == request.user.pk}
+    regardee = institution_regardee(request)
+    if regardee is not None and regardee.pk in engagees:
+        return engagees[regardee.pk]
+    return next(iter(engagees.values())) if len(engagees) == 1 else None
+
+
+def situation(request, crise) -> dict:
+    """Ce que l'appelant ferait en terminant : pour toutes, ou seulement chez lui."""
+    from .models import Institution
+    from .role_crise import _est_administrateur, est_gestionnaire, institutions_de
+
+    mienne = _la_mienne(request, crise)
+    en_cours = collectivites_en_cours(crise)
+    autres = sorted({i.institution.nom for i in en_cours if mienne is None or i.institution_id != mienne.pk})
+    pilote = est_gestionnaire(request, crise)
+    pour_toutes = pilote and (not autres or _est_administrateur(request) or any(
+        (i.type.code or "").upper() in TYPES_POUR_TOUTES
+        for i in Institution.objects.filter(pk__in=institutions_de(request)).select_related("type") if i.type_id))
+    terminee = mienne is not None and not any(i.institution_id == mienne.pk for i in en_cours)
+    return {"mienne": mienne, "pour_toutes": pour_toutes, "autres": autres, "terminee_chez_nous": terminee}
+
+
+def terminer_chez_soi(crise, institution) -> int:
+    from .models import ImplicationInstitution
+
+    return ImplicationInstitution.objects.filter(
+        crise=crise, institution=institution, terminee_le__isnull=True).update(terminee_le=timezone.now())
+
+
+def reprendre_chez_soi(crise, institution) -> int:
+    from .models import ImplicationInstitution
+
+    return ImplicationInstitution.objects.filter(
+        crise=crise, institution=institution, terminee_le__isnull=False).update(terminee_le=None)
+
+
+def communes_terminees(crise) -> set:
+    """Les communes dont la mairie a terminé la crise chez elle : plus personne n'y suit les
+    demandes, même si une voisine reste à l'écoute."""
+    from .models import ImplicationInstitution
+
+    encore = {i.institution.commune_code for i in collectivites_en_cours(crise)}
+    return {c for c in ImplicationInstitution.objects.filter(
+        crise=crise, actif=True, renfort=False, terminee_le__isnull=False, institution__type__code__iexact="MAIRIE",
+    ).values_list("institution__commune_code", flat=True) if c} - encore
 
 
 # ─────────────────────────────────── proposition de clôture ───────────────────────────────────

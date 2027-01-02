@@ -726,6 +726,44 @@ export class CrisesComponent implements OnInit {
     return this.isAdmin || !!this.droits?.cloturer;
   }
 
+  /** Plusieurs collectivités partagent la crise (02/01/2027) : chacune la termine chez elle. */
+  get pourToutes(): boolean { return this.droits?.cloturer_pour_toutes ?? this.isAdmin; }
+
+  /** « Encore gérée par 2 autres collectivités : … » — à lire avant de fermer pour tout le monde. */
+  private get encoreGeree(): string {
+    const autres = this.droits?.autres_collectivites ?? [];
+    if (!autres.length) return '';
+    const noms = autres.slice(0, 5).join(', ') + (autres.length > 5 ? '…' : '');
+    return `ATTENTION : ${autres.length} autre(s) collectivité(s) gèrent encore cette crise (${noms}). Elle sera fermée pour toutes.\n\n`;
+  }
+
+  private terminerChezNous(crise: Crisis, reste: string): void {
+    const autres = this.droits?.autres_collectivites?.length ?? 0;
+    if (!confirm(`Terminer la crise « ${crise.name} » pour votre collectivité ?\n\n${reste}\n\nElle continue pour ${autres} autre(s) `
+      + `collectivité(s). Les habitants de votre commune ne pourront plus y déposer de demande. Vous pourrez la reprendre tant qu'elle est ouverte.`)) return;
+    this.crisisService.cloturer(crise.id).subscribe({
+      next: (r) => {
+        // La dernière autre collectivité a pu terminer entre-temps : la crise est alors fermée.
+        if (r.end_date) { this.majCrise({ is_open: false, end_date: r.end_date }); this.showSuccess('Toutes les collectivités ont terminé : la crise est clôturée.'); return; }
+        if (this.droits) this.droits = { ...this.droits, terminee_chez_nous: true };
+        this.showSuccess('Crise terminée pour votre collectivité. Elle continue pour les autres.');
+      },
+      error: (err) => this.showError(err.error?.error || 'Impossible de terminer cette crise.'),
+    });
+  }
+
+  reprendreCrisis(): void {
+    const crise = this.selectedCrisis;
+    if (!crise) return;
+    this.crisisService.reprendre(crise.id).subscribe({
+      next: () => {
+        if (this.droits) this.droits = { ...this.droits, terminee_chez_nous: false };
+        this.showSuccess('Crise reprise : les habitants de votre commune peuvent à nouveau déposer leurs demandes.');
+      },
+      error: (err) => this.showError(err.error?.error || 'Impossible de reprendre cette crise.'),
+    });
+  }
+
   get canExportCrisis(): boolean {
     if (!this.selectedCrisis) return false;
     return this.isAdmin || !!this.droits?.exporter;
@@ -757,7 +795,7 @@ export class CrisesComponent implements OnInit {
   private lectureDuReste = false;
 
   private confirmerProposition(crise: Crisis, reste: string): void {
-    if (!confirm(`Proposer la clôture de « ${crise.name} » ?\n\n${reste}\n\nLa crise sera close dans 7 jours. Les personnes qui ont bénéficié d'un dossier `
+    if (!confirm(`Proposer la clôture de « ${crise.name} » ?\n\n${this.encoreGeree}${reste}\n\nLa crise sera close dans 7 jours. Les personnes qui ont bénéficié d'un dossier `
       + `ou y ont participé reçoivent un courriel avec un lien pour se faire envoyer leur rapport. Vous pouvez annuler d'ici là.`)) return;
     this.crisisService.proposerFermeture(crise.id).subscribe({
       next: (r) => {
@@ -786,11 +824,11 @@ export class CrisesComponent implements OnInit {
 
   cloturerCrisis(): void {
     const crise = this.selectedCrisis;
-    if (crise) this.avecLeReste(crise.id, reste => this.confirmerCloture(crise, reste));
+    if (crise) this.avecLeReste(crise.id, reste => this.pourToutes ? this.confirmerCloture(crise, reste) : this.terminerChezNous(crise, reste));
   }
 
   private confirmerCloture(crise: Crisis, reste: string): void {
-    if (!confirm(`Clôturer TOUT DE SUITE la crise « ${crise.name} » ?\n\n${reste}\n\nPlus aucune institution, point ou délégation ne pourra y être ajouté.\n\n`
+    if (!confirm(`Clôturer TOUT DE SUITE la crise « ${crise.name} » ?\n\n${this.encoreGeree}${reste}\n\nPlus aucune institution, point ou délégation ne pourra y être ajouté.\n\n`
       + `Les rapports gardés sur le serveur et les liens envoyés aux habitants sont effacés à la clôture : éditez d'abord le rapport de crise. `
       + `Pour laisser à chacun le temps de récupérer le sien, préférez « Proposer la clôture » (7 jours).`)) {
       return;
