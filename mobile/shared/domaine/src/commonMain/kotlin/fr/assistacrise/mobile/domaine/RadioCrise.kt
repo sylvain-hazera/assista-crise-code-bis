@@ -79,7 +79,9 @@ object RadioCrise {
     }
     private const val ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 
-    data class Annonce(val code: String, val nom: String, val type: String, val lat: Double, val lon: Double, val canal: String?)
+    /** `territoire` (02/01/2027) : une crise départementale, régionale ou nationale n'a pas de position. */
+    data class Annonce(val code: String, val nom: String, val type: String, val lat: Double?, val lon: Double?, val canal: String?,
+                       val territoire: String? = null)
 
     fun nouveauCode(aleas: Random = Random.Default): String = "C-" + (1..4).map { ALPHABET[aleas.nextInt(ALPHABET.length)] }.joinToString("")
 
@@ -93,18 +95,19 @@ object RadioCrise {
     /** « 🆘 C-7K3Q · Feu de cuve · Incendie · 44.81,-0.58 · #ac-33-crise-talence ». */
     fun texteAnnonce(a: Annonce): String {
         val nom = a.nom.replace(Regex("[·\n]"), " ").trim().take(40).ifEmpty { "Crise" }
-        return "🆘 ${a.code} · $nom · ${a.type.take(24)} · ${centieme(a.lat)},${centieme(a.lon)}" + (a.canal?.let { " · $it" } ?: "")
+        val ou = a.territoire?.ifBlank { null } ?: "${centieme(a.lat ?: 0.0)},${centieme(a.lon ?: 0.0)}"
+        return "🆘 ${a.code} · $nom · ${a.type.take(24)} · $ou" + (a.canal?.let { " · $it" } ?: "")
     }
 
     private val FORMAT_ANNONCE = Regex(
-        """🆘\s*(C-[0-9A-Z]{4})\s*·\s*([^·]{1,40}?)\s*·\s*([^·]{1,24}?)\s*·\s*(-?\d{1,2}\.\d{1,3}),(-?\d{1,3}\.\d{1,3})\s*(?:·\s*(#[^\s·]{1,31}))?\s*$""")
+        """🆘\s*(C-[0-9A-Z]{4})\s*·\s*([^·]{1,40}?)\s*·\s*([^·]{1,24}?)\s*·\s*(?:(-?\d{1,2}\.\d{1,3}),(-?\d{1,3}\.\d{1,3})|([^·#\d\s][^·]{0,39}?|\d+ départements))\s*(?:·\s*(#[^\s·]{1,31}))?\s*$""")
 
     /** L'annonce contenue dans un message (préfixe d'expéditeur toléré), ou null. */
     fun lireAnnonce(texte: String): Annonce? {
         val i = texte.indexOf("🆘").takeIf { it >= 0 } ?: return null
         val m = FORMAT_ANNONCE.matchEntire(texte.substring(i).trim()) ?: return null
         val g = m.groupValues
-        return Annonce(g[1], g[2].trim(), g[3].trim(), g[4].toDouble(), g[5].toDouble(), g[6].ifEmpty { null })
+        return Annonce(g[1], g[2].trim(), g[3].trim(), g[4].toDoubleOrNull(), g[5].toDoubleOrNull(), g[7].ifEmpty { null }, g[6].ifEmpty { null })
     }
 
     /** Canal MeshCore d'une crise créée hors ligne : « #ac-<dép>-crise-<commune> » (31 octets au plus). */

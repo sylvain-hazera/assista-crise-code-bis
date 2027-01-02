@@ -24,6 +24,7 @@ class TypeCrise(models.TextChoices):
     
     INCENDIE = "INCENDIE", "Incendie"
     INONDATION = "INONDATION", "Inondation"
+    TEMPETE = "TEMPETE", "Tempête"
     ACCIDENT = "ACCIDENT", "Accident"
     CATASTROPHE_NATURELLE = "CATASTROPHE_NATURELLE", "Catastrophe naturelle"
     AUTRE = "AUTRE", "Autre"

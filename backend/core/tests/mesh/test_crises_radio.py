@@ -42,6 +42,37 @@ class TestAnnonces:
         assert (lu["lat"], lu["lon"]) == (44.8, -0.59) and lu["canal"].startswith("#")
         assert len(texte.encode("utf-8")) < 130
 
+    @pytest.mark.parametrize("departements, attendu", [
+        (["33"], "Gironde"), (["24", "33", "40"], "Dordogne, Gironde, Landes"),
+        (["17", "33", "40", "64"], "dép. 17, 33, 40, 64"), (["17", "24", "33", "40", "47", "64"], "6 départements")])
+    def test_un_territoire_remplace_la_position(self, crue, departements, attendu):
+        crue.zone_departements, crue.type = departements, "TEMPETE"
+        crue.save()
+        texte = cr.texte_annonce(crue, "PROD")
+        assert f" · Tempête · {attendu} · #" in texte and "44.80" not in texte
+        assert len(texte.encode("utf-8")) < 130
+        lu = cr.lire_annonce("FR33BORD-SH5: " + texte)
+        assert (lu["lat"], lu["lon"], lu["territoire"]) == (None, None, attendu) and lu["canal"].startswith("#")
+
+    def test_france_entiere(self, crue):
+        from core.territoire_crise import metropole
+        crue.zone_departements = sorted(metropole())
+        assert cr.territoire_annonce(crue) == "France métropolitaine"
+        assert cr.lire_annonce("🆘 C-ZZ98 · Crue · Inondation · #crisecrue") is None
+
+    def test_un_territoire_entendu_ne_cree_pas_de_crise(self, db):
+        canal = cr.canal_annonces("PROD")
+        m = MessageCanalMeshCore.objects.create(canal=canal, direction="ENTRANT",
+                                                contenu="X: 🆘 C-ZZ98 · Faux · Tempête · France métropolitaine · #faux")
+        assert cr.declaration_entendue(m) is None and not Crisis.objects.filter(code_radio="C-ZZ98").exists()
+
+    def test_proximite_donne_le_territoire_sans_distance(self, pilote, crue):
+        from core.territoire_crise import contour
+        crue.zone_departements, crue.zone_secteurs = ["33"], contour({"33"})
+        crue.save()
+        c = pilote.get(reverse("crisis-proximite"), {"lat": 44.80, "lon": -0.58, "rayon_km": 20}).data["crises"][0]
+        assert c["territoire"] == "Gironde" and "distance_km" not in c
+
     def test_annoncer_depose_sur_ac_crises_et_une_passerelle_l_emet_en_brut(self, crue, create_user):
         Crisis.objects.create(name="Exercice", type="AUTRE", location=Point(0, 45, srid=4326), essai=True)
         sh5 = CompagnonMeshCore.objects.create(nom="SH5", connexion_type="TCP", dernier_etat="CONNECTE", principal=True)

@@ -42,7 +42,9 @@ class PosteHorsLigne(
                             val type: String? = null, val lat: Double? = null, val lon: Double? = null,
                             /** Déclaration sur la tablette (03/12/2026) : commune, CAI et CRM, réémis à chaque annonce. */
                             val commune: String? = null, val caiLat: Double? = null, val caiLon: Double? = null,
-                            val crmLat: Double? = null, val crmLon: Double? = null) {
+                            val crmLat: Double? = null, val crmLon: Double? = null,
+                            /** Crise départementale ou plus (02/01/2027) : son territoire, à la place d'un lieu. */
+                            val territoire: String? = null) {
         val aRattacher: Boolean get() = id.startsWith(PREFIXE_LOCALE) || id.startsWith(PREFIXE_RADIO)
     }
 

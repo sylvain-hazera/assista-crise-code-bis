@@ -14,6 +14,10 @@ en rejoindre une quand la data revient, et fusionner, compléter ses données »
   Émise par les passerelles (commande `annoncer_crises_radio`, toutes les 30 minutes, en brut)
   et par la tablette pour une crise créée hors ligne. Rien de personnel : nom de crise, type et
   position arrondie au centième (≈ 1 km), comme sur la carte publique.
+  Une crise départementale, régionale ou nationale n'a pas de lieu (02/01/2027) : son territoire
+  prend la place de la position.
+
+      🆘 C-FNXS · Tempête Éric · Tempête · France métropolitaine · #crise-xxx
 """
 import re
 import secrets
@@ -32,7 +36,7 @@ RAPPEL_FR_EMCOM_HEURES = 3
 ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 FORMAT_ANNONCE = re.compile(
     r"🆘\s*(?P<code>C-[0-9A-Z]{4})\s*·\s*(?P<nom>[^·]{1,40}?)\s*·\s*(?P<type>[^·]{1,24}?)\s*·\s*"
-    r"(?P<lat>-?\d{1,2}\.\d{1,3}),(?P<lon>-?\d{1,3}\.\d{1,3})\s*(?:·\s*(?P<canal>#[^\s·]{1,31}))?\s*$")
+    r"(?:(?P<lat>-?\d{1,2}\.\d{1,3}),(?P<lon>-?\d{1,3}\.\d{1,3})|(?P<territoire>[^·#\d\s][^·]{0,39}?|\d+ départements))\s*(?:·\s*(?P<canal>#[^\s·]{1,31}))?\s*$")
 
 
 def nouveau_code():
@@ -138,8 +142,20 @@ def texte_annonce(crise, environnement):
         libelle_type = str(crise.type)
     nom = re.sub(r"[·\n]", " ", crise.name or "")[:40].strip() or "Crise"
     canal = canal_crise_meshcore(crise, environnement)[0]
-    lat, lon = crise.location.y, crise.location.x
-    return f"🆘 {code} · {nom} · {libelle_type[:24]} · {lat:.2f},{lon:.2f} · {canal.nom}"
+    ou = territoire_annonce(crise) or f"{crise.location.y:.2f},{crise.location.x:.2f}"
+    return f"🆘 {code} · {nom} · {libelle_type[:24]} · {ou} · {canal.nom}"
+
+
+def territoire_annonce(crise):
+    """Le territoire d'une crise départementale ou plus, en peu de caractères ; vide pour une crise
+    locale."""
+    from . import territoire_crise
+
+    siens = sorted(territoire_crise.codes(crise))
+    libelle = territoire_crise.libelle(crise)
+    if len(libelle) <= 30 and not libelle.endswith(" départements"):
+        return libelle
+    return "dép. " + ", ".join(siens) if len(siens) <= 5 else f"{len(siens)} départements"
 
 
 def lire_annonce(texte):
@@ -154,7 +170,9 @@ def lire_annonce(texte):
     if not m:
         return None
     return {"code": m.group("code"), "nom": m.group("nom").strip(), "type": m.group("type").strip(),
-            "lat": float(m.group("lat")), "lon": float(m.group("lon")), "canal": m.group("canal")}
+            "lat": float(m.group("lat")) if m.group("lat") else None,
+            "lon": float(m.group("lon")) if m.group("lon") else None,
+            "territoire": m.group("territoire") or "", "canal": m.group("canal")}
 
 
 def crises_a_annoncer(environnement, avec_essai=False):
@@ -273,6 +291,7 @@ DECLARATIONS_PAR_HEURE_EN_TOUT = 40
 RAYON_COMMUNE_KM = 15
 #: Libellé annoncé → code de type de crise (core.models.TypeCrise).
 TYPES_ANNONCES = {"inondation": "INONDATION", "incendie": "INCENDIE", "feu": "INCENDIE", "accident": "ACCIDENT",
+                  "tempête": "TEMPETE", "tempete": "TEMPETE",
                   "catastrophe naturelle": "CATASTROPHE_NATURELLE", "autre": "AUTRE"}
 CODE_DANS_LE_TEXTE = re.compile(r"\bC-[0-9A-Z]{4}\b")
 
@@ -365,6 +384,9 @@ def _declaration_entendue(message, institution_passerelle):
         return None
     a = lire_annonce(message.contenu or "")
     if a is None or Crisis.objects.filter(code_radio=a["code"]).exists():
+        return None
+    if a["lat"] is None:
+        # Un territoire entier se déclare sur le site, par une autorité : jamais d'après un canal ouvert.
         return None
     env = message.environment
     depuis = timezone.now() - timezone.timedelta(hours=1)

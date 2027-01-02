@@ -153,7 +153,7 @@
         <div class="modal-body">
 
           <p class="crisis-meta">
-            {{ selectedCrisis.type }} · déclarée le {{ fmtDate(selectedCrisis.start_date) }}
+            {{ selectedCrisis.type_display || selectedCrisis.type }} · déclarée le {{ fmtDate(selectedCrisis.start_date) }}
             @if (selectedCrisis.description) { — {{ selectedCrisis.description }} }
           </p>
           <p class="crisis-meta">

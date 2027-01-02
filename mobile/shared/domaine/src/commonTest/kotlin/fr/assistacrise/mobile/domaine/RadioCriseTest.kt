@@ -30,6 +30,15 @@ class RadioCriseTest {
         assertNull(RadioCrise.lireAnnonce("bonjour"))
     }
 
+    @Test fun annonceDUnTerritoire() {
+        val a = RadioCrise.Annonce("C-FNXS", "Tempête Éric", "Tempête", null, null, "#crisetempe2", "France métropolitaine")
+        val texte = RadioCrise.texteAnnonce(a)
+        assertEquals("🆘 C-FNXS · Tempête Éric · Tempête · France métropolitaine · #crisetempe2", texte)
+        assertEquals(a, RadioCrise.lireAnnonce("Assista-Crise: $texte"))
+        assertEquals("24 départements", RadioCrise.lireAnnonce("🆘 C-FNXS · Crue · Inondation · 24 départements")?.territoire)
+        assertNull(RadioCrise.lireAnnonce("🆘 C-FNXS · Crue · Inondation · #crisecrue"))
+    }
+
     @Test fun canalEtCode() {
         assertEquals("#ac-33-crise-talence", RadioCrise.canalDeCrise("33", "Talence"))
         assertEquals("#ac-33-crise-saint-medard-en-ja", RadioCrise.canalDeCrise("33", "Saint-Médard-en-Jalles"))

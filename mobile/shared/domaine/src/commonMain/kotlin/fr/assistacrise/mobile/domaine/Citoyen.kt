@@ -24,6 +24,7 @@ data class Crise(
         get() = when (type) {
             "INCENDIE" -> "Incendie"
             "INONDATION" -> "Inondation"
+            "TEMPETE" -> "Tempête"
             "ACCIDENT" -> "Accident"
             "CATASTROPHE_NATURELLE" -> "Catastrophe naturelle"
             else -> "Crise"

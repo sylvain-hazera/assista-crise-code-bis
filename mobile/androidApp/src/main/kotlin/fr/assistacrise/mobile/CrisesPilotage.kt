@@ -54,7 +54,7 @@ class CrisesPilotage(private val app: Application) {
     /** Une crise proche, du serveur (`id`) ou seulement entendue sur la radio. */
     data class Proche(val id: String?, val nom: String, val type: String, val code: String?, val canal: String?,
                       val lat: Double?, val lon: Double?, val distanceKm: Double?, val essai: Boolean = false,
-                      val entendueMs: Long? = null)
+                      val entendueMs: Long? = null, val territoire: String? = null)
 
     private val _entendues = MutableStateFlow<Map<String, Entendue>>(emptyMap())
     val entendues: StateFlow<Map<String, Entendue>> = _entendues
@@ -161,7 +161,8 @@ class CrisesPilotage(private val app: Application) {
         val radio = _entendues.value.values.filter { it.annonce.code !in connus }.map { e ->
             val a = e.annonce
             Proche(null, a.nom, a.type, a.code, a.canal, a.lat, a.lon,
-                   position?.let { RadioCrise.distanceKm(it.first, it.second, a.lat, a.lon) }, entendueMs = e.heureMs)
+                   position?.let { p -> a.lat?.let { la -> a.lon?.let { lo -> RadioCrise.distanceKm(p.first, p.second, la, lo) } } },
+                   entendueMs = e.heureMs, territoire = a.territoire)
         }.sortedBy { it.distanceKm ?: Double.MAX_VALUE }
         return serveur + radio
     }
@@ -174,13 +175,15 @@ class CrisesPilotage(private val app: Application) {
         _proches.value = (o["crises"] as? JsonArray).orEmpty().mapNotNull { e ->
             val c = e.jsonObject
             Proche(c.s("id"), c.s("nom") ?: "Crise", c.s("type") ?: "", c.s("code_radio"), c.s("canal_meshcore"),
-                   c.d("lat"), c.d("lon"), c.d("distance_km"), c["essai"]?.jsonPrimitive?.booleanOrNull == true)
+                   c.d("lat"), c.d("lon"), c.d("distance_km"), c["essai"]?.jsonPrimitive?.booleanOrNull == true,
+                   territoire = c.s("territoire")?.ifBlank { null })
         }
         (o["annonces_inconnues"] as? JsonArray).orEmpty().forEach { e ->
             val c = e.jsonObject
             val code = c.s("code") ?: return@forEach
             if (code !in _entendues.value) _entendues.value = _entendues.value + (code to Entendue(
-                RadioCrise.Annonce(code, c.s("nom") ?: "Crise", c.s("type") ?: "", c.d("lat") ?: 0.0, c.d("lon") ?: 0.0, c.s("canal")),
+                RadioCrise.Annonce(code, c.s("nom") ?: "Crise", c.s("type") ?: "", c.d("lat"), c.d("lon"), c.s("canal"),
+                                   c.s("territoire")?.ifBlank { null }),
                 System.currentTimeMillis()))
         }
         return null
@@ -190,7 +193,7 @@ class CrisesPilotage(private val app: Application) {
     suspend fun rejoindre(p: Proche) {
         val id = p.id ?: (PosteHorsLigne.PREFIXE_RADIO + (p.code ?: return))
         app.posteHorsLigne.choisirCrise(PosteHorsLigne.CriseDuPoste(id, p.nom, code = p.code, canal = p.canal, type = p.type,
-                                                                     lat = p.lat, lon = p.lon))
+                                                                     lat = p.lat, lon = p.lon, territoire = p.territoire))
         _fil.value = emptyList()
         preparerEcoutes()
     }
@@ -230,10 +233,12 @@ class CrisesPilotage(private val app: Application) {
     suspend fun annoncer(): String? {
         val c = app.posteHorsLigne.crise.value ?: return "Aucune crise sur ce poste."
         val code = c.code ?: return "Cette crise n'a pas de code radio : elle est annoncée par les passerelles."
-        val texte = RadioCrise.texteAnnonce(RadioCrise.Annonce(code, c.nom, c.type ?: "Crise", c.lat ?: 0.0, c.lon ?: 0.0, c.canal))
+        val texte = RadioCrise.texteAnnonce(RadioCrise.Annonce(code, c.nom, c.type ?: "Crise", c.lat, c.lon, c.canal, c.territoire))
         if (!emettre(RadioCrise.CANAL_ANNONCES, texte))
             return if (meshtasticSansAnnonces()) "La radio Meshtastic n'a pas le canal Fr_EMCOM : installez-le, puis réannoncez."
                    else "Aucune radio n'a émis l'annonce (radio absente ?)."
+        // Un territoire entier n'a pas de lieu : aucun marqueur à poser.
+        if (c.territoire != null) return null
         val lat = c.lat ?: return null
         val lon = c.lon ?: return null
         val marqueurs = RadioCrise.marqueursDeDeclaration(code, c.commune ?: c.nom, RadioCrise.Lieu(lat, lon),
@@ -320,7 +325,7 @@ class CrisesPilotage(private val app: Application) {
     companion object {
         const val ESPACEMENT_MS = 2500L
         /** Les types de crise du serveur (core.models.TypeCrise) : code → libellé annoncé. */
-        val TYPES = listOf("INONDATION" to "Inondation", "INCENDIE" to "Incendie", "ACCIDENT" to "Accident",
+        val TYPES = listOf("INONDATION" to "Inondation", "INCENDIE" to "Incendie", "TEMPETE" to "Tempête", "ACCIDENT" to "Accident",
                            "CATASTROPHE_NATURELLE" to "Catastrophe naturelle", "AUTRE" to "Autre")
     }
 

@@ -47,7 +47,8 @@ class NatureDegatsHabitation(models.TextChoices):
     @classmethod
     def pour_la_crise(cls, crise) -> str:
         """La nature proposée d'office d'après le type de la crise ; vide quand il ne dit rien."""
-        return {"INCENDIE": cls.FEU, "INONDATION": cls.EAU, "ACCIDENT": cls.EXPLOSION}.get(getattr(crise, "type", ""), "")
+        return {"INCENDIE": cls.FEU, "INONDATION": cls.EAU, "ACCIDENT": cls.EXPLOSION,
+                "TEMPETE": cls.VENT}.get(getattr(crise, "type", ""), "")
 
 
 class StatutChantierHabitation(models.TextChoices):

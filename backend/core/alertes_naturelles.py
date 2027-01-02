@@ -1150,7 +1150,7 @@ CATALOGUE = [
     _p("FOUDRE", "Foudre", "Météo", "FOUDRE_MTG", "impacts en 15 min", 5, 20, 1, 500, _foudre,
        reglages={"rayon_km": (10, 2, 50)}, rapide=True, memoire_h=2),
     _p("RAFALES", "Rafales prévues", "Météo", "RAFALES_PREVISION", "km/h", 80, 120, 40, 140, _rafales, pas=20,
-       type_crise="CATASTROPHE_NATURELLE", memoire_h=12),
+       type_crise="TEMPETE", memoire_h=12),
     _p("PLUIE", "Pluie intense (cumul radar)", "Météo", "ORAGES_RADAR", "mm en 1 h", 30, 50, 10, 150, _pluie,
        type_crise="INONDATION", rapide=True, memoire_h=3),
     _p("CUMUL_PLUIE", "Fort cumul de pluie (tombée et attendue)", "Météo", "CUMULS_PLUIE", "mm en 48 h", 80, 150, 30, 400,

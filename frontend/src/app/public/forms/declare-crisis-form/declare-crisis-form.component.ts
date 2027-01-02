@@ -264,6 +264,7 @@ export class DeclareCrisisFormComponent implements OnInit{
     { value: '', label: 'Dropdown' },
     { value: 'INCENDIE', label: 'Incendie' },
     { value: 'INONDATION', label: 'Inondation' },
+    { value: 'TEMPETE', label: 'Tempête' },
     { value: 'ACCIDENT', label: 'Accident' },
     { value: 'CATASTROPHE_NATURELLE', label: 'Catastrophe naturelle' },
     { value: 'AUTRE', label: 'Autre' }

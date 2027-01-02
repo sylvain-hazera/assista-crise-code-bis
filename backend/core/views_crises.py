@@ -700,14 +700,18 @@ class CrisisViewSet(DepotUniqueMixin, AccesParDomaineMixin, EnvironmentScopedVie
     @staticmethod
     def _crise_radio_en_dict(crise, environnement):
         from .canaux_locaux import canal_crise_meshcore
+        from . import territoire_crise
         from .crises_radio import assurer_code
 
         d = {"id": str(crise.id), "nom": crise.name, "type": crise.type, "code_radio": assurer_code(crise),
              "declaration_radio": crise.declaration_radio,
              "lat": crise.location.y, "lon": crise.location.x, "essai": crise.essai,
              "debut": crise.start_date, "canal_meshcore": canal_crise_meshcore(crise, environnement)[0].nom}
+        # Un territoire entier (02/01/2027) : son milieu n'est pas un lieu, ni une distance utile.
+        # La position reste servie aux applications qui ne lisent pas encore `territoire`.
+        d["territoire"] = territoire_crise.libelle(crise)
         distance = getattr(crise, "distance", None)
-        if distance is not None:
+        if distance is not None and not d["territoire"]:
             d["distance_km"] = round(distance.km, 1)
         return d
 

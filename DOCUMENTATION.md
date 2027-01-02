@@ -64,7 +64,7 @@ territoire (`enabled`).
 | Terme | Sens |
 |---|---|
 | Statuts (`Status`) | `NON_TRAITEE`, `EN_COURS`, `TRAITEE` (demandes) ; `DISPONIBLE`, `INDISPONIBLE` (offres) |
-| Types de crise | `INCENDIE`, `INONDATION`, `ACCIDENT`, `CATASTROPHE_NATURELLE`, `AUTRE` |
+| Types de crise | `INCENDIE`, `INONDATION`, `TEMPETE`, `ACCIDENT`, `CATASTROPHE_NATURELLE`, `AUTRE` |
 | `Environment` | `PROD` / `DEMO` : le site de démonstration partage le même backend mais **jamais** les mêmes données de contenu (`EnvironmentScopedModel`) |
 | Zone de compétence | commune / EPCI / département / région / national (`core/zone_scoping.py`) |
 | Compagnon | nœud radio (MeshCore ou Meshtastic) piloté par un service-pont |
@@ -2804,7 +2804,8 @@ point de la carte et le nom affiché (« Gironde », « Nouvelle-Aquitaine »). 
 une mairie n'écoute et n'accepte une association que chez elle, et seule une autorité qui couvre tous les
 départements de la crise peut en changer l'étendue ou la fermer pour toutes. Un habitant y dépose une demande dès
 que sa mairie, ou une autorité qui couvre sa commune, l'a rejointe. Au-delà d'un département, les adresses ne sont
-chargées que pour les communes qui rejoignent la crise.
+chargées que pour les communes qui rejoignent la crise. Sur la radio, son annonce porte le territoire à la place
+de la position (`🆘 C-FNXS · Tempête Éric · Tempête · France métropolitaine · #canal`).
 
 - **À la proposition**, un courriel part aux personnes qui ont bénéficié d'un dossier (le
   demandeur), à celles qui y ont participé, et aux propriétaires des biens sinistrés dont on a

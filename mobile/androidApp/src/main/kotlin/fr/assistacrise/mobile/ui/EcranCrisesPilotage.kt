@@ -168,7 +168,7 @@ fun EcranCrisesPilotage(modele: ModeleApplication) {
                             }
                             proches.filter { it.id != null }.take(5).forEach { p ->
                                 OutlinedButton(onClick = { portee.launch { info = crises.rattacher(fusionnerAvec = p.id) ?: "Fusionnée avec « ${p.nom} »." } }) {
-                                    Text("Fusionner avec « ${p.nom} » (${km(p.distanceKm)})")
+                                    Text("Fusionner avec « ${p.nom} » (${p.territoire ?: km(p.distanceKm)})")
                                 }
                             }
                         }
@@ -191,7 +191,7 @@ fun EcranCrisesPilotage(modele: ModeleApplication) {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp)) {
                     Text(p.nom + if (p.essai) " (essai)" else "", style = MaterialTheme.typography.titleSmall)
-                    Text(listOfNotNull(p.type.ifBlank { null }, km(p.distanceKm), p.code,
+                    Text(listOfNotNull(p.type.ifBlank { null }, p.territoire ?: km(p.distanceKm), p.code,
                                        p.code?.let { etats[it] }?.let { (e, _) -> "${e.etat.emoji} ${e.etat.libelle}" },
                                        p.entendueMs?.let { "entendue à ${heureCourte(it)}" } ?: if (p.id != null) "serveur" else null)
                              .joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
