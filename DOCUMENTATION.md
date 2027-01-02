@@ -3729,7 +3729,7 @@ route, cadre, `visibilite`) ; sinon elle n'est atteignable que par son URL. Les 
 **par moment d'usage** dans le cycle d'une crise (crise en cours, post-critique, préparation),
 sauf deux cadres transversaux (Communications / Radio, Administration). Seul le cadre
 de la page affichée est ouvert, plus ceux que l'utilisateur ouvre lui-même (mémorisés dans
-`localStorage`). Au-dessus, « Essentiel » reprend six pages au plus selon le rôle et la situation
+`localStorage`). Au-dessus, « Essentiel » reprend six pages métier au plus (jamais d'administration) selon le rôle et la situation
 (`ESSENTIELS_NAV`), et un champ cherche une page par son nom ou son cadre. Un compte qui voit dix
 entrées ou moins n'a ni l'un ni l'autre.
 

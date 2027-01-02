@@ -345,19 +345,21 @@ export type ProfilNav = 'plateforme' | 'association' | 'commune' | 'service';
 
 /** « Essentiel » : les quelques pages dont chacun a besoin d'abord, selon son rôle et selon qu'une
  * crise est ouverte. Ce sont des raccourcis : chaque page garde sa place dans son cadre, et une
- * page à laquelle le compte n'a pas droit n'y paraît pas. Six au plus. */
+ * page à laquelle le compte n'a pas droit n'y paraît pas. Six au plus.
+ * Uniquement le métier, la gestion de crise et sa préparation (Sylvain, 02/01/2027) : comptes,
+ * institutions et supervision technique restent dans « Administration », même pour un administrateur. */
 export const ESSENTIELS_NAV: Record<ProfilNav, { crise: string[]; horsCrise: string[] }> = {
   commune: {
     crise: ['/admin/standard-crise', '/admin/signalements', '/admin/alerte-habitants', '/admin/dossiers',
             '/admin/centres', '/admin/point-de-situation'],
     horsCrise: ['/admin/demarrer-mon-plan', '/admin/plans', '/admin/pcs-annuaire', '/admin/pcs-astreinte',
-                '/admin/personnes-vulnerables', '/admin/personnel'],
+                '/admin/personnes-vulnerables', '/admin/veille'],
   },
   service: {
     crise: ['/admin/crises', '/admin/point-de-situation', '/admin/activations-pcs', '/admin/signalements',
             '/admin/demandes-mobilisation', '/admin/dossiers'],
-    horsCrise: ['/admin/veille', '/admin/activations-pcs', '/admin/pcs-annuaire', '/admin/suivi-departement',
-                '/admin/equipes', '/admin/personnel'],
+    horsCrise: ['/admin/veille', '/admin/crises', '/admin/activations-pcs', '/admin/pcs-annuaire',
+                '/admin/suivi-departement', '/admin/equipes'],
   },
   association: {
     crise: ['/admin/mobilisations', '/mes-interventions', '/admin/membres-association', '/admin/dispositifs',
@@ -366,9 +368,9 @@ export const ESSENTIELS_NAV: Record<ProfilNav, { crise: string[]; horsCrise: str
                 '/admin/campagnes-disponibilite', '/mon-releve'],
   },
   plateforme: {
-    crise: ['/admin/crises', '/admin/supervision-pc-crise', '/admin/validations-comptes', '/admin/institutions',
-            '/admin/sante-sources', '/admin/monitoring'],
-    horsCrise: ['/admin/validations-comptes', '/admin/institutions', '/admin/utilisateurs',
-                '/admin/adhesions-associations', '/admin/sante-sources', '/admin/monitoring'],
+    crise: ['/admin/crises', '/admin/signalements', '/admin/dossiers', '/admin/sitac',
+            '/admin/alerte-habitants', '/admin/point-de-situation'],
+    horsCrise: ['/admin/veille', '/admin/crises', '/admin/plans', '/admin/pcs-annuaire',
+                '/admin/pcs-astreinte', '/admin/equipes'],
   },
 };

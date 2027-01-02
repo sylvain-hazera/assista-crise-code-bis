@@ -359,7 +359,27 @@ describe('AdminSidebarComponent', () => {
       // Pas d'accès au registre : pas de raccourci vers lui.
       expect(component.essentiels.map(i => i.label)).not.toContain('Personnes vulnérables');
       auth.isAdminPlateforme.and.returnValue(true);
-      expect(component.essentiels.map(i => i.label)).toContain('Institutions');
+      expect(component.essentiels.map(i => i.route)).toEqual(ESSENTIELS_NAV.plateforme.horsCrise);
+      component.appliquerSituation(situation(true));
+      expect(component.essentiels.map(i => i.route)).toEqual(ESSENTIELS_NAV.plateforme.crise);
+    });
+
+    it('l\'administration vient après tout le reste, dans chaque situation', () => {
+      for (const association of [false, true]) {
+        for (const crise of [false, true]) {
+          component.appliquerSituation({ ...situation(crise), association });
+          const ids = component.groupesNav.map(g => g.id);
+          expect(ids.at(-1)).toBe('administration');
+          expect(ids).toContain('preparation');
+        }
+      }
+    });
+
+    it('ne met en avant que le métier, jamais l\'administration ni la technique', () => {
+      const routes = Object.values(ESSENTIELS_NAV).flatMap(({ crise, horsCrise }) => [...crise, ...horsCrise]);
+      const intrus = NAV_ITEMS.filter(i => i.groupe === 'administration' && routes.includes(i.route)).map(i => i.route);
+      // Le suivi du département porte sur les plans des communes : c'est du métier.
+      expect(intrus).toEqual(['/admin/suivi-departement']);
     });
 
     it('un compte aux quelques entrées n\'a ni raccourcis ni recherche', () => {

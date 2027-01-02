@@ -80,8 +80,8 @@ export class AdminSidebarComponent {
     const groupes = this.ecransCriseMasques ? GROUPES_NAV.filter(g => !GROUPES_DE_CRISE.includes(g.id)) : GROUPES_NAV;
     const preparer = groupes.filter(g => g.id === 'preparation');
     const reste = groupes.filter(g => g.id !== 'preparation');
-    if (!reste.some(g => g.id === 'crise')) return [...reste, ...preparer];
-    const avant = reste.findIndex(g => g.id === 'crise');
+    // Sans cadre de crise, « Préparer » se range avant « Administration », toujours en dernier.
+    const avant = reste.findIndex(g => g.id === (reste.some(r => r.id === 'crise') ? 'crise' : 'administration'));
     return [...reste.slice(0, avant), ...preparer, ...reste.slice(avant)];
   }
 
