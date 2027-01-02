@@ -51,6 +51,8 @@
     </button>
   }
 
+  <!-- Téléphone : la place manque, ce choix passe dans le menu du compte. -->
+  @if (!isMobile) {
   <button
     class="icon-button theme-toggle"
     (click)="theme.basculer()"
@@ -58,6 +60,7 @@
     [attr.aria-label]="theme.sombre ? 'Passer en mode clair' : 'Passer en mode sombre'">
     <span class="material-icons">{{ theme.sombre ? 'light_mode' : 'dark_mode' }}</span>
   </button>
+  }
 
   @if (!isMobile) {
     <button
@@ -101,6 +104,12 @@
           <span class="material-icons">settings</span>
           Paramètres
         </button>
+        @if (isMobile) {
+          <button class="dropdown-item" (click)="theme.basculer()">
+            <span class="material-icons">{{ theme.sombre ? 'light_mode' : 'dark_mode' }}</span>
+            {{ theme.sombre ? 'Mode clair' : 'Mode sombre' }}
+          </button>
+        }
         <div class="dropdown-divider"></div>
         <button class="dropdown-item logout" (click)="logout()">
           <span class="material-icons">logout</span>

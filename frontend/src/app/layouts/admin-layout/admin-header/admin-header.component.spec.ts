@@ -74,6 +74,19 @@ describe('AdminHeaderComponent', () => {
     expect(emis).toBe(2);
   });
 
+  it('sur téléphone, le choix clair ou sombre est dans le menu du compte', () => {
+    const el: HTMLElement = fixture.nativeElement;
+    fixture.componentRef.setInput('isMobile', false);
+    fixture.detectChanges();
+    expect(el.querySelector('.theme-toggle')).not.toBeNull();
+    fixture.componentRef.setInput('isMobile', true);
+    component.showUserMenu = true;
+    fixture.changeDetectorRef.markForCheck();
+    fixture.detectChanges();
+    expect(el.querySelector('.theme-toggle')).toBeNull();
+    expect(el.querySelector('.user-dropdown')!.textContent).toMatch(/Mode (clair|sombre)/);
+  });
+
   it('en zone DEMO, l\'hôte porte la classe `demo-mode`', () => {
     spyOn(TestBed.inject(AuthService), 'getEnvironment').and.returnValue('DEMO');
     fixture.detectChanges();

@@ -329,6 +329,9 @@
     padding: 0 1rem;
   }
 
+  // La barre orange et le bouton « Formation » disent déjà la démonstration.
+  .demo-banner { display: none; }
+
   .header-left {
     .mobile-menu-toggle {
       display: block;
@@ -368,18 +371,25 @@
   }
 }
 
-@media (max-width: 480px) {
-  :host {
-    grid-template-rows: 55px 1fr;
-  }
+// Téléphone : tout doit tenir dans 320 px, sinon la page entière glisse sur le côté.
+@media (max-width: 600px) {
+  :host { padding: 0 0.5rem; }
+
+  .header-left { gap: 0.25rem; }
+  .header-left .retour-pilotage { padding: 0.35rem; .libelle { display: none; } }
+  .header-left .logo .logo-image { height: 24px; max-width: 64px; object-fit: contain; }
+
+  .env-toggle { padding: 0.35rem 0.55rem; font-size: 0.78rem; .material-icons { display: none; } }
 
   .header-right {
-    gap: 0.5rem;
+    gap: 0.15rem;
 
-    .user-button {
-      padding: 0.5rem;
-    }
+    .icon-button { padding: 0.4rem; }
+    .user-button { padding: 0.25rem; }
   }
+}
+
+@media (max-width: 480px) {
 
   .user-dropdown {
     min-width: auto;

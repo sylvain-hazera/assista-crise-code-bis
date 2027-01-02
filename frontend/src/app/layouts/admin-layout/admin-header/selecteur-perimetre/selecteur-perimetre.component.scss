@@ -32,6 +32,8 @@
     &:hover, &:focus-visible { background: var(--ac-surface-2, #f3f4f6); outline: none; }
     &[aria-selected="true"] { font-weight: 600; color: var(--brand-primary, #2563eb); }
   }
+  // Sur téléphone, le bouton n'a plus que l'œil : le nom se lit ici.
+  .courant { display: none; margin: .2rem .5rem; font-size: .88rem; }
   .fixes { display: flex; flex-direction: column; border-bottom: 1px solid var(--ac-border, #e5e7eb); padding-bottom: .3rem; }
   .recherche {
     display: flex; align-items: center; gap: .4rem; padding: .35rem .5rem;
@@ -50,5 +52,14 @@
   .perimetre-titre { display: none; }
   .perimetre .declencheur { max-width: 11rem; }
   // Téléphone : le panneau prend la largeur de l'écran, sous la barre du haut.
-  .panneau { position: fixed; top: 3.6rem; left: 4vw; width: 92vw; }
+  .panneau { position: fixed; top: 3.6rem; left: 4vw; width: 92vw; box-sizing: border-box; }
+}
+
+// Téléphone : l'œil seul ; en ambre quand on ne regarde pas son institution. Le nom est dans le panneau.
+@media (max-width: 600px) {
+  .perimetre .declencheur {
+    padding: .4rem;
+    .libelle, .material-icons:last-child { display: none; }
+  }
+  .panneau .courant { display: block; }
 }

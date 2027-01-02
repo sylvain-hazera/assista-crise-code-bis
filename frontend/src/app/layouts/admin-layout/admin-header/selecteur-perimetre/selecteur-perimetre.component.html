@@ -2,7 +2,7 @@
   <div class="perimetre" [class.ailleurs]="horsDeChezSoi" (keydown.escape)="fermer()"
        title="Ce que montrent les listes : votre institution, une autre, ou toute la plateforme. Ne retire aucun droit.">
     <button type="button" class="declencheur" (click)="basculer()" [attr.aria-expanded]="ouvert"
-            aria-haspopup="listbox" aria-label="Périmètre affiché">
+            aria-haspopup="listbox" [attr.aria-label]="'Périmètre affiché : ' + libelleCourant">
       <span class="material-icons" aria-hidden="true">visibility</span>
       <span class="perimetre-titre">Je regarde</span>
       <span class="libelle">{{ libelleCourant }}</span>
@@ -12,6 +12,7 @@
     @if (ouvert) {
       <div class="voile" (click)="fermer()"></div>
       <div class="panneau" role="dialog" aria-label="Choisir le périmètre">
+        <p class="courant">Je regarde : <strong>{{ libelleCourant }}</strong></p>
         <div class="fixes" role="listbox">
           @if (etat!.mienne) {
             <button type="button" role="option" [attr.aria-selected]="choix === MIENNE" (click)="choisir(MIENNE)">
