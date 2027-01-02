@@ -730,9 +730,9 @@ class ModeleApplication(private val app: Application) : ViewModel() {
         }
     }
 
-    fun chercherLeSatellite() = app.lancerLaRecherche()
+    fun chercherLeSatellite() = app.lancerLaRecherche(alaMain = true)
 
-    fun continuerSansReseau() = app.bascule.abandonner()
+    fun continuerSansReseau() { viewModelScope.launch { app.bascule.abandonner() } }
 
     /** Un serveur qui s'annonce satellite sans être connu du central : la personne tranche. */
     val satellitePropose = app.bascule.proposition

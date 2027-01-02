@@ -64,7 +64,7 @@ class Application : android.app.Application() {
     val serveur by lazy { fr.assistacrise.mobile.donnees.Serveur(magasin, BuildConfig.URL_SITE) }
     val api: ClientApi by lazy {
         ClientApi(http, { serveur.urlApi() }, session).also { client ->
-            client.surJoignabilite = { repondu -> if (bascule.noter(repondu)) lancerLaRecherche() }
+            client.surJoignabilite = { repondu -> if (bascule.noter(repondu)) lancerLaRecherche(alaMain = false) }
             client.avantOuverture = { compte -> accueillir(compte) }
         }
     }
@@ -74,7 +74,8 @@ class Application : android.app.Application() {
             { runCatching { java.time.OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull() }, System::currentTimeMillis)
     }
     val bascule: fr.assistacrise.mobile.donnees.BasculeServeur by lazy {
-        fr.assistacrise.mobile.donnees.BasculeServeur(serveur, session, { api.sonde(it) }, { DecouverteSatellite(this).decouvrir() })
+        fr.assistacrise.mobile.donnees.BasculeServeur(serveur, session, { api.sonde(it) }, { DecouverteSatellite(this).decouvrir() },
+            reseauLocal = { reseau.local })
     }
     private val porteeBascule = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
     @Volatile private var rechercheEnCours = false
@@ -158,10 +159,10 @@ class Application : android.app.Application() {
     }
 
     /** Le central ne répond plus : chercher le satellite (une seule recherche à la fois). */
-    fun lancerLaRecherche() {
+    fun lancerLaRecherche(alaMain: Boolean) {
         if (rechercheEnCours) return
         rechercheEnCours = true
-        porteeBascule.launch { try { bascule.chercherEtBasculer() } finally { rechercheEnCours = false } }
+        porteeBascule.launch { try { if (alaMain) bascule.chercherEtBasculer() else bascule.chercherSansDeranger() } finally { rechercheEnCours = false } }
     }
 
     /** La version publiée sur le site (/mobile/version.json), ou null hors réseau. */

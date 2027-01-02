@@ -19,6 +19,11 @@ import kotlinx.coroutines.flow.StateFlow
  *    (22/12/2026) : [etat] passe à [Etat.A_CONFIRMER] et l'écran demande l'accord, en montrant
  *    son nom et son adresse. N'importe quel appareil du Wi-Fi peut s'annoncer « satellite ».
  * 3. Rien trouvé : [etat] passe à [Etat.ADRESSE_DEMANDEE] — l'écran demande l'IP.
+ *    **Une seule fois par connexion Wi-Fi** (02/01/2027, panne de fibre : la question revenait
+ *    tous les trois échecs). Elle n'est posée ni sans Wi-Fi ou câble (un satellite n'est pas
+ *    joignable en 4G), ni à qui n'a aucun satellite connu ; elle peut l'être de nouveau sur un
+ *    autre Wi-Fi, ou après un vrai retour du central. Entre-temps la recherche continue sans
+ *    rien afficher, et un satellite connu qui revient est rejoint.
  * 4. Sur le satellite, la session est celle du satellite (mêmes identifiants : il en a la
  *    copie) ; le central est resondé régulièrement, et l'on y revient dès qu'il répond.
  */
@@ -27,6 +32,8 @@ class BasculeServeur(
     private val session: Session,
     private val sonde: suspend (String) -> Boolean,
     private val decouvrir: suspend () -> List<Pair<String, String>>,   // (url, nom)
+    /** La connexion Wi-Fi ou filaire du moment (un identifiant par connexion), ou null. */
+    private val reseauLocal: () -> String? = { "local" },
 ) {
     enum class Etat { CENTRAL, RECHERCHE, ADRESSE_DEMANDEE, A_CONFIRMER, SATELLITE }
 
@@ -37,6 +44,15 @@ class BasculeServeur(
     private val _etat = MutableStateFlow(if (serveur.satellite.value != null) Etat.SATELLITE else Etat.CENTRAL)
     val etat: StateFlow<Etat> = _etat
     private var echecs = 0
+    private var reussites = 0
+
+    /** La connexion sur laquelle la question a déjà été posée, et les serveurs déjà refusés. */
+    private var demandeeSur: String? = null
+    private var demandeRelue = false
+    private val refuses = mutableSetOf<String>()
+
+    /** La fenêtre a été ouverte par la personne : elle ne se ferme pas toute seule. */
+    private var ouverteALaMain = false
 
     /** Au démarrage, une fois le serveur relu : sur le satellite si on l'avait quitté ainsi. */
     fun reprendre() {
@@ -45,14 +61,74 @@ class BasculeServeur(
 
     /** Chaque appel au serveur du moment : il a répondu, ou non. Rend vrai s'il faut chercher. */
     fun noter(repondu: Boolean): Boolean {
+        if (repondu && !ouverteALaMain && (_etat.value == Etat.ADRESSE_DEMANDEE || _etat.value == Etat.A_CONFIRMER)) {
+            // Le central répond : la question n'a plus lieu d'être.
+            _proposition.value = null
+            _etat.value = Etat.CENTRAL
+        }
         if (_etat.value != Etat.CENTRAL) return false
-        echecs = if (repondu) 0 else echecs + 1
-        return echecs >= SEUIL_ECHECS
+        if (repondu) {
+            echecs = 0
+            if (++reussites == SEUIL_RETOUR) oublierLaDemande()   // un seul « oui » n'est pas un retour
+            return false
+        }
+        echecs++
+        reussites = 0
+        return echecs >= SEUIL_ECHECS && (echecs - SEUIL_ECHECS) % ESPACEMENT_RECHERCHES == 0
     }
 
-    /** Cherche un satellite qui répond, et s'y connecte. Rend son nom, ou null (l'IP est alors demandée). */
+    private fun oublierLaDemande() {
+        demandeeSur = null
+        demandeRelue = true
+        refuses.clear()
+    }
+
+    private suspend fun dejaDemandeSur(reseau: String): Boolean {
+        if (!demandeRelue) { demandeeSur = serveur.demandeSur(); demandeRelue = true }
+        return demandeeSur == reseau
+    }
+
+    private suspend fun retenirLaDemande(reseau: String) {
+        demandeeSur = reseau
+        demandeRelue = true
+        serveur.retenirDemandeSur(reseau)
+    }
+
+    /** La recherche lancée par l'application elle-même : rien à l'écran tant qu'il n'y a rien à dire. */
+    suspend fun chercherSansDeranger(): String? {
+        val reseau = reseauLocal() ?: return null
+        if (_etat.value != Etat.CENTRAL) return null
+        val (connu, inconnu) = trouver()
+        // Quelques secondes ont passé : le central a pu revenir, ou la personne ouvrir la fenêtre.
+        if (_etat.value != Etat.CENTRAL || echecs == 0) return null
+        if (connu != null) { basculer(connu.url, connu.nom); return connu.nom }
+        if (inconnu != null && inconnu.url !in refuses) {
+            ouverteALaMain = false
+            _proposition.value = inconnu
+            _etat.value = Etat.A_CONFIRMER
+            return null
+        }
+        if (dejaDemandeSur(reseau) || serveur.adressesConnues().isEmpty()) return null
+        retenirLaDemande(reseau)
+        ouverteALaMain = false
+        _etat.value = Etat.ADRESSE_DEMANDEE
+        return null
+    }
+
+    /** À la demande de la personne : cherche un satellite qui répond, et s'y connecte. Rend son nom,
+     * ou null (l'IP est alors demandée). */
     suspend fun chercherEtBasculer(): String? {
+        ouverteALaMain = true
         _etat.value = Etat.RECHERCHE
+        val (connu, inconnu) = trouver()
+        if (connu != null) { basculer(connu.url, connu.nom); return connu.nom }
+        _proposition.value = inconnu
+        _etat.value = if (inconnu != null) Etat.A_CONFIRMER else Etat.ADRESSE_DEMANDEE
+        return null
+    }
+
+    /** (le premier satellite connu qui répond, sinon le premier inconnu qui répond). */
+    private suspend fun trouver(): Pair<SatelliteActif?, SatelliteActif?> {
         val candidats = mutableListOf<Pair<String, String>>()
         runCatching { decouvrir() }.getOrDefault(emptyList()).forEach { candidats += it }
         serveur.connus().forEach { s -> s.urls.forEach { candidats += it to s.nom } }
@@ -63,19 +139,10 @@ class BasculeServeur(
             val propre = Serveur.adresseLocaleValide(url) ?: continue
             if (propre !in connus && inconnu != null) continue   // un seul inconnu sera proposé
             if (!sonde(propre)) continue
-            if (propre in connus) {
-                basculer(propre, nom)
-                return nom
-            }
+            if (propre in connus) return SatelliteActif(propre, nom) to null
             inconnu = SatelliteActif(propre, nom)
         }
-        if (inconnu != null) {
-            _proposition.value = inconnu
-            _etat.value = Etat.A_CONFIRMER
-            return null
-        }
-        _etat.value = Etat.ADRESSE_DEMANDEE
-        return null
+        return null to inconnu
     }
 
     /** La personne reconnaît le serveur proposé comme le satellite de son site : il est retenu
@@ -112,20 +179,28 @@ class BasculeServeur(
         serveur.utiliser(null)
         session.basculerEspace(satellite = false)
         echecs = 0
+        oublierLaDemande()
         _etat.value = Etat.CENTRAL
     }
 
     /** À la main (écran Compte) : se connecter à un satellite en donnant son adresse. */
     fun demanderAdresse() {
-        if (_etat.value == Etat.CENTRAL || _etat.value == Etat.A_CONFIRMER) { _proposition.value = null; _etat.value = Etat.ADRESSE_DEMANDEE }
+        if (_etat.value == Etat.CENTRAL || _etat.value == Etat.A_CONFIRMER) {
+            ouverteALaMain = true
+            _proposition.value = null
+            _etat.value = Etat.ADRESSE_DEMANDEE
+        }
     }
 
-    /** L'écran a renoncé à chercher (« continuer sans réseau ») : on reste sur le central. */
-    fun abandonner() {
+    /** L'écran a renoncé à chercher (« continuer sans réseau ») : on reste sur le central, et la
+     * question ne revient pas sur cette connexion. */
+    suspend fun abandonner() {
         if (_etat.value == Etat.ADRESSE_DEMANDEE || _etat.value == Etat.RECHERCHE || _etat.value == Etat.A_CONFIRMER) {
+            _proposition.value?.let { refuses += it.url }
             _proposition.value = null
-            echecs = 0
+            ouverteALaMain = false
             _etat.value = Etat.CENTRAL
+            reseauLocal()?.let { retenirLaDemande(it) }
         }
     }
 
@@ -137,5 +212,9 @@ class BasculeServeur(
 
     companion object {
         const val SEUIL_ECHECS = 3
+        /** Entre deux recherches discrètes, en nombre d'échecs : chaque recherche écoute le Wi-Fi quelques secondes. */
+        const val ESPACEMENT_RECHERCHES = 10
+        /** Réponses de suite du central avant de tenir la panne pour finie. */
+        const val SEUIL_RETOUR = 5
     }
 }

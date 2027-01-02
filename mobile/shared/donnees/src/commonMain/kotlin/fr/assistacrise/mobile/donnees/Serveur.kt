@@ -81,7 +81,12 @@ class Serveur(private val magasin: Magasin, val urlCentral: String) {
     suspend fun adresseSaisie(): String = magasin.lire(FICHIER_SAISIE).orEmpty()
     suspend fun retenirSaisie(saisie: String) = magasin.ecrire(FICHIER_SAISIE, saisie.trim())
 
+    /** La connexion Wi-Fi sur laquelle l'adresse du satellite a déjà été demandée (02/01/2027). */
+    suspend fun demandeSur(): String? = magasin.lire(FICHIER_DEMANDE)
+    suspend fun retenirDemandeSur(reseau: String) = magasin.ecrire(FICHIER_DEMANDE, reseau)
+
     companion object {
+        private const val FICHIER_DEMANDE = "satellite-adresse-demandee-sur"
         private const val FICHIER_ACTIF = "serveur-satellite"
         private const val FICHIER_CONNUS = "satellites-connus"
         private const val FICHIER_SAISIE = "satellite-adresse-saisie"

@@ -89,7 +89,8 @@ fun DialogueSatellite(modele: ModeleApplication) {
                 Column {
                     Text("Le central ne répond pas, et aucun satellite ne s'est annoncé sur ce réseau. " +
                          "Connectez le téléphone au Wi-Fi du site, ou saisissez l'adresse IP du satellite " +
-                         "(affichée sur son écran).", style = MaterialTheme.typography.bodyMedium)
+                         "(affichée sur son écran).\n\nSi vous continuez sans réseau, l'application ne vous le redemandera " +
+                         "pas sur ce Wi-Fi ; vous pourrez toujours le faire depuis Compte.", style = MaterialTheme.typography.bodyMedium)
                     OutlinedTextField(
                         value = modele.adresseSatellite, onValueChange = modele::saisirAdresseSatellite,
                         label = { Text("Adresse IP du satellite") }, placeholder = { Text("192.168.1.20") },

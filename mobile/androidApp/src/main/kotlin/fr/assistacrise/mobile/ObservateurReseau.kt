@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -31,6 +32,23 @@ class ObservateurReseau(contexte: Context) {
                 _present.value = false
             }
         })
+    }
+
+    private val locaux = java.util.concurrent.ConcurrentSkipListSet<Long>()
+
+    /** La connexion Wi-Fi ou filaire du moment, même sans Internet : un identifiant par connexion,
+     * ou null (4G seule, aucun réseau). Un satellite ne se joint que par là. */
+    val local: String? get() = locaux.lastOrNull()?.toString()
+
+    init {
+        gestionnaire.registerNetworkCallback(
+            NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
+                .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(),
+            object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(reseau: Network) { locaux += reseau.networkHandle }
+                override fun onLost(reseau: Network) { locaux -= reseau.networkHandle }
+            })
     }
 
     private fun utilisable(capacites: NetworkCapabilities?): Boolean =

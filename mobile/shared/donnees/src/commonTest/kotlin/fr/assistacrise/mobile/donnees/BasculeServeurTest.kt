@@ -80,4 +80,78 @@ class BasculeServeurTest {
         val bascule = BasculeServeur(serveur, Session(magasin), sonde = { it == "http://192.168.1.40/" }, decouvrir = { emptyList() })
         assertEquals("Sat B", bascule.chercherEtBasculer())
     }
+
+    // ── La question ne revient pas sans cesse (02/01/2027) ─────────────────────────────────
+
+    private class Essai(val magasin: MagasinEnMemoire = MagasinEnMemoire(), var wifi: String? = "w1", var satelliteRepond: Boolean = false) {
+        val serveur = Serveur(magasin, "https://www.assista-crise.fr")
+        var recherches = 0
+        val bascule = BasculeServeur(serveur, Session(magasin), sonde = { satelliteRepond && it == "http://192.168.1.40/" },
+            decouvrir = { recherches++; emptyList() }, reseauLocal = { wifi })
+
+        suspend fun connaitreUnSatellite() = serveur.retenirConnus(listOf(SatelliteConnu("s1", "Sat B", urls = listOf("http://192.168.1.40/"))))
+        suspend fun echecs(n: Int) = repeat(n) { if (bascule.noter(false)) bascule.chercherSansDeranger() }
+        val etat get() = bascule.etat.value
+    }
+
+    @Test fun enQuatreGRienNEstDemandeNiCherche() = runTest {
+        val e = Essai(wifi = null); e.connaitreUnSatellite()
+        e.echecs(40)
+        assertEquals(BasculeServeur.Etat.CENTRAL, e.etat); assertEquals(0, e.recherches)
+    }
+
+    @Test fun uneSeuleFoisParWifiPuisDeNouveauSurUnAutre() = runTest {
+        val e = Essai(); e.connaitreUnSatellite()
+        e.echecs(3)
+        assertEquals(BasculeServeur.Etat.ADRESSE_DEMANDEE, e.etat)
+        e.bascule.abandonner()
+        e.echecs(60)
+        assertEquals(BasculeServeur.Etat.CENTRAL, e.etat)
+        // Application relancée sur le même Wi-Fi : toujours rien.
+        val relancee = Essai(magasin = e.magasin); relancee.echecs(30)
+        assertEquals(BasculeServeur.Etat.CENTRAL, relancee.etat)
+        e.wifi = "w2"; e.echecs(10)
+        assertEquals(BasculeServeur.Etat.ADRESSE_DEMANDEE, e.etat)
+    }
+
+    @Test fun apresUnVraiRetourDuCentralLaQuestionPeutRevenir() = runTest {
+        val e = Essai(); e.connaitreUnSatellite()
+        e.echecs(3); e.bascule.abandonner()
+        e.bascule.noter(true); e.echecs(13)                                  // un seul « oui » : pas un retour
+        assertEquals(BasculeServeur.Etat.CENTRAL, e.etat)
+        repeat(BasculeServeur.SEUIL_RETOUR) { e.bascule.noter(true) }
+        e.echecs(3)
+        assertEquals(BasculeServeur.Etat.ADRESSE_DEMANDEE, e.etat)
+    }
+
+    @Test fun laFenetreSeFermeQuandLeCentralRepondSaufOuverteALaMain() = runTest {
+        val e = Essai(); e.connaitreUnSatellite()
+        e.echecs(3); e.bascule.noter(true)
+        assertEquals(BasculeServeur.Etat.CENTRAL, e.etat)
+        e.bascule.demanderAdresse(); e.bascule.noter(true)
+        assertEquals(BasculeServeur.Etat.ADRESSE_DEMANDEE, e.etat)
+    }
+
+    @Test fun unSatelliteConnuQuiRevientEstRejointSansRienDemander() = runTest {
+        val e = Essai(); e.connaitreUnSatellite()
+        e.echecs(3); e.bascule.abandonner()
+        e.satelliteRepond = true; e.echecs(10)
+        assertEquals(BasculeServeur.Etat.SATELLITE, e.etat)
+    }
+
+    @Test fun sansAucunSatelliteConnuRienNEstDemande() = runTest {
+        val e = Essai(); e.echecs(40)
+        assertEquals(BasculeServeur.Etat.CENTRAL, e.etat); assertTrue(e.recherches > 0)
+    }
+
+    @Test fun unServeurRefuseNEstPlusPropose() = runTest {
+        val magasin = MagasinEnMemoire()
+        val bascule = BasculeServeur(Serveur(magasin, central), Session(magasin), sonde = { it == "http://192.168.1.66/" },
+            decouvrir = { listOf("http://192.168.1.66/" to "Mairie") }, reseauLocal = { "w1" })
+        repeat(3) { if (bascule.noter(false)) bascule.chercherSansDeranger() }
+        assertEquals(BasculeServeur.Etat.A_CONFIRMER, bascule.etat.value)
+        bascule.abandonner()
+        repeat(40) { if (bascule.noter(false)) bascule.chercherSansDeranger() }
+        assertEquals(BasculeServeur.Etat.CENTRAL, bascule.etat.value)
+    }
 }
